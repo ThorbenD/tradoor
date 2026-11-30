@@ -193,6 +193,12 @@ export interface Alert extends AlertRule {
   lastBar?: number | null;
   /** A rule alert the server weighs too, so it fires with no page open; otherwise only while one is. */
   served?: boolean;
+  /** A rule alert on a watchlist: weighed on each of these, fired market by market; `market` is the first. */
+  markets?: string[] | null;
+  /** A watchlist alert's markets the server weighs; the page weighs the rest. */
+  servedMarkets?: string[];
+  /** A watchlist alert's markets that have fired, and the newest bar each fired on. */
+  firedBars?: Record<string, number>;
 }
 
 /** An alert line's colour (`#rrggbb[aa]`, opacity included), dash and width. */
@@ -719,12 +725,13 @@ export const api = {
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}`, { method: 'DELETE' }),
   clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
-  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle } | { market: string; rule: string; timeframe: string; repeat: boolean; message?: string | null }) =>
+  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle } | { market: string; rule: string; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null }) =>
     json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
-  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; timeframe?: string; repeat?: boolean }) =>
+  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; timeframe?: string; repeat?: boolean; markets?: string[] }) =>
     json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
-  /** `bar`: a rule alert's, the open time of the bar it fired on. */
-  triggerAlert: (id: number, value: number, from?: number | null, bar?: number) => json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from, bar } } }),
+  /** `bar`: a rule alert's, the open time of the bar it fired on; `market`: a watchlist alert's, the one it fired on. */
+  triggerAlert: (id: number, value: number, from?: number | null, bar?: number, market?: string) =>
+    json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from, bar, market } } }),
   deleteAlert: (id: number) => send(`/api/alerts/${id}`, { method: 'DELETE' }),
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),

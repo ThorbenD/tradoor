@@ -53,8 +53,8 @@ export function rose(condition: AlertKind, level: number, startPrice: number | n
 /** A market as TradingView names it: `BTCUSDT.P` for a perpetual. */
 export const tvName = (market: string): string => (isPerp(market) ? `${symbolOf(market)}.P` : symbolOf(market));
 
-/** `BTCUSDT.P Crossing 75000`; a rule alert `BTCUSDT.P 4h · RSI 14 Crossing Down 30`. */
-export function alertTitle(a: { market: string; condition: AlertKind; price: number } & AlertRule, digits?: number): string {
-  if (a.condition === 'rule') return `${tvName(a.market)} ${a.timeframe ?? ''} · ${a.title ?? a.rule ?? ''}`;
+/** `BTCUSDT.P Crossing 75000`; a rule alert `BTCUSDT.P 4h · RSI 14 Crossing Down 30`, one on a watchlist `12 markets 4h · …`. */
+export function alertTitle(a: { market: string; condition: AlertKind; price: number; markets?: string[] | null } & AlertRule, digits?: number): string {
+  if (a.condition === 'rule') return `${a.markets ? `${a.markets.length} markets` : tvName(a.market)} ${a.timeframe ?? ''} · ${a.title ?? a.rule ?? ''}`;
   return `${tvName(a.market)} ${conditionLabel(a.condition)} ${formatPrice(a.price, digits)}`;
 }

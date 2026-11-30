@@ -8,6 +8,10 @@
  * and the form says how often it would have fired, with the latest times to
  * jump the chart to: how a reader sees a rule fire too often, or a
  * divergence's lag, before saving it.
+ *
+ * It may be weighed on a watchlist instead of the market alone: the markets of
+ * one of the layout's watchlists, or a section of one, taken as they are when
+ * saved. Each market fires on its own.
  */
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from 'solid-js';
 import { chartSlot, send } from '../engine/client';
@@ -17,13 +21,46 @@ import { checkRule, type RuleCheck } from '../lib/rule-check';
 import { FIELDS, rowFilled, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
 import { allTimeframes } from '../lib/timeframes';
 import { formatAlertTime } from '../lib/timezone';
+import { isSection, sectionName } from '../lib/watchlist';
+import { doc } from '../workspace/store';
 
 const MAX_ROWS = 4;
+/** Markets one watchlist alert may name (alerts.rs MAX_MARKETS). */
+const MAX_MARKETS = 50;
 
 export interface RuleFormValue {
   rule: string;
   timeframe: string;
   repeat: boolean;
+  /** A watchlist's markets, null for the market alone. */
+  markets: string[] | null;
+}
+
+/** A choice of markets: the layout's watchlists, each whole and by section. */
+interface MarketChoice {
+  value: string;
+  label: string;
+  markets: string[];
+}
+
+function watchlistChoices(): MarketChoice[] {
+  const lists = Object.values(doc.panels).filter((p) => p.type === 'watchlist');
+  const out: MarketChoice[] = [];
+  lists.forEach((p, i) => {
+    const name = lists.length > 1 ? `Watchlist ${i + 1}` : 'Watchlist';
+    const all = p.markets.filter((m) => !isSection(m));
+    if (all.length > 1) out.push({ value: p.id, label: `${name} (${all.length})`, markets: all });
+    let section: { name: string; markets: string[] } | null = null;
+    const flush = () => section && section.markets.length > 1 && out.push({ value: `${p.id}#${section.name}`, label: `${name} · ${section.name} (${section.markets.length})`, markets: section.markets });
+    for (const m of p.markets) {
+      if (isSection(m)) {
+        flush();
+        section = { name: sectionName(m), markets: [] };
+      } else section?.markets.push(m);
+    }
+    flush();
+  });
+  return out;
 }
 
 export function RuleAlertForm(props: {
@@ -34,6 +71,8 @@ export function RuleAlertForm(props: {
   /** The rule being edited. */
   rule?: string | null;
   repeat?: boolean;
+  /** The edited alert's watchlist. */
+  markets?: string[] | null;
   onChange: (value: RuleFormValue | null) => void;
 }) {
   const studies = () => (props.chartId ? chartStudies(props.chartId) : []);
@@ -43,6 +82,13 @@ export function RuleAlertForm(props: {
   const [timeframe, setTimeframe] = createSignal(props.timeframe);
   const [repeat, setRepeat] = createSignal(props.repeat ?? false);
   const [look, setLook] = createSignal<{ result: RuleCheck } | { error: string } | null>(null);
+  const choices = createMemo(() => {
+    const list = watchlistChoices();
+    if (props.markets) list.unshift({ value: 'kept', label: `Its ${props.markets.length} markets`, markets: props.markets });
+    return list;
+  });
+  const [marketsChoice, setMarketsChoice] = createSignal(props.markets ? 'kept' : '');
+  const markets = createMemo(() => choices().find((c) => c.value === marketsChoice())?.markets ?? null);
 
   const sources = createMemo<RuleSource[]>(() => {
     const list = [...FIELDS, ...studySources(studies())];
@@ -57,7 +103,7 @@ export function RuleAlertForm(props: {
   /** A row with a field still empty: said plainly, not as the rules module's reason. */
   const unfinished = createMemo(() => !rows().every(rowFilled));
 
-  createEffect(() => props.onChange(text() && !unfinished() ? { rule: text(), timeframe: timeframe().trim(), repeat: repeat() } : null));
+  createEffect(() => props.onChange(text() && !unfinished() ? { rule: text(), timeframe: timeframe().trim(), repeat: repeat(), markets: markets()?.slice(0, MAX_MARKETS) ?? null } : null));
 
   // Weighed a moment after the last change, the answer to the latest change only.
   let asked = 0;
@@ -204,6 +250,20 @@ export function RuleAlertForm(props: {
           <For each={allTimeframes([])}>{(t) => <option value={t} />}</For>
         </datalist>
       </label>
+      <label>
+        {tl('Markets')}
+        <select value={marketsChoice()} onChange={(e) => setMarketsChoice(e.currentTarget.value)}>
+          <option value="">{tl('This market')}</option>
+          <For each={choices()}>{(c) => <option value={c.value} selected={c.value === marketsChoice()}>{c.label}</option>}</For>
+        </select>
+      </label>
+      <Show when={markets()}>
+        {(list) => (
+          <div class="rl-note">
+            {list().length > MAX_MARKETS ? `${tl('The first')} ${MAX_MARKETS} ${tl('of them; each fires on its own.')}` : tl('Each market fires on its own; the look back below is this market’s.')}
+          </div>
+        )}
+      </Show>
       <label>
         {tl('Trigger')}
         <select value={repeat() ? 'bar' : 'once'} onChange={(e) => setRepeat(e.currentTarget.value === 'bar')}>

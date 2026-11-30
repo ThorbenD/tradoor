@@ -11,10 +11,12 @@
 //!
 //! What the server weighs is bounded: an account's alerts (a browser that has
 //! not signed in keeps them in its page), on the exchanges whose history it
-//! reads over REST (Binance, Bybit), the oldest `QUOTA` of each account's.
-//! The rest run while a page is open, and the alert list says which.
+//! reads over REST (Binance, Bybit), up to `QUOTA` markets an account, counted
+//! over its alerts oldest first: a watchlist alert on 30 markets is 30. The
+//! rest run while a page is open, and the alert list says which. Each market
+//! of a watchlist alert is weighed as an alert of its own, and fires alone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,8 +34,9 @@ use crate::signals::candles_of;
 use crate::notify::Notifier;
 use crate::telegram;
 
-/// Rule alerts an account has weighed here; the rest run in its page.
-pub const QUOTA: usize = 20;
+/// Markets an account's rule alerts have weighed here, a watchlist alert's
+/// each counted; the rest run in its page.
+pub const QUOTA: usize = 100;
 /// Bars of an alert's timeframe a rule is weighed over: as many as the page weighs.
 const LOOKBACK: usize = 1000;
 /// Base bars kept a market at most, for a timeframe folded from many.
@@ -46,6 +49,8 @@ const STALE_MS: i64 = 10 * 60_000;
 const RETRY_MS: i64 = 30_000;
 /// Markets and base intervals kept at once, whatever the alerts ask.
 const MAX_SERIES: usize = 400;
+/// Reads in flight at once: a watchlist's markets close together.
+const READS_AT_ONCE: usize = 8;
 const TICK: Duration = Duration::from_secs(2);
 const REFRESH_MS: i64 = 15_000;
 
@@ -53,7 +58,10 @@ const REFRESH_MS: i64 = 15_000;
 pub struct Watched {
     pub id: i64,
     pub owner: String,
+    /// The market weighed: the alert's, or one of its watchlist's.
     pub market: String,
+    /// Whether it is one market of a watchlist alert, fired by its market.
+    pub watchlist: bool,
     pub rule: String,
     pub timeframe: String,
     pub created_at: i64,
@@ -65,14 +73,25 @@ pub fn readable(market: &str) -> bool {
     MarketRef::parse(market).is_some_and(|m| matches!(m.venue.exchange(), Exchange::Binance | Exchange::Bybit))
 }
 
-/// Which of one owner's active rule alerts, `(id, market)` oldest first, the
-/// server weighs: none unless they are an account; then the first `QUOTA` on a
-/// market it reads.
-pub fn served(alerts: &[(i64, &str)], account: bool) -> HashSet<i64> {
+/// Which markets of one owner's active rule alerts, `(id, markets)` oldest
+/// first, the server weighs: none unless they are an account; then each
+/// alert's markets it reads while they fit in `QUOTA`. An alert whose markets
+/// do not all fit is left to the page whole, and a later, smaller one may fit.
+pub fn served(alerts: &[(i64, Vec<String>)], account: bool) -> HashMap<i64, Vec<String>> {
+    let mut out = HashMap::new();
     if !account {
-        return HashSet::new();
+        return out;
     }
-    alerts.iter().filter(|(_, m)| readable(m)).take(QUOTA).map(|(id, _)| *id).collect()
+    let mut used = 0;
+    for (id, markets) in alerts {
+        let mine: Vec<String> = markets.iter().filter(|m| readable(m)).cloned().collect();
+        if mine.is_empty() || used + mine.len() > QUOTA {
+            continue;
+        }
+        used += mine.len();
+        out.insert(*id, mine);
+    }
+    out
 }
 
 /// A market's bars at one base interval, oldest first.
@@ -121,23 +140,52 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
     let rows = client
         .query(
-            "SELECT a.id, a.owner, a.market, a.rule, a.timeframe, a.created_at, a.last_bar FROM alert a
+            "SELECT a.id, a.owner, a.market, a.rule, a.timeframe, a.created_at, a.last_bar, a.markets, a.repeat FROM alert a
              WHERE a.active AND a.condition = 'rule' AND a.rule IS NOT NULL AND a.timeframe IS NOT NULL
                AND EXISTS (SELECT 1 FROM account c WHERE c.owner = a.owner)
              ORDER BY a.owner, a.id",
             &[],
         )
         .await?;
-    let all: Vec<Watched> = rows
-        .iter()
-        .map(|r| Watched { id: r.get(0), owner: r.get(1), market: r.get(2), rule: r.get(3), timeframe: r.get(4), created_at: r.get(5), last_bar: r.get(6) })
-        .collect();
-    let mut by_owner: HashMap<&str, Vec<(i64, &str)>> = HashMap::new();
-    for a in &all {
-        by_owner.entry(&a.owner).or_default().push((a.id, &a.market));
+    // A watchlist market's newest firing: a bar not after it is not weighed, and
+    // a market of an alert running once that has fired is done.
+    let fired = client
+        .query(
+            "SELECT f.alert_id, f.market, max(f.bar) FROM alert_fired f JOIN alert a ON a.id = f.alert_id WHERE a.active AND a.markets IS NOT NULL GROUP BY f.alert_id, f.market",
+            &[],
+        )
+        .await?;
+    let fired: HashMap<(i64, String), i64> = fired.iter().map(|r| ((r.get(0), r.get(1)), r.get(2))).collect();
+    let mut by_owner: HashMap<String, Vec<(i64, Vec<String>)>> = HashMap::new();
+    for r in &rows {
+        let markets: Vec<String> = r.get::<_, Option<Vec<String>>>(7).unwrap_or_else(|| vec![r.get(2)]);
+        by_owner.entry(r.get(1)).or_default().push((r.get(0), markets));
     }
-    let keep: HashSet<i64> = by_owner.values().flat_map(|list| served(list, true)).collect();
-    Ok(all.into_iter().filter(|a| keep.contains(&a.id)).collect())
+    let keep: HashMap<i64, Vec<String>> = by_owner.values().flat_map(|list| served(list, true)).collect();
+    let mut out = Vec::new();
+    for r in &rows {
+        let id: i64 = r.get(0);
+        let Some(markets) = keep.get(&id) else { continue };
+        let watchlist = r.get::<_, Option<Vec<String>>>(7).is_some();
+        let repeat: bool = r.get(8);
+        for market in markets {
+            let done = fired.get(&(id, market.clone())).copied();
+            if watchlist && !repeat && done.is_some() {
+                continue;
+            }
+            out.push(Watched {
+                id,
+                owner: r.get(1),
+                market: market.clone(),
+                watchlist,
+                rule: r.get(3),
+                timeframe: r.get(4),
+                created_at: r.get(5),
+                last_bar: r.get::<_, Option<i64>>(6).max(done),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// A market's bars at `interval`, `limit` of them ending at `end` (or now), oldest first.
@@ -246,22 +294,25 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
             series.entry(key).or_default().need = n;
         }
 
-        // Read what is due, then weigh the timeframes on what was read.
+        // Read what is due, a few at once, then weigh the timeframes on what was read.
         let mut read_now: Vec<(String, Interval)> = Vec::new();
-        for ((market, interval), s) in series.iter_mut() {
-            if s.due > now {
-                continue;
-            }
-            match top_up(&http, market, *interval, s).await {
-                Ok(()) => {
-                    let frame = base_frame(*interval);
-                    s.due = frame.end(frame.align(now_ms())) + SETTLE_MS;
-                    read_now.push((market.clone(), *interval));
+        let due: Vec<(String, Interval)> = series.iter().filter(|(_, s)| s.due <= now).map(|(k, _)| k.clone()).collect();
+        for batch in due.chunks(READS_AT_ONCE) {
+            let mut taken: Vec<((String, Interval), Series)> = batch.iter().map(|k| (k.clone(), series.remove(k).unwrap_or_default())).collect();
+            let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| top_up(&http, market, *interval, s))).await;
+            for (((market, interval), mut s), result) in taken.into_iter().zip(results) {
+                match result {
+                    Ok(()) => {
+                        let frame = base_frame(interval);
+                        s.due = frame.end(frame.align(now_ms())) + SETTLE_MS;
+                        read_now.push((market.clone(), interval));
+                    }
+                    Err(e) => {
+                        tracing::warn!(market = %market, interval = interval.as_str(), error = %e, "reading bars for rule alerts");
+                        s.due = now + RETRY_MS;
+                    }
                 }
-                Err(e) => {
-                    tracing::warn!(market = %market, interval = interval.as_str(), error = %e, "reading bars for rule alerts");
-                    s.due = now + RETRY_MS;
-                }
+                series.insert((market, interval), s);
             }
         }
 
@@ -304,7 +355,7 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
                     }
                 };
                 for id in fired {
-                    let Some(a) = alerts.iter().find(|a| a.id == id) else { continue };
+                    let Some(a) = alerts.iter().find(|a| a.id == id && a.market == market) else { continue };
                     match record(&pool, a, last.close, last.open_time).await {
                         Ok(Some(row)) => {
                             tracing::info!(alert = id, market = %market, timeframe = name, "rule alert fired");
@@ -338,7 +389,8 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
 
 async fn record(pool: &deadpool_postgres::Pool, a: &Watched, close: f64, bar: i64) -> anyhow::Result<Option<tokio_postgres::Row>> {
     let client = pool.get().await?;
-    Ok(alerts::record_rule_trigger(&client, &a.owner, a.id, close, bar, now_ms()).await?.map(|(row, _)| row))
+    let market = a.watchlist.then_some(a.market.as_str());
+    Ok(alerts::record_rule_trigger(&client, &a.owner, a.id, market, close, bar, now_ms()).await?.map(|(row, _)| row))
 }
 
 #[cfg(test)]
@@ -346,14 +398,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_account_has_its_oldest_alerts_on_markets_read_here_weighed() {
-        let list: Vec<(i64, String)> = (1..=25).map(|i| (i, if i == 2 { "kraken-spot:BTCUSD".to_string() } else { "binance-perp:BTCUSDT".to_string() })).collect();
-        let refs: Vec<(i64, &str)> = list.iter().map(|(i, m)| (*i, m.as_str())).collect();
-        let got = served(&refs, true);
+    fn an_account_has_its_oldest_markets_read_here_weighed() {
+        let one = |m: &str| vec![m.to_string()];
+        let many = |n: usize| (0..n).map(|i| format!("binance-perp:C{i}USDT")).collect::<Vec<_>>();
+        let mut list: Vec<(i64, Vec<String>)> = (1..=QUOTA as i64 + 5).map(|i| (i, one(if i == 2 { "kraken-spot:BTCUSD" } else { "binance-perp:BTCUSDT" }))).collect();
+        let got = served(&list, true);
         assert_eq!(got.len(), QUOTA);
-        assert!(!got.contains(&2), "kraken's history is the page's to read");
-        assert!(got.contains(&21) && !got.contains(&22), "the oldest twenty on markets read here");
-        assert!(served(&refs, false).is_empty(), "a browser that has not signed in keeps them in its page");
+        assert!(!got.contains_key(&2), "kraken's history is the page's to read");
+        assert!(got.contains_key(&(QUOTA as i64 + 1)) && !got.contains_key(&(QUOTA as i64 + 2)), "the oldest on markets read here");
+        assert!(served(&list, false).is_empty(), "a browser that has not signed in keeps them in its page");
+
+        // A watchlist counts its markets, those read here only.
+        list.truncate(3);
+        let mut mixed = many(QUOTA - 3);
+        mixed.push("okx-perp:BTCUSDT".into());
+        list.push((4, mixed));
+        list.push((5, many(2)));
+        list.push((6, one("binance-perp:ETHUSDT")));
+        let got = served(&list, true);
+        assert_eq!(got[&4].len(), QUOTA - 3, "okx's market is left to the page");
+        assert!(!got.contains_key(&5), "two more markets do not fit");
+        assert!(got.contains_key(&6), "one more does");
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("okx-perp:BTCUSDT"));
     }
 

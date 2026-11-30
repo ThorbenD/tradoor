@@ -39,6 +39,13 @@ import { marketOf, patchPanel, targetChart, timeframeOf } from '../workspace/sto
 import { tl, tlf } from '../lib/i18n';
 import { Tabs } from '../components/controls';
 
+/** Whether the server weighs a rule alert: on all its markets, some, or none. */
+const served = (a: Alert): 'all' | 'some' | 'none' => {
+  if (!a.served) return 'none';
+  if (!a.markets) return 'all';
+  return (a.servedMarkets?.length ?? 0) >= a.markets.length ? 'all' : 'some';
+};
+
 const SORTS: { value: AlertSort; label: string }[] = [
   { value: 'newest', label: 'Newest first' },
   { value: 'symbol', label: 'By symbol' },
@@ -58,6 +65,7 @@ interface Form {
   timeframe: string;
   rule: string | null;
   repeat: boolean;
+  markets: string[] | null;
 }
 
 const failed = (what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
@@ -140,13 +148,13 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, kind: 'price', market, condition: 'crossing', price, message: '', chartId: chart.id, timeframe: timeframeOf(chart), rule: null, repeat: false });
+    setForm({ id: null, kind: 'price', market, condition: 'crossing', price, message: '', chartId: chart.id, timeframe: timeframeOf(chart), rule: null, repeat: false, markets: null });
   };
   const edit = (a: Alert) => {
     const chart = targetChart();
     const chartId = chart && marketOf(chart) === a.market ? chart.id : null;
-    if (a.condition === 'rule') setForm({ id: a.id, kind: 'rule', market: a.market, condition: 'crossing', price: '', message: a.message ?? '', chartId, timeframe: a.timeframe ?? '1h', rule: a.rule ?? null, repeat: !!a.repeat });
-    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: false });
+    if (a.condition === 'rule') setForm({ id: a.id, kind: 'rule', market: a.market, condition: 'crossing', price: '', message: a.message ?? '', chartId, timeframe: a.timeframe ?? '1h', rule: a.rule ?? null, repeat: !!a.repeat, markets: a.markets ?? null });
+    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: false, markets: null });
   };
   /** What the rule form last wrote, null while it writes nothing. */
   const [ruleValue, setRuleValue] = createSignal<RuleFormValue | null>(null);
@@ -166,8 +174,8 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     }
     const message = f.message.trim() || null;
     try {
-      if (f.id === null) await createRuleAlert(f.market, v.rule, v.timeframe, v.repeat, message);
-      else await editRuleAlert(f.id, { rule: v.rule, timeframe: v.timeframe, repeat: v.repeat, message });
+      if (f.id === null) await createRuleAlert(f.market, v.rule, v.timeframe, v.repeat, message, v.markets);
+      else await editRuleAlert(f.id, { rule: v.rule, timeframe: v.timeframe, repeat: v.repeat, message, ...((v.markets ?? []).join() !== (f.markets ?? []).join() ? { markets: v.markets ?? [f.market] } : {}) });
       setForm(null);
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
@@ -338,7 +346,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             >
               {/* Started afresh for each alert: the rows are its own, read once. */}
               <Show when={`${f().id}`} keyed>
-                <RuleAlertForm market={f().market} chartId={f().chartId} timeframe={f().timeframe} rule={f().rule} repeat={f().repeat} onChange={setRuleValue} />
+                <RuleAlertForm market={f().market} chartId={f().chartId} timeframe={f().timeframe} rule={f().rule} repeat={f().repeat} markets={f().markets} onChange={setRuleValue} />
               </Show>
             </Show>
             <label>
@@ -378,9 +386,16 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   <Show when={!a.active && a.triggeredAt}>
                     <span class="dim">• {formatAlertTime(a.triggeredAt!)}</span>
                   </Show>
+                  <Show when={a.markets}>
+                    {(list) => (
+                      <span class="dim" data-tip={list().map(symbolOf).join(', ')}>
+                        • {a.firedBars ? Object.keys(a.firedBars).length : 0}/{list().length} {tl('fired')}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={a.active && a.condition === 'rule'}>
-                    <span class="dim" data-tip={a.served ? 'The server weighs it at each close too: it fires with no page open' : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 20, on Binance and Bybit'}>
-                      • {a.served ? tl('Server') : tl('Page only')}
+                    <span class="dim" data-tip={served(a) === 'all' ? 'The server weighs it at each close too: it fires with no page open' : served(a) === 'some' ? 'The server weighs its markets on Binance and Bybit; the rest only while a tradoor page is open' : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 100 markets, on Binance and Bybit'}>
+                      • {served(a) === 'all' ? tl('Server') : served(a) === 'some' ? tl('Server, part') : tl('Page only')}
                     </span>
                   </Show>
                 </div>

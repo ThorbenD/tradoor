@@ -337,7 +337,7 @@ async fn trigger(pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>,
     let now = now_ms();
     let Some((fired, _)) = alerts::record_trigger(&client, &alert.owner, alert.id, value, now, approach).await? else { return Ok(()) };
     tracing::info!(alert = alert.id, market = %alert.market, condition = %alert.condition, level = alert.price, value, "alert fired");
-    telegram::notify_fired(notify, &alert.owner, &fired, value, now, approach).await;
+    telegram::notify_fired(notify, &alert.owner, &fired, &fired.get::<_, String>(1), value, now, approach).await;
     Ok(())
 }
 

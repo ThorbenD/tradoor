@@ -62,7 +62,7 @@ export function markLogSeen(): void {
 const [products, setProducts] = createSignal<Catalog | null>(null);
 /** Decimals a market's price is written with: the exchange's tick, else the price's own. */
 export const digitsFor = (market: string, price: number): number => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(price);
-export const titleOf = (a: { market: string; condition: AlertKind; price: number } & AlertRule): string => alertTitle(a, digitsFor(a.market, a.price));
+export const titleOf = (a: { market: string; condition: AlertKind; price: number; markets?: string[] | null } & AlertRule): string => alertTitle(a, digitsFor(a.market, a.price));
 
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-alerts') : null;
 /** Tells the other tabs the list changed. */
@@ -77,7 +77,7 @@ export async function loadAlerts(): Promise<void> {
   }
 }
 
-function upsert(alert: Alert): void {
+export function upsert(alert: Alert): void {
   setState(
     produce((s) => {
       const i = s.alerts.findIndex((a) => a.id === alert.id);
@@ -108,17 +108,17 @@ export async function createAlert(market: string, condition: AlertCondition, pri
   return alert;
 }
 
-/** An alert on a rule over the built-in indicators, weighed on `timeframe`'s closed bars. */
-export async function createRuleAlert(market: string, rule: string, timeframe: string, repeat: boolean, message: string | null = null): Promise<Alert> {
+/** An alert on a rule over the built-in indicators, weighed on `timeframe`'s closed bars; on each of `markets` when given. */
+export async function createRuleAlert(market: string, rule: string, timeframe: string, repeat: boolean, message: string | null = null, markets: string[] | null = null): Promise<Alert> {
   askNotifications();
-  const { alert } = await api.createAlert({ market, rule, timeframe, repeat, message });
+  const { alert } = await api.createAlert({ market, rule, timeframe, repeat, message, markets });
   ensurePanel();
   upsert(alert);
   changed();
   return alert;
 }
 
-export async function editRuleAlert(id: number, patch: { rule?: string; timeframe?: string; repeat?: boolean; message?: string | null }): Promise<void> {
+export async function editRuleAlert(id: number, patch: { rule?: string; timeframe?: string; repeat?: boolean; message?: string | null; markets?: string[] }): Promise<void> {
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -217,7 +217,7 @@ function askNotifications(): void {
   void Notification.requestPermission().catch(() => {});
 }
 
-function announce(a: Alert, value: number, from: number | null): void {
+export function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
@@ -239,37 +239,15 @@ function onPrice(market: string, cur: number): void {
     firing.add(a.id);
     upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
     announce(a, cur, prev);
-    api.triggerAlert(a.id, cur, prev).then(
-      ({ alert, log }) => {
-        upsert(alert);
-        if (log) setState('log', (list) => [log, ...list]);
-        changed();
-      },
-      () => {},
-    ).finally(() => firing.delete(a.id));
+    api.triggerAlert(a.id, cur, prev).then(recorded, () => {}).finally(() => firing.delete(a.id));
   }
 }
 
-/**
- * A rule alert fired on the bar opening at `bar` (lib/rule-watch): told, and
- * recorded once for that bar; it stays active when it runs once per bar close.
- */
-export function ruleFired(a: Alert, close: number, bar: number): void {
-  if (firing.has(a.id)) return;
-  firing.add(a.id);
-  upsert({ ...a, active: !!a.repeat, triggeredAt: Date.now(), triggerPrice: close, lastBar: bar });
-  announce(a, close, null);
-  api
-    .triggerAlert(a.id, close, null, bar)
-    .then(
-      ({ alert, log }) => {
-        upsert(alert);
-        if (log) setState('log', (list) => [log, ...list]);
-        changed();
-      },
-      () => {},
-    )
-    .finally(() => firing.delete(a.id));
+/** A trigger the server took: the alert as it is now, and the log line it wrote. */
+export function recorded({ alert, log }: { alert: Alert; log: AlertLog | null }): void {
+  upsert(alert);
+  if (log) setState('log', (list) => [log, ...list]);
+  changed();
 }
 
 /** One stream per market with an active alert, while this tab is the one watching. */

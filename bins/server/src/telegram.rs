@@ -659,10 +659,11 @@ fn condition_label(condition: &str) -> &str {
     }
 }
 
-/// Tell the reader an alert fired, wherever they asked to be told.
-pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, value: f64, at: i64, approach: Option<f64>) {
+/// Tell the reader an alert fired, wherever they asked to be told: `market` is
+/// the one it fired on, a watchlist alert's own.
+pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, market: &str, value: f64, at: i64, approach: Option<f64>) {
     let Some(notify) = notify else { return };
-    let (market, condition): (String, String) = (alert.get(1), alert.get(2));
+    let (market, condition): (String, String) = (market.to_string(), alert.get(2));
     if condition == "rule" {
         let (rule, timeframe, note): (Option<String>, Option<String>, Option<String>) = (alert.get(11), alert.get(12), alert.get(4));
         let title = crate::alerts::rule_title(rule.as_deref()).unwrap_or_else(|| "Indicator alert".into());
