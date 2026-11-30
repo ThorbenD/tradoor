@@ -191,6 +191,8 @@ export interface Alert extends AlertRule {
   repeat?: boolean;
   /** The open time of the bar a rule alert last fired on. */
   lastBar?: number | null;
+  /** A rule alert the server weighs too, so it fires with no page open; otherwise only while one is. */
+  served?: boolean;
 }
 
 /** An alert line's colour (`#rrggbb[aa]`, opacity included), dash and width. */

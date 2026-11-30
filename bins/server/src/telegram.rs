@@ -605,6 +605,40 @@ pub fn rule_text(market: &str, title: &str, timeframe: &str, close: f64, message
     text
 }
 
+/// A rule alert the server fired at a close, for the chat's one message about that close.
+pub struct RuleFired {
+    pub market: String,
+    pub title: String,
+    pub timeframe: String,
+    pub close: f64,
+    pub message: Option<String>,
+}
+
+/// What one reader's rule alerts that fired at one close say, as one message: a
+/// move across the market is a message to the reader, not one an alert.
+pub fn rule_batch_text(fired: &[RuleFired], at: i64, offset: i32) -> String {
+    if let [one] = fired {
+        return rule_text(&one.market, &one.title, &one.timeframe, one.close, one.message.as_deref(), at, offset);
+    }
+    let mut text = format!("{} alerts — {}", fired.len(), stamp(at, offset));
+    for f in fired {
+        let digits = Some(price_precision([f.close]));
+        text += &format!("\n\n{} {} · {}\nclose {}", tv_name(&f.market), f.timeframe, f.title, format_price(f.close, digits));
+        if let Some(note) = f.message.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            text.push('\n');
+            text.push_str(note);
+        }
+    }
+    if text.len() > MAX_TEXT {
+        let mut cut = MAX_TEXT;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+    }
+    text
+}
+
 /// A market as TradingView names it: `BTCUSDT.P` for a perpetual.
 fn tv_name(market: &str) -> String {
     match MarketRef::parse(market) {
@@ -747,6 +781,16 @@ mod tests {
         let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
         let text = rule_text("binance-perp:BTCUSDT", "RSI 14 Crossing Down 30", "4h", 83_734.9, Some(" watch the bounce "), at, 0);
         assert_eq!(text, "BTCUSDT.P 4h · RSI 14 Crossing Down 30\nclose 83,734.90 — 2026-09-24 22:05 UTC\nwatch the bounce");
+    }
+
+    #[test]
+    fn rule_alerts_fired_at_one_close_go_as_one_message() {
+        let at = tradoor_core::time::parse_iso("2026-09-24T22:00:00Z").unwrap();
+        let fired = |market: &str, title: &str| RuleFired { market: market.into(), title: title.into(), timeframe: "1h".into(), close: 100.5, message: None };
+        let one = rule_batch_text(&[fired("binance-perp:BTCUSDT", "RSI 14 Crossing Down 30")], at, 0);
+        assert_eq!(one, "BTCUSDT.P 1h · RSI 14 Crossing Down 30\nclose 100.50 — 2026-09-24 22:00 UTC");
+        let two = rule_batch_text(&[fired("binance-perp:BTCUSDT", "RSI 14 Crossing Down 30"), fired("bybit-spot:ETHUSDT", "Volume Greater Than 2× average of 20")], at, 0);
+        assert_eq!(two, "2 alerts — 2026-09-24 22:00 UTC\n\nBTCUSDT.P 1h · RSI 14 Crossing Down 30\nclose 100.50\n\nETHUSDT 1h · Volume Greater Than 2× average of 20\nclose 100.50");
     }
 
     #[test]

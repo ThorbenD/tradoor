@@ -378,6 +378,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   <Show when={!a.active && a.triggeredAt}>
                     <span class="dim">• {formatAlertTime(a.triggeredAt!)}</span>
                   </Show>
+                  <Show when={a.active && a.condition === 'rule'}>
+                    <span class="dim" data-tip={a.served ? 'The server weighs it at each close too: it fires with no page open' : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 20, on Binance and Bybit'}>
+                      • {a.served ? tl('Server') : tl('Page only')}
+                    </span>
+                  </Show>
                 </div>
                 <div class="al-actions" onClick={(e) => e.stopPropagation()}>
                   <Show when={!a.active}>

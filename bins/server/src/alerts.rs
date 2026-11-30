@@ -158,7 +158,22 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     let log = client
         .query(&format!("SELECT {LOG_COLUMNS} FROM alert_log WHERE owner = $1 ORDER BY time DESC, id DESC LIMIT $2"), &[&owner, &LOG_KEPT])
         .await?;
-    Ok(Json(json!({ "alerts": alerts.iter().map(row_json).collect::<Vec<_>>(), "log": log.iter().map(log_json).collect::<Vec<_>>() })))
+    // Which rule alerts the server weighs too (rule_watch): the rest only while a page is open.
+    let account = client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_some();
+    let mut rules: Vec<(i64, &str)> = alerts.iter().filter(|r| r.get::<_, bool>(5) && r.get::<_, String>(2) == "rule").map(|r| (r.get::<_, i64>(0), r.get::<_, &str>(1))).collect();
+    rules.sort_unstable_by_key(|r| r.0);
+    let served = crate::rule_watch::served(&rules, account);
+    let list: Vec<Value> = alerts
+        .iter()
+        .map(|r| {
+            let mut v = row_json(r);
+            if r.get::<_, String>(2) == "rule" {
+                v["served"] = json!(served.contains(&r.get::<_, i64>(0)));
+            }
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "alerts": list, "log": log.iter().map(log_json).collect::<Vec<_>>() })))
 }
 
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<(StatusCode, Json<Value>)> {

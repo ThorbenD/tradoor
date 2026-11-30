@@ -40,6 +40,7 @@ mod push;
 mod scripts;
 mod username;
 mod relay;
+mod rule_watch;
 mod research;
 mod session;
 mod signals;
@@ -245,6 +246,7 @@ async fn main() -> anyhow::Result<()> {
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
+            rule_watch::start(work.clone(), &doh, notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             heatmap::Heatmap::start(work.clone(), doh.clone());
