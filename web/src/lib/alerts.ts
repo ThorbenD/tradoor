@@ -8,10 +8,13 @@
  * so two tabs never fire one alert twice. The server watches too, for the alerts
  * nobody has open, and refuses a second trigger of one that already stopped —
  * which is why every tab reads the list again now and then, watching or not.
+ *
+ * Rule alerts (a rule over the built-in indicators) are weighed at each bar's
+ * close by lib/rule-watch, loaded in the watching tab once one is active.
  */
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertStyle, type Catalog } from './api';
+import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKind, type AlertLog, type AlertRule, type AlertStyle, type Catalog } from './api';
 import { alertTitle, fires, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
@@ -59,7 +62,7 @@ export function markLogSeen(): void {
 const [products, setProducts] = createSignal<Catalog | null>(null);
 /** Decimals a market's price is written with: the exchange's tick, else the price's own. */
 export const digitsFor = (market: string, price: number): number => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(price);
-export const titleOf = (a: { market: string; condition: AlertCondition; price: number }): string => alertTitle(a, digitsFor(a.market, a.price));
+export const titleOf = (a: { market: string; condition: AlertKind; price: number } & AlertRule): string => alertTitle(a, digitsFor(a.market, a.price));
 
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-alerts') : null;
 /** Tells the other tabs the list changed. */
@@ -103,6 +106,22 @@ export async function createAlert(market: string, condition: AlertCondition, pri
   upsert(alert);
   changed();
   return alert;
+}
+
+/** An alert on a rule over the built-in indicators, weighed on `timeframe`'s closed bars. */
+export async function createRuleAlert(market: string, rule: string, timeframe: string, repeat: boolean, message: string | null = null): Promise<Alert> {
+  askNotifications();
+  const { alert } = await api.createAlert({ market, rule, timeframe, repeat, message });
+  ensurePanel();
+  upsert(alert);
+  changed();
+  return alert;
+}
+
+export async function editRuleAlert(id: number, patch: { rule?: string; timeframe?: string; repeat?: boolean; message?: string | null }): Promise<void> {
+  const { alert } = await api.updateAlert(id, patch);
+  upsert(alert);
+  changed();
 }
 
 export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number }): Promise<void> {
@@ -202,7 +221,7 @@ function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
-  const body = `${a.message ? `${a.message} · ` : ''}price ${formatPrice(value, digitsFor(a.market, value))}`;
+  const body = `${a.message ? `${a.message} · ` : ''}${a.condition === 'rule' ? 'close' : 'price'} ${formatPrice(value, digitsFor(a.market, value))}`;
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
   // The tones, and a notice from the system when the page is out of sight (lib/alert-ring).
   void import('./alert-ring').then((m) => m.ring(a.id, title, body, () => openMarket(a.market)));
@@ -215,6 +234,7 @@ function onPrice(market: string, cur: number): void {
   const prev = last.get(market) ?? null;
   last.set(market, cur);
   for (const a of state.alerts) {
+    if (a.condition === 'rule') continue;
     if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition, a.price, prev, cur)) continue;
     firing.add(a.id);
     upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
@@ -230,12 +250,37 @@ function onPrice(market: string, cur: number): void {
   }
 }
 
+/**
+ * A rule alert fired on the bar opening at `bar` (lib/rule-watch): told, and
+ * recorded once for that bar; it stays active when it runs once per bar close.
+ */
+export function ruleFired(a: Alert, close: number, bar: number): void {
+  if (firing.has(a.id)) return;
+  firing.add(a.id);
+  upsert({ ...a, active: !!a.repeat, triggeredAt: Date.now(), triggerPrice: close, lastBar: bar });
+  announce(a, close, null);
+  api
+    .triggerAlert(a.id, close, null, bar)
+    .then(
+      ({ alert, log }) => {
+        upsert(alert);
+        if (log) setState('log', (list) => [log, ...list]);
+        changed();
+      },
+      () => {},
+    )
+    .finally(() => firing.delete(a.id));
+}
+
 /** One stream per market with an active alert, while this tab is the one watching. */
 function watch(): void {
   createRoot(() => {
     const subs = new Map<string, () => void>();
     createEffect(() => {
-      const want = new Set(state.alerts.filter((a) => a.active).map((a) => a.market));
+      if (state.alerts.some((a) => a.active && a.condition === 'rule')) void import('./rule-watch').then((m) => m.watchRules());
+    });
+    createEffect(() => {
+      const want = new Set(state.alerts.filter((a) => a.active && a.condition !== 'rule').map((a) => a.market));
       for (const [m, off] of subs) {
         if (!want.has(m)) {
           off();

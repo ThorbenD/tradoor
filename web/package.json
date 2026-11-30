@@ -46,6 +46,12 @@
       "gzip": true
     },
     {
+      "name": "rules wasm",
+      "path": "dist/assets/rules-*.wasm",
+      "limit": "53 kB",
+      "gzip": true
+    },
+    {
       "name": "frost script wasm",
       "path": "dist/assets/frost-script-*.wasm",
       "limit": "93 kB",

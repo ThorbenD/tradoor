@@ -1291,6 +1291,25 @@ table.venues tr.off td { color: var(--dim); }
 .al-form input, .al-form select { min-width: 0; padding: 3px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); outline: none; }
 .al-form input:focus, .al-form select:focus { border-color: var(--primary); }
 .al-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.al-kind { display: inline-flex; margin-left: auto; border: 1px solid var(--border); }
+.al-kind button { padding: 2px 8px; color: var(--muted); font: inherit; }
+.al-kind button.on { background: var(--surface); color: var(--text); }
+/* An indicator alert's rule: rows of a line, a condition and what it is weighed against. */
+.rl { display: grid; gap: 6px; }
+.rl-row { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--border); background: var(--surface-2); }
+.rl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--muted); }
+.rl-line > select, .rl-line > input { flex: 1 1 90px; }
+.rl-line > .rl-n { flex: 0 0 46px; width: 46px; }
+.rl-bound { display: inline-flex; flex: 1 1 110px; gap: 4px; min-width: 0; }
+.rl-bound select, .rl-bound input { flex: 1; min-width: 0; }
+.rl-x { padding: 0 5px; color: var(--dim); font-size: .8125rem; }
+.rl-x:hover { color: var(--text); }
+.rl-note { color: var(--dim); }
+.rl-look { display: grid; gap: 4px; color: var(--muted); }
+.rl-error { color: var(--warn); overflow-wrap: anywhere; }
+.rl-times { display: flex; flex-wrap: wrap; gap: 4px; }
+.rl-times button { padding: 1px 6px; border: 1px solid var(--border); color: var(--text); font: inherit; }
+.rl-times button:hover { border-color: var(--primary); }
 
 .toasts { position: fixed; right: 12px; bottom: 34px; z-index: 80; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
 .toast { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--primary); background: var(--surface); box-shadow: 0 8px 28px #000c; font-size: .75rem; pointer-events: auto; animation: toast-in 0.18s ease-out; }

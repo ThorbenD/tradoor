@@ -2725,6 +2725,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tradoor-rules-wasm"
+version = "0.9.1"
+dependencies = [
+ "tradoor-core",
+]
+
+[[package]]
 name = "tradoor-server"
 version = "0.10.11"
 dependencies = [

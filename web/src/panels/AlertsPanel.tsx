@@ -1,17 +1,21 @@
 /**
  * Price alerts as TradingView lists them: every alert with its state — Active,
  * or Stopped once it has triggered — and a log of what fired. An alert is made
- * from the chart's price axis (the clock by the crosshair's price) or here.
+ * from the chart's price axis (the clock by the crosshair's price) or here,
+ * where it may also be a rule on the chart's indicators (components/RuleAlertForm).
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, rose } from '../lib/alert-rules';
+import { RuleAlertForm, type RuleFormValue } from '../components/RuleAlertForm';
 import {
   alertState,
   clearAlertLog,
   clearAlerts,
   createAlert,
+  createRuleAlert,
+  editRuleAlert,
   deleteAlert,
   digitsFor,
   editAlert,
@@ -22,7 +26,7 @@ import {
   titleOf,
   unread,
 } from '../lib/alerts';
-import { api, errorText, type Alert, type AlertCondition } from '../lib/api';
+import { api, errorText, type Alert, type AlertCondition, type AlertKind } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice } from '../lib/format';
@@ -31,7 +35,7 @@ import { parseMarket, symbolOf } from '../lib/markets';
 import { formatAlertTime } from '../lib/timezone';
 import { toast } from '../lib/toasts';
 import type { AlertSort, AlertsPanelState } from '../workspace/model';
-import { marketOf, patchPanel, targetChart } from '../workspace/store';
+import { marketOf, patchPanel, targetChart, timeframeOf } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
 import { Tabs } from '../components/controls';
 
@@ -41,13 +45,19 @@ const SORTS: { value: AlertSort; label: string }[] = [
   { value: 'state', label: 'Active first' },
 ];
 
-/** The alert being made or edited in the form. */
+/** The alert being made or edited in the form: on a price, or on a rule over the chart's indicators. */
 interface Form {
   id: number | null;
+  kind: 'price' | 'rule';
   market: string;
   condition: AlertCondition;
   price: string;
   message: string;
+  /** The chart whose indicators a rule reads, and its timeframe. */
+  chartId: string | null;
+  timeframe: string;
+  rule: string | null;
+  repeat: boolean;
 }
 
 const failed = (what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
@@ -62,7 +72,7 @@ function MarketTag(props: { market: string }) {
 }
 
 /** Which way the price came to the level: green up, red down, nothing unknown. */
-function Way(props: { condition: AlertCondition; level: number; startPrice: number | null }) {
+function Way(props: { condition: AlertKind; level: number; startPrice: number | null }) {
   const way = () => rose(props.condition, props.level, props.startPrice);
   return (
     <Show when={way() !== null}>
@@ -130,9 +140,16 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, market, condition: 'crossing', price, message: '' });
+    setForm({ id: null, kind: 'price', market, condition: 'crossing', price, message: '', chartId: chart.id, timeframe: timeframeOf(chart), rule: null, repeat: false });
   };
-  const edit = (a: Alert) => setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '' });
+  const edit = (a: Alert) => {
+    const chart = targetChart();
+    const chartId = chart && marketOf(chart) === a.market ? chart.id : null;
+    if (a.condition === 'rule') setForm({ id: a.id, kind: 'rule', market: a.market, condition: 'crossing', price: '', message: a.message ?? '', chartId, timeframe: a.timeframe ?? '1h', rule: a.rule ?? null, repeat: !!a.repeat });
+    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: false });
+  };
+  /** What the rule form last wrote, null while it writes nothing. */
+  const [ruleValue, setRuleValue] = createSignal<RuleFormValue | null>(null);
 
   /** What the market costs now, which says which way a level is reached. */
   const marketPrice = (market: string): number | undefined => {
@@ -141,9 +158,26 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     return p && p.market === market && Number.isFinite(p.price) ? p.price : undefined;
   };
 
+  const saveRule = async (f: Form) => {
+    const v = ruleValue();
+    if (!v) {
+      toast({ tone: 'warn', title: 'Give the rule a condition' });
+      return;
+    }
+    const message = f.message.trim() || null;
+    try {
+      if (f.id === null) await createRuleAlert(f.market, v.rule, v.timeframe, v.repeat, message);
+      else await editRuleAlert(f.id, { rule: v.rule, timeframe: v.timeframe, repeat: v.repeat, message });
+      setForm(null);
+    } catch (e) {
+      failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
+    }
+  };
+
   const save = async () => {
     const f = form();
     if (!f) return;
+    if (f.kind === 'rule') return saveRule(f);
     const price = Number(f.price.replaceAll(',', ''));
     if (!(price > 0)) {
       toast({ tone: 'warn', title: 'Enter a price above zero' });
@@ -274,17 +308,39 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
           >
             <div class="al-form-title">
               {f().id === null ? tl('New alert') : tl('Edit alert')} · <MarketTag market={f().market} />
+              <Show when={f().id === null}>
+                <span class="al-kind">
+                  <button type="button" classList={{ on: f().kind === 'price' }} onClick={() => setForm({ ...f(), kind: 'price' })}>
+                    {tl('Price')}
+                  </button>
+                  <button type="button" classList={{ on: f().kind === 'rule' }} onClick={() => setForm({ ...f(), kind: 'rule' })}>
+                    {tl('Indicator')}
+                  </button>
+                </span>
+              </Show>
             </div>
-            <label>
-              {tl('Condition')}
-              <select value={f().condition} onChange={(e) => setForm({ ...f(), condition: e.currentTarget.value as AlertCondition })}>
-                <For each={CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
-              </select>
-            </label>
-            <label>
-              {tl('Price')}
-              <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
-            </label>
+            <Show
+              when={f().kind === 'rule'}
+              fallback={
+                <>
+                  <label>
+                    {tl('Condition')}
+                    <select value={f().condition} onChange={(e) => setForm({ ...f(), condition: e.currentTarget.value as AlertCondition })}>
+                      <For each={CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
+                    </select>
+                  </label>
+                  <label>
+                    {tl('Price')}
+                    <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
+                  </label>
+                </>
+              }
+            >
+              {/* Started afresh for each alert: the rows are its own, read once. */}
+              <Show when={`${f().id}`} keyed>
+                <RuleAlertForm market={f().market} chartId={f().chartId} timeframe={f().timeframe} rule={f().rule} repeat={f().repeat} onChange={setRuleValue} />
+              </Show>
+            </Show>
             <label>
               {tl('Message')}
               <input placeholder={tl('Optional')} maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
@@ -355,7 +411,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   <MarketTag market={l.market} />
                   <span class="dim">•</span>
                   <span>
-                    {conditionLabel(l.condition)} {tl('at')} {formatPrice(l.value, digitsFor(l.market, l.value))}
+                    {l.condition === 'rule' ? tl('Close') : `${conditionLabel(l.condition)} ${tl('at')}`} {formatPrice(l.value, digitsFor(l.market, l.value))}
                   </span>
                   <span class="dim">• {formatAlertTime(l.time)}</span>
                 </div>

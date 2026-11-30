@@ -163,11 +163,20 @@ export type LiquidationStats =
   | { ticker: string; tracked: true; now: number; coverageFrom: number; windows: LiquidationWindow[]; venues: CollectorVenue[]; recent: LiquidationRow[] };
 
 export type AlertCondition = 'crossing' | 'crossing_up' | 'crossing_down' | 'greater' | 'less';
+/** A price alert's condition, or `rule`: a rule over the built-in indicators (crates/core/src/rules.rs). */
+export type AlertKind = AlertCondition | 'rule';
 
-export interface Alert {
+/** What a rule alert carries besides a price alert's: its rule as keyed, its title, its timeframe. */
+export interface AlertRule {
+  rule?: string | null;
+  title?: string | null;
+  timeframe?: string | null;
+}
+
+export interface Alert extends AlertRule {
   id: number;
   market: string;
-  condition: AlertCondition;
+  condition: AlertKind;
   price: number;
   message: string | null;
   active: boolean;
@@ -178,6 +187,10 @@ export interface Alert {
   startPrice: number | null;
   /** How its line is drawn; what is left out is the chart's default. */
   style?: AlertStyle;
+  /** A rule alert that keeps running after it fires: once per bar close. */
+  repeat?: boolean;
+  /** The open time of the bar a rule alert last fired on. */
+  lastBar?: number | null;
 }
 
 /** An alert line's colour (`#rrggbb[aa]`, opacity included), dash and width. */
@@ -188,11 +201,11 @@ export interface AlertStyle {
 }
 
 /** One trigger, kept after its alert is edited or deleted. */
-export interface AlertLog {
+export interface AlertLog extends AlertRule {
   id: number;
   alertId: number | null;
   market: string;
-  condition: AlertCondition;
+  condition: AlertKind;
   price: number;
   message: string | null;
   time: number;
@@ -704,9 +717,12 @@ export const api = {
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}`, { method: 'DELETE' }),
   clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
-  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
-  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
-  triggerAlert: (id: number, value: number, from?: number | null) => json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from } } }),
+  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle } | { market: string; rule: string; timeframe: string; repeat: boolean; message?: string | null }) =>
+    json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
+  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; timeframe?: string; repeat?: boolean }) =>
+    json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
+  /** `bar`: a rule alert's, the open time of the bar it fired on. */
+  triggerAlert: (id: number, value: number, from?: number | null, bar?: number) => json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from, bar } } }),
   deleteAlert: (id: number) => send(`/api/alerts/${id}`, { method: 'DELETE' }),
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),

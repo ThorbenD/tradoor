@@ -2,7 +2,7 @@
  * When a price alert fires, and how it is named — TradingView's conditions and
  * wording: `ETHFIUSDT.P Crossing 0.6223`.
  */
-import type { AlertCondition } from './api';
+import type { AlertCondition, AlertKind, AlertRule } from './api';
 import { formatPrice } from './format';
 import { isPerp, symbolOf } from './markets';
 
@@ -14,7 +14,7 @@ export const CONDITIONS: { value: AlertCondition; label: string }[] = [
   { value: 'less', label: 'Less Than' },
 ];
 
-export const conditionLabel = (c: AlertCondition): string => CONDITIONS.find((x) => x.value === c)?.label ?? c;
+export const conditionLabel = (c: AlertKind): string => (c === 'rule' ? 'Rule' : (CONDITIONS.find((x) => x.value === c)?.label ?? c));
 
 /**
  * Whether a move from `prev` to `cur` fires an alert at `level`. A cross needs
@@ -42,7 +42,8 @@ export function fires(condition: AlertCondition, level: number, prev: number | n
  * above the market and reaching it is a rise — and without that the condition
  * does, leaving a bare crossing with nothing to say.
  */
-export function rose(condition: AlertCondition, level: number, startPrice: number | null): boolean | null {
+export function rose(condition: AlertKind, level: number, startPrice: number | null): boolean | null {
+  if (condition === 'rule') return null;
   if (startPrice !== null && startPrice !== level) return startPrice < level;
   if (condition === 'greater' || condition === 'crossing_up') return true;
   if (condition === 'less' || condition === 'crossing_down') return false;
@@ -52,6 +53,8 @@ export function rose(condition: AlertCondition, level: number, startPrice: numbe
 /** A market as TradingView names it: `BTCUSDT.P` for a perpetual. */
 export const tvName = (market: string): string => (isPerp(market) ? `${symbolOf(market)}.P` : symbolOf(market));
 
-export function alertTitle(a: { market: string; condition: AlertCondition; price: number }, digits?: number): string {
+/** `BTCUSDT.P Crossing 75000`; a rule alert `BTCUSDT.P 4h · RSI 14 Crossing Down 30`. */
+export function alertTitle(a: { market: string; condition: AlertKind; price: number } & AlertRule, digits?: number): string {
+  if (a.condition === 'rule') return `${tvName(a.market)} ${a.timeframe ?? ''} · ${a.title ?? a.rule ?? ''}`;
   return `${tvName(a.market)} ${conditionLabel(a.condition)} ${formatPrice(a.price, digits)}`;
 }

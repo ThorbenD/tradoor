@@ -41,6 +41,7 @@ import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone,
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
 import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
+import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
@@ -335,6 +336,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     bars: (value) => live?.setBars(value),
   });
   const sid = chart.id;
+  // Offered outside the chart too: the alert form's rule lines.
+  createEffect(() => publishStudies(id, studies()));
   const price = () => {
     const p = lastPrice(id);
     return p && p.market === market() ? p : null;
@@ -776,7 +779,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => {
     const draft = alertDraft();
     const list = alertState.alerts
-      .filter((a) => a.active && a.market === market())
+      .filter((a) => a.active && a.condition !== 'rule' && a.market === market())
       .map((a) => ({ id: a.id, price: a.price, style: { ...(draft?.id === a.id ? draft.style : a.style) } }));
     send({ t: 'alerts', id: sid, list });
   });

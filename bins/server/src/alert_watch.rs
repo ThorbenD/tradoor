@@ -121,7 +121,7 @@ async fn refresh(pool: deadpool_postgres::Pool, tx: watch::Sender<Arc<Vec<Watche
 
 async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
-    let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active ORDER BY id", &[]).await?;
+    let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active AND condition <> 'rule' ORDER BY id", &[]).await?;
     Ok(rows
         .iter()
         .filter_map(|r| {

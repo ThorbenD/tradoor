@@ -592,6 +592,19 @@ pub fn alert_text(market: &str, condition: &str, level: f64, value: f64, start: 
     text
 }
 
+/// A rule alert as the chat reads it: the market and timeframe, what the rule
+/// is, and the close of the bar it fired on.
+pub fn rule_text(market: &str, title: &str, timeframe: &str, close: f64, message: Option<&str>, at: i64, offset: i32) -> String {
+    let digits = Some(price_precision([close]));
+    let mut text = format!("{} {timeframe} · {title}\nclose {} — {}", tv_name(market), format_price(close, digits), stamp(at, offset));
+    if let Some(note) = message.map(str::trim).filter(|m| !m.is_empty()) {
+        text.push('\n');
+        text.push_str(note);
+    }
+    text.truncate(MAX_TEXT);
+    text
+}
+
 /// A market as TradingView names it: `BTCUSDT.P` for a perpetual.
 fn tv_name(market: &str) -> String {
     match MarketRef::parse(market) {
@@ -616,6 +629,13 @@ fn condition_label(condition: &str) -> &str {
 pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, value: f64, at: i64, approach: Option<f64>) {
     let Some(notify) = notify else { return };
     let (market, condition): (String, String) = (alert.get(1), alert.get(2));
+    if condition == "rule" {
+        let (rule, timeframe, note): (Option<String>, Option<String>, Option<String>) = (alert.get(11), alert.get(12), alert.get(4));
+        let title = crate::alerts::rule_title(rule.as_deref()).unwrap_or_else(|| "Indicator alert".into());
+        let timeframe = timeframe.unwrap_or_default();
+        telegram.send_to_owner(owner, |offset| rule_text(&market, &title, &timeframe, value, note.as_deref(), at, offset)).await;
+        return;
+    }
     let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get(4), alert.get(9));
     let from = start.or(approach);
     notify.send_to_owner(owner, |offset| alert_text(&market, &condition, level, value, from, note.as_deref(), at, offset)).await;
@@ -720,6 +740,13 @@ mod tests {
         assert_eq!(noted, "🟢 SOLUSDT Greater Than 114.80\nfired at 115.20 — 2026-09-24 22:05 UTC\ntake the swing");
         let fell = alert_text("binance-perp:BTCUSDT", "crossing", 80_000.0, 79_990.0, Some(83_000.0), None, at, 0);
         assert!(fell.starts_with("🔴 BTCUSDT.P Crossing"), "set below the price and reached: a fall");
+    }
+
+    #[test]
+    fn a_rule_alert_names_its_rule_and_the_close_it_fired_on() {
+        let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
+        let text = rule_text("binance-perp:BTCUSDT", "RSI 14 Crossing Down 30", "4h", 83_734.9, Some(" watch the bounce "), at, 0);
+        assert_eq!(text, "BTCUSDT.P 4h · RSI 14 Crossing Down 30\nclose 83,734.90 — 2026-09-24 22:05 UTC\nwatch the bounce");
     }
 
     #[test]
