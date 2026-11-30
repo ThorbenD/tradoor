@@ -26,7 +26,7 @@ import { doc } from '../workspace/store';
 
 const MAX_ROWS = 4;
 /** Markets one watchlist alert may name (alerts.rs MAX_MARKETS). */
-const MAX_MARKETS = 50;
+export const MAX_MARKETS = 50;
 
 export interface RuleFormValue {
   rule: string;
@@ -37,13 +37,13 @@ export interface RuleFormValue {
 }
 
 /** A choice of markets: the layout's watchlists, each whole and by section. */
-interface MarketChoice {
+export interface MarketChoice {
   value: string;
   label: string;
   markets: string[];
 }
 
-function watchlistChoices(): MarketChoice[] {
+export function watchlistChoices(): MarketChoice[] {
   const lists = Object.values(doc.panels).filter((p) => p.type === 'watchlist');
   const out: MarketChoice[] = [];
   lists.forEach((p, i) => {
@@ -132,11 +132,7 @@ export function RuleAlertForm(props: {
     setAny(!!p.any);
   };
 
-  /** Shows the chart around a bar it fired on. */
-  const jump = (t: number, barMs: number) => {
-    const id = props.chartId && chartSlot(props.chartId);
-    if (id) send({ t: 'span', id, from: t - 60 * barMs, to: t + 20 * barMs });
-  };
+  const jump = jumper(() => props.chartId);
 
   // The values are read as accessors: a preset replaces a row, and its selects follow.
   const sourceSelect = (value: () => string, set: (v: string) => void, list: () => RuleSource[] = sources) => (
@@ -271,33 +267,46 @@ export function RuleAlertForm(props: {
           <option value="bar">{tl('Once per bar close')}</option>
         </select>
       </label>
-      <div class="rl-look">
-        <Show when={look()} keyed fallback={<span class="dim">{tl('Weighing…')}</span>}>
-          {(r) => {
-            if ('error' in r) return <span class="rl-error">▲ {r.error}</span>;
-            const { fired, bars, barMs } = r.result;
-            return (
-              <>
-                <span>
-                  {fired.length === 0 ? tl('Would not have fired') : fired.length === 1 ? tl('Would have fired once') : `${tl('Would have fired')} ${fired.length}×`} {tl('in the last')} {bars} {tl('bars')}
-                  <Show when={bars > 0 && fired.length > bars / 4}> · {tl('on many bars: a condition that holds, not one that turns')}</Show>
+      <LookBack look={look()} jump={jump} />
+    </div>
+  );
+}
+
+/** Shows a chart around a bar an alert fired on. */
+export const jumper = (chartId: () => string | null) => (t: number, barMs: number) => {
+  const id = chartId() && chartSlot(chartId()!);
+  if (id) send({ t: 'span', id, from: t - 60 * barMs, to: t + 20 * barMs });
+};
+
+/** How often an alert would have fired over the bars weighed, with the latest times to jump the chart to. */
+export function LookBack(props: { look: { result: { fired: number[]; bars: number; barMs: number } } | { error: string } | null; jump: (t: number, barMs: number) => void }) {
+  return (
+    <div class="rl-look">
+      <Show when={props.look} keyed fallback={<span class="dim">{tl('Weighing…')}</span>}>
+        {(r) => {
+          if ('error' in r) return <span class="rl-error">▲ {r.error}</span>;
+          const { fired, bars, barMs } = r.result;
+          return (
+            <>
+              <span>
+                {fired.length === 0 ? tl('Would not have fired') : fired.length === 1 ? tl('Would have fired once') : `${tl('Would have fired')} ${fired.length}×`} {tl('in the last')} {bars} {tl('bars')}
+                <Show when={bars > 0 && fired.length > bars / 4}> · {tl('on many bars: a condition that holds, not one that turns')}</Show>
+              </span>
+              <Show when={fired.length > 0}>
+                <span class="rl-times">
+                  <For each={fired.slice(-5).reverse()}>
+                    {(t) => (
+                      <button type="button" data-tip="Show on the chart" onClick={() => props.jump(t, barMs)}>
+                        {formatAlertTime(t + barMs)}
+                      </button>
+                    )}
+                  </For>
                 </span>
-                <Show when={fired.length > 0}>
-                  <span class="rl-times">
-                    <For each={fired.slice(-5).reverse()}>
-                      {(t) => (
-                        <button type="button" data-tip="Show on the chart" onClick={() => jump(t, barMs)}>
-                          {formatAlertTime(t + barMs)}
-                        </button>
-                      )}
-                    </For>
-                  </span>
-                </Show>
-              </>
-            );
-          }}
-        </Show>
-      </div>
+              </Show>
+            </>
+          );
+        }}
+      </Show>
     </div>
   );
 }

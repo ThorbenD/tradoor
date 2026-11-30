@@ -779,7 +779,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => {
     const draft = alertDraft();
     const list = alertState.alerts
-      .filter((a) => a.active && a.condition !== 'rule' && a.market === market())
+      .filter((a) => a.active && a.condition !== 'rule' && a.condition !== 'script' && a.market === market())
       .map((a) => ({ id: a.id, price: a.price, style: { ...(draft?.id === a.id ? draft.style : a.style) } }));
     send({ t: 'alerts', id: sid, list });
   });

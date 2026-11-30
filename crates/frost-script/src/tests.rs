@@ -725,3 +725,37 @@ fn flow_marks_mark_the_bars_whose_dollars_ran_past_the_size_larger_as_they_doubl
     let quiet = run_with_buyers(source("flowmarks"), &[size, 0.0, 1.0, 0.0], &c);
     assert!(["Sold", "Sold 2x", "Sold 4x", "Sold 8x"].iter().all(|t| line(&quiet, t).iter().all(|v| v.is_nan())));
 }
+
+#[test]
+fn an_alert_draws_a_mark_where_it_holds_and_its_text_on_the_newest_bar() {
+    let src = "up = close > open\nalert(up and not up[1], \"Up at \" + str(close))\nalert(close < 0, \"Never\")";
+    let out = check(src).unwrap();
+    assert_eq!((out.marks.len(), out.marks[0].text.as_str(), out.marks[0].above), (2, "", true));
+    assert_eq!(out.alerts.iter().map(|a| a.mark).collect::<Vec<_>>(), [0, 1]);
+    let hits = &out.marks[0].hits;
+    assert!(hits.iter().any(|h| *h) && !out.marks[1].hits.iter().any(|h| *h));
+    assert_eq!(out.alerts[0].text.is_some(), hits[299], "told on the newest bar alone");
+    assert_eq!(out.alerts[1].text, None);
+    let d = describe(src).unwrap();
+    assert_eq!((d.alerts, d.marks.len()), (2, 2));
+
+    let every = check("alert(close > 0, str(bar))").unwrap();
+    assert_eq!(every.alerts[0].text.as_deref(), Some("299"));
+    fails("if close > open {\n  alert(true, \"x\")\n}", 2, "outside if");
+    fails("alert()", 1, "alert(condition");
+    let many = (0..=MAX_ALERTS).map(|i| format!("alert(close > {i}, \"A\")")).collect::<Vec<_>>().join("\n");
+    fails(&many, MAX_ALERTS as u32 + 1, "alerts at most");
+}
+
+#[test]
+fn an_alert_run_ends_at_its_own_step_limit_and_reads_its_market_alone() {
+    let c = candles();
+    let k = columns(&c[..300]);
+    let bars = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    let heavy = "s = 0\nfor i = 0 to 999 {\n  s = s + i\n}\nalert(s > 0, \"x\")";
+    assert!(run(heavy, &[], &bars, 2).is_ok(), "the chart's limit is far above");
+    assert!(run_alerts(heavy, &[], &bars, 2, 100_000).unwrap_err().message.contains("too long"));
+    assert!(run_alerts("alert(close > 0)", &[], &bars, 2, ALERT_STEPS).is_ok());
+    assert!(run_alerts("plot(close, \"C\")", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("no alert"));
+    assert!(run_alerts("o = close(\"okx-spot\")\nalert(o > 0)", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("its own market"));
+}

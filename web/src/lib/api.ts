@@ -164,7 +164,14 @@ export type LiquidationStats =
 
 export type AlertCondition = 'crossing' | 'crossing_up' | 'crossing_down' | 'greater' | 'less';
 /** A price alert's condition, or `rule`: a rule over the built-in indicators (crates/core/src/rules.rs). */
-export type AlertKind = AlertCondition | 'rule';
+export type AlertKind = AlertCondition | 'rule' | 'script';
+
+/** A script alert's script, as it was when the alert was made. */
+export interface AlertScript {
+  name: string;
+  source: string;
+  inputs: number[];
+}
 
 /** What a rule alert carries besides a price alert's: its rule as keyed, its title, its timeframe. */
 export interface AlertRule {
@@ -199,6 +206,10 @@ export interface Alert extends AlertRule {
   servedMarkets?: string[];
   /** A watchlist alert's markets that have fired, and the newest bar each fired on. */
   firedBars?: Record<string, number>;
+  /** A script alert's script. */
+  script?: AlertScript | null;
+  /** Why the server stopped a script alert: an error, or its step limit. */
+  error?: string | null;
 }
 
 /** An alert line's colour (`#rrggbb[aa]`, opacity included), dash and width. */
@@ -219,6 +230,8 @@ export interface AlertLog extends AlertRule {
   time: number;
   value: number;
   startPrice: number | null;
+  /** What a script alert's alert(…) calls said on the bar it fired on. */
+  text?: string | null;
 }
 
 /** One market's taker flow: what buyers took less what sellers took. */
@@ -725,13 +738,13 @@ export const api = {
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}`, { method: 'DELETE' }),
   clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
-  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle } | { market: string; rule: string; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null }) =>
+  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle } | { market: string; rule: string; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null } | { market: string; script: AlertScript; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null }) =>
     json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
-  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; timeframe?: string; repeat?: boolean; markets?: string[] }) =>
+  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; script?: AlertScript; timeframe?: string; repeat?: boolean; markets?: string[] }) =>
     json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
-  /** `bar`: a rule alert's, the open time of the bar it fired on; `market`: a watchlist alert's, the one it fired on. */
-  triggerAlert: (id: number, value: number, from?: number | null, bar?: number, market?: string) =>
-    json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from, bar, market } } }),
+  /** `bar`: a rule or script alert's, the open time of the bar it fired on; `market`: a watchlist alert's, the one it fired on; `text`: what a script's alerts said. */
+  triggerAlert: (id: number, value: number, from?: number | null, bar?: number, market?: string, text?: string | null) =>
+    json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from, bar, market, text } } }),
   deleteAlert: (id: number) => send(`/api/alerts/${id}`, { method: 'DELETE' }),
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),

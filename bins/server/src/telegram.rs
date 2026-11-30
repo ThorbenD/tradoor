@@ -605,6 +605,12 @@ pub fn rule_text(market: &str, title: &str, timeframe: &str, close: f64, message
     text
 }
 
+/// A script's text and the alert's own message, a line each, where there are any.
+pub fn joined(text: Option<&str>, message: Option<&str>) -> Option<String> {
+    let parts: Vec<&str> = [text, message].into_iter().flatten().map(str::trim).filter(|t| !t.is_empty()).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
 /// A rule alert the server fired at a close, for the chat's one message about that close.
 pub struct RuleFired {
     pub market: String,
@@ -660,15 +666,16 @@ fn condition_label(condition: &str) -> &str {
 }
 
 /// Tell the reader an alert fired, wherever they asked to be told: `market` is
-/// the one it fired on, a watchlist alert's own.
-pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, market: &str, value: f64, at: i64, approach: Option<f64>) {
+/// the one it fired on, a watchlist alert's own; `text` what a script's alert(…) said.
+#[allow(clippy::too_many_arguments)]
+pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, market: &str, value: f64, at: i64, approach: Option<f64>, text: Option<&str>) {
     let Some(notify) = notify else { return };
     let (market, condition): (String, String) = (market.to_string(), alert.get(2));
-    if condition == "rule" {
-        let (rule, timeframe, note): (Option<String>, Option<String>, Option<String>) = (alert.get(11), alert.get(12), alert.get(4));
-        let title = crate::alerts::rule_title(rule.as_deref()).unwrap_or_else(|| "Indicator alert".into());
-        let timeframe = timeframe.unwrap_or_default();
-        telegram.send_to_owner(owner, |offset| rule_text(&market, &title, &timeframe, value, note.as_deref(), at, offset)).await;
+    if crate::alerts::on_close(&condition) {
+        let title = crate::alerts::title_of(alert).unwrap_or_else(|| "Indicator alert".into());
+        let timeframe = alert.get::<_, Option<String>>(12).unwrap_or_default();
+        let note = joined(text, alert.get::<_, Option<String>>(4).as_deref());
+        notify.send_to_owner(owner, |offset| rule_text(&market, &title, &timeframe, value, note.as_deref(), at, offset)).await;
         return;
     }
     let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get(4), alert.get(9));

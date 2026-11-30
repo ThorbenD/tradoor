@@ -121,7 +121,7 @@ async fn refresh(pool: deadpool_postgres::Pool, tx: watch::Sender<Arc<Vec<Watche
 
 async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
-    let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active AND condition <> 'rule' ORDER BY id", &[]).await?;
+    let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active AND condition NOT IN ('rule', 'script') ORDER BY id", &[]).await?;
     Ok(rows
         .iter()
         .filter_map(|r| {
@@ -337,7 +337,7 @@ async fn trigger(pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>,
     let now = now_ms();
     let Some((fired, _)) = alerts::record_trigger(&client, &alert.owner, alert.id, value, now, approach).await? else { return Ok(()) };
     tracing::info!(alert = alert.id, market = %alert.market, condition = %alert.condition, level = alert.price, value, "alert fired");
-    telegram::notify_fired(notify, &alert.owner, &fired, &fired.get::<_, String>(1), value, now, approach).await;
+    telegram::notify_fired(notify, &alert.owner, &fired, &fired.get::<_, String>(1), value, now, approach, None).await;
     Ok(())
 }
 

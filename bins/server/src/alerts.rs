@@ -9,6 +9,10 @@
 //! bar's close (`tradoor_core::rules`) by the page for now; the server keeps it,
 //! takes its triggers once a bar, and tells Telegram.
 //!
+//! A script alert (condition `script`) is the same on a Frost Script's
+//! `alert(…)` calls: the script's text and settings are kept as they were when
+//! it was made, and its trigger carries the text its alert gave.
+//!
 //! A rule alert may name a watchlist (`markets`): the rule is weighed on each,
 //! a trigger names its market, and an alert running once stops for that market
 //! alone, then for good when every market has fired (`alert_fired`).
@@ -34,12 +38,24 @@ const MAX_MESSAGE: usize = 280;
 /// Markets one watchlist alert may name.
 pub const MAX_MARKETS: usize = 50;
 
-const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets";
-const LOG_COLUMNS: &str = "id, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe";
+const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets, script_name, source, inputs, error";
+const LOG_COLUMNS: &str = "id, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text";
+/// What a script alert's trigger may say, from its alert(…) calls.
+const MAX_FIRED_TEXT: usize = 400;
+
+/// Whether an alert is weighed at bar closes, a rule's or a script's: fired once a bar.
+pub fn on_close(condition: &str) -> bool {
+    matches!(condition, "rule" | "script")
+}
 
 /// A rule's title, as the page and Telegram show it.
 pub fn rule_title(rule: Option<&str>) -> Option<String> {
     rule.and_then(|r| Rule::parse(r).ok()).map(|r| r.describe())
+}
+
+/// An alert row's title: its rule's, or its script's name.
+pub fn title_of(r: &tokio_postgres::Row) -> Option<String> {
+    rule_title(r.get::<_, Option<String>>(11).as_deref()).or_else(|| r.get(16))
 }
 
 fn row_json(r: &tokio_postgres::Row) -> Value {
@@ -47,9 +63,11 @@ fn row_json(r: &tokio_postgres::Row) -> Value {
         "id": r.get::<_, i64>(0), "market": r.get::<_, String>(1), "condition": r.get::<_, String>(2), "price": r.get::<_, f64>(3),
         "message": r.get::<_, Option<String>>(4), "active": r.get::<_, bool>(5), "createdAt": r.get::<_, i64>(6),
         "triggeredAt": r.get::<_, Option<i64>>(7), "triggerPrice": r.get::<_, Option<f64>>(8), "startPrice": r.get::<_, Option<f64>>(9),
-        "style": r.get::<_, Value>(10), "rule": r.get::<_, Option<String>>(11), "title": rule_title(r.get::<_, Option<String>>(11).as_deref()),
+        "style": r.get::<_, Value>(10), "rule": r.get::<_, Option<String>>(11), "title": title_of(r),
         "timeframe": r.get::<_, Option<String>>(12), "repeat": r.get::<_, bool>(13), "lastBar": r.get::<_, Option<i64>>(14),
         "markets": r.get::<_, Option<Vec<String>>>(15),
+        "script": r.get::<_, Option<String>>(17).map(|source| json!({ "name": r.get::<_, Option<String>>(16), "source": source, "inputs": r.get::<_, Option<Vec<f64>>>(18).unwrap_or_default() })),
+        "error": r.get::<_, Option<String>>(19),
     })
 }
 
@@ -58,7 +76,7 @@ fn log_json(r: &tokio_postgres::Row) -> Value {
         "id": r.get::<_, i64>(0), "alertId": r.get::<_, Option<i64>>(1), "market": r.get::<_, String>(2), "condition": r.get::<_, String>(3),
         "price": r.get::<_, f64>(4), "message": r.get::<_, Option<String>>(5), "time": r.get::<_, i64>(6), "value": r.get::<_, f64>(7),
         "startPrice": r.get::<_, Option<f64>>(8), "rule": r.get::<_, Option<String>>(9), "title": rule_title(r.get::<_, Option<String>>(9).as_deref()),
-        "timeframe": r.get::<_, Option<String>>(10),
+        "timeframe": r.get::<_, Option<String>>(10), "text": r.get::<_, Option<String>>(11),
     })
 }
 
@@ -78,6 +96,31 @@ pub struct AlertInput {
     pub repeat: bool,
     /// A rule alert's watchlist, `market` its first; `None` for the market alone.
     pub markets: Option<Vec<String>>,
+    /// A script alert's script: its name, text and settings. `rule` then holds no rule, only the timeframe.
+    pub script: Option<ScriptInput>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ScriptInput {
+    pub name: String,
+    pub source: String,
+    pub inputs: Vec<f64>,
+}
+
+/// A script off the wire: `{name, source, inputs}`, checked to read and to have an `alert(…)`.
+pub fn script_of(v: &Value) -> Result<ScriptInput, String> {
+    let name = v.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 60).ok_or("script.name must be its name")?;
+    let source = v.get("source").and_then(Value::as_str).filter(|s| s.len() <= tradoor_frost_script::MAX_SOURCE).ok_or("script.source must be its text")?;
+    let inputs: Vec<f64> = match v.get("inputs") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) if list.len() <= tradoor_frost_script::MAX_INPUTS => list.iter().map(|x| x.as_f64().filter(|x| x.is_finite())).collect::<Option<_>>().ok_or("script.inputs must be numbers")?,
+        _ => return Err("script.inputs must be its settings, numbers".into()),
+    };
+    let d = tradoor_frost_script::describe(source).map_err(|e| format!("script: {e}"))?;
+    if d.alerts == 0 {
+        return Err("script: it has no alert(condition, \"Text\") to be told of".into());
+    }
+    Ok(ScriptInput { name: name.to_string(), source: source.to_string(), inputs })
 }
 
 /// A watchlist off the wire: one to `MAX_MARKETS` markets, each once, in order.
@@ -175,15 +218,24 @@ pub fn parse_body(body: &Value) -> Result<AlertInput, String> {
         Some(s) => style(s)?,
     };
     let repeat = b.get("repeat").and_then(Value::as_bool).unwrap_or(false);
+    if let Some(script) = b.get("script") {
+        let script = script_of(script)?;
+        let timeframe = b.get("timeframe").and_then(Value::as_str).and_then(ChartTimeframe::parse).ok_or("timeframe must be one a chart can show, such as 15m or 4h")?.name();
+        let (market, markets) = match markets_of(b.get("markets"))? {
+            Some(list) => watchlist(list),
+            None => (market, None),
+        };
+        return Ok(AlertInput { market, condition: "script".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some((String::new(), timeframe)), repeat, markets, script: Some(script) });
+    }
     if b.contains_key("rule") {
         let rule = rule_of(b.get("rule"), b.get("timeframe"))?;
         let (market, markets) = match markets_of(b.get("markets"))? {
             Some(list) => watchlist(list),
             None => (market, None),
         };
-        return Ok(AlertInput { market, condition: "rule".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some(rule), repeat, markets });
+        return Ok(AlertInput { market, condition: "rule".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some(rule), repeat, markets, script: None });
     }
-    Ok(AlertInput { market, condition: condition(b.get("condition"))?, price: price(b.get("price"))?, message: message(b.get("message"))?, at_price, style, rule: None, repeat: false, markets: None })
+    Ok(AlertInput { market, condition: condition(b.get("condition"))?, price: price(b.get("price"))?, message: message(b.get("message"))?, at_price, style, rule: None, repeat: false, markets: None, script: None })
 }
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -195,8 +247,8 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         .await?;
     // Which rule alerts the server weighs too (rule_watch): the rest only while a page is open.
     let account = client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_some();
-    let mut rules: Vec<(i64, Vec<String>)> = alerts.iter().filter(|r| r.get::<_, bool>(5) && r.get::<_, String>(2) == "rule").map(|r| (r.get::<_, i64>(0), markets(r))).collect();
-    rules.sort_unstable_by_key(|r| r.0);
+    let mut rules: Vec<crate::rule_watch::Asked> = alerts.iter().filter(|r| r.get::<_, bool>(5) && on_close(r.get(2))).map(crate::rule_watch::Asked::of).collect();
+    rules.sort_unstable_by_key(|r| r.id);
     let served = crate::rule_watch::served(&rules, account);
     // A watchlist's markets that have fired, and the newest bar each fired on.
     let ids: Vec<i64> = alerts.iter().filter(|r| r.get::<_, Option<Vec<String>>>(15).is_some()).map(|r| r.get(0)).collect();
@@ -210,7 +262,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         .map(|r| {
             let mut v = row_json(r);
             let id = r.get::<_, i64>(0);
-            if r.get::<_, String>(2) == "rule" {
+            if on_close(r.get(2)) {
                 let mine = served.get(&id);
                 v["served"] = json!(mine.is_some());
                 if v["markets"].is_array() {
@@ -246,8 +298,24 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     }
     let row = client
         .query_one(
-            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, rule, timeframe, repeat, markets) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {COLUMNS}"),
-            &[&owner, &input.market, &input.condition, &input.price, &input.message, &now_ms(), &input.at_price, &input.style, &input.rule.as_ref().map(|r| &r.0), &input.rule.as_ref().map(|r| &r.1), &input.repeat, &input.markets],
+            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, rule, timeframe, repeat, markets, script_name, source, inputs) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING {COLUMNS}"),
+            &[
+                &owner,
+                &input.market,
+                &input.condition,
+                &input.price,
+                &input.message,
+                &now_ms(),
+                &input.at_price,
+                &input.style,
+                &input.rule.as_ref().map(|r| &r.0).filter(|r| !r.is_empty()),
+                &input.rule.as_ref().map(|r| &r.1),
+                &input.repeat,
+                &input.markets,
+                &input.script.as_ref().map(|s| &s.name),
+                &input.script.as_ref().map(|s| &s.source),
+                &input.script.as_ref().map(|s| &s.inputs),
+            ],
         )
         .await?;
     Ok((StatusCode::CREATED, Json(json!({ "alert": row_json(&row) }))))
@@ -273,7 +341,7 @@ pub async fn record_trigger(
         .await?;
     let Some(fired) = fired else { return Ok(None) };
     let from = fired.get::<_, Option<f64>>(9).or(approach);
-    let log = write_log(client, owner, id, &fired, None, value, now, from).await?;
+    let log = write_log(client, owner, id, &fired, None, value, now, from, None).await?;
     Ok(Some((fired, log)))
 }
 
@@ -292,6 +360,7 @@ pub async fn record_rule_trigger(
     value: f64,
     bar: i64,
     now: i64,
+    text: Option<&str>,
 ) -> Result<Option<(tokio_postgres::Row, tokio_postgres::Row)>, tokio_postgres::Error> {
     if let Some(market) = market {
         let fired = client
@@ -299,7 +368,7 @@ pub async fn record_rule_trigger(
                 &format!(
                     "WITH a AS (
                          SELECT id, repeat FROM alert
-                         WHERE id = $1 AND owner = $2 AND active AND condition = 'rule' AND $6 = ANY(markets) AND (last_bar IS NULL OR last_bar < $5)
+                         WHERE id = $1 AND owner = $2 AND active AND condition IN ('rule', 'script') AND $6 = ANY(markets) AND (last_bar IS NULL OR last_bar < $5)
                          FOR UPDATE
                      ), took AS (
                          INSERT INTO alert_fired (alert_id, market, bar)
@@ -315,32 +384,39 @@ pub async fn record_rule_trigger(
             )
             .await?;
         let Some(fired) = fired else { return Ok(None) };
-        let log = write_log(client, owner, id, &fired, Some(market), value, now, None).await?;
+        let log = write_log(client, owner, id, &fired, Some(market), value, now, None, text).await?;
         return Ok(Some((fired, log)));
     }
     let fired = client
         .query_opt(
             &format!(
                 "UPDATE alert SET active = repeat, triggered_at = $3, trigger_price = $4, last_bar = $5
-                 WHERE id = $1 AND owner = $2 AND active AND condition = 'rule' AND markets IS NULL AND (last_bar IS NULL OR last_bar < $5) RETURNING {COLUMNS}"
+                 WHERE id = $1 AND owner = $2 AND active AND condition IN ('rule', 'script') AND markets IS NULL AND (last_bar IS NULL OR last_bar < $5) RETURNING {COLUMNS}"
             ),
             &[&id, &owner, &now, &value, &bar],
         )
         .await?;
     let Some(fired) = fired else { return Ok(None) };
-    let log = write_log(client, owner, id, &fired, None, value, now, None).await?;
+    let log = write_log(client, owner, id, &fired, None, value, now, None, text).await?;
     Ok(Some((fired, log)))
 }
 
+/// A script alert the server stopped, and why: it erred, or took too long.
+pub async fn record_error(client: &tokio_postgres::Client, id: i64, error: &str) -> Result<(), tokio_postgres::Error> {
+    let error: String = error.chars().take(300).collect();
+    client.execute("UPDATE alert SET active = FALSE, error = $2 WHERE id = $1 AND active", &[&id, &error]).await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn write_log(client: &tokio_postgres::Client, owner: &str, id: i64, fired: &tokio_postgres::Row, market: Option<&str>, value: f64, now: i64, from: Option<f64>) -> Result<tokio_postgres::Row, tokio_postgres::Error> {
+async fn write_log(client: &tokio_postgres::Client, owner: &str, id: i64, fired: &tokio_postgres::Row, market: Option<&str>, value: f64, now: i64, from: Option<f64>, text: Option<&str>) -> Result<tokio_postgres::Row, tokio_postgres::Error> {
     let log = client
         .query_one(
             &format!(
-                "INSERT INTO alert_log (owner, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                "INSERT INTO alert_log (owner, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, $13), $11, $12)
                  RETURNING {LOG_COLUMNS}"
             ),
-            &[&owner, &id, &market.map_or_else(|| fired.get::<_, String>(1), str::to_string), &fired.get::<_, String>(2), &fired.get::<_, f64>(3), &fired.get::<_, Option<String>>(4), &now, &value, &from, &fired.get::<_, Option<String>>(11), &fired.get::<_, Option<String>>(12)],
+            &[&owner, &id, &market.map_or_else(|| fired.get::<_, String>(1), str::to_string), &fired.get::<_, String>(2), &fired.get::<_, f64>(3), &fired.get::<_, Option<String>>(4), &now, &value, &from, &fired.get::<_, Option<String>>(11), &fired.get::<_, Option<String>>(12), &text, &fired.get::<_, Option<String>>(16)],
         )
         .await?;
     client
@@ -368,7 +444,8 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         // The price before the one that met it, when the page knows it.
         let approach = t.get("from").and_then(Value::as_f64).filter(|p| p.is_finite() && *p > 0.0);
         let now = now_ms();
-        let is_rule = row.get::<_, String>(2) == "rule";
+        let is_rule = on_close(row.get(2));
+        let text: Option<String> = t.get("text").and_then(Value::as_str).map(|s| s.chars().take(MAX_FIRED_TEXT).collect()).filter(|s: &String| !s.trim().is_empty());
         let watchlist = row.get::<_, Option<Vec<String>>>(15).is_some();
         let market = if watchlist {
             Some(t.get("market").and_then(Value::as_str).ok_or_else(|| ApiError::bad_request("triggered.market must be the watchlist's market it fired on"))?)
@@ -377,7 +454,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         };
         let recorded = if is_rule {
             let bar = t.get("bar").and_then(Value::as_i64).ok_or_else(|| ApiError::bad_request("triggered.bar must be the open time of the bar it fired on"))?;
-            record_rule_trigger(&client, &owner, id, market, value, bar, now).await?
+            record_rule_trigger(&client, &owner, id, market, value, bar, now, text.as_deref()).await?
         } else {
             record_trigger(&client, &owner, id, value, now, approach).await?
         };
@@ -385,11 +462,11 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
             return Ok(Json(json!({ "alert": row_json(&row), "log": null })));
         };
         let market = market.map_or_else(|| fired.get::<_, String>(1), str::to_string);
-        crate::telegram::notify_fired(state.notify.as_ref(), &owner, &fired, &market, value, now, approach).await;
+        crate::telegram::notify_fired(state.notify.as_ref(), &owner, &fired, &market, value, now, approach, text.as_deref()).await;
         return Ok(Json(json!({ "alert": row_json(&fired), "log": log_json(&log) })));
     }
 
-    if row.get::<_, String>(2) == "rule" {
+    if on_close(row.get(2)) {
         return update_rule(&client, &owner, id, &row, b).await;
     }
     let new_price = match b.get("price") {
@@ -434,12 +511,28 @@ async fn update_rule(client: &tokio_postgres::Client, owner: &str, id: i64, row:
     if b.contains_key("price") || b.contains_key("condition") {
         return Err(ApiError::bad_request("a rule alert has no price or condition; edit its rule"));
     }
-    let (rule, timeframe) = if b.contains_key("rule") || b.contains_key("timeframe") {
+    let is_script = row.get::<_, String>(2) == "script";
+    if is_script && b.contains_key("rule") {
+        return Err(ApiError::bad_request("a script alert has no rule; edit its script"));
+    }
+    let script = match b.get("script") {
+        Some(v) if is_script => Some(script_of(v).map_err(ApiError::bad_request)?),
+        Some(_) => return Err(ApiError::bad_request("a rule alert has no script; edit its rule")),
+        None => None,
+    };
+    let (rule, timeframe) = if is_script {
+        let timeframe = match b.get("timeframe") {
+            Some(v) => v.as_str().and_then(ChartTimeframe::parse).ok_or_else(|| ApiError::bad_request("timeframe must be one a chart can show, such as 15m or 4h"))?.name(),
+            None => row.get::<_, Option<String>>(12).unwrap_or_default(),
+        };
+        (None, timeframe)
+    } else if b.contains_key("rule") || b.contains_key("timeframe") {
         let rule = b.get("rule").cloned().unwrap_or_else(|| json!(row.get::<_, Option<String>>(11)));
         let timeframe = b.get("timeframe").cloned().unwrap_or_else(|| json!(row.get::<_, Option<String>>(12)));
-        rule_of(Some(&rule), Some(&timeframe)).map_err(ApiError::bad_request)?
+        let (rule, timeframe) = rule_of(Some(&rule), Some(&timeframe)).map_err(ApiError::bad_request)?;
+        (Some(rule), timeframe)
     } else {
-        (row.get::<_, Option<String>>(11).unwrap_or_default(), row.get::<_, Option<String>>(12).unwrap_or_default())
+        (row.get::<_, Option<String>>(11), row.get::<_, Option<String>>(12).unwrap_or_default())
     };
     let new_message = match b.get("message") {
         Some(v) => message(Some(v)).map_err(ApiError::bad_request)?,
@@ -454,7 +547,7 @@ async fn update_rule(client: &tokio_postgres::Client, owner: &str, id: i64, row:
         Some(list) => watchlist(list),
         None => (row.get(1), row.get(15)),
     };
-    let restart = b.get("active") == Some(&Value::Bool(true)) || b.contains_key("rule") || b.contains_key("timeframe") || b.contains_key("markets");
+    let restart = b.get("active") == Some(&Value::Bool(true)) || b.contains_key("rule") || b.contains_key("timeframe") || b.contains_key("markets") || script.is_some();
     if restart {
         rearm(client, &[id]).await?;
     }
@@ -464,11 +557,28 @@ async fn update_rule(client: &tokio_postgres::Client, owner: &str, id: i64, row:
         .query_one(
             &format!(
                 "UPDATE alert SET rule = $3, timeframe = $4, repeat = $5, message = $6, style = $7, active = $8, markets = $10, market = $11,
+                        script_name = COALESCE($12, script_name), source = COALESCE($13, source), inputs = COALESCE($14, inputs),
+                        error = CASE WHEN $8 THEN NULL ELSE error END,
                         triggered_at = CASE WHEN $9 THEN NULL ELSE triggered_at END,
                         trigger_price = CASE WHEN $9 THEN NULL ELSE trigger_price END
                  WHERE id = $1 AND owner = $2 RETURNING {COLUMNS}"
             ),
-            &[&id, &owner, &rule, &timeframe, &repeat, &new_message, &new_style, &active, &restart, &markets, &market],
+            &[
+                &id,
+                &owner,
+                &rule,
+                &timeframe,
+                &repeat,
+                &new_message,
+                &new_style,
+                &active,
+                &restart,
+                &markets,
+                &market,
+                &script.as_ref().map(|s| &s.name),
+                &script.as_ref().map(|s| &s.source),
+                &script.as_ref().map(|s| &s.inputs),
+            ],
         )
         .await?;
     Ok(Json(json!({ "alert": row_json(&updated) })))
@@ -525,7 +635,7 @@ pub async fn restart_all(State(state): State<AppState>, headers: HeaderMap) -> A
     if !ids.is_empty() {
         rearm(&client, &ids).await?;
     }
-    let n = client.execute("UPDATE alert SET active = TRUE, triggered_at = NULL, trigger_price = NULL WHERE owner = $1 AND NOT active", &[&owner]).await?;
+    let n = client.execute("UPDATE alert SET active = TRUE, triggered_at = NULL, trigger_price = NULL, error = NULL WHERE owner = $1 AND NOT active", &[&owner]).await?;
     Ok(Json(json!({ "restarted": n })))
 }
 
@@ -578,6 +688,21 @@ mod tests {
     }
 
     #[test]
+    fn a_script_alert_keeps_its_script_as_it_was_and_needs_an_alert_in_it() {
+        let body = |script: Value, tf: &str| parse_body(&json!({ "market": "binance-perp:BTCUSDT", "script": script, "timeframe": tf, "repeat": true }));
+        let ok = body(json!({ "name": " Turns ", "source": "input n = 14\nalert(rsi(close, n) < 30, \"RSI \" + str(rsi(close, n)))", "inputs": [9] }), "15m").unwrap();
+        assert_eq!((ok.condition.as_str(), ok.rule.as_ref().map(|r| r.1.as_str()), ok.repeat), ("script", Some("15m"), true));
+        assert_eq!(ok.script, Some(ScriptInput { name: "Turns".into(), source: "input n = 14\nalert(rsi(close, n) < 30, \"RSI \" + str(rsi(close, n)))".into(), inputs: vec![9.0] }));
+        assert!(body(json!({ "name": "P", "source": "plot(close, \"C\")" }), "1h").unwrap_err().contains("no alert"));
+        assert!(body(json!({ "name": "P", "source": "alert(foo)" }), "1h").unwrap_err().contains("script: line 1"));
+        assert!(body(json!({ "name": "P", "source": "alert(close > 0)", "inputs": ["x"] }), "1h").unwrap_err().contains("inputs"));
+        assert!(body(json!({ "name": "", "source": "alert(close > 0)" }), "1h").unwrap_err().contains("name"));
+        assert!(body(json!({ "name": "P", "source": "alert(close > 0)" }), "soon").unwrap_err().contains("timeframe"));
+        assert_eq!(crate::telegram::joined(Some(" RSI 28 "), Some("buy")), Some("RSI 28\nbuy".into()));
+        assert_eq!(crate::telegram::joined(Some(""), None), None);
+    }
+
+    #[test]
     fn a_watchlist_alert_names_its_markets_once_each_the_first_its_market() {
         let body = |markets: Value| parse_body(&json!({ "market": "binance-perp:BTCUSDT", "rule": "close greater 1", "timeframe": "1h", "markets": markets }));
         let ok = body(json!(["bybit-perp:SOLUSDT", "binance-perp:ETHUSDT", "bybit-perp:SOLUSDT"])).unwrap();
@@ -594,7 +719,7 @@ mod tests {
     #[test]
     fn an_alert_needs_a_market_a_condition_and_a_price() {
         let ok = parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 75547.8, "message": "  " })).unwrap();
-        assert_eq!(ok, AlertInput { market: "binance-perp:BTCUSDT".into(), condition: "crossing".into(), price: 75547.8, message: None, at_price: None, style: json!({}), rule: None, repeat: false, markets: None });
+        assert_eq!(ok, AlertInput { market: "binance-perp:BTCUSDT".into(), condition: "crossing".into(), price: 75547.8, message: None, at_price: None, style: json!({}), rule: None, repeat: false, markets: None, script: None });
         let styled = parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 1, "style": { "color": "#F23645", "width": 2 } })).unwrap();
         assert_eq!(styled.style, json!({ "color": "#f23645", "width": 2.0 }), "made in the style last used");
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 1, "style": { "dash": "wavy" } })).unwrap_err().contains("dash"));

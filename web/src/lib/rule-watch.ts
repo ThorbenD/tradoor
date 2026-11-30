@@ -1,5 +1,5 @@
 /**
- * Rule alerts watched by the page: each is weighed when a bar of its timeframe
+ * Rule and script alerts watched by the page: each is weighed when a bar of its timeframe
  * closes, never on a trade, on the bars every chart reads (lib/rule-check).
  * Loaded by lib/alerts only in the tab that watches, and only once an active
  * rule alert exists.
@@ -14,6 +14,7 @@
  * markets are read at once, so a long list does not stall the charts.
  */
 import { alertState, announce, recorded, upsert } from './alerts';
+import { onClose } from './alert-rules';
 import { checkRule } from './rule-check';
 import { api, type Alert } from './api';
 
@@ -65,12 +66,12 @@ const lastBarOf = (a: Alert, market: string): number => Math.max(a.lastBar ?? -I
 
 function tick(): void {
   const now = Date.now();
-  const active = alertState.alerts.filter((a) => a.active && a.condition === 'rule' && a.rule && a.timeframe);
+  const active = alertState.alerts.filter((a) => a.active && onClose(a.condition) && (a.rule || a.script) && a.timeframe);
   const wanted = new Map<string, [Alert, string]>();
   for (const a of active) for (const m of pageMarkets(a)) wanted.set(`${a.id} ${m}`, [a, m]);
   for (const id of watches.keys()) if (!wanted.has(id)) watches.delete(id);
   for (const [id, [a, market]] of wanted) {
-    const key = `${a.timeframe} ${a.rule}`;
+    const key = `${a.timeframe} ${a.rule ?? ''} ${a.script?.source ?? ''} ${a.script?.inputs.join() ?? ''}`;
     let w = watches.get(id);
     if (!w || w.key !== key) {
       w = { key, closed: null, expected: 0, due: 0, busy: false };
@@ -90,7 +91,10 @@ function tick(): void {
 
 async function look(a: Alert, market: string, w: Watch): Promise<void> {
   try {
-    const r = await checkRule(a.rule!, market, a.timeframe!, LOOKBACK);
+    // A script's module is loaded only for a script alert.
+    const r = a.script
+      ? await import('./script-check').then((m) => m.checkScript(a.script!.source, a.script!.inputs, market, a.timeframe!, LOOKBACK))
+      : { ...(await checkRule(a.rule!, market, a.timeframe!, LOOKBACK)), said: null };
     const now = Date.now();
     if (r.closed === null || r.close === null) {
       w.due = now + SLOW_MS;
@@ -100,7 +104,7 @@ async function look(a: Alert, market: string, w: Watch): Promise<void> {
       const closedAt = r.closed + r.barMs;
       // A bar that closed before the alert was made is not its to tell.
       const seen = closedAt > a.createdAt && (w.closed !== null || now - closedAt < FRESH_MS);
-      if (seen && r.fired.at(-1) === r.closed && lastBarOf(a, market) < r.closed) ruleFired(a, r.close, r.closed, market);
+      if (seen && r.fired.at(-1) === r.closed && lastBarOf(a, market) < r.closed) ruleFired(a, r.close, r.closed, market, r.said);
       w.closed = r.closed;
       w.expected = closedAt + r.barMs;
       w.due = w.expected + SETTLE_MS;
@@ -119,7 +123,7 @@ const firing = new Set<string>();
  * that bar; it stays active when it runs once per bar close. A watchlist alert
  * fires for `market`, and stops when its last market has.
  */
-function ruleFired(a: Alert, close: number, bar: number, market: string): void {
+function ruleFired(a: Alert, close: number, bar: number, market: string, said: string | null): void {
   const key = `${a.id} ${market}`;
   if (firing.has(key)) return;
   firing.add(key);
@@ -130,9 +134,9 @@ function ruleFired(a: Alert, close: number, bar: number, market: string): void {
   } else {
     upsert({ ...a, active: !!a.repeat, triggeredAt: Date.now(), triggerPrice: close, lastBar: bar });
   }
-  announce({ ...a, market, markets: null }, close, null);
+  announce({ ...a, market, markets: null, message: [said, a.message].filter((t) => t).join(' · ') || null }, close, null);
   api
-    .triggerAlert(a.id, close, null, bar, a.markets ? market : undefined)
+    .triggerAlert(a.id, close, null, bar, a.markets ? market : undefined, said || null)
     .then(recorded, () => {})
     .finally(() => firing.delete(key));
 }

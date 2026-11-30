@@ -9,6 +9,13 @@
 //! it. At a timeframe's close its bars are folded, every study its rules read
 //! is worked out once, and each rule is weighed on them.
 //!
+//! A script alert's script is run again over the bars at each close, under
+//! its own step limit (`tradoor_frost_script::ALERT_STEPS`), and fires on its
+//! alert(…) calls that held on the newest; the same script with the same
+//! settings runs once a market and timeframe however many alerts ask. One
+//! that errs or runs too long is stopped with why. Scripts are weighed here
+//! on timeframes from `SCRIPT_MIN` up, and count `SCRIPT_WEIGHT` markets each.
+//!
 //! What the server weighs is bounded: an account's alerts (a browser that has
 //! not signed in keeps them in its page), on the exchanges whose history it
 //! reads over REST (Binance, Bybit), up to `QUOTA` markets an account, counted
@@ -37,6 +44,11 @@ use crate::telegram;
 /// Markets an account's rule alerts have weighed here, a watchlist alert's
 /// each counted; the rest run in its page.
 pub const QUOTA: usize = 100;
+/// The shortest timeframe a script alert is weighed on here: a script is run
+/// again over its bars, so 1m scripts run in the page alone.
+pub const SCRIPT_MIN_MS: i64 = 5 * 60_000;
+/// What a script alert's market counts for against `QUOTA`.
+pub const SCRIPT_WEIGHT: usize = 2;
 /// Bars of an alert's timeframe a rule is weighed over: as many as the page weighs.
 const LOOKBACK: usize = 1000;
 /// Base bars kept a market at most, for a timeframe folded from many.
@@ -62,7 +74,10 @@ pub struct Watched {
     pub market: String,
     /// Whether it is one market of a watchlist alert, fired by its market.
     pub watchlist: bool,
+    /// A rule alert's rule; empty for a script alert.
     pub rule: String,
+    /// A script alert's script: its name, text and settings.
+    pub script: Option<Script>,
     pub timeframe: String,
     pub created_at: i64,
     pub last_bar: Option<i64>,
@@ -73,23 +88,52 @@ pub fn readable(market: &str) -> bool {
     MarketRef::parse(market).is_some_and(|m| matches!(m.venue.exchange(), Exchange::Binance | Exchange::Bybit))
 }
 
-/// Which markets of one owner's active rule alerts, `(id, markets)` oldest
-/// first, the server weighs: none unless they are an account; then each
-/// alert's markets it reads while they fit in `QUOTA`. An alert whose markets
-/// do not all fit is left to the page whole, and a later, smaller one may fit.
-pub fn served(alerts: &[(i64, Vec<String>)], account: bool) -> HashMap<i64, Vec<String>> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Script {
+    pub name: String,
+    pub source: String,
+    pub inputs: Vec<f64>,
+}
+
+/// An active alert weighed at closes, as the quota sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub id: i64,
+    pub markets: Vec<String>,
+    pub script: bool,
+    pub timeframe: String,
+}
+
+impl Asked {
+    /// From an alert row (`alerts::COLUMNS`).
+    pub fn of(r: &tokio_postgres::Row) -> Self {
+        Self { id: r.get(0), markets: alerts::markets(r), script: r.get::<_, String>(2) == "script", timeframe: r.get::<_, Option<String>>(12).unwrap_or_default() }
+    }
+}
+
+/// Which markets of one owner's active alerts weighed at closes, oldest first,
+/// the server weighs: none unless they are an account; then each alert's
+/// markets it reads while they fit in `QUOTA`, a script's counted
+/// `SCRIPT_WEIGHT` each and only from `SCRIPT_MIN_MS` up. An alert whose
+/// markets do not all fit is left to the page whole, and a later, smaller one
+/// may fit.
+pub fn served(alerts: &[Asked], account: bool) -> HashMap<i64, Vec<String>> {
     let mut out = HashMap::new();
     if !account {
         return out;
     }
     let mut used = 0;
-    for (id, markets) in alerts {
-        let mine: Vec<String> = markets.iter().filter(|m| readable(m)).cloned().collect();
-        if mine.is_empty() || used + mine.len() > QUOTA {
+    for a in alerts {
+        if a.script && !ChartTimeframe::parse(&a.timeframe).is_some_and(|tf| tf.approx_ms() >= SCRIPT_MIN_MS) {
             continue;
         }
-        used += mine.len();
-        out.insert(*id, mine);
+        let mine: Vec<String> = a.markets.iter().filter(|m| readable(m)).cloned().collect();
+        let cost = mine.len() * if a.script { SCRIPT_WEIGHT } else { 1 };
+        if mine.is_empty() || used + cost > QUOTA {
+            continue;
+        }
+        used += cost;
+        out.insert(a.id, mine);
     }
     out
 }
@@ -140,8 +184,9 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
     let rows = client
         .query(
-            "SELECT a.id, a.owner, a.market, a.rule, a.timeframe, a.created_at, a.last_bar, a.markets, a.repeat FROM alert a
-             WHERE a.active AND a.condition = 'rule' AND a.rule IS NOT NULL AND a.timeframe IS NOT NULL
+            "SELECT a.id, a.owner, a.market, a.rule, a.timeframe, a.created_at, a.last_bar, a.markets, a.repeat, a.condition, a.script_name, a.source, a.inputs FROM alert a
+             WHERE a.active AND a.timeframe IS NOT NULL
+               AND ((a.condition = 'rule' AND a.rule IS NOT NULL) OR (a.condition = 'script' AND a.source IS NOT NULL))
                AND EXISTS (SELECT 1 FROM account c WHERE c.owner = a.owner)
              ORDER BY a.owner, a.id",
             &[],
@@ -156,10 +201,10 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
         )
         .await?;
     let fired: HashMap<(i64, String), i64> = fired.iter().map(|r| ((r.get(0), r.get(1)), r.get(2))).collect();
-    let mut by_owner: HashMap<String, Vec<(i64, Vec<String>)>> = HashMap::new();
+    let mut by_owner: HashMap<String, Vec<Asked>> = HashMap::new();
     for r in &rows {
         let markets: Vec<String> = r.get::<_, Option<Vec<String>>>(7).unwrap_or_else(|| vec![r.get(2)]);
-        by_owner.entry(r.get(1)).or_default().push((r.get(0), markets));
+        by_owner.entry(r.get(1)).or_default().push(Asked { id: r.get(0), markets, script: r.get::<_, String>(9) == "script", timeframe: r.get(4) });
     }
     let keep: HashMap<i64, Vec<String>> = by_owner.values().flat_map(|list| served(list, true)).collect();
     let mut out = Vec::new();
@@ -178,7 +223,8 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
                 owner: r.get(1),
                 market: market.clone(),
                 watchlist,
-                rule: r.get(3),
+                rule: r.get::<_, Option<String>>(3).unwrap_or_default(),
+                script: r.get::<_, Option<String>>(11).map(|source| Script { name: r.get::<_, Option<String>>(10).unwrap_or_default(), source, inputs: r.get::<_, Option<Vec<f64>>>(12).unwrap_or_default() }),
                 timeframe: r.get(4),
                 created_at: r.get(5),
                 last_bar: r.get::<_, Option<i64>>(6).max(done),
@@ -240,6 +286,51 @@ async fn top_up(http: &reqwest::Client, market: &str, interval: Interval, series
     merge(&mut series.bars, bars, keep);
     series.warmed = keep;
     Ok(())
+}
+
+/// How many decimals a price near `close` is written with, for a script's `price(x)` and `tick`.
+fn decimals_of(close: f64) -> u8 {
+    match close.abs() {
+        c if c >= 1000.0 => 2,
+        c if c >= 10.0 => 3,
+        c if c >= 1.0 => 4,
+        c if c >= 0.01 => 6,
+        _ => 8,
+    }
+}
+
+/// What a script run on `bars` says of its newest bar: the texts of the
+/// alert(…) calls that held there, a line each (`Some` though empty when they
+/// give none), `None` where none held, or why it could not run.
+pub fn run_script(bars: &[Candle], script: &Script) -> Result<Option<String>, String> {
+    let col = |f: fn(&Candle) -> f64| bars.iter().map(f).collect::<Vec<f64>>();
+    let (time, open, high, low, close, volume) = (col(|c| c.open_time as f64), col(|c| c.open), col(|c| c.high), col(|c| c.low), col(|c| c.close), col(|c| c.volume));
+    let buy = col(|c| c.taker_buy.unwrap_or(-1.0));
+    let decimals = decimals_of(close.last().copied().unwrap_or(1.0));
+    let given = tradoor_frost_script::Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &buy, others: &[] };
+    let out = tradoor_frost_script::run_alerts(&script.source, &script.inputs, &given, decimals, tradoor_frost_script::ALERT_STEPS).map_err(|e| e.to_string())?;
+    let held: Vec<String> = out.alerts.into_iter().filter_map(|a| a.text).collect();
+    Ok((!held.is_empty()).then(|| held.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")))
+}
+
+/// Each script run on the newest closed bar of `bars`, the same script with the
+/// same settings once: by id, what it said (see `run_script`).
+pub fn weigh_scripts(bars: &[Candle], scripts: &[(i64, Script)]) -> Vec<(i64, Result<Option<String>, String>)> {
+    let mut runs: Vec<(&Script, Result<Option<String>, String>)> = Vec::new();
+    scripts
+        .iter()
+        .map(|(id, s)| {
+            let got = match runs.iter().find(|(r, _)| r.source == s.source && r.inputs == s.inputs) {
+                Some((_, got)) => got.clone(),
+                None => {
+                    let got = run_script(bars, s);
+                    runs.push((s, got.clone()));
+                    got
+                }
+            };
+            (*id, got)
+        })
+        .collect()
 }
 
 /// Each rule weighed on the newest closed bar of `bars`, the studies they read
@@ -339,32 +430,45 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
                 if closed.len() > LOOKBACK {
                     closed.drain(..closed.len() - LOOKBACK);
                 }
-                let due: Vec<(i64, String)> = alerts
-                    .iter()
-                    .filter(|a| a.market == market && a.timeframe == name && a.created_at < closed_at && a.last_bar.is_none_or(|b| b < last.open_time))
-                    .map(|a| (a.id, a.rule.clone()))
-                    .collect();
-                if due.is_empty() {
+                let due: Vec<&Watched> = alerts.iter().filter(|a| a.market == market && a.timeframe == name && a.created_at < closed_at && a.last_bar.is_none_or(|b| b < last.open_time)).collect();
+                let rules: Vec<(i64, String)> = due.iter().filter(|a| a.script.is_none()).map(|a| (a.id, a.rule.clone())).collect();
+                let scripts: Vec<(i64, Script)> = due.iter().filter_map(|a| a.script.clone().map(|s| (a.id, s))).collect();
+                if rules.is_empty() && scripts.is_empty() {
                     continue;
                 }
-                let fired = match tokio::task::spawn_blocking(move || weigh(&closed, &due)).await {
+                let (fired, ran) = match tokio::task::spawn_blocking(move || (weigh(&closed, &rules), weigh_scripts(&closed, &scripts))).await {
                     Ok(f) => f,
                     Err(e) => {
                         tracing::warn!(error = %e, "weighing rule alerts");
                         continue;
                     }
                 };
-                for id in fired {
+                let mut fired: Vec<(i64, Option<String>)> = fired.into_iter().map(|id| (id, None)).collect();
+                for (id, got) in ran {
+                    match got {
+                        Ok(Some(text)) => fired.push((id, Some(text))),
+                        Ok(None) => {}
+                        Err(why) => {
+                            tracing::info!(alert = id, market = %market, error = %why, "script alert stopped");
+                            if let Ok(client) = pool.get().await {
+                                let _ = alerts::record_error(&client, id, &why).await;
+                            }
+                            read_at = 0;
+                        }
+                    }
+                }
+                for (id, text) in fired {
                     let Some(a) = alerts.iter().find(|a| a.id == id && a.market == market) else { continue };
-                    match record(&pool, a, last.close, last.open_time).await {
+                    let text = text.filter(|t| !t.is_empty());
+                    match record(&pool, a, last.close, last.open_time, text.as_deref()).await {
                         Ok(Some(row)) => {
                             tracing::info!(alert = id, market = %market, timeframe = name, "rule alert fired");
                             told.entry(a.owner.clone()).or_default().push(telegram::RuleFired {
                                 market: market.clone(),
-                                title: alerts::rule_title(Some(&a.rule)).unwrap_or_default(),
+                                title: a.script.as_ref().map_or_else(|| alerts::rule_title(Some(&a.rule)).unwrap_or_default(), |s| s.name.clone()),
                                 timeframe: name.to_string(),
                                 close: last.close,
-                                message: row.get(4),
+                                message: telegram::joined(text.as_deref(), row.get::<_, Option<String>>(4).as_deref()),
                             });
                         }
                         Ok(None) => {}
@@ -387,10 +491,10 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
     }
 }
 
-async fn record(pool: &deadpool_postgres::Pool, a: &Watched, close: f64, bar: i64) -> anyhow::Result<Option<tokio_postgres::Row>> {
+async fn record(pool: &deadpool_postgres::Pool, a: &Watched, close: f64, bar: i64, text: Option<&str>) -> anyhow::Result<Option<tokio_postgres::Row>> {
     let client = pool.get().await?;
     let market = a.watchlist.then_some(a.market.as_str());
-    Ok(alerts::record_rule_trigger(&client, &a.owner, a.id, market, close, bar, now_ms()).await?.map(|(row, _)| row))
+    Ok(alerts::record_rule_trigger(&client, &a.owner, a.id, market, close, bar, now_ms(), text).await?.map(|(row, _)| row))
 }
 
 #[cfg(test)]
@@ -401,7 +505,8 @@ mod tests {
     fn an_account_has_its_oldest_markets_read_here_weighed() {
         let one = |m: &str| vec![m.to_string()];
         let many = |n: usize| (0..n).map(|i| format!("binance-perp:C{i}USDT")).collect::<Vec<_>>();
-        let mut list: Vec<(i64, Vec<String>)> = (1..=QUOTA as i64 + 5).map(|i| (i, one(if i == 2 { "kraken-spot:BTCUSD" } else { "binance-perp:BTCUSDT" }))).collect();
+        let asked = |id: i64, markets: Vec<String>| Asked { id, markets, script: false, timeframe: "1h".into() };
+        let mut list: Vec<Asked> = (1..=QUOTA as i64 + 5).map(|i| asked(i, one(if i == 2 { "kraken-spot:BTCUSD" } else { "binance-perp:BTCUSDT" }))).collect();
         let got = served(&list, true);
         assert_eq!(got.len(), QUOTA);
         assert!(!got.contains_key(&2), "kraken's history is the page's to read");
@@ -412,13 +517,20 @@ mod tests {
         list.truncate(3);
         let mut mixed = many(QUOTA - 3);
         mixed.push("okx-perp:BTCUSDT".into());
-        list.push((4, mixed));
-        list.push((5, many(2)));
-        list.push((6, one("binance-perp:ETHUSDT")));
+        list.push(asked(4, mixed));
+        list.push(asked(5, many(2)));
+        list.push(asked(6, one("binance-perp:ETHUSDT")));
         let got = served(&list, true);
         assert_eq!(got[&4].len(), QUOTA - 3, "okx's market is left to the page");
         assert!(!got.contains_key(&5), "two more markets do not fit");
         assert!(got.contains_key(&6), "one more does");
+
+        // A script counts twice, and only from 5m up.
+        let script = |id: i64, n: usize, tf: &str| Asked { id, markets: many(n), script: true, timeframe: tf.into() };
+        let got = served(&[script(1, 3, "1m"), script(2, QUOTA / SCRIPT_WEIGHT, "5m"), script(3, 1, "1h"), asked(4, one("binance-perp:BTCUSDT"))], true);
+        assert!(!got.contains_key(&1), "a 1m script runs in the page");
+        assert_eq!(got[&2].len(), QUOTA / SCRIPT_WEIGHT);
+        assert!(!got.contains_key(&3) && !got.contains_key(&4), "the quota is spent");
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("okx-perp:BTCUSDT"));
     }
 
@@ -443,5 +555,19 @@ mod tests {
         let bars: Vec<Candle> = closes.iter().enumerate().map(|(i, &c)| Candle { open_time: i as i64, open: c, high: c, low: c, close: c, volume: 1.0, quote_volume: None, taker_buy: None }).collect();
         let rules = vec![(1, "close crossing_up 10".to_string()), (2, "close less 9".to_string()), (3, "nonsense".to_string()), (4, "close greater 10.5 & rsi:2/rsi greater 0".to_string())];
         assert_eq!(weigh(&bars, &rules), [1, 4]);
+    }
+
+    #[test]
+    fn a_script_alert_says_what_its_alerts_held_on_the_newest_bar_and_why_it_cannot_run() {
+        let bars: Vec<Candle> = [10.0, 12.0, 9.0, 8.0, 11.0].iter().enumerate().map(|(i, &c)| Candle { open_time: i as i64 * 60_000, open: c, high: c, low: c, close: c, volume: 1.0, quote_volume: None, taker_buy: None }).collect();
+        let script = |source: &str| Script { name: "S".into(), source: source.into(), inputs: vec![] };
+        assert_eq!(run_script(&bars, &script("alert(close > close[1], \"Up \" + str(close))\nalert(close > 100, \"Never\")")), Ok(Some("Up 11".into())));
+        assert_eq!(run_script(&bars, &script("alert(close < close[1], \"Down\")")), Ok(None), "it held before, not on the newest");
+        assert_eq!(run_script(&bars, &script("alert(close > 0)")), Ok(Some(String::new())), "held, with no text");
+        assert!(run_script(&bars, &script("alert(close(\"okx-spot\") > 0)")).unwrap_err().contains("its own market"));
+        let heavy = script("s = 0\nfor i = 0 to 9999 {\n  for j = 0 to 999 {\n    s = s + j\n  }\n}\nalert(s > 0)");
+        assert!(run_script(&bars, &heavy).unwrap_err().contains("too long"));
+        let same = weigh_scripts(&bars, &[(1, script("alert(close > 10)")), (2, script("alert(close > 10)")), (3, script("alert(close > 99)"))]);
+        assert_eq!(same, [(1, Ok(Some(String::new()))), (2, Ok(Some(String::new()))), (3, Ok(None))]);
     }
 }

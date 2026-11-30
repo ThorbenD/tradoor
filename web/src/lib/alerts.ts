@@ -14,8 +14,8 @@
  */
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKind, type AlertLog, type AlertRule, type AlertStyle, type Catalog } from './api';
-import { alertTitle, fires, rose } from './alert-rules';
+import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKind, type AlertLog, type AlertRule, type AlertScript, type AlertStyle, type Catalog } from './api';
+import { alertTitle, fires, onClose, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
 import { readJson, writePref } from './prefs';
@@ -118,7 +118,17 @@ export async function createRuleAlert(market: string, rule: string, timeframe: s
   return alert;
 }
 
-export async function editRuleAlert(id: number, patch: { rule?: string; timeframe?: string; repeat?: boolean; message?: string | null; markets?: string[] }): Promise<void> {
+/** An alert on a script's alert(…) calls, weighed on `timeframe`'s closed bars; on each of `markets` when given. */
+export async function createScriptAlert(market: string, script: AlertScript, timeframe: string, repeat: boolean, message: string | null = null, markets: string[] | null = null): Promise<Alert> {
+  askNotifications();
+  const { alert } = await api.createAlert({ market, script, timeframe, repeat, message, markets });
+  ensurePanel();
+  upsert(alert);
+  changed();
+  return alert;
+}
+
+export async function editRuleAlert(id: number, patch: { rule?: string; script?: AlertScript; timeframe?: string; repeat?: boolean; message?: string | null; markets?: string[] }): Promise<void> {
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -221,7 +231,7 @@ export function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
-  const body = `${a.message ? `${a.message} · ` : ''}${a.condition === 'rule' ? 'close' : 'price'} ${formatPrice(value, digitsFor(a.market, value))}`;
+  const body = `${a.message ? `${a.message} · ` : ''}${onClose(a.condition) ? 'close' : 'price'} ${formatPrice(value, digitsFor(a.market, value))}`;
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
   // The tones, and a notice from the system when the page is out of sight (lib/alert-ring).
   void import('./alert-ring').then((m) => m.ring(a.id, title, body, () => openMarket(a.market)));
@@ -234,8 +244,8 @@ function onPrice(market: string, cur: number): void {
   const prev = last.get(market) ?? null;
   last.set(market, cur);
   for (const a of state.alerts) {
-    if (a.condition === 'rule') continue;
-    if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition, a.price, prev, cur)) continue;
+    if (onClose(a.condition)) continue;
+    if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition as AlertCondition, a.price, prev, cur)) continue;
     firing.add(a.id);
     upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
     announce(a, cur, prev);
@@ -255,10 +265,10 @@ function watch(): void {
   createRoot(() => {
     const subs = new Map<string, () => void>();
     createEffect(() => {
-      if (state.alerts.some((a) => a.active && a.condition === 'rule')) void import('./rule-watch').then((m) => m.watchRules());
+      if (state.alerts.some((a) => a.active && onClose(a.condition))) void import('./rule-watch').then((m) => m.watchRules());
     });
     createEffect(() => {
-      const want = new Set(state.alerts.filter((a) => a.active && a.condition !== 'rule').map((a) => a.market));
+      const want = new Set(state.alerts.filter((a) => a.active && !onClose(a.condition)).map((a) => a.market));
       for (const [m, off] of subs) {
         if (!want.has(m)) {
           off();
