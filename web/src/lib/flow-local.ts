@@ -49,6 +49,9 @@ class Tally {
     m[buy ? 0 : 1] += usd;
     this.minutes.set(minute, m);
     this.recent.push([at, buy ? usd : -usd]);
+    // Trimmed here as well as when read: a coin followed but not shown is read never, and kept
+    // every trade on fourteen exchanges for as long as the page stayed open.
+    while (this.recent[0]![0] < at - MINUTE) this.recent.shift();
     this.price = price;
     this.dirty = true;
   }
