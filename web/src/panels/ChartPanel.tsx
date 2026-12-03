@@ -2427,8 +2427,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </button>
             </Show>
           </div>
-          {/* A pane's own studies at its own top, as TradingView lists them; the one handle above folds them with the rest.
-              Its buttons at its top right, by the price axis. */}
+          {/* A pane's own studies at its own top; the one handle above folds them with the rest.
+              Its buttons at its top right, by the price axis, fold with them. */}
           <For each={paneGroups().filter(paneShown)}>
             {(group) => (
               <>
@@ -2436,7 +2436,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
                     <For each={paneStudies(group)}>{(s) => studyRow(s)}</For>
                   </div>
-                </Show>
                 <div class="pane-tools" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
                   <Show when={paneMove(group)}>
                     {(m) => (
@@ -2465,6 +2464,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     <Icon name="maximize" size={15} />
                   </button>
                 </div>
+                </Show>
               </>
             )}
           </For>
