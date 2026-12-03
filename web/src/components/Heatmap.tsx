@@ -144,6 +144,8 @@ export interface HeatmapProps {
   /** Its settings open, under the toolbar's button. */
   menu: boolean;
   onMenu: (open: boolean) => void;
+  /** A finger's crosshair, where the chart draws it: the lens follows it, as a mouse's pointer. */
+  finger?: { x: number; y: number } | null;
 }
 
 /** A position on the slider, 0 to 1, for a size between the least and most held: sizes in a book run over orders of magnitude. */
@@ -187,7 +189,7 @@ export function Heatmap(own: HeatmapProps) {
   const settings = () => readHeat(props.settings);
   const change = (patch: Partial<HeatSettings>) => props.onSettings(writeHeat({ ...settings(), ...patch }));
   const [size, setSize] = createSignal({ width: 0, height: 0, dpr: devicePixelRatio });
-  const [cell, setCell] = createSignal<{ h: HeatHover; x: number; y: number } | null>(null);
+  const [cell, setCell] = createSignal<{ h: HeatHover; x: number; y: number; finger?: boolean } | null>(null);
   const open = () => props.menu;
   const setOpen = (v: boolean | ((was: boolean) => boolean)) => props.onMenu(typeof v === 'function' ? v(open()) : v);
   /** Where the settings open: under the toolbar's Heatmap button, else (from the quick toolbar) atop the chart. */
@@ -214,7 +216,7 @@ export function Heatmap(own: HeatmapProps) {
     levelsOf.set(id, setLevels);
 
     // The magnifier: asked of the worker once a frame at most, as the pointer moves.
-    let at: { x: number; y: number } | null = null;
+    let at: { x: number; y: number; finger?: boolean } | null = null;
     let frame = 0;
     hovers.set(id, (h) => setCell(h && at ? { h, ...at } : null));
     const move = (e: PointerEvent) => {
@@ -223,13 +225,32 @@ export function Heatmap(own: HeatmapProps) {
       at = { x: e.clientX - r.left, y: e.clientY - r.top };
       frame ||= requestAnimationFrame(() => {
         frame = 0;
-        if (at) post({ t: 'hover', id, ...at, grid: settings().lensGrid });
+        if (at) post({ t: 'hover', id, x: at.x, y: at.y, grid: settings().lensGrid });
       });
     };
-    const leave = () => {
+    const leave = (e: PointerEvent) => {
+      // A finger lifted can leave its crosshair standing: the lens goes with the crosshair, below.
+      if (e.pointerType === 'touch') return;
       at = null;
       setCell(null);
     };
+    // A finger's crosshair (a hold, then a drag) asks for the lens as the mouse does.
+    let fingered = false;
+    createEffect(() => {
+      const f = own.finger;
+      if (f && settings().lens) {
+        fingered = true;
+        at = { x: f.x, y: f.y, finger: true };
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          if (at) post({ t: 'hover', id, x: at.x, y: at.y, grid: settings().lensGrid });
+        });
+      } else if (fingered) {
+        fingered = false;
+        at = null;
+        setCell(null);
+      }
+    });
     props.box.addEventListener('pointermove', move, { passive: true });
     props.box.addEventListener('pointerleave', leave);
     onCleanup(() => {
@@ -516,7 +537,9 @@ export function Heatmap(own: HeatmapProps) {
           const n = () => h().times.length;
           const width = () => (n() === 5 ? 340 : 252);
           const left = () => Math.min(c().x + 16, props.box.clientWidth - width() - 8);
-          const top = () => Math.max(4, Math.min(c().y + 16, props.box.clientHeight - (n() === 5 ? 230 : 176)));
+          const tall = () => (n() === 5 ? 230 : 176);
+          // Under a finger it opens above it, where the hand does not cover it.
+          const top = () => Math.max(4, Math.min(c().finger && c().y - tall() - 40 >= 4 ? c().y - tall() - 40 : c().y + (c().finger ? 40 : 16), props.box.clientHeight - tall()));
           const mid = () => Math.floor(n() / 2);
           const away = () => (h().mid > 0 ? ((h().prices[mid()]! + h().step / 2) / h().mid - 1) * 100 : 0);
           const digits = () => decimalsOf(h().step);

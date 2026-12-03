@@ -2011,7 +2011,7 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .heat-row > .dim { width: 58px; flex: none; }
 .heat-swatch { display: flex; width: 40px; height: 16px; padding: 0; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; background: none; cursor: pointer; }
 .heat-swatch.on { outline: 1px solid var(--primary); outline-offset: 1px; }
-.heat-lens { position: absolute; z-index: 6; width: 244px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 6px 20px #000a; font-size: .6875rem; pointer-events: none; }
+.heat-lens { position: absolute; z-index: 7; width: 244px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 6px 20px #000a; font-size: .6875rem; pointer-events: none; }
 .heat-lens-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
 .heat-lens-head .dim { font-size: .625rem; }
 .heat-grid { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 2px; align-items: center; text-align: center; }

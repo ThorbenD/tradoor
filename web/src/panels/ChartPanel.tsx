@@ -809,6 +809,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const [pointerX, setPointerX] = createSignal(0);
+  const [fingered, setFingered] = createSignal(false);
+  /** A held finger, where it is: the engine reports its crosshair only once the finger lifts. */
+  const [holding, setHolding] = createSignal<{ x: number; y: number } | null>(null);
+  /** A finger's crosshair, for the heatmap's lens: under the held finger, else where the chart left it. */
+  const fingerCursor = () => {
+    if (!fingered()) return null;
+    const c = holding() ?? legend()?.cursor;
+    return c ? { x: holding()?.x ?? pointerX(), y: c.y } : null;
+  };
   const pointer = (kind: PointerKind, e: MouseEvent) => {
     const p = local(e);
     const touch = 'pointerType' in e && (e as PointerEvent).pointerType === 'touch';
@@ -2068,6 +2077,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             replayPress = local(e);
             box.setPointerCapture(e.pointerId);
             fingerLast = e.pointerType === 'touch';
+            setFingered(fingerLast);
+            setHolding(null);
             dropHold();
             keepCrosshair = false;
             if (e.pointerType === 'touch') {
@@ -2079,6 +2090,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   holdTimer = undefined;
                   send({ t: 'pointer', id: sid, kind: 'hold', x: at.x, y: at.y, button: 0, touch: true });
                   keepCrosshair = true;
+                  setHolding(at);
                   navigator.vibrate?.(8);
                 }, HOLD_MS);
               }
@@ -2097,12 +2109,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           }}
           onPointerMove={(e) => {
             setPointerX(local(e).x);
+            if (e.pointerType !== 'touch') setFingered(false);
             if (e.pointerType === 'touch') {
               if (!fingers.has(e.pointerId)) return;
               fingers.set(e.pointerId, local(e));
               // Moved before the hold came due: a pan, not a hold.
               const p = local(e);
               if (holdFrom && Math.hypot(p.x - holdFrom.x, p.y - holdFrom.y) > HOLD_SLOP) dropHold();
+              if (keepCrosshair && fingers.size === 1) setHolding(p);
               const now = between();
               if (now && pinch) {
                 if (pinch.spread > 0 && now.spread > 0) {
@@ -2123,6 +2137,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           onPointerUp={(e) => {
             if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
             dropHold();
+            setHolding(null);
             if (e.pointerType === 'touch' && lift(e)) return;
             if (e.button !== 2) pointer('up', e);
             const p = local(e);
@@ -2134,6 +2149,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           }}
           onPointerCancel={(e) => {
             dropHold();
+            setHolding(null);
             keepCrosshair = false;
             if (e.pointerType !== 'touch' || !lift(e)) pointer('leave', e);
           }}
@@ -2293,7 +2309,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             )}
           </Show>
           <Show when={heatOn()}>
-            <Heatmap sid={sid} panel={props.panel} gl={chart.gl} box={box} menu={heatMenu()} onMenu={setHeatMenu} />
+            <Heatmap sid={sid} panel={props.panel} gl={chart.gl} box={box} menu={heatMenu()} onMenu={setHeatMenu} finger={fingerCursor()} />
           </Show>
           <Show when={hoveredCell()}>
             {(h) => (
