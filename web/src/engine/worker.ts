@@ -72,16 +72,10 @@ const GPU_GONE = 'graphics lost — reload to redraw';
 /** A closed bar REST has not vouched for yet is asked for again after these,
  *  the last repeating until it answers. */
 const ASK_MS = [4_000, 15_000, 30_000, 60_000];
-/** How late a price may go out: it goes on its own timer, not with each frame (see FIGURES_MS). */
+/** How late a price may go out: on its own timer, not with each frame. The canvas moves ten
+ *  times a second; each figure the page writes costs it a style, a layout and a paint, and four
+ *  charts' headers at ten pegged a laptop on a busy day. */
 const PRICE_UNDRAWN_MS = 250;
-/** The page's figures (price, legend) follow the live bar this often at most: the canvas
- *  moves ten times a second, and each figure the page writes costs it a style, a layout
- *  and a paint, four charts over pegged a laptop on a busy day. */
-const FIGURES_MS = 250;
-/** For this long after the reader touches a chart, its legend follows each frame. */
-const TOUCH_MS = 1_000;
-let touchedAt = 0;
-type LegendValue = Extract<FromWorker, { t: 'legend' }>['value'];
 
 interface TfInfo {
   timeframe: string;
@@ -274,10 +268,6 @@ class Slot {
   private cleanup: (() => void)[] = [];
   private status: ChartStatus = { loading: false, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false };
   private legendKey = '';
-  private legendAt = 0;
-  /** The legend not yet sent, and the timer that sends one held back by FIGURES_MS. */
-  private legendLate: [LegendValue, string] | null = null;
-  private legendTimer: ReturnType<typeof setTimeout> | undefined;
   private cursor = '';
   /** The time at its right edge when last seen or given, so only a scroll of its own goes to the others. */
   edge: number | undefined;
@@ -648,7 +638,6 @@ class Slot {
     clearInterval(this.demo);
     clearTimeout(this.gpuTimer);
     clearTimeout(this.priceTimer);
-    clearTimeout(this.legendTimer);
     this.watchLiquidations([]);
     this.openInterest.stop();
     this.levels?.stop();
@@ -1305,7 +1294,6 @@ class Slot {
   }
 
   afterInput(): void {
-    touchedAt = Date.now();
     if (syncCrosshair || syncTime) keepInStep(this);
     const cursor = this.engine.cursor();
     if (cursor !== this.cursor) {
@@ -1368,9 +1356,8 @@ class Slot {
       const legend = this.engine.legend();
       const key = JSON.stringify(legend);
       if (key !== this.legendKey) {
-        this.legendLate = [legend, key];
-        if (this.legendKey === '' || now - touchedAt < TOUCH_MS || now - this.legendAt >= FIGURES_MS) this.postLegend();
-        else this.legendTimer ??= setTimeout(() => ((this.legendTimer = undefined), this.postLegend()), FIGURES_MS);
+        this.legendKey = key;
+        post({ t: 'legend', id: this.id, value: legend });
       }
       const e = this.engine;
       this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0) ?? NaN, e.bar_time_at(1e9) ?? NaN, e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, legend.panes[legend.panes.findIndex((p: { group: string }) => p.group === 'price') + 1]?.top]);
@@ -1385,15 +1372,6 @@ class Slot {
         post({ t: 'studies', id: this.id, value: studies });
       }
     }
-  }
-
-  private postLegend(): void {
-    const late = this.legendLate;
-    if (!late) return;
-    this.legendLate = null;
-    this.legendKey = late[1];
-    this.legendAt = Date.now();
-    post({ t: 'legend', id: this.id, value: late[0] });
   }
 }
 

@@ -231,6 +231,10 @@ export interface TrainingChart {
   hover: (time: number) => JSX.Element | null;
 }
 
+/** When the reader last pointed, scrolled or typed: for a second after, a legend follows every frame. */
+let touchedAt = 0;
+for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(type, () => (touchedAt = Date.now()), { capture: true, passive: true });
+
 export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingChart }) {
   const id = props.panel.id;
   const market = () => marketOf(props.panel);
@@ -242,6 +246,21 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const chartKind = (): ChartKind => (props.training ? 'training' : tpoShown() ? 'tpo' : 'candles');
 
   const [legend, setLegend] = createSignal<Legend | null>(null);
+  // Left alone, the legend follows the live bar four times a second: at ten, four charts' legends
+  // kept a laptop's page busy on a wild day. Under the reader's hand it follows each frame.
+  let [legendAt, legendNext, legendTimer] = [0, null as Legend | null, undefined as ReturnType<typeof setTimeout> | undefined];
+  const showLegend = () => {
+    clearTimeout(legendTimer);
+    legendTimer = undefined;
+    legendAt = Date.now();
+    setLegend(legendNext);
+  };
+  const takeLegend = (value: Legend) => {
+    legendNext = value;
+    if (Date.now() - touchedAt < 1_000 || Date.now() - legendAt >= 250) showLegend();
+    else legendTimer ??= setTimeout(showLegend, 250);
+  };
+  onCleanup(() => clearTimeout(legendTimer));
   const [studies, setStudies] = createSignal<StudyMeta[]>([]);
   const [status, setStatus] = createSignal<ChartStatus>({ loading: true, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false });
   const [cursor, setCursor] = createSignal('crosshair');
@@ -303,7 +322,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // The panel's canvases and engine slot outlive this mount: see holdChart.
   const chart = holdChart(id, {
     cursor: setCursor,
-    legend: setLegend,
+    legend: takeLegend,
     studies: setStudies,
     status: setStatus,
     event: (e) => onEvent(e),
