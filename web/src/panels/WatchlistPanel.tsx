@@ -8,7 +8,7 @@
  * rolling 24 hours, which is what exchange tickers report.
  *
  * A row opens on what the page last knew, a visit before if need be, faded
- * until its stream speaks; the price then glows the way it moved for a moment
+ * until its stream speaks; the price then glows the way it moved, fading out
  * once it rests.
  */
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
@@ -308,7 +308,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
 
   return (
-    <div class="panelcol wl">
+    <div class="panelcol wl" classList={{ plain: props.panel.fade === false }}>
       <div class="toolbar">
         <span class="caps" style={{ padding: '0 4px' }}>
           {tl('Watchlist')}
@@ -469,6 +469,10 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
               </button>
               <button onClick={run(() => addSymbol(item !== null && isSection(item) ? sectionEnd(items(), at) : item === null ? at : at + 1))}>
                 {tl('Add symbol…')}<span class="dim">{item !== null && isSection(item) ? tl('to this section') : item === null ? '' : tl('below')}</span>
+              </button>
+              <hr />
+              <button onClick={run(() => patchPanel(id, { fade: props.panel.fade === false }))}>
+                {tl('Price glow')}<span class="dim">{props.panel.fade === false ? tl('plain') : tl('fading')}</span>
               </button>
               <Show when={item !== null}>
                 <hr />

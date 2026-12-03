@@ -6,6 +6,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { call } from '../engine/client';
 import { catalog, errorText, type Product } from '../lib/api';
+import { lastOf } from '../lib/day-feed';
 import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { ExchangeLogo, exchangeOfVenue, LIVE_EXCHANGES, type ExchangeId } from '../lib/exchanges';
 import { isChartMarket, isMarket, ratioOf, symbolOf, venueLabel } from '../lib/markets';
@@ -30,6 +31,12 @@ const QUOTES = new Set(['USDT', 'USDC', 'USD', 'BUSD', 'FDUSD', 'TUSD', 'DAI', '
  * filtering only it, and the best of each made into one market priced in the
  * other. Null unless both sides find a market, and neither is a bare quote.
  */
+/** A market this page streams (a watchlist's, a chart's day) shows its price live; the others, the catalogue's. */
+const priceOf = (p: Product): number | null => {
+  const last = lastOf(p.market);
+  return last?.live ? last.close : p.lastPrice;
+};
+
 function ratio(products: readonly Product[], query: string): [Product, Product] | null {
   const sides = query.split('/');
   if (sides.length !== 2) return null;
@@ -71,7 +78,9 @@ export function SymbolSearch(props: {
   const [venuesOpen, setVenuesOpen] = createSignal(false);
   const [shown, setShown] = createSignal(PAGE);
   const [cursor, setCursor] = createSignal(0);
-  const [markets] = createResource(() => catalog());
+  // What the page holds at once, then the server's latest prices once they come (lib/catalog-wire).
+  const [markets, { mutate }] = createResource(() => catalog());
+  void catalog(true).then((c) => markets.latest !== c && mutate(c), () => {});
   const products = () => (markets.state === 'ready' ? markets()!.products : []);
   const pop = createMemo(() => popularity(products()));
   const rows = createMemo(() => rank(products(), query(), kind(), exchange(), sort(), pop(), EXCHANGE_IDS, category()));
@@ -276,7 +285,7 @@ export function SymbolSearch(props: {
                       <span class="badge" classList={{ bull: p.kind === 'perp' }}>
                         {p.kind.toUpperCase()}
                       </span>
-                      <span class="col num muted">{formatPrice(p.lastPrice, p.priceDecimals ?? priceDecimals(p.lastPrice))}</span>
+                      <span class="col num muted">{formatPrice(priceOf(p), p.priceDecimals ?? priceDecimals(priceOf(p)))}</span>
                       <span class="col s num" classList={{ bull: (p.changePct ?? 0) > 0, bear: (p.changePct ?? 0) < 0 }}>
                         {formatPct(p.changePct)}
                       </span>

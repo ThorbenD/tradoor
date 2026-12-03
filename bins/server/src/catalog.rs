@@ -25,6 +25,9 @@ use tokio::sync::Mutex;
 use tradoor_venues::{aster, binance, bingx, bitfinex, bitunix, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue};
 
 const TTL: Duration = Duration::from_secs(30 * 60);
+/// How often `keep_fresh` reads the lists again: their prices and changes are what the
+/// symbol search shows, and half an hour old was a different market on a wild day.
+const EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// A symbol less its quote, as the page's `coinOf` has it: `BTCUSDT` → `BTC`.
 fn coin_of(symbol: &str) -> &str {
@@ -90,7 +93,7 @@ impl Catalog {
         tokio::spawn(async move {
             loop {
                 catalog.refresh(true).await;
-                tokio::time::sleep(TTL - Duration::from_secs(120)).await;
+                tokio::time::sleep(EVERY).await;
             }
         });
     }

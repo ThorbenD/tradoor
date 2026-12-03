@@ -295,7 +295,8 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .chips .sep-v { width: 1px; margin: 3px 4px; background: var(--border); }
 /* The symbol picker's groups, as tabs, and the exchange it is narrowed to, a menu of names beside them. */
 .ss-groups { display: flex; align-items: stretch; gap: 8px; flex: none; padding: 0 6px 0 2px; border-bottom: 1px solid var(--border); }
-.ss-tabs { flex: 1; min-width: 0; padding: 0; border: 0; }
+/* Ahead of .tab-strip's own `flex: none`, or the strip keeps its full width: it cannot scroll and pushes the exchange off a phone. */
+.ss-groups > .ss-tabs { flex: 1 1 0; min-width: 0; padding: 0; border: 0; }
 .ss-tabs > button { padding: 8px 10px 6px; }
 /* The one tab strip (components/Tabs.tsx): muted words, the one showing underlined in the accent.
    A strip's own class only places it. */
@@ -801,13 +802,19 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 @container (max-width: 250px) { .wl-row .kind { display: none; } }
 @container (max-width: 180px) { .wl-head, .wl-row { grid-template-columns: minmax(0, 1fr) 72px; } .wl .chg { display: none; } }
 .wl-row .x:hover { color: var(--bear); }
-/* The last price glows the way it moved, in the theme's own up and down colours. No fade: a
-   fading glow is a style and a paint every frame for each row, and busy lists never stop. */
+/* The last price glows the way it moved, eased in and slowly out, in the theme's own up and
+   down colours. Each glow is a layer of its own colour whose opacity alone moves: the browser
+   fades that on its compositor, where a fading background was a style and a paint every frame
+   for each row, and a busy list never stopped. Plain (no fade) is the list's choice, its menu. */
 .wl-row .num { transition: opacity .4s; }
-.wl-row .last { margin: 0 -4px; padding: 0 4px; border-radius: 2px; }
-.wl-row .last.up { background-color: color-mix(in oklab, var(--bull) 20%, transparent); }
-.wl-row .last.down { background-color: color-mix(in oklab, var(--bear) 24%, transparent); }
+.wl-row .last { position: relative; isolation: isolate; margin: 0 -4px; padding: 0 4px; }
+.wl-row .last::before, .wl-row .last::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 2px; opacity: 0; transition: opacity .9s ease-out; }
+.wl-row .last::before { background: color-mix(in oklab, var(--bull) 20%, transparent); }
+.wl-row .last::after { background: color-mix(in oklab, var(--bear) 24%, transparent); }
+.wl-row .last.up::before, .wl-row .last.down::after { opacity: 1; transition-duration: .25s; }
+.wl.plain .wl-row .last::before, .wl.plain .wl-row .last::after { transition: none; }
 .wl-row .stale { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { .wl-row .last::before, .wl-row .last::after { transition: none; } }
 .scroll { flex: 1; min-height: 0; overflow: auto; }
 
 .tpo-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--surface); }

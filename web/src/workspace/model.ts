@@ -140,6 +140,8 @@ export interface WatchlistPanelState extends PanelBase {
   collapsed: string[];
   /** Colour flags by market. */
   flags: Record<string, string>;
+  /** False: the price's glow goes off at once rather than fading out. */
+  fade?: boolean;
 }
 
 export interface ValuesPanelState extends PanelBase {

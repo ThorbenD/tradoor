@@ -95,8 +95,8 @@ export interface Catalog {
 let indexed: { of: Promise<Listing>; value: Promise<Catalog> } | null = null;
 
 /** Every market on every venue, fetched once and searched locally. */
-export function catalog(): Promise<Catalog> {
-  const of = listing();
+export function catalog(fresh = false): Promise<Catalog> {
+  const of = listing(fresh);
   if (indexed?.of !== of) indexed = { of, value: of.then((c) => ({ ...c, byMarket: new Map<string, Product>(c.products.map((p) => [p.market, p])) })) };
   return indexed.value;
 }

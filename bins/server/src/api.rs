@@ -275,7 +275,7 @@ async fn markets(State(state): State<AppState>) -> Response {
 async fn catalog_wire(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let wire = state.catalog.wire().await;
     let takes_brotli = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("br")));
-    let kept = [(header::CONTENT_TYPE, "application/json"), (header::VARY, "accept-encoding"), (header::CACHE_CONTROL, "public, max-age=300")];
+    let kept = [(header::CONTENT_TYPE, "application/json"), (header::VARY, "accept-encoding"), (header::CACHE_CONTROL, "public, max-age=120")];
     if takes_brotli && !wire.brotli.is_empty() {
         (kept, [(header::CONTENT_ENCODING, "br")], wire.brotli).into_response()
     } else {
