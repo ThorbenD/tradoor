@@ -1389,7 +1389,7 @@ class Slot {
 
   private postLegend(): void {
     const late = this.legendLate;
-    if (!late || this.freed) return;
+    if (!late) return;
     this.legendLate = null;
     this.legendKey = late[1];
     this.legendAt = Date.now();
