@@ -78,7 +78,8 @@ export class OtherMarkets {
     let at = 0;
     for (const h of this.held.values()) {
       // The chart widened: so does the history behind it.
-      if (h.series && n > h.asked) void h.series.ensure(this.host.need(h.series, (h.asked = n))).catch(() => undefined);
+      const more = h.series && n > h.asked ? this.host.need(h.series, (h.asked = n)) : 0;
+      if (more > 0) void h.series!.ensure(more).catch(() => undefined);
       const c = h.cols;
       // Folded bars always carry their buyers, -1 where unknown.
       const from = [c.open, c.high, c.low, c.close, c.volume, c.buy];

@@ -563,7 +563,10 @@ class Slot {
         live: tf.live,
         group: tf.group,
         fold: (c) => fold_candles(tf.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols,
-        need: (series, n) => baseBars(series, tf, n),
+        // The chart's own market read by a script (CVD Aggregated's Binance on a Binance chart) is
+        // the chart's own series: deepened to the chart's bars, it gave the chart more, which
+        // asked for more again, to the whole history (60,000 1h bars, each run over all of them).
+        need: (series, n) => (series === this.series ? 0 : baseBars(series, tf, n)),
         combiner: (history) => combiner(tf.timeframe, history),
         due: () => gen === this.gen && this.formulasDue(),
       });
