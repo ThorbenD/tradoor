@@ -8,7 +8,7 @@
  * rolling 24 hours, which is what exchange tickers report.
  *
  * A row opens on what the page last knew, a visit before if need be, faded
- * until its stream speaks; the price then glows the way it moved, fading out
+ * until its stream speaks; the price then glows the way it moved for a moment
  * once it rests.
  */
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';

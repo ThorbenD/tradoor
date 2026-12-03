@@ -17,7 +17,7 @@
  * other exchanges this browser counts them itself while the panel is open
  * (lib/flow-local), and those rows say so.
  */
-import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { api, errorText, type FlowCoin, type FlowEvent, type FlowMarket, type FlowSpan, type FlowState } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
@@ -239,7 +239,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
     ),
   );
   /** The table's rows: the server's, then this browser's own, in the column's order where one is chosen. */
-  const rows = (): (FlowMarket & { local?: boolean })[] => {
+  const rows = createMemo((): (FlowMarket & { local?: boolean })[] => {
     const all = [...markets(), ...local().map((m) => ({ ...m, local: true }))];
     const sort = props.panel.sort;
     if (!sort) return all;
@@ -248,7 +248,9 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
     return by === 'market'
       ? all.sort((a, b) => dir * venueLabel(a.market).localeCompare(venueLabel(b.market)))
       : all.sort((a, b) => dir * (b[by] - a[by]));
-  };
+  });
+
+  const byMarket = createMemo(() => new Map(rows().map((m) => [m.market, m])));
   /** Most bought first, then most sold first, then the server's order again. */
   const sortBy = (by: FlowSortKey) => {
     const now = props.panel.sort;
@@ -475,17 +477,21 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
           <Head by="h12" label={tl('12h')} right />
           <Head by="day" label={tl('24h')} right />
         </div>
-        <For each={rows()} fallback={<div class="empty">{error() ?? tl('This server follows no market’s flow.')}</div>}>
-          {(m) => (
-            <div class="flow-line" classList={{ local: m.local }} data-tip={m.local ? 'Counted in this browser while this panel is open, kept here a day' : undefined}>
-              <Venue market={m.market} />
-              <span class={`num r ${tone(m.minute)}`}>{money(m.minute)}</span>
-              <span class={`num r ${tone(m.h1)}`}>{money(m.h1)}</span>
-              <span class={`num r ${tone(m.h4)}`}>{money(m.h4)}</span>
-              <span class={`num r ${tone(m.h12)}`}>{money(m.h12)}</span>
-              <span class={`num r ${tone(m.day)}`}>{money(m.day)}</span>
-            </div>
-          )}
+        {/* Keyed by market: each poll changes figures, and the rows stay while only their text does. */}
+        <For each={rows().map((m) => m.market)} fallback={<div class="empty">{error() ?? tl('This server follows no market’s flow.')}</div>}>
+          {(market) => {
+            const m = () => byMarket().get(market) ?? rows()[0]!;
+            return (
+              <div class="flow-line" classList={{ local: m().local }} data-tip={m().local ? 'Counted in this browser while this panel is open, kept here a day' : undefined}>
+                <Venue market={market} />
+                <span class={`num r ${tone(m().minute)}`}>{money(m().minute)}</span>
+                <span class={`num r ${tone(m().h1)}`}>{money(m().h1)}</span>
+                <span class={`num r ${tone(m().h4)}`}>{money(m().h4)}</span>
+                <span class={`num r ${tone(m().h12)}`}>{money(m().h12)}</span>
+                <span class={`num r ${tone(m().day)}`}>{money(m().day)}</span>
+              </div>
+            );
+          }}
         </For>
       </div>
 
