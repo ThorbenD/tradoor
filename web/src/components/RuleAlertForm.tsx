@@ -20,7 +20,7 @@ import { chartSlot, send } from '../engine/client';
 import { chartStudies } from '../lib/chart-studies';
 import { tl } from '../lib/i18n';
 import { checkRule, type RuleCheck } from '../lib/rule-check';
-import { FIELDS, lengthOf, moreSources, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
+import { FIELDS, lengthOf, moreSources, PAGE_ONLY_NOTE, pageOnly, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
 import { allTimeframes } from '../lib/timeframes';
 import { formatAlertTime } from '../lib/timezone';
 import { isSection, sectionName } from '../lib/watchlist';
@@ -269,6 +269,9 @@ export function RuleAlertForm(props: {
           <For each={allTimeframes([])}>{(t) => <option value={t} />}</For>
         </datalist>
       </label>
+      <Show when={pageOnly(timeframe())}>
+        <div class="rl-note rl-page">{tl(PAGE_ONLY_NOTE)}</div>
+      </Show>
       <label>
         {tl('Markets')}
         <select value={marketsChoice()} onChange={(e) => setMarketsChoice(e.currentTarget.value)}>

@@ -9,6 +9,7 @@ import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, onClose, rose } from '../lib/alert-rules';
 import { RuleAlertForm, type RuleFormValue } from '../components/RuleAlertForm';
+import { pageOnly } from '../lib/rule-text';
 import { ScriptAlertForm, type ScriptFormValue } from '../components/ScriptAlertForm';
 import {
   alertState,
@@ -42,6 +43,9 @@ import { tl, tlf } from '../lib/i18n';
 import { Tabs } from '../components/controls';
 
 /** Whether the server weighs a rule alert: on all its markets, some, or none. */
+/** Active indicator and script alerts the server leaves, whole or in part, to an open page. */
+const pageWeighed = () => alertState.alerts.filter((a) => a.active && onClose(a.condition) && served(a) !== 'all').length;
+
 const served = (a: Alert): 'all' | 'some' | 'none' => {
   if (!a.served) return 'none';
   if (!a.markets) return 'all';
@@ -272,6 +276,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
           {tl('▲ Alerts are not reaching your phone — nothing is connected and turned on. Connect Telegram or Discord in Settings.')}
         </button>
       </Show>
+      <Show when={tab() === 'alerts' && pageWeighed() > 0}>
+        <div class="al-notice al-page-note">
+          {pageWeighed() === 1 ? tl('1 alert is') : `${pageWeighed()} ${tl('alerts are')}`} {tl('checked by this browser (under 15m, or past the server’s share): keep a tradoor tab open, or they stop.')}
+        </div>
+      </Show>
       <div class="toolbar">
         <Show when={tab() === 'alerts'}>
           <button class="iconbtn" data-tip="Create an alert on the chart's market" onClick={newAlert}>
@@ -434,7 +443,18 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                     )}
                   </Show>
                   <Show when={a.active && onClose(a.condition)}>
-                    <span class="dim" data-tip={served(a) === 'all' ? 'The server weighs it at each close too: it fires with no page open' : served(a) === 'some' ? 'The server weighs its markets on Binance and Bybit; the rest only while a tradoor page is open' : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 100 markets, on Binance and Bybit'}>
+                    <span
+                      classList={{ dim: served(a) !== 'none', 'al-page': served(a) === 'none' }}
+                      data-tip={
+                        served(a) === 'all'
+                          ? 'The server weighs it at each close too: it fires with no page open'
+                          : served(a) === 'some'
+                            ? 'The server weighs its markets on Binance and Bybit; the rest only while a tradoor page is open'
+                            : pageOnly(a.timeframe ?? '')
+                              ? 'Under 15m: checked by this browser only, while a tradoor tab is open. It stops when the last one closes.'
+                              : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 100 markets, from 15m up, on Binance and Bybit'
+                      }
+                    >
                       • {served(a) === 'all' ? tl('Server') : served(a) === 'some' ? tl('Server, part') : tl('Page only')}
                     </span>
                   </Show>

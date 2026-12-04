@@ -13,8 +13,9 @@
 //! its own step limit (`tradoor_frost_script::ALERT_STEPS`), and fires on its
 //! alert(…) calls that held on the newest; the same script with the same
 //! settings runs once a market and timeframe however many alerts ask. One
-//! that errs or runs too long is stopped with why. Scripts are weighed here
-//! on timeframes from `SCRIPT_MIN` up, and count `SCRIPT_WEIGHT` markets each.
+//! that errs or runs too long is stopped with why. Scripts count
+//! `SCRIPT_WEIGHT` markets each. Rules and scripts are weighed here from
+//! `RULE_MIN_MS` (15m) up; shorter ones run in the reader's page.
 //!
 //! What the server weighs is bounded: an account's alerts (a browser that has
 //! not signed in keeps them in its page), on the exchanges whose history it
@@ -44,13 +45,15 @@ use crate::telegram;
 /// Markets an account's rule alerts have weighed here, a watchlist alert's
 /// each counted; the rest run in its page.
 pub const QUOTA: usize = 100;
-/// The shortest timeframe a script alert is weighed on here: a script is run
-/// again over its bars, so 1m scripts run in the page alone.
-pub const SCRIPT_MIN_MS: i64 = 5 * 60_000;
+/// The shortest timeframe a script alert is weighed on here, as for a rule.
+pub const SCRIPT_MIN_MS: i64 = RULE_MIN_MS;
 /// What a script alert's market counts for against `QUOTA`.
 pub const SCRIPT_WEIGHT: usize = 5;
-/// The shortest timeframe weighed here at all: seconds bars are the page's.
-pub const RULE_MIN_MS: i64 = 60_000;
+/// The shortest timeframe weighed here at all. Under it a series is read every
+/// minute or few, at every exchange, for every market anyone follows: that is
+/// the reader's own browser's work, which reads the exchanges itself, and an
+/// alert under it runs while a tradoor page is open.
+pub const RULE_MIN_MS: i64 = 15 * 60_000;
 /// Bars of an alert's timeframe a rule is weighed over: as many as the page weighs.
 const LOOKBACK: usize = 1000;
 /// Base bars kept a market at most, for a timeframe folded from many.
@@ -626,12 +629,12 @@ mod tests {
 
         // A script counts twice, and only from 5m up.
         let script = |id: i64, n: usize, tf: &str| Asked { id, markets: many(n), script: true, timeframe: tf.into() };
-        let got = served(&[script(1, 3, "1m"), script(2, QUOTA / SCRIPT_WEIGHT, "5m"), script(3, 1, "1h"), asked(4, one("binance-perp:BTCUSDT"))], true);
-        assert!(!got.contains_key(&1), "a 1m script runs in the page");
+        let got = served(&[script(1, 3, "5m"), script(2, QUOTA / SCRIPT_WEIGHT, "15m"), script(3, 1, "4h"), asked(4, one("binance-perp:BTCUSDT"))], true);
+        assert!(!got.contains_key(&1), "a 5m script runs in the page");
         assert_eq!(got[&2].len(), QUOTA / SCRIPT_WEIGHT);
         assert!(!got.contains_key(&3) && !got.contains_key(&4), "the quota is spent");
-        let got = served(&[asked(1, one("binance-spot:BTCUSDT")), Asked { timeframe: "5s".into(), ..asked(2, one("binance-spot:BTCUSDT")) }], true);
-        assert!(got.contains_key(&1) && !got.contains_key(&2), "seconds bars are the page's alone");
+        let got = served(&[asked(1, one("binance-spot:BTCUSDT")), Asked { timeframe: "5m".into(), ..asked(2, one("binance-spot:BTCUSDT")) }], true);
+        assert!(got.contains_key(&1) && !got.contains_key(&2), "under 15m is the page's alone");
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("okx-perp:BTCUSDT"));
     }
 

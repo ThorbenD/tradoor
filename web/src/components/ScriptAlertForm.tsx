@@ -14,6 +14,7 @@ import { formulaOf, isFormulaKind } from '../lib/formulas';
 import { tl } from '../lib/i18n';
 import type { ScriptCheck } from '../lib/script-check';
 import { allTimeframes } from '../lib/timeframes';
+import { PAGE_ONLY_NOTE, pageOnly } from '../lib/rule-text';
 import { jumper, LookBack, MAX_MARKETS, watchlistChoices } from './RuleAlertForm';
 
 export interface ScriptFormValue {
@@ -23,19 +24,8 @@ export interface ScriptFormValue {
   markets: string[] | null;
 }
 
-/** The server weighs scripts from this timeframe up (rule_watch SCRIPT_MIN_MS); shorter ones run in the page. */
-const SERVER_MIN_MS = 5 * 60_000;
-
 /** A script that tells: one with an alert(…) call. The server checks it properly. */
 const tells = (source: string): boolean => /(^|[^\w.])alert\s*\(/m.test(source);
-
-/** Roughly how long a timeframe's bar is, for the note on short ones: `5m`, `4h`, `1D`. */
-function roughMs(tf: string): number {
-  const m = /^(\d+)([smhDWM])$/.exec(tf.trim());
-  if (!m) return Infinity;
-  const unit = { s: 1e3, m: 6e4, h: 36e5, D: 864e5, W: 6048e5, M: 2592e6 }[m[2] as 's'];
-  return Number(m[1]) * unit;
-}
 
 export function ScriptAlertForm(props: {
   market: string;
@@ -115,8 +105,8 @@ export function ScriptAlertForm(props: {
           <For each={allTimeframes([])}>{(t) => <option value={t} />}</For>
         </datalist>
       </label>
-      <Show when={roughMs(timeframe()) < SERVER_MIN_MS}>
-        <div class="rl-note">{tl('Under 5m a script alert runs only while a tradoor page is open.')}</div>
+      <Show when={pageOnly(timeframe())}>
+        <div class="rl-note rl-page">{tl(PAGE_ONLY_NOTE)}</div>
       </Show>
       <label>
         {tl('Markets')}

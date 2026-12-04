@@ -1305,6 +1305,7 @@ table.venues tr.off td { color: var(--dim); }
 .rl-x { padding: 0 5px; color: var(--dim); font-size: .8125rem; }
 .rl-x:hover { color: var(--text); }
 .rl-note { color: var(--dim); }
+.rl-note.rl-page, .al-page { color: var(--warn); }
 .rl-look { display: grid; gap: 4px; color: var(--muted); }
 .rl-error { color: var(--warn); overflow-wrap: anywhere; }
 .rl-times { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -1567,6 +1568,7 @@ table.venues tr.off td { color: var(--dim); }
 
 .al-notice { display: block; width: 100%; padding: 6px 8px; text-align: left; font-size: .6875rem; line-height: 1.5; color: var(--bear); background: color-mix(in oklab, var(--bear) 12%, transparent); border-bottom: 1px solid var(--border); }
 .al-notice:hover { background: color-mix(in oklab, var(--bear) 20%, transparent); }
+.al-notice.al-page-note, .al-notice.al-page-note:hover { color: var(--warn); background: color-mix(in oklab, var(--warn) 10%, transparent); }
 
 /* ---------------------------------------------------------------- journal */
 .journal .grow { flex: 1; min-width: 0; }

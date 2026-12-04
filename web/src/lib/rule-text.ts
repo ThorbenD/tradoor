@@ -5,6 +5,19 @@
  * presets that fill the rows.
  */
 import type { StudyMeta } from '../engine/protocol';
+import { isTimeframe, tfMs } from './timeframes';
+
+/**
+ * The server weighs indicator and script alerts from this timeframe up
+ * (rule_watch RULE_MIN_MS); shorter ones are weighed by each reader's own
+ * browser, while a tradoor page is open.
+ */
+export const SERVER_MIN_MS = 15 * 60_000;
+
+/** Whether an alert on this timeframe is weighed only while a tradoor page is open. */
+export const pageOnly = (tf: string): boolean => isTimeframe(tf.trim()) && tfMs(tf.trim()) < SERVER_MIN_MS;
+
+export const PAGE_ONLY_NOTE = 'Under 15m this alert is checked by this browser, not the server: it runs only while a tradoor tab is open, and stops when the last one closes.';
 
 export type RuleOp =
   | 'crossing'

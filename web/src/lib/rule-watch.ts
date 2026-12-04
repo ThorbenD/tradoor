@@ -12,6 +12,10 @@
  * A watchlist alert is weighed on each of its markets the server does not
  * weigh, and a market that has fired an alert running once is done. Few
  * markets are read at once, so a long list does not stall the charts.
+ *
+ * Closing the watching tab asks first while it weighs an alert nothing else
+ * will: one under 15m, or one the server leaves to the page, with no other
+ * tradoor tab in line to take the watch over.
  */
 import { alertState, announce, recorded, upsert } from './alerts';
 import { onClose } from './alert-rules';
@@ -52,6 +56,29 @@ export function watchRules(): void {
   started = true;
   setInterval(tick, 1000);
   tick();
+  setInterval(() => void lookForOthers(), 5_000);
+  void lookForOthers();
+  addEventListener('beforeunload', (e) => {
+    if (othersInLine || !alertState.alerts.some(leftToPage)) return;
+    // The browser shows its own words; the alert list says which alerts and why.
+    e.preventDefault();
+    e.returnValue = true;
+  });
+}
+
+/** Whether another tradoor tab waits for the watch, and would go on with it. */
+let othersInLine = false;
+
+async function lookForOthers(): Promise<void> {
+  if (!navigator.locks?.query) return;
+  const held = await navigator.locks.query().catch(() => null);
+  othersInLine = !!held?.pending?.some((l) => l.name === 'tradoor-alerts');
+}
+
+/** An active alert that stops when the last tradoor tab closes: the server weighs none or only part of it. */
+export function leftToPage(a: Alert): boolean {
+  if (!a.active || !onClose(a.condition) || !(a.rule || a.script) || !a.timeframe) return false;
+  return a.markets ? pageMarkets(a).length > 0 : !a.served;
 }
 
 /** The markets this page weighs an alert on: a watchlist's that are left to it, or the alert's own. */
