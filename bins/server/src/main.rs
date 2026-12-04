@@ -246,7 +246,7 @@ async fn main() -> anyhow::Result<()> {
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
-            rule_watch::start(work.clone(), &doh, notify.clone());
+            rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             heatmap::Heatmap::start(work.clone(), doh.clone());

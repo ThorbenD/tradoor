@@ -19,10 +19,11 @@
 //!
 //! What the server weighs is bounded: an account's alerts (a browser that has
 //! not signed in keeps them in its page), on the exchanges whose history it
-//! reads over REST (Binance, Bybit), up to `QUOTA` markets an account, counted
-//! over its alerts oldest first: a watchlist alert on 30 markets is 30. The
-//! rest run while a page is open, and the alert list says which. Each market
-//! of a watchlist alert is weighed as an alert of its own, and fires alone.
+//! reads over REST (`SERVED`: Binance, Bybit, OKX, Bitget, BingX, Hyperliquid),
+//! up to `QUOTA` markets an account, counted over its alerts oldest first: a
+//! watchlist alert on 30 markets is 30. The rest run while a page is open, and
+//! the alert list says which. Each market of a watchlist alert is weighed as an
+//! alert of its own, and fires alone.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,11 +35,12 @@ use tradoor_core::studies::{compute_study_with, StudyInputs};
 use tradoor_core::timeframe::fold;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_store::now_ms;
-use tradoor_venues::{binance, bybit, Exchange, MarketRef};
+use tradoor_venues::{binance, bingx, bitget, bybit, hyperliquid, okx, Exchange, MarketRef, Venue};
 
 use crate::alerts;
 use crate::dns::Doh;
 use crate::signals::candles_of;
+use crate::catalog::Catalog;
 use crate::notify::Notifier;
 use crate::telegram;
 
@@ -60,6 +62,18 @@ const LOOKBACK: usize = 1000;
 const MAX_BASE: usize = 6000;
 /// After a base bar closes, how long before it is read: the exchange's REST has it by then.
 const SETTLE_MS: i64 = 3_000;
+/// BingX sends a closed bar at once and goes on changing it for some seconds:
+/// measured 2026-12-04, its futures bar moved 13 s after the close, its spot bar 6 s.
+const BINGX_SETTLE_MS: i64 = 20_000;
+
+/// How long after a close an exchange's bar is final.
+fn settle(exchange: Exchange) -> i64 {
+    if exchange == Exchange::Bingx { BINGX_SETTLE_MS } else { SETTLE_MS }
+}
+
+/// When it has not: asked again this soon, for this long after the close.
+const AGAIN_MS: i64 = 5_000;
+const LATE_MS: i64 = 60_000;
 /// A bar that closed longer ago than this is not told: a restart does not wake old news.
 const STALE_MS: i64 = 10 * 60_000;
 /// After a failed read, how long before the next, doubling to at most `MAX_RETRY_MS`.
@@ -82,6 +96,25 @@ const WEIGHT_A_MIN: u32 = 600;
 struct Gate {
     spent: std::sync::Mutex<HashMap<Exchange, (i64, u32)>>,
     paused: std::sync::Mutex<HashMap<Exchange, i64>>,
+    /// When the next request to each exchange may go: OKX counts twenty in two
+    /// seconds, so a minute's budget spent in one burst is still refused.
+    next: std::sync::Mutex<HashMap<Exchange, i64>>,
+}
+
+/// The least time between two requests to an exchange, in milliseconds.
+fn gap(exchange: Exchange) -> i64 {
+    match exchange {
+        Exchange::Okx => 150,
+        Exchange::Bitget => 100,
+        Exchange::Bingx => 250,
+        Exchange::Hyperliquid => 200,
+        _ => 50,
+    }
+}
+
+/// An exchange's own way of saying "too many" inside an answer that is otherwise fine.
+fn slow_down(exchange: Exchange, code: i64) -> bool {
+    matches!((exchange, code), (Exchange::Okx, 50011) | (Exchange::Bingx, 100410) | (Exchange::Bitget, 429) | (Exchange::Bybit, 10006))
 }
 
 impl Gate {
@@ -96,11 +129,25 @@ impl Gate {
         if *at != minute {
             (*at, *used) = (minute, 0);
         }
-        if *used + weight > WEIGHT_A_MIN {
+        if *used + weight > budget(exchange) {
             return false;
         }
         *used += weight;
         true
+    }
+
+    /// Wait for this exchange's next turn, and take it.
+    async fn turn(&self, exchange: Exchange) {
+        let wait = {
+            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            let now = now_ms();
+            let at = next.get(&exchange).copied().unwrap_or(0).max(now);
+            next.insert(exchange, at + gap(exchange));
+            at - now
+        };
+        if wait > 0 {
+            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+        }
     }
 
     fn pause(&self, exchange: Exchange, until: i64) {
@@ -110,14 +157,25 @@ impl Gate {
     }
 }
 
-/// What Binance counts a klines request of `limit` bars as; Bybit, one.
+/// What an exchange counts a candle request of `limit` bars as: Binance by its
+/// size, Hyperliquid 20 and one more for each 60 bars, the others one.
 fn weight(exchange: Exchange, limit: u32) -> u32 {
     match (exchange, limit) {
         (Exchange::Binance, ..100) => 1,
         (Exchange::Binance, 100..500) => 2,
         (Exchange::Binance, 500..=1000) => 5,
         (Exchange::Binance, _) => 10,
+        (Exchange::Hyperliquid, n) => 20 + n / 60,
         _ => 1,
+    }
+}
+
+/// What these reads may spend a minute at an exchange: about half what it
+/// allows an address, Binance's and Hyperliquid's in weight, the others' in requests.
+fn budget(exchange: Exchange) -> u32 {
+    match exchange {
+        Exchange::Okx | Exchange::Bitget | Exchange::Bingx => 300,
+        _ => WEIGHT_A_MIN,
     }
 }
 const REFRESH_MS: i64 = 15_000;
@@ -139,9 +197,51 @@ pub struct Watched {
     pub last_bar: Option<i64>,
 }
 
-/// Whether the server reads this market's history: Binance's and Bybit's.
+/// The exchanges whose history the server reads for alerts; the rest run in the page.
+pub const SERVED: [Exchange; 6] = [Exchange::Binance, Exchange::Bybit, Exchange::Okx, Exchange::Bitget, Exchange::Bingx, Exchange::Hyperliquid];
+
+/// Whether the server reads this market's history.
 pub fn readable(market: &str) -> bool {
-    MarketRef::parse(market).is_some_and(|m| matches!(m.venue.exchange(), Exchange::Binance | Exchange::Bybit))
+    MarketRef::parse(market).is_some_and(|m| SERVED.contains(&m.venue.exchange()))
+}
+
+/// Whether the venue serves bars of this length over REST.
+fn serves(venue: Venue, interval: Interval) -> bool {
+    match venue.exchange() {
+        Exchange::Binance | Exchange::Bybit => true,
+        Exchange::Okx => okx::bar(interval).is_some(),
+        Exchange::Bitget => bitget::granularity(venue, interval).is_some(),
+        Exchange::Bingx => bingx::serves(venue, interval),
+        Exchange::Hyperliquid => hyperliquid::candle_interval(interval).is_some(),
+        _ => false,
+    }
+}
+
+/// The bars a timeframe is folded from at this venue: its own source, else the
+/// longest shorter one the venue has that fits a whole number of times (Bitget's
+/// 2h from 1h, BingX spot's day from 4h, Hyperliquid's week from days).
+pub fn base_for(venue: Venue, tf: ChartTimeframe) -> Option<Interval> {
+    let own = tf.source().interval;
+    if serves(venue, own) {
+        return Some(own);
+    }
+    let length = tf.approx_ms();
+    let shorter = [Interval::D1, Interval::H12, Interval::H6, Interval::H4, Interval::H2, Interval::H1, Interval::M30, Interval::M15, Interval::M5, Interval::M1];
+    // A month is no whole number of anything shorter but days.
+    let fits = |i: Interval| i.ms().is_some_and(|ms| ms < own.ms().unwrap_or(i64::MAX) && (own == Interval::Mo1 && i == Interval::D1 || length % ms == 0));
+    shorter.into_iter().find(|&i| fits(i) && serves(venue, i))
+}
+
+/// The most bars one request returns.
+fn page_of(venue: Venue) -> u32 {
+    match venue.exchange() {
+        Exchange::Binance => binance::max_klines(venue),
+        Exchange::Okx => okx::MAX_CANDLES,
+        Exchange::Bitget => bitget::MAX_CANDLES,
+        Exchange::Bingx => bingx::max_candles(venue),
+        Exchange::Hyperliquid => 1500,
+        _ => 1000,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,10 +325,16 @@ fn base_frame(interval: Interval) -> ChartTimeframe {
     ChartTimeframe::parse(interval.as_str()).expect("every interval is a timeframe")
 }
 
-/// Bars at the base needed for `LOOKBACK` bars of `tf`.
-fn base_need(tf: ChartTimeframe) -> usize {
-    let per = (tf.approx_ms() / tf.source().interval.ms().unwrap_or(tf.approx_ms()).max(1)).max(1) as usize;
+/// Bars at `base` needed for `LOOKBACK` bars of `tf`.
+fn base_need(tf: ChartTimeframe, base: Interval) -> usize {
+    let per = (tf.approx_ms() / base.ms().unwrap_or(tf.approx_ms()).max(1)).max(1) as usize;
     (LOOKBACK * per + per).min(MAX_BASE)
+}
+
+/// Whether `bars` hold the bar of `frame` that closed last before `now`.
+fn has_closed(bars: &[Candle], frame: ChartTimeframe, now: i64) -> bool {
+    let just_closed = frame.align(frame.align(now) - 1);
+    bars.last().is_some_and(|b| b.open_time >= just_closed)
 }
 
 /// `fresh` laid over `bars` by open time: a bar read again replaces the one held.
@@ -244,9 +350,9 @@ fn merge(bars: &mut Vec<Candle>, fresh: Vec<Candle>, keep: usize) {
     }
 }
 
-pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, notify: Option<Arc<Notifier>>) {
+pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, catalog: Arc<Catalog>, notify: Option<Arc<Notifier>>) {
     let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build().unwrap_or_default();
-    tokio::spawn(run(pool, http, notify));
+    tokio::spawn(run(pool, http, catalog, notify));
 }
 
 async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
@@ -304,17 +410,28 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
 }
 
 /// A market's bars at `interval`, `limit` of them ending at `end` (or now), oldest first.
-async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
-    let exchange = market.venue.exchange();
+async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, native: &str, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
+    let (venue, exchange) = (market.venue, market.venue.exchange());
+    let limit = limit.min(page_of(venue));
     if !gate.take(exchange, weight(exchange, limit), now_ms()) {
-        bail!("waiting: this minute's reads at {} are spent, or it asked to wait", market.venue.id());
+        bail!("waiting: this minute's reads at {} are spent, or it asked to wait", venue.id());
     }
-    let url = match exchange {
-        Exchange::Binance => binance::klines_url(binance::default_rest(market.venue), market, interval, None, end, limit),
-        Exchange::Bybit => bybit::klines_url(bybit::REST, market, interval, None, end, limit),
-        _ => bail!("{} history is not read here", market.venue.id()),
+    let until = end.unwrap_or_else(now_ms);
+    let lacks = || anyhow::anyhow!("{} has no {} bars", venue.id(), interval.as_str());
+    let (url, post) = match exchange {
+        Exchange::Binance => (binance::klines_url(binance::default_rest(venue), market, interval, None, end, limit), None),
+        Exchange::Bybit => (bybit::klines_url(bybit::REST, market, interval, None, end, limit), None),
+        Exchange::Okx => (okx::klines_url(native, interval, end, limit).ok_or_else(lacks)?, None),
+        Exchange::Bitget => (bitget::klines_url(venue, native, interval, end, limit).ok_or_else(lacks)?, None),
+        Exchange::Bingx => (bingx::klines_url(venue, native, interval, until, limit).ok_or_else(lacks)?, None),
+        Exchange::Hyperliquid => (hyperliquid::INFO.to_string(), Some(hyperliquid::candles_body(native, interval, until, limit).ok_or_else(lacks)?)),
+        _ => bail!("{} history is not read here", venue.id()),
     };
-    let resp = http.get(&url).send().await?;
+    gate.turn(exchange).await;
+    let resp = match post {
+        Some(body) => http.post(&url).header("content-type", "application/json").body(body).send().await?,
+        None => http.get(&url).send().await?,
+    };
     let status = resp.status();
     if status.as_u16() == 429 || status.as_u16() == 418 {
         // Waited out as the exchange says, longer after a ban.
@@ -327,7 +444,21 @@ async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, interval
     if !status.is_success() {
         bail!("{status} from {url}");
     }
-    let klines = if exchange == Exchange::Binance { binance::parse_klines(&body)? } else { bybit::parse_klines(&body)? };
+    let parsed = match exchange {
+        Exchange::Binance => binance::parse_klines(&body),
+        Exchange::Bybit => bybit::parse_klines(&body),
+        Exchange::Okx => okx::parse_klines(venue, &body),
+        Exchange::Bitget => bitget::parse_klines(&body),
+        Exchange::Bingx => bingx::parse_klines(&body),
+        _ => hyperliquid::parse_klines(&body),
+    };
+    if let Err(tradoor_venues::VenueError::Api { code, .. }) = &parsed {
+        if slow_down(exchange, *code) {
+            gate.pause(exchange, now_ms() + 60_000);
+            tracing::warn!(exchange = venue.id(), code, "an exchange asks rule alerts to wait");
+        }
+    }
+    let klines = parsed?;
     let (mut candles, taker) = candles_of(&klines)?;
     if let Some(taker) = taker {
         for (c, t) in candles.iter_mut().zip(taker) {
@@ -338,19 +469,19 @@ async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, interval
 }
 
 /// The series read whole when it holds too few, else its last three bars.
-async fn top_up(http: &reqwest::Client, gate: &Gate, market: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
+async fn top_up(http: &reqwest::Client, gate: &Gate, market: &str, native: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
     let m = MarketRef::parse(market).ok_or_else(|| anyhow::anyhow!("{market} is not a market"))?;
     if series.warmed >= series.need {
-        let fresh = fetch(http, gate, &m, interval, None, 3).await?;
+        let fresh = fetch(http, gate, &m, native, interval, None, 3).await?;
         merge(&mut series.bars, fresh, series.need);
         return Ok(());
     }
-    let page = if m.venue.exchange() == Exchange::Binance { binance::max_klines(m.venue) } else { 1000 };
-    let mut bars = fetch(http, gate, &m, interval, None, page).await?;
+    let page = page_of(m.venue);
+    let mut bars = fetch(http, gate, &m, native, interval, None, page).await?;
     // Back a page at a time, while the exchange has more.
     while bars.len() < series.need {
         let Some(oldest) = bars.first().map(|c| c.open_time) else { break };
-        let older = fetch(http, gate, &m, interval, Some(oldest - 1), page).await?;
+        let older = fetch(http, gate, &m, native, interval, Some(oldest - 1), page).await?;
         if older.is_empty() {
             break;
         }
@@ -433,7 +564,7 @@ pub fn weigh(bars: &[Candle], rules: &[(i64, String)]) -> Vec<i64> {
     rules.iter().filter(|(_, r)| held.contains(&r.as_str())).map(|(id, _)| *id).collect()
 }
 
-async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Option<Arc<Notifier>>) {
+async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, catalog: Arc<Catalog>, notify: Option<Arc<Notifier>>) {
     // A moment after a start for the database.
     tokio::time::sleep(Duration::from_secs(10)).await;
     let mut alerts: Vec<Watched> = Vec::new();
@@ -442,6 +573,7 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
     // The newest closed bar weighed, a market and timeframe.
     let mut weighed: HashMap<(String, String), i64> = HashMap::new();
     let gate = Gate::default();
+    let mut natives: HashMap<String, String> = HashMap::new();
     let mut over_cap = 0;
     loop {
         let now = now_ms();
@@ -463,8 +595,9 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
         let mut need: HashMap<(String, Interval), (usize, usize)> = HashMap::new();
         for a in &alerts {
             let Some(tf) = ChartTimeframe::parse(&a.timeframe) else { continue };
-            let n = need.entry((a.market.clone(), tf.source().interval)).or_default();
-            (n.0, n.1) = (n.0.max(base_need(tf)), n.1 + 1);
+            let Some(base) = MarketRef::parse(&a.market).and_then(|m| base_for(m.venue, tf)) else { continue };
+            let n = need.entry((a.market.clone(), base)).or_default();
+            (n.0, n.1) = (n.0.max(base_need(tf, base)), n.1 + 1);
         }
         let mut need: Vec<((String, Interval), (usize, usize))> = need.into_iter().collect();
         need.sort_unstable_by(|(ka, (_, a)), (kb, (_, b))| b.cmp(a).then_with(|| (&ka.0, ka.1.as_str()).cmp(&(&kb.0, kb.1.as_str()))));
@@ -487,14 +620,35 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
         let due: Vec<(String, Interval)> = due.into_iter().map(|(_, k)| k).collect();
         for batch in due.chunks(READS_AT_ONCE) {
             let mut taken: Vec<((String, Interval), Series)> = batch.iter().map(|k| (k.clone(), series.remove(k).unwrap_or_default())).collect();
-            let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| top_up(&http, &gate, market, *interval, s))).await;
+            // Each market in its exchange's own name: `BTC-USDT-SWAP`, `BTC`.
+            for ((market, _), _) in &taken {
+                if !natives.contains_key(market) {
+                    if let Some(m) = MarketRef::parse(market) {
+                        let theirs = catalog.native_names(m.venue, std::slice::from_ref(&m.symbol)).await;
+                        natives.insert(market.clone(), theirs.get(&m.symbol).cloned().unwrap_or(m.symbol));
+                    }
+                }
+            }
+            let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| {
+                let native = natives.get(market).map_or(market.as_str(), String::as_str);
+                top_up(&http, &gate, market, native, *interval, s)
+            }))
+            .await;
             for (((market, interval), mut s), result) in taken.into_iter().zip(results) {
                 match result {
                     Ok(()) => {
                         s.failures = 0;
                         let frame = base_frame(interval);
-                        s.due = frame.end(frame.align(now_ms())) + SETTLE_MS;
-                        read_now.push((market.clone(), interval));
+                        let now = now_ms();
+                        let forming = frame.align(now);
+                        // The bar that just closed is not in the exchange's answer yet:
+                        // asked again shortly, rather than weighed on what it had before.
+                        if !has_closed(&s.bars, frame, now) && now - forming < LATE_MS {
+                            s.due = now + AGAIN_MS;
+                        } else {
+                            s.due = frame.end(forming) + MarketRef::parse(&market).map_or(SETTLE_MS, |m| settle(m.venue.exchange()));
+                            read_now.push((market.clone(), interval));
+                        }
                     }
                     Err(e) => {
                         let held_back = e.to_string().starts_with("waiting");
@@ -512,7 +666,7 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
         let mut told: HashMap<String, Vec<telegram::RuleFired>> = HashMap::new();
         for (market, interval) in read_now {
             let Some(s) = series.get(&(market.clone(), interval)) else { continue };
-            let mut frames: Vec<&str> = alerts.iter().filter(|a| a.market == market && ChartTimeframe::parse(&a.timeframe).is_some_and(|t| t.source().interval == interval)).map(|a| a.timeframe.as_str()).collect();
+            let mut frames: Vec<&str> = alerts.iter().filter(|a| a.market == market && ChartTimeframe::parse(&a.timeframe).zip(MarketRef::parse(&market)).and_then(|(t, m)| base_for(m.venue, t)) == Some(interval)).map(|a| a.timeframe.as_str()).collect();
             frames.sort_unstable();
             frames.dedup();
             for name in frames {
@@ -618,12 +772,12 @@ mod tests {
         // A watchlist counts its markets, those read here only.
         list.truncate(3);
         let mut mixed = many(QUOTA - 3);
-        mixed.push("okx-perp:BTCUSDT".into());
+        mixed.push("kraken-perp:BTCUSD".into());
         list.push(asked(4, mixed));
         list.push(asked(5, many(2)));
         list.push(asked(6, one("binance-perp:ETHUSDT")));
         let got = served(&list, true);
-        assert_eq!(got[&4].len(), QUOTA - 3, "okx's market is left to the page");
+        assert_eq!(got[&4].len(), QUOTA - 3, "kraken's market is left to the page");
         assert!(!got.contains_key(&5), "two more markets do not fit");
         assert!(got.contains_key(&6), "one more does");
 
@@ -635,7 +789,22 @@ mod tests {
         assert!(!got.contains_key(&3) && !got.contains_key(&4), "the quota is spent");
         let got = served(&[asked(1, one("binance-spot:BTCUSDT")), Asked { timeframe: "5m".into(), ..asked(2, one("binance-spot:BTCUSDT")) }], true);
         assert!(got.contains_key(&1) && !got.contains_key(&2), "under 15m is the page's alone");
-        assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("okx-perp:BTCUSDT"));
+        assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("kraken-perp:BTCUSD"));
+    }
+
+    #[tokio::test]
+    async fn requests_to_one_exchange_are_spaced_and_others_go_at_once() {
+        let gate = Gate::default();
+        let t = std::time::Instant::now();
+        for _ in 0..4 {
+            gate.turn(Exchange::Okx).await;
+        }
+        let okx = t.elapsed().as_millis() as i64;
+        assert!(okx >= 3 * gap(Exchange::Okx) - 5, "four to OKX take three gaps: {okx} ms");
+        let t = std::time::Instant::now();
+        gate.turn(Exchange::Bitget).await;
+        assert!(t.elapsed().as_millis() < 20, "another exchange waits for none of them");
+        assert!(slow_down(Exchange::Bingx, 100410) && slow_down(Exchange::Okx, 50011) && !slow_down(Exchange::Okx, 51001));
     }
 
     #[test]
@@ -654,6 +823,16 @@ mod tests {
     }
 
     #[test]
+    fn a_close_is_weighed_only_once_its_bar_is_in() {
+        let bar = |t: i64| Candle { open_time: t, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, quote_volume: None, taker_buy: None };
+        let h1 = base_frame(Interval::H1);
+        let now = 10 * 3_600_000 + 5_000;
+        assert!(!has_closed(&[bar(8 * 3_600_000)], h1, now), "the 9:00 bar is not in yet");
+        assert!(has_closed(&[bar(8 * 3_600_000), bar(9 * 3_600_000)], h1, now));
+        assert!(has_closed(&[bar(9 * 3_600_000), bar(10 * 3_600_000)], h1, now), "the forming bar after it");
+    }
+
+    #[test]
     fn bars_read_again_replace_those_held() {
         let bar = |t: i64, c: f64| Candle { open_time: t, open: c, high: c, low: c, close: c, volume: 1.0, quote_volume: None, taker_buy: None };
         let mut bars = vec![bar(1, 1.0), bar(2, 2.0), bar(3, 3.0)];
@@ -663,9 +842,22 @@ mod tests {
 
     #[test]
     fn a_timeframe_folded_from_many_asks_for_as_many_base_bars() {
-        assert_eq!(base_need(ChartTimeframe::parse("1h").unwrap()), LOOKBACK + 1);
-        assert_eq!(base_need(ChartTimeframe::parse("3h").unwrap()), 3 * LOOKBACK + 3);
-        assert_eq!(base_need(ChartTimeframe::parse("7m").unwrap()), MAX_BASE);
+        let need = |tf: &str| {
+            let tf = ChartTimeframe::parse(tf).unwrap();
+            base_need(tf, tf.source().interval)
+        };
+        assert_eq!(need("1h"), LOOKBACK + 1);
+        assert_eq!(need("3h"), 3 * LOOKBACK + 3);
+        assert_eq!(need("7m"), MAX_BASE);
+        // A timeframe an exchange has no bars of is folded from shorter ones it has.
+        let base = |venue: Venue, tf: &str| base_for(venue, ChartTimeframe::parse(tf).unwrap());
+        assert_eq!(base(Venue::BitgetPerp, "2h"), Some(Interval::H1));
+        assert_eq!(base(Venue::BingxSpot, "1d"), Some(Interval::H4));
+        assert_eq!(base(Venue::HyperliquidPerp, "1w"), Some(Interval::D1));
+        assert_eq!(base(Venue::HyperliquidPerp, "6h"), Some(Interval::H2));
+        assert_eq!(base(Venue::OkxPerp, "4h"), Some(Interval::H4));
+        assert_eq!(base(Venue::BinancePerp, "1M"), Some(Interval::Mo1));
+        assert!(readable("okx-perp:BTCUSDT") && readable("hyperliquid-perp:BTCUSD") && readable("bingx-spot:BTCUSDT") && !readable("kraken-spot:BTCUSD"));
     }
 
     #[test]
