@@ -17,6 +17,7 @@ import { parseMarket, venueLabel, type Venue } from '../lib/markets';
 import type { MergedGroup, TapeMerge } from '../lib/tape-merge';
 import { formatPrice } from '../lib/format';
 import { holdFlow, recentGroups, releaseFlow, type Flow, type FlowState, type Group } from '../lib/orderflow';
+import { soundPrefs } from '../lib/sound-prefs';
 import { formatClock } from '../lib/timezone';
 import type { TapePanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel } from '../workspace/store';
@@ -71,6 +72,33 @@ export function TapePanel(props: { panel: TapePanelState }) {
       made?.close();
       setMerge(null);
     });
+  });
+
+  // Big orders as they print, to the sound set in Settings: read a few times a
+  // second from the newest trades, each order heard once, those from before quiet.
+  createEffect(() => {
+    const f = flow();
+    const m = merge();
+    const use = soundPrefs().trades;
+    if (!f || !use.on) return;
+    const min = use.minUsd;
+    const from = Date.now() - 2_000;
+    const heard = new Set<string>();
+    let sound: typeof import('../lib/sounds') | null = null;
+    void import('../lib/sounds').then((s) => void (sound = s));
+    const timer = setInterval(() => {
+      if (!sound) return;
+      const groups = m ? m.groups(min, 20) : recentGroups(f.prints, min, 20, 4_000);
+      for (const g of groups) {
+        if (g.time < from) continue;
+        const key = `${(g as MergedGroup).venue ?? f.venue}|${market()}|${g.time}|${g.buy ? 'b' : 's'}`;
+        if (heard.has(key)) continue;
+        heard.add(key);
+        sound.tradeSound(key, g.usd, g.buy);
+      }
+      if (heard.size > 1_000) heard.clear();
+    }, 150);
+    onCleanup(() => clearInterval(timer));
   });
 
   /** The coin's market on each exchange that lists it, for the picker. */

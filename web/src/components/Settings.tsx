@@ -17,6 +17,9 @@ import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
 import { tl, tlf } from '../lib/i18n';
 import { LANGS, useLang } from '../lib/i18n-load';
+import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, type SizedUse, type SoundPrefs, type SoundUse } from '../lib/sound-logic';
+import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
+import { playSound, SOUND_NAMES } from '../lib/sounds';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -976,6 +979,98 @@ function GeneralSection() {
   );
 }
 
+type SoundPlace = 'alerts' | 'liquidations' | 'trades';
+
+/** What a place's preview plays: a buy then a sell, or a long then a short closed out, at ten times the smallest size. */
+function preview(place: SoundPlace): void {
+  const use = soundPrefs()[place];
+  if (place === 'alerts') return playSound(use.sound, use.volume);
+  const min = (use as SizedUse).minUsd;
+  const shape = place === 'trades' ? tradeShape : liquidationShape;
+  playSound(use.sound, use.volume, shape(min * 10, min, place === 'trades'));
+  setTimeout(() => playSound(use.sound, use.volume, shape(min * 10, min, place !== 'trades')), 450);
+}
+
+/** One place a sound plays: on or off, which, how loud, and from what size. */
+function SoundCard(props: { place: SoundPlace; title: string; hint: string }) {
+  const use = (): SoundUse => soundPrefs()[props.place];
+  const sized = () => (props.place === 'alerts' ? null : (use() as SizedUse));
+  const set = (patch: Partial<SizedUse>) => setSoundPrefs({ [props.place]: { ...use(), ...patch } } as Partial<SoundPrefs>);
+  return (
+    <div class="set-card">
+      <h3>{tl(props.title)}</h3>
+      <Row label="Play" tip={props.hint}>
+        <label class="set-check">
+          <input type="checkbox" checked={use().on} onChange={(e) => set({ on: e.currentTarget.checked })} />
+          <span>{use().on ? tl('On') : tl('Off')}</span>
+        </label>
+      </Row>
+      <Row label="Sound">
+        <div class="set-inline">
+          <select class="box wide" onChange={(e) => set({ sound: e.currentTarget.value as SoundUse['sound'] })}>
+            <For each={SOUND_IDS}>
+              {(id) => (
+                <option value={id} selected={use().sound === id}>
+                  {tl(SOUND_NAMES[id])}
+                </option>
+              )}
+            </For>
+          </select>
+          <button class="btn" data-tip={props.place === 'alerts' ? 'Play it' : props.place === 'trades' ? 'Play it for a buy, then a sell' : 'Play it for a short closed out, then a long'} onClick={() => preview(props.place)}>
+            {tl('Preview')}
+          </button>
+        </div>
+      </Row>
+      <Row label="Volume">
+        <div class="set-inline">
+          <input type="range" min="0" max="100" step="5" value={Math.round(use().volume * 100)} style={{ flex: 1, 'accent-color': 'var(--primary)' }} onChange={(e) => set({ volume: Number(e.currentTarget.value) / 100 })} />
+          <span class="num dim">{Math.round(use().volume * 100)}%</span>
+        </div>
+      </Row>
+      <Show when={sized()}>
+        {(u) => (
+          <Row label="Smallest" tip="Nothing smaller sounds; the bigger past it, the louder and longer">
+            <select class="box wide" onChange={(e) => set({ minUsd: Number(e.currentTarget.value) })}>
+              <For each={SOUND_MIN_USD}>
+                {(v) => (
+                  <option value={v} selected={u().minUsd === v}>
+                    {`≥ $${v >= 1e6 ? `${v / 1e6}M` : `${v / 1e3}K`}`}
+                  </option>
+                )}
+              </For>
+            </select>
+          </Row>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+function SoundsSection() {
+  return (
+    <>
+      <h3 class="set-sub">{tl('Sounds')}</h3>
+      <p class="lead">{tl('Played in this browser only, not on Telegram or Discord.')}</p>
+      <SoundCard place="alerts" title="Alerts" hint="Price, indicator and script alerts, as they fire in this page" />
+      <SoundCard place="liquidations" title="Liquidations" hint="Each liquidation of the Liquidations panel's ticker, a long closed out lower than a short" />
+      <SoundCard place="trades" title="Big trades" hint="Each order of the Tape panel's market, buys higher than sells" />
+      <div class="set-card">
+        <Row label="At most" tip="In a burst, the biggest play and the rest stay quiet. Alerts always sound.">
+          <select class="box wide" onChange={(e) => setSoundPrefs({ perSecond: Number(e.currentTarget.value) })}>
+            <For each={PER_SECOND}>
+              {(n) => (
+                <option value={n} selected={soundPrefs().perSecond === n}>
+                  {n === 1 ? tl('1 sound a second') : tlf('{0} sounds a second', n)}
+                </option>
+              )}
+            </For>
+          </select>
+        </Row>
+      </div>
+    </>
+  );
+}
+
 const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : bytes > 0 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : 'nothing');
 
 /** Footprints recorded in this browser: whether, for how long, and what they take — each deletable. */
@@ -1284,6 +1379,7 @@ export function Settings(props: { onClose(): void }) {
             </Show>
             <Show when={section() === 'telegram'}>
               <TelegramSection />
+              <SoundsSection />
             </Show>
             <Show when={section() === 'trading'}>
               <Show when={tradingOpen()} fallback={<p class="dim">{tl('Sign in (Account, above) to add trading accounts.')}</p>}>

@@ -235,7 +235,7 @@ export function announce(a: Alert, value: number, from: number | null): void {
   const way = rose(a.condition, a.price, a.startPrice ?? from);
   const body = `${a.message ? `${a.message} · ` : ''}${onClose(a.condition) ? 'close' : 'price'} ${formatPrice(value, digitsFor(a.market, value))}`;
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
-  // The tones, and a notice from the system when the page is out of sight (lib/alert-ring).
+  // The sound set in Settings, and a notice from the system when the page is out of sight (lib/alert-ring).
   void import('./alert-ring').then((m) => m.ring(a.id, title, body, () => openMarket(a.market)));
 }
 
