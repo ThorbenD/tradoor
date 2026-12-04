@@ -48,7 +48,9 @@ pub const QUOTA: usize = 100;
 /// again over its bars, so 1m scripts run in the page alone.
 pub const SCRIPT_MIN_MS: i64 = 5 * 60_000;
 /// What a script alert's market counts for against `QUOTA`.
-pub const SCRIPT_WEIGHT: usize = 2;
+pub const SCRIPT_WEIGHT: usize = 5;
+/// The shortest timeframe weighed here at all: seconds bars are the page's.
+pub const RULE_MIN_MS: i64 = 60_000;
 /// Bars of an alert's timeframe a rule is weighed over: as many as the page weighs.
 const LOOKBACK: usize = 1000;
 /// Base bars kept a market at most, for a timeframe folded from many.
@@ -57,13 +59,64 @@ const MAX_BASE: usize = 6000;
 const SETTLE_MS: i64 = 3_000;
 /// A bar that closed longer ago than this is not told: a restart does not wake old news.
 const STALE_MS: i64 = 10 * 60_000;
-/// After a failed read, how long before the next.
+/// After a failed read, how long before the next, doubling to at most `MAX_RETRY_MS`.
 const RETRY_MS: i64 = 30_000;
+const MAX_RETRY_MS: i64 = 30 * 60_000;
 /// Markets and base intervals kept at once, whatever the alerts ask.
 const MAX_SERIES: usize = 400;
 /// Reads in flight at once: a watchlist's markets close together.
 const READS_AT_ONCE: usize = 8;
 const TICK: Duration = Duration::from_secs(2);
+/// Request weight a minute these reads may spend at an exchange, well under
+/// what it allows an address (Binance 2400 for futures, Bybit far more): the
+/// recorder and the rest of the server read from the same address.
+const WEIGHT_A_MIN: u32 = 600;
+
+/// What these reads have spent at each exchange this minute, and until when an
+/// exchange that said "too many" is left alone. One that is asked on after a
+/// 429 bans the address (418), and that would stop far more than alerts.
+#[derive(Default)]
+struct Gate {
+    spent: std::sync::Mutex<HashMap<Exchange, (i64, u32)>>,
+    paused: std::sync::Mutex<HashMap<Exchange, i64>>,
+}
+
+impl Gate {
+    /// Spend `weight` at the exchange now, if this minute has room and it is not paused.
+    fn take(&self, exchange: Exchange, weight: u32, now: i64) -> bool {
+        if self.paused.lock().unwrap_or_else(|e| e.into_inner()).get(&exchange).is_some_and(|&until| until > now) {
+            return false;
+        }
+        let mut spent = self.spent.lock().unwrap_or_else(|e| e.into_inner());
+        let minute = now.div_euclid(60_000);
+        let (at, used) = spent.entry(exchange).or_insert((minute, 0));
+        if *at != minute {
+            (*at, *used) = (minute, 0);
+        }
+        if *used + weight > WEIGHT_A_MIN {
+            return false;
+        }
+        *used += weight;
+        true
+    }
+
+    fn pause(&self, exchange: Exchange, until: i64) {
+        let mut paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        let held = paused.entry(exchange).or_insert(until);
+        *held = (*held).max(until);
+    }
+}
+
+/// What Binance counts a klines request of `limit` bars as; Bybit, one.
+fn weight(exchange: Exchange, limit: u32) -> u32 {
+    match (exchange, limit) {
+        (Exchange::Binance, ..100) => 1,
+        (Exchange::Binance, 100..500) => 2,
+        (Exchange::Binance, 500..=1000) => 5,
+        (Exchange::Binance, _) => 10,
+        _ => 1,
+    }
+}
 const REFRESH_MS: i64 = 15_000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +177,8 @@ pub fn served(alerts: &[Asked], account: bool) -> HashMap<i64, Vec<String>> {
     }
     let mut used = 0;
     for a in alerts {
-        if a.script && !ChartTimeframe::parse(&a.timeframe).is_some_and(|tf| tf.approx_ms() >= SCRIPT_MIN_MS) {
+        let shortest = if a.script { SCRIPT_MIN_MS } else { RULE_MIN_MS };
+        if !ChartTimeframe::parse(&a.timeframe).is_some_and(|tf| tf.approx_ms() >= shortest) {
             continue;
         }
         let mine: Vec<String> = a.markets.iter().filter(|m| readable(m)).cloned().collect();
@@ -149,6 +203,18 @@ struct Series {
     warmed: usize,
     /// When it is next read.
     due: i64,
+    /// Reads failed in a row: a market the exchange does not know is asked
+    /// again ever more rarely, not every half minute for good.
+    failures: u32,
+}
+
+/// How long after a failed read the next: a read held back by the minute's
+/// weight goes at the next minute, a refused one waits longer each time.
+fn retry_after(failures: u32, held_back: bool, now: i64) -> i64 {
+    if held_back {
+        return (now.div_euclid(60_000) + 1) * 60_000 + 500;
+    }
+    now + (RETRY_MS << failures.min(6)).min(MAX_RETRY_MS)
 }
 
 /// The base interval's own timeframe, for when its bars close.
@@ -235,8 +301,11 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
 }
 
 /// A market's bars at `interval`, `limit` of them ending at `end` (or now), oldest first.
-async fn fetch(http: &reqwest::Client, market: &MarketRef, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
+async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
     let exchange = market.venue.exchange();
+    if !gate.take(exchange, weight(exchange, limit), now_ms()) {
+        bail!("waiting: this minute's reads at {} are spent, or it asked to wait", market.venue.id());
+    }
     let url = match exchange {
         Exchange::Binance => binance::klines_url(binance::default_rest(market.venue), market, interval, None, end, limit),
         Exchange::Bybit => bybit::klines_url(bybit::REST, market, interval, None, end, limit),
@@ -244,6 +313,13 @@ async fn fetch(http: &reqwest::Client, market: &MarketRef, interval: Interval, e
     };
     let resp = http.get(&url).send().await?;
     let status = resp.status();
+    if status.as_u16() == 429 || status.as_u16() == 418 {
+        // Waited out as the exchange says, longer after a ban.
+        let said = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok()).unwrap_or(60);
+        let wait = if status.as_u16() == 418 { said.max(300) } else { said.max(30) };
+        gate.pause(exchange, now_ms() + wait.min(3600) * 1000);
+        tracing::warn!(exchange = market.venue.id(), status = status.as_u16(), wait, "an exchange asks rule alerts to wait");
+    }
     let body = resp.text().await?;
     if !status.is_success() {
         bail!("{status} from {url}");
@@ -259,19 +335,19 @@ async fn fetch(http: &reqwest::Client, market: &MarketRef, interval: Interval, e
 }
 
 /// The series read whole when it holds too few, else its last three bars.
-async fn top_up(http: &reqwest::Client, market: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
+async fn top_up(http: &reqwest::Client, gate: &Gate, market: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
     let m = MarketRef::parse(market).ok_or_else(|| anyhow::anyhow!("{market} is not a market"))?;
     if series.warmed >= series.need {
-        let fresh = fetch(http, &m, interval, None, 3).await?;
+        let fresh = fetch(http, gate, &m, interval, None, 3).await?;
         merge(&mut series.bars, fresh, series.need);
         return Ok(());
     }
     let page = if m.venue.exchange() == Exchange::Binance { binance::max_klines(m.venue) } else { 1000 };
-    let mut bars = fetch(http, &m, interval, None, page).await?;
+    let mut bars = fetch(http, gate, &m, interval, None, page).await?;
     // Back a page at a time, while the exchange has more.
     while bars.len() < series.need {
         let Some(oldest) = bars.first().map(|c| c.open_time) else { break };
-        let older = fetch(http, &m, interval, Some(oldest - 1), page).await?;
+        let older = fetch(http, gate, &m, interval, Some(oldest - 1), page).await?;
         if older.is_empty() {
             break;
         }
@@ -336,7 +412,11 @@ pub fn weigh_scripts(bars: &[Candle], scripts: &[(i64, Script)]) -> Vec<(i64, Re
 /// Each rule weighed on the newest closed bar of `bars`, the studies they read
 /// worked out once: the ids that fired.
 pub fn weigh(bars: &[Candle], rules: &[(i64, String)]) -> Vec<i64> {
-    let parsed: Vec<(i64, Rule)> = rules.iter().filter_map(|(id, r)| Rule::parse(r).ok().map(|r| (*id, r))).collect();
+    // Equal rules, however many readers hold one, are weighed once.
+    let mut texts: Vec<&str> = rules.iter().map(|(_, r)| r.as_str()).collect();
+    texts.sort_unstable();
+    texts.dedup();
+    let parsed: Vec<(&str, Rule)> = texts.into_iter().filter_map(|t| Rule::parse(t).ok().map(|r| (t, r))).collect();
     let mut specs = Vec::new();
     for (_, rule) in &parsed {
         for spec in rule.studies() {
@@ -346,7 +426,8 @@ pub fn weigh(bars: &[Candle], rules: &[(i64, String)]) -> Vec<i64> {
         }
     }
     let studies: Vec<_> = specs.iter().map(|s| compute_study_with(s, bars, &StudyInputs::default())).collect();
-    parsed.iter().filter(|(_, rule)| rule.evaluate(bars, &studies).is_ok_and(|f| f.last() == Some(&true))).map(|(id, _)| *id).collect()
+    let held: Vec<&str> = parsed.iter().filter(|(_, rule)| rule.evaluate(bars, &studies).is_ok_and(|f| f.last() == Some(&true))).map(|(t, _)| *t).collect();
+    rules.iter().filter(|(_, r)| held.contains(&r.as_str())).map(|(id, _)| *id).collect()
 }
 
 async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Option<Arc<Notifier>>) {
@@ -357,6 +438,8 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
     let mut series: HashMap<(String, Interval), Series> = HashMap::new();
     // The newest closed bar weighed, a market and timeframe.
     let mut weighed: HashMap<(String, String), i64> = HashMap::new();
+    let gate = Gate::default();
+    let mut over_cap = 0;
     loop {
         let now = now_ms();
         if now - read_at >= REFRESH_MS {
@@ -373,34 +456,50 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, notify: Optio
         }
 
         // The series the alerts need, each as deep as its deepest timeframe asks.
-        let mut need: HashMap<(String, Interval), usize> = HashMap::new();
+        // Past `MAX_SERIES`, the ones most alerts ask for are kept, the same ones every time.
+        let mut need: HashMap<(String, Interval), (usize, usize)> = HashMap::new();
         for a in &alerts {
             let Some(tf) = ChartTimeframe::parse(&a.timeframe) else { continue };
             let n = need.entry((a.market.clone(), tf.source().interval)).or_default();
-            *n = (*n).max(base_need(tf));
+            (n.0, n.1) = (n.0.max(base_need(tf)), n.1 + 1);
         }
-        series.retain(|k, _| need.contains_key(k));
+        let mut need: Vec<((String, Interval), (usize, usize))> = need.into_iter().collect();
+        need.sort_unstable_by(|(ka, (_, a)), (kb, (_, b))| b.cmp(a).then_with(|| (&ka.0, ka.1.as_str()).cmp(&(&kb.0, kb.1.as_str()))));
+        if need.len() > MAX_SERIES && need.len() != over_cap {
+            tracing::warn!(series = need.len(), kept = MAX_SERIES, "more markets than rule alerts read here; the least asked are left to the page");
+        }
+        over_cap = need.len();
+        need.truncate(MAX_SERIES);
+        series.retain(|k, _| need.iter().any(|(n, _)| n == k));
         weighed.retain(|(m, tf), _| alerts.iter().any(|a| &a.market == m && &a.timeframe == tf));
-        for (key, n) in need.into_iter().take(MAX_SERIES) {
+        for (key, (n, _)) in need {
             series.entry(key).or_default().need = n;
         }
 
         // Read what is due, a few at once, then weigh the timeframes on what was read.
         let mut read_now: Vec<(String, Interval)> = Vec::new();
-        let due: Vec<(String, Interval)> = series.iter().filter(|(_, s)| s.due <= now).map(|(k, _)| k.clone()).collect();
+        // Top-ups first, small and due at a close; a series read whole waits its turn.
+        let mut due: Vec<(bool, (String, Interval))> = series.iter().filter(|(_, s)| s.due <= now).map(|(k, s)| (s.warmed < s.need, k.clone())).collect();
+        due.sort_unstable_by_key(|(whole, _)| *whole);
+        let due: Vec<(String, Interval)> = due.into_iter().map(|(_, k)| k).collect();
         for batch in due.chunks(READS_AT_ONCE) {
             let mut taken: Vec<((String, Interval), Series)> = batch.iter().map(|k| (k.clone(), series.remove(k).unwrap_or_default())).collect();
-            let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| top_up(&http, market, *interval, s))).await;
+            let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| top_up(&http, &gate, market, *interval, s))).await;
             for (((market, interval), mut s), result) in taken.into_iter().zip(results) {
                 match result {
                     Ok(()) => {
+                        s.failures = 0;
                         let frame = base_frame(interval);
                         s.due = frame.end(frame.align(now_ms())) + SETTLE_MS;
                         read_now.push((market.clone(), interval));
                     }
                     Err(e) => {
-                        tracing::warn!(market = %market, interval = interval.as_str(), error = %e, "reading bars for rule alerts");
-                        s.due = now + RETRY_MS;
+                        let held_back = e.to_string().starts_with("waiting");
+                        if !held_back {
+                            s.failures += 1;
+                            tracing::warn!(market = %market, interval = interval.as_str(), failures = s.failures, error = %e, "reading bars for rule alerts");
+                        }
+                        s.due = retry_after(s.failures, held_back, now);
                     }
                 }
                 series.insert((market, interval), s);
@@ -531,7 +630,24 @@ mod tests {
         assert!(!got.contains_key(&1), "a 1m script runs in the page");
         assert_eq!(got[&2].len(), QUOTA / SCRIPT_WEIGHT);
         assert!(!got.contains_key(&3) && !got.contains_key(&4), "the quota is spent");
+        let got = served(&[asked(1, one("binance-spot:BTCUSDT")), Asked { timeframe: "5s".into(), ..asked(2, one("binance-spot:BTCUSDT")) }], true);
+        assert!(got.contains_key(&1) && !got.contains_key(&2), "seconds bars are the page's alone");
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("okx-perp:BTCUSDT"));
+    }
+
+    #[test]
+    fn reads_keep_to_a_minutes_weight_and_wait_when_asked() {
+        let gate = Gate::default();
+        let t = 1_000 * 60_000;
+        assert!((0..WEIGHT_A_MIN).all(|_| gate.take(Exchange::Binance, 1, t)));
+        assert!(!gate.take(Exchange::Binance, 1, t + 1), "the minute is spent");
+        assert!(gate.take(Exchange::Bybit, 1, t + 1), "another exchange has its own");
+        assert!(gate.take(Exchange::Binance, 5, t + 60_000), "a new minute");
+        gate.pause(Exchange::Binance, t + 200_000);
+        assert!(!gate.take(Exchange::Binance, 1, t + 120_000) && gate.take(Exchange::Binance, 1, t + 200_001));
+        assert_eq!(retry_after(0, true, t + 5_000), t + 60_500, "held back: the next minute");
+        assert_eq!([1, 2, 3, 20].map(|f| retry_after(f, false, t) - t), [60_000, 120_000, 240_000, MAX_RETRY_MS], "refused: longer each time");
+        assert_eq!([weight(Exchange::Binance, 3), weight(Exchange::Binance, 1000), weight(Exchange::Binance, 1500), weight(Exchange::Bybit, 1000)], [1, 5, 10, 1]);
     }
 
     #[test]
@@ -569,5 +685,100 @@ mod tests {
         assert!(run_script(&bars, &heavy).unwrap_err().contains("too long"));
         let same = weigh_scripts(&bars, &[(1, script("alert(close > 10)")), (2, script("alert(close > 10)")), (3, script("alert(close > 99)"))]);
         assert_eq!(same, [(1, Ok(Some(String::new()))), (2, Ok(Some(String::new()))), (3, Ok(None))]);
+    }
+
+    /// Timings for the load estimate: `cargo test --release -p tradoor-server -- --ignored --nocapture cost_of`.
+    #[test]
+    #[ignore]
+    fn cost_of_a_close() {
+        use std::time::Instant;
+        let mut x = 50_000.0_f64;
+        let mut seed = 7u64;
+        let bars: Vec<Candle> = (0..LOOKBACK as i64)
+            .map(|i| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let r = ((seed >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
+                let o = x;
+                x *= 1.0 + r * 0.01;
+                Candle { open_time: i * 3_600_000, open: o, high: o.max(x) * 1.002, low: o.min(x) * 0.998, close: x, volume: 100.0 + r.abs() * 900.0, quote_volume: None, taker_buy: None }
+            })
+            .collect();
+        let time = |what: &str, n: u32, f: &mut dyn FnMut()| {
+            f();
+            let t = Instant::now();
+            for _ in 0..n {
+                f();
+            }
+            println!("{what}: {:.3} ms", t.elapsed().as_secs_f64() * 1000.0 / f64::from(n));
+        };
+        let usual = ["rsi:14/rsi crossing_down 30", "stochrsi/k crossing_up stochrsi/d", "ema:9/ema crossing_up ema:21/ema", "sma:50/sma crossing_up sma:200/sma", "close crossing_up vwap/vwap", "macd:12:26:9/macd crossing_up macd:12:26:9/signal", "close crossing_up bb:20:2/upper", "volume greater 2x20", "rsi:14/rsi bull_div 5:5:60", "close moving_up:12 5"];
+        let one = vec![(1, usual[0].to_string())];
+        time("1 rule", 200, &mut || drop(weigh(&bars, &one)));
+        let ten_same: Vec<(i64, String)> = (0..10).map(|i| (i, usual[1].to_string())).collect();
+        time("10 users, the same rule", 200, &mut || drop(weigh(&bars, &ten_same)));
+        let mix: Vec<(i64, String)> = usual.iter().enumerate().map(|(i, r)| (i as i64, r.to_string())).collect();
+        time("10 different usual rules", 200, &mut || drop(weigh(&bars, &mix)));
+        let many: Vec<(i64, String)> = (0..500).map(|i| (i, format!("ema:{}/ema crossing_up ema:{}/ema & rsi:{}/rsi less 40", 5 + i % 100, 110 + i % 90, 5 + i % 40))).collect();
+        time("500 rules, each its own lengths", 5, &mut || drop(weigh(&bars, &many)));
+        let script = |src: &str| vec![(1, Script { name: "s".into(), source: src.into(), inputs: vec![] })];
+        let usual_script = script("fast = ema(close, 9)\nslow = ema(close, 21)\nr = rsi(close, 14)\nplot(fast, \"Fast\")\nalert(crossover(fast, slow) and r < 60, \"Up \" + str(close))");
+        time("usual script", 50, &mut || drop(weigh_scripts(&bars, &usual_script)));
+        let heavy = script("s = 0\nfor i = 0 to 9999 {\n  for j = 0 to 999 {\n    s = s + j\n  }\n}\nalert(s > 0)");
+        let got = weigh_scripts(&bars, &heavy);
+        println!("heaviest script: {:?}", got[0].1.as_ref().map(|_| "ran").map_err(|e| e.chars().take(60).collect::<String>()));
+        time("heaviest script (to its step limit)", 5, &mut || drop(weigh_scripts(&bars, &heavy)));
+    }
+
+    /// 5000 readers' alerts held and one close where every series closes at
+    /// once: `cargo test --release -p tradoor-server -- --ignored --nocapture a_close_for`.
+    #[test]
+    #[ignore]
+    fn a_close_for_five_thousand_readers() {
+        use std::time::Instant;
+        let rss = || std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok())).unwrap_or(0.0) / 1024.0;
+        let start = rss();
+        let mut seed = 11u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64
+        };
+        // MAX_SERIES markets × base intervals, LOOKBACK + 1 bars each.
+        let series: Vec<Vec<Candle>> = (0..MAX_SERIES)
+            .map(|_| {
+                let mut x = 100.0 + next() * 1000.0;
+                (0..=LOOKBACK as i64)
+                    .map(|i| {
+                        let o = x;
+                        x *= 1.0 + (next() - 0.5) * 0.01;
+                        Candle { open_time: i * 60_000, open: o, high: o.max(x) * 1.001, low: o.min(x) * 0.999, close: x, volume: 10.0 + next() * 90.0, quote_volume: Some(1.0), taker_buy: Some(5.0) }
+                    })
+                    .collect()
+            })
+            .collect();
+        let held_series = rss() - start;
+        let usual = ["rsi:14/rsi crossing_down 30", "rsi:14/rsi crossing_up 70", "stochrsi/k crossing_up stochrsi/d", "ema:9/ema crossing_up ema:21/ema", "sma:50/sma crossing_up sma:200/sma", "close crossing_up vwap/vwap", "macd:12:26:9/macd crossing_up macd:12:26:9/signal", "volume greater 2x20", "close crossing_up ema:200/ema", "rsi:14/rsi bull_div 5:5:60"];
+        // 35 000 rule alerts and 10 000 watchlist markets over the series, 500 scripts.
+        let before = rss();
+        let alerts: Vec<Watched> = (0..45_000)
+            .map(|i| {
+                let lengths = if next() < 0.3 { format!("ema:{}/ema crossing_up ema:21/ema", [5, 8, 10, 12, 13, 20][i % 6]) } else { usual[i % usual.len()].to_string() };
+                Watched { id: i as i64, owner: format!("loadtest-{:05}", i / 9), market: format!("binance-perp:C{}USDT", i % MAX_SERIES), watchlist: false, rule: lengths, script: None, timeframe: "1m".into(), created_at: 0, last_bar: None }
+            })
+            .collect();
+        let held_alerts = rss() - before;
+        let script = Script { name: "Cross".into(), source: "fast = ema(close, 9)\nslow = ema(close, 21)\nalert(crossover(fast, slow), \"Up \" + str(close))".into(), inputs: vec![] };
+        let t = Instant::now();
+        let mut fired = 0;
+        let mut peak = 0.0_f64;
+        for (k, bars) in series.iter().enumerate() {
+            let market = format!("binance-perp:C{k}USDT");
+            let rules: Vec<(i64, String)> = alerts.iter().filter(|a| a.market == market).map(|a| (a.id, a.rule.clone())).collect();
+            let scripts: Vec<(i64, Script)> = (0..if k < 250 { 2 } else { 0 }).map(|j| (j, script.clone())).collect();
+            fired += weigh(bars, &rules).len();
+            fired += weigh_scripts(bars, &scripts).iter().filter(|(_, r)| matches!(r, Ok(Some(_)))).count();
+            peak = peak.max(rss());
+        }
+        println!("series held: {held_series:.1} MB, alerts held: {held_alerts:.1} MB");
+        println!("one close of all {MAX_SERIES} series, {} alerts: {:.0} ms, {fired} fired, peak RSS {:.1} MB above start", alerts.len(), t.elapsed().as_secs_f64() * 1000.0, peak - start);
     }
 }
