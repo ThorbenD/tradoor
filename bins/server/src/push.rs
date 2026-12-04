@@ -42,8 +42,8 @@ const TTL_SECS: u32 = 6 * 3600;
 const RECORD_SIZE: u32 = 4096;
 /// Push services take about 4 kB; the body is cut well under it.
 const MAX_BODY: usize = 1500;
-const QUEUE: usize = 512;
-const SEND_GAP: Duration = Duration::from_millis(50);
+const QUEUE: usize = 4096;
+const SEND_GAP: Duration = Duration::from_millis(20);
 /// Devices one browser id may keep: a phone, a laptop, a few more.
 const MAX_DEVICES: i64 = 10;
 

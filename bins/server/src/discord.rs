@@ -35,10 +35,12 @@ const API: &str = "https://discord.com/api/v10";
 const GATEWAY: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
 /// How long an authorize page may stay open before its state is no good.
 const STATE_GOOD_FOR: i64 = 15 * 60_000;
-/// Discord allows five messages in five seconds to one channel; this stays under it.
-const SEND_GAP: Duration = Duration::from_millis(250);
+/// Discord allows a bot fifty requests a second, and five messages in five
+/// seconds to one channel; these stay under both.
+const SEND_GAP: Duration = Duration::from_millis(100);
+const CHANNEL_GAP: Duration = Duration::from_millis(1100);
 /// Messages waiting to go out; past this they are dropped, as on Telegram.
-const QUEUE: usize = 256;
+const QUEUE: usize = 8192;
 /// Discord's limit is 2000 characters a message.
 const MAX_TEXT: usize = 1900;
 /// The message flag that keeps a chart link from unfolding into a preview.
@@ -316,7 +318,11 @@ async fn answer(res: reqwest::Result<reqwest::Response>, secret: &str) -> Result
 
 /// One message at a time, spaced out, and waiting when Discord says to.
 async fn send_queued(discord: Arc<Discord>, mut rx: mpsc::Receiver<(i64, String)>) {
+    let mut last: std::collections::HashMap<i64, std::time::Instant> = std::collections::HashMap::new();
     while let Some((channel, text)) = rx.recv().await {
+        if let Some(wait) = last.get(&channel).map(|t| CHANNEL_GAP.saturating_sub(t.elapsed())).filter(|w| !w.is_zero()) {
+            sleep(wait).await;
+        }
         let outcome = match discord.send_now(channel, &text).await {
             Ok(_) => Outcome::Sent,
             Err(e) if e.status == 429 => {
@@ -330,6 +336,10 @@ async fn send_queued(discord: Arc<Discord>, mut rx: mpsc::Receiver<(i64, String)
             }
         };
         crate::notify::count(&discord.pool, "discord", outcome).await;
+        last.insert(channel, std::time::Instant::now());
+        if last.len() > 10_000 {
+            last.retain(|_, t| t.elapsed() < CHANNEL_GAP);
+        }
         sleep(SEND_GAP).await;
     }
 }

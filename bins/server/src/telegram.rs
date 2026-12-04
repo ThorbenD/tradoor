@@ -32,13 +32,15 @@ use crate::dns::Doh;
 /// How long a link code is good for: long enough to walk to the phone.
 const CODE_GOOD_FOR: i64 = 15 * 60_000;
 const CODE_LEN: usize = 16;
-/// Telegram allows about one message a second to a chat; this stays under it.
-const SEND_GAP: Duration = Duration::from_millis(250);
+/// Telegram allows a bot about thirty messages a second, and one a second to a
+/// chat; these stay under both.
+const SEND_GAP: Duration = Duration::from_millis(40);
+const CHAT_GAP: Duration = Duration::from_millis(1100);
 /// Seconds Telegram holds a poll open with nothing to say.
 const POLL_SECS: u64 = 25;
 /// Messages waiting to go out. Past this the oldest are dropped rather than
 /// holding up an alert: a notification late by minutes is worse than missing.
-const QUEUE: usize = 256;
+const QUEUE: usize = 8192;
 /// Telegram lets a bot take back its own message for 48 hours, so a window must
 /// leave room to sweep before that runs out.
 pub const MAX_CLEAR_HOURS: i32 = 47;
@@ -93,6 +95,11 @@ impl Telegram {
         let url = format!("https://api.telegram.org/bot{}/{method}", self.token);
         let res = self.http.post(url).header("content-type", "application/json").body(body.to_string()).send().await.map_err(|e| anyhow::anyhow!("{method}: {}", strip_token(&e.to_string(), &self.token)))?;
         let body: Value = serde_json::from_slice(&res.bytes().await?)?;
+        // Too many: Telegram says how long to wait, and every message waits that long.
+        if let Some(wait) = body["parameters"]["retry_after"].as_u64() {
+            tracing::warn!(method, wait, "telegram asks to slow down");
+            sleep(Duration::from_secs(wait.min(60))).await;
+        }
         if body["ok"] != true {
             anyhow::bail!("{method}: {}", body["description"].as_str().unwrap_or("Telegram refused it"));
         }
@@ -181,7 +188,11 @@ pub fn fresh_code() -> String {
 /// One message at a time, spaced out: Telegram counts messages per chat and
 /// answers a burst with `429`.
 async fn send_queued(telegram: Arc<Telegram>, mut rx: mpsc::Receiver<(i64, String, Option<i32>)>) {
+    let mut last: std::collections::HashMap<i64, std::time::Instant> = std::collections::HashMap::new();
     while let Some((chat_id, text, clear_after)) = rx.recv().await {
+        if let Some(wait) = last.get(&chat_id).map(|t| CHAT_GAP.saturating_sub(t.elapsed())).filter(|w| !w.is_zero()) {
+            sleep(wait).await;
+        }
         let body = json!({ "chat_id": chat_id, "text": text, "disable_web_page_preview": true });
         match telegram.call("sendMessage", body).await {
             // Only a message the bot can still name can be taken back later.
@@ -197,6 +208,10 @@ async fn send_queued(telegram: Arc<Telegram>, mut rx: mpsc::Receiver<(i64, Strin
                 }
             }
             Err(e) => tracing::warn!(chat = chat_id, error = %e, "sending a telegram message"),
+        }
+        last.insert(chat_id, std::time::Instant::now());
+        if last.len() > 10_000 {
+            last.retain(|_, t| t.elapsed() < CHAT_GAP);
         }
         sleep(SEND_GAP).await;
     }
@@ -607,8 +622,18 @@ pub fn rule_text(market: &str, title: &str, timeframe: &str, close: f64, message
 
 /// A script's text and the alert's own message, a line each, where there are any.
 pub fn joined(text: Option<&str>, message: Option<&str>) -> Option<String> {
-    let parts: Vec<&str> = [text, message].into_iter().flatten().map(str::trim).filter(|t| !t.is_empty()).collect();
+    let parts: Vec<String> = [text, message].into_iter().flatten().map(str::trim).filter(|t| !t.is_empty()).map(unlinked).collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+/// A reader's own words with every address taken out: a message goes out under
+/// the bot's name, and a chat linked by a trick must not become a way to send
+/// someone a link they would trust.
+pub fn unlinked(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split(' ').map(|w| if crate::messenger::has_link(w) { "[link removed]" } else { w }).collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A rule alert the server fired at a close, for the chat's one message about that close.
@@ -678,7 +703,7 @@ pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: 
         notify.send_to_owner(owner, |offset| rule_text(&market, &title, &timeframe, value, note.as_deref(), at, offset)).await;
         return;
     }
-    let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get(4), alert.get(9));
+    let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get::<_, Option<String>>(4).map(|n| unlinked(&n)), alert.get(9));
     let from = start.or(approach);
     notify.send_to_owner(owner, |offset| alert_text(&market, &condition, level, value, from, note.as_deref(), at, offset)).await;
 }
@@ -789,6 +814,13 @@ mod tests {
         let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
         let text = rule_text("binance-perp:BTCUSDT", "RSI 14 Crossing Down 30", "4h", 83_734.9, Some(" watch the bounce "), at, 0);
         assert_eq!(text, "BTCUSDT.P 4h · RSI 14 Crossing Down 30\nclose 83,734.90 — 2026-09-24 22:05 UTC\nwatch the bounce");
+    }
+
+    #[test]
+    fn a_readers_own_words_go_out_with_no_address_in_them() {
+        assert_eq!(unlinked("buy now https://evil.example/x\nor t.me/scam ok"), "buy now [link removed]\nor [link removed] ok");
+        assert_eq!(unlinked("RSI 28.5 at 51,000.10 $BTC"), "RSI 28.5 at 51,000.10 $BTC");
+        assert_eq!(joined(Some("see www.evil.com"), Some("note")).as_deref(), Some("see [link removed]\nnote"));
     }
 
     #[test]
