@@ -190,17 +190,22 @@ async function fetchExchange(url: string): Promise<Response> {
     try {
       const res = await fetch(url, { signal: abort.signal });
       clearTimeout(timer);
-      // Begun: the body has what is left of the whole answer's time.
-      setTimeout(() => abort.abort(), WHOLE_MS - (Date.now() - started));
-      reached(host);
-      return res;
+      // 418 and 429 are this address banned or counted out, not the market
+      // having nothing: the server asks instead, as for a network that refuses.
+      if (res.status !== 418 && res.status !== 429) {
+        // Begun: the body has what is left of the whole answer's time.
+        setTimeout(() => abort.abort(), WHOLE_MS - (Date.now() - started));
+        reached(host);
+        return res;
+      }
+      void res.body?.cancel();
     } catch (e) {
       clearTimeout(timer);
       // A TypeError is the network refusing, an abort the network saying
       // nothing; neither is the exchange answering.
       if (!(e instanceof TypeError) && !(e instanceof DOMException && e.name === 'AbortError')) throw e;
-      block(host);
     }
+    block(host);
   }
   const abort = new AbortController();
   setTimeout(() => abort.abort(), WHOLE_MS);

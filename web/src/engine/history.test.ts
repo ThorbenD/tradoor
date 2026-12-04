@@ -9,14 +9,27 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 import { concatCols, emptyCols, sameCols, Series } from './history.ts';
 import { parseMarket } from '../lib/markets.ts';
+import { isBlocked, reached } from './reach.ts';
 
 const MINUTE = 60_000;
 
-/** Binance's perpetual klines of a minute up to `until`, the forming one included, as its REST answers. */
-function fakeBinance(until: () => number): () => void {
+/**
+ * Binance's perpetual klines of a minute up to `until`, the forming one included,
+ * as its REST answers; and as the server's relay does. `direct` answers a request
+ * straight from the page with a status in place of the bars, as a banned address gets.
+ */
+function fakeBinance(until: () => number, direct?: { status: number; asked: number }, relayed = { asked: 0 }): () => void {
   const real = globalThis.fetch;
   globalThis.fetch = ((input: string | URL | Request) => {
-    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    let href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (href.startsWith('/api/relay/rest?')) {
+      relayed.asked += 1;
+      href = new URLSearchParams(href.slice(href.indexOf('?'))).get('url')!;
+    } else if (direct) {
+      direct.asked += 1;
+      return Promise.resolve(new Response('{"code":-1003}', { status: direct.status }));
+    }
+    const url = new URL(href);
     const limit = Number(url.searchParams.get('limit'));
     const end = Math.min(Number(url.searchParams.get('endTime') ?? until()), until());
     const start = Number(url.searchParams.get('startTime') ?? end - (limit - 1) * MINUTE);
@@ -56,4 +69,24 @@ Deno.test('bars brought again unchanged are known as the same, and one changed f
   assertEquals(sameCols(cols([1, 2, 3]), cols([1, 2])), false, 'a bar more');
   assertEquals(sameCols(cols([9, 2, 3]), cols([1, 2, 3])), false, 'an older bar put right');
   assertEquals(sameCols(emptyCols(), concatCols([emptyCols()])), true);
+});
+
+Deno.test('an address banned or counted out by the exchange gets its bars through the server', async () => {
+  for (const status of [418, 429]) {
+    const now = Date.now();
+    const direct = { status, asked: 0 };
+    const relayed = { asked: 0 };
+    const restore = fakeBinance(() => now, direct, relayed);
+    try {
+      const series = new Series(`binance-perp:BTCUSDT|1m|${status}`, parseMarket('binance-perp:BTCUSDT')!, '1m', 'exchange', []);
+      await series.ensure(20);
+      assertEquals(series.cols.time[series.cols.time.length - 1], Math.floor(now / MINUTE) * MINUTE - MINUTE, `the bars came in past a ${status}`);
+      assertEquals(direct.asked, 1, 'asked straight once');
+      assertEquals(relayed.asked > 0, true, 'then through the relay');
+      assertEquals(isBlocked('fapi.binance.com'), true, 'and the host goes through the relay for a while');
+    } finally {
+      reached('fapi.binance.com');
+      restore();
+    }
+  }
 });
