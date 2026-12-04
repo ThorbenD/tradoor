@@ -182,7 +182,14 @@ export function RuleAlertForm(props: {
         {tl('Start from')}
         <select value="" onChange={(e) => (choosePreset(e.currentTarget.value), (e.currentTarget.value = ''))}>
           <option value="">{tl('A preset…')}</option>
-          <For each={ready()}>{(p) => <option value={p.label}>{tl(p.label)}</option>}</For>
+          <Show when={ready().some((p) => p.mine)}>
+            <optgroup label={tl('On your chart')}>
+              <For each={ready().filter((p) => p.mine)}>{(p) => <option value={p.label}>{tl(p.label)}</option>}</For>
+            </optgroup>
+          </Show>
+          <optgroup label={tl('From tradoor')}>
+            <For each={ready().filter((p) => !p.mine)}>{(p) => <option value={p.label}>{tl(p.label)}</option>}</For>
+          </optgroup>
         </select>
       </label>
       <Index each={rows()}>

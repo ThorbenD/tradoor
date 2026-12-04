@@ -40,7 +40,7 @@ Deno.test('presets cross every pair of averages shorter over longer', () => {
   const list = presets([meta('ema:200', 'EMA 200', [['ema', 'EMA 200']]), meta('ema:21', 'EMA 21', [['ema', 'EMA 21']])]);
   const golden = list.find((p) => p.label === 'EMA 21 crosses above EMA 200')!;
   assertEquals(writeRule(golden.rows, false), 'ema:21/ema crossing_up ema:200/ema');
-  assertEquals(list.at(-3)!.label.startsWith('Volume spike'), true);
+  assertEquals(list.at(-4)!.label.startsWith('Volume spike'), true);
 });
 
 Deno.test('a row is filled when the fields its condition reads are', () => {
@@ -68,5 +68,20 @@ Deno.test('the usual presets come with an empty chart, and once where the chart 
   for (const want of ['Price crosses above VWAP', 'EMA 9 crosses above EMA 21', 'Golden cross (SMA 50 above SMA 200)', 'MACD crosses above Signal', 'Stoch RSI: %K crosses above %D']) assertEquals(empty.includes(want), true, want);
   const withRsi = presets([meta('rsi:14', 'RSI 14', [['rsi', 'RSI 14']])]);
   assertEquals(withRsi.filter((p) => writeRule(p.rows, false) === 'rsi:14/rsi crossing_down 30').length, 1);
-  assertEquals(withRsi.at(-3)!.label.startsWith('Volume spike'), true);
+  assertEquals(withRsi.at(-4)!.label.startsWith('Volume spike'), true);
+  assertEquals(withRsi.filter((p) => p.mine).length, 6, "the chart's RSI gives its own six, marked as the reader's");
+  assertEquals(withRsi.some((p) => !p.mine && p.label === 'Close back inside Bollinger (20, 2)'), true);
+});
+
+Deno.test("the chart's VWAP offers presets on its own lines, its bands and last period's levels", () => {
+  const vwap = meta('vwap:1:1:2:0', 'VWAP Week ±1 ±2', [['vwap', 'VWAP'], ['upper1', 'Upper 1'], ['lower1', 'Lower 1'], ['upper2', 'Upper 2'], ['lower2', 'Lower 2'], ['prevVah', 'pVAH'], ['prevVwap', 'pVWAP'], ['prevVal', 'pVAL']]);
+  const list = presets([vwap]);
+  const rule = (label: string) => writeRule(list.find((p) => p.label === `VWAP Week ±1 ±2: ${label}`)!.rows, false);
+  assertEquals(rule('Price crosses above VWAP'), 'close crossing_up vwap:1:1:2:0/vwap');
+  assertEquals(rule('Price above upper band 2'), 'close crossing_up vwap:1:1:2:0/upper2');
+  assertEquals(rule('Price back inside band 1'), 'close entering vwap:1:1:2:0/lower1..vwap:1:1:2:0/upper1');
+  assertEquals(rule('Price crosses below the previous VAL'), 'close crossing_down vwap:1:1:2:0/prevVal');
+  assertEquals(list.some((p) => p.label.endsWith('band 3')), false, 'no third band on this chart');
+  // The usual session VWAP is offered too, it being another line.
+  assertEquals(list.some((p) => p.label === 'Price crosses above VWAP'), true);
 });

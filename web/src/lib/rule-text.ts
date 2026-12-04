@@ -223,6 +223,8 @@ export interface RulePreset {
   label: string;
   rows: RuleRow[];
   any?: boolean;
+  /** From an indicator on the reader's chart, with its settings there; else one tradoor offers to all. */
+  mine?: boolean;
 }
 
 const line = (sources: RuleSource[], study: string, key: string) => sources.find((s) => s.value === `${study}/${key}`)?.value;
@@ -260,6 +262,23 @@ export function presets(studies: StudyMeta[]): RulePreset[] {
         { label: `${name} bullish divergence`, rows: [newRow(`${s.id}/histogram`, 'bull_div')] },
       );
     }
+    if (kind === 'vwap' && line(sources, s.id, 'vwap')) {
+      // The chart's own VWAP, as it is drawn there: its bands and last period's levels where it has them.
+      const v = (key: string) => line(sources, s.id, key);
+      out.push(
+        { label: `${name}: Price crosses above VWAP`, rows: [newRow('close', 'crossing_up', { against: 'line', line: v('vwap')! })] },
+        { label: `${name}: Price crosses below VWAP`, rows: [newRow('close', 'crossing_down', { against: 'line', line: v('vwap')! })] },
+      );
+      for (const n of [1, 2, 3]) {
+        const [up, down] = [v(`upper${n}`), v(`lower${n}`)];
+        if (up) out.push({ label: `${name}: Price above upper band ${n}`, rows: [newRow('close', 'crossing_up', { against: 'line', line: up })] });
+        if (down) out.push({ label: `${name}: Price below lower band ${n}`, rows: [newRow('close', 'crossing_down', { against: 'line', line: down })] });
+        if (up && down) out.push({ label: `${name}: Price back inside band ${n}`, rows: [newRow('close', 'entering', { lo: down, hi: up })] });
+      }
+      if (v('prevVah')) out.push({ label: `${name}: Price crosses above the previous VAH`, rows: [newRow('close', 'crossing_up', { against: 'line', line: v('prevVah')! })] });
+      if (v('prevVwap')) out.push({ label: `${name}: Price crosses the previous VWAP`, rows: [newRow('close', 'crossing', { against: 'line', line: v('prevVwap')! })] });
+      if (v('prevVal')) out.push({ label: `${name}: Price crosses below the previous VAL`, rows: [newRow('close', 'crossing_down', { against: 'line', line: v('prevVal')! })] });
+    }
     if (kind === 'bb' && line(sources, s.id, 'upper')) {
       out.push(
         { label: `Close above ${name} upper`, rows: [newRow('close', 'crossing_up', { against: 'line', line: `${s.id}/upper` })] },
@@ -290,26 +309,49 @@ export function presets(studies: StudyMeta[]): RulePreset[] {
   }
   // The usual ones, though the chart draws none of them: what a reader asks for first.
   const against = (left: string, op: RuleOp, other: string) => [newRow(left, op, { against: 'line', line: other })];
+  // Everything so far came from the reader's own chart.
+  for (const p of out) p.mine = true;
+  const value = (left: string, op: RuleOp, v: string) => [newRow(left, op, { value: v })];
+  const rsi = 'rsi:14/rsi';
+  const [k, d] = ['stochrsi:14:14:3:3/k', 'stochrsi:14:14:3:3/d'];
+  const [macd, signal, histogram] = ['macd:12:26:9/macd', 'macd:12:26:9/signal', 'macd:12:26:9/histogram'];
+  const [upper, lower] = ['bb:20:2/upper', 'bb:20:2/lower'];
   const usual: RulePreset[] = [
     { label: 'Price crosses above VWAP', rows: against('close', 'crossing_up', 'vwap/vwap') },
     { label: 'Price crosses below VWAP', rows: against('close', 'crossing_down', 'vwap/vwap') },
     { label: 'Price crosses above EMA 200', rows: against('close', 'crossing_up', 'ema:200/ema') },
     { label: 'Price crosses below EMA 200', rows: against('close', 'crossing_down', 'ema:200/ema') },
+    { label: 'Price crosses above SMA 200', rows: against('close', 'crossing_up', 'sma:200/sma') },
+    { label: 'Price crosses below SMA 200', rows: against('close', 'crossing_down', 'sma:200/sma') },
     { label: 'EMA 9 crosses above EMA 21', rows: against('ema:9/ema', 'crossing_up', 'ema:21/ema') },
     { label: 'EMA 9 crosses below EMA 21', rows: against('ema:9/ema', 'crossing_down', 'ema:21/ema') },
+    { label: 'EMA 50 crosses above EMA 200', rows: against('ema:50/ema', 'crossing_up', 'ema:200/ema') },
+    { label: 'EMA 50 crosses below EMA 200', rows: against('ema:50/ema', 'crossing_down', 'ema:200/ema') },
     { label: 'Golden cross (SMA 50 above SMA 200)', rows: against('sma:50/sma', 'crossing_up', 'sma:200/sma') },
     { label: 'Death cross (SMA 50 below SMA 200)', rows: against('sma:50/sma', 'crossing_down', 'sma:200/sma') },
-    { label: 'MACD crosses above Signal', rows: against('macd:12:26:9/macd', 'crossing_up', 'macd:12:26:9/signal') },
-    { label: 'MACD crosses below Signal', rows: against('macd:12:26:9/macd', 'crossing_down', 'macd:12:26:9/signal') },
-    { label: 'RSI 14 enters oversold (below 30)', rows: [newRow('rsi:14/rsi', 'crossing_down', { value: '30' })] },
-    { label: 'RSI 14 enters overbought (above 70)', rows: [newRow('rsi:14/rsi', 'crossing_up', { value: '70' })] },
-    { label: 'Stoch RSI: %K crosses above %D', rows: against('stochrsi:14:14:3:3/k', 'crossing_up', 'stochrsi:14:14:3:3/d') },
-    { label: 'Stoch RSI: %K crosses below %D', rows: against('stochrsi:14:14:3:3/k', 'crossing_down', 'stochrsi:14:14:3:3/d') },
+    { label: 'RSI 14 enters oversold (below 30)', rows: value(rsi, 'crossing_down', '30') },
+    { label: 'RSI 14 enters overbought (above 70)', rows: value(rsi, 'crossing_up', '70') },
+    { label: 'RSI 14 leaves oversold', rows: value(rsi, 'crossing_up', '30') },
+    { label: 'RSI 14 leaves overbought', rows: value(rsi, 'crossing_down', '70') },
+    { label: 'RSI 14 bullish divergence', rows: [newRow(rsi, 'bull_div')] },
+    { label: 'RSI 14 bearish divergence', rows: [newRow(rsi, 'bear_div')] },
+    { label: 'Stoch RSI: %K crosses above %D', rows: against(k, 'crossing_up', d) },
+    { label: 'Stoch RSI: %K crosses below %D', rows: against(k, 'crossing_down', d) },
+    { label: 'Stoch RSI: %K above 80', rows: value(k, 'crossing_up', '80') },
+    { label: 'Stoch RSI: %K below 20', rows: value(k, 'crossing_down', '20') },
+    { label: 'MACD crosses above Signal', rows: against(macd, 'crossing_up', signal) },
+    { label: 'MACD crosses below Signal', rows: against(macd, 'crossing_down', signal) },
+    { label: 'MACD histogram turns positive', rows: value(histogram, 'crossing_up', '0') },
+    { label: 'MACD histogram turns negative', rows: value(histogram, 'crossing_down', '0') },
+    { label: 'Close above Bollinger upper (20, 2)', rows: against('close', 'crossing_up', upper) },
+    { label: 'Close below Bollinger lower (20, 2)', rows: against('close', 'crossing_down', lower) },
+    { label: 'Close back inside Bollinger (20, 2)', rows: [newRow('close', 'entering', { lo: lower, hi: upper })] },
   ];
   const have = new Set(out.map((p) => writeRule(p.rows, !!p.any)));
   for (const p of usual) if (!have.has(writeRule(p.rows, false))) out.push(p);
   out.push(
     { label: 'Volume spike (over 2× its 20-bar average)', rows: [newRow('volume', 'greater', { against: 'average', times: '2', bars: '20' })] },
+    { label: 'Big volume spike (over 3× its 20-bar average)', rows: [newRow('volume', 'greater', { against: 'average', times: '3', bars: '20' })] },
     { label: 'Price up 5% within 12 bars', rows: [newRow('close', 'moving_up', { value: '5', bars: '12' })] },
     { label: 'Price down 5% within 12 bars', rows: [newRow('close', 'moving_down', { value: '5', bars: '12' })] },
   );
