@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-rules-wasm"
-version = "0.9.1"
+version = "0.10.11"
 dependencies = [
  "tradoor-core",
 ]
