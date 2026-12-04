@@ -5,8 +5,9 @@
  * refuses (links in any spelling, floods, the muted), is in bins/server
  * messenger. Every message is put on the page as text, never as markup.
  *
- * Loaded the first time it is opened; while open and on screen it asks for
- * what is new every few seconds, and nothing while it is shut.
+ * Loaded the first time it is opened, on the newest few messages, the older
+ * read as the list is scrolled up; while open and on screen it asks for what
+ * is new every few seconds, and nothing while it is shut.
  */
 import { createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
@@ -16,12 +17,13 @@ import { formatPct, formatPrice } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { session } from '../lib/owner';
-import { noteOnline, online } from '../lib/presence';
+import { noteOnline, online, seeDev } from '../lib/presence';
 import { username } from '../lib/username';
 import { tl, tlf } from '../lib/i18n';
 
 /** The developer's account: usernames are one to an account whatever their case, and a guest never signs. */
 const DEV = '@rsalianto';
+const byDev = (m: MessengerMessage) => m.signed && m.name.toLowerCase() === DEV;
 
 const EVERY_MS = 2500;
 const MAX_CHARS = 300;
@@ -142,6 +144,9 @@ export function Messenger(props: { onClose(): void }) {
   let last = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let asking = false;
+  /** Older messages held by the server than the oldest here: read when the list is scrolled to its top. */
+  let more = false;
+  let older = false;
 
   /** At the foot of the list, or near it: only then does a new message carry it down. */
   const atFoot = () => list.scrollHeight - list.scrollTop - list.clientHeight < 60;
@@ -155,14 +160,39 @@ export function Messenger(props: { onClose(): void }) {
     if (fresh.length === 0 && !messages().some((m) => cut.has(m.id))) return;
     setMessages((ms) => [...ms.filter((m) => !cut.has(m.id)), ...fresh].slice(-200));
     for (const m of fresh) last = Math.max(last, m.id);
+    seeDev(Math.max(0, ...fresh.filter(byDev).map((m) => m.at)));
     if (down) toFoot();
   };
+
+  /** The few before the oldest here, put above it with the list kept where it was. */
+  const earlier = async () => {
+    const first = messages()[0];
+    if (!more || older || !first) return;
+    older = true;
+    try {
+      const r = await api.messenger(0, first.id);
+      more = r.more === true;
+      const have = new Set(messages().map((m) => m.id));
+      const got = r.messages.filter((m) => !have.has(m.id) && m.id < first.id);
+      if (got.length === 0) return;
+      const height = list.scrollHeight;
+      setMessages((ms) => [...got, ...ms]);
+      list.scrollTop += list.scrollHeight - height;
+    } catch {
+      // Asked again on the next scroll.
+    } finally {
+      older = false;
+    }
+  };
+  const onScroll = () => list.scrollTop < 80 && void earlier();
 
   const ask = async () => {
     if (asking || document.visibilityState !== 'visible') return;
     asking = true;
     try {
+      const first = !loaded();
       const r = await api.messenger(last);
+      if (first) more = r.more === true;
       take(r.messages, r.gone);
       noteOnline(r.online);
       setAccountsOnly(r.accountsOnly === true);
@@ -210,6 +240,7 @@ export function Messenger(props: { onClose(): void }) {
   };
 
   onMount(() => {
+    seeDev();
     void ask();
     timer = setInterval(() => void ask(), EVERY_MS);
     document.addEventListener('visibilitychange', ask);
@@ -241,7 +272,7 @@ export function Messenger(props: { onClose(): void }) {
       </header>
       {/* Said always: the bait a link cannot carry is talk, and talk is answered here. */}
       <p class="msgr-safe">{tl('tradoor never asks for your keys, seed phrase or login. No one here is tradoor staff.')}</p>
-      <div class="msgr-list" ref={list}>
+      <div class="msgr-list" ref={list} onScroll={onScroll}>
         <Show when={loaded()} fallback={<p class="msgr-note">{tl('Loading…')}</p>}>
           <Show when={messages().length > 0} fallback={<p class="msgr-note">{tl('No messages yet. Say hello.')}</p>}>
             <For each={messages()}>
@@ -251,7 +282,7 @@ export function Messenger(props: { onClose(): void }) {
                     <span class="who" classList={{ signed: m.signed }}>
                       {m.name}
                     </span>
-                    <Show when={m.signed && m.name.toLowerCase() === DEV}>
+                    <Show when={byDev(m)}>
                       <i class="msgr-dev" data-tip="tradoor's developer">
                         DEV
                       </i>

@@ -74,6 +74,9 @@ const MAX_MUTE_HOURS: i64 = 24 * 365;
 const MAX_WHY: usize = 200;
 /// Addresses and senders held in memory at most, so no one can fill it.
 const MAX_HELD: usize = 20_000;
+/// tradoor's developer: a username is one account's for good, whatever its capitals,
+/// and `tradoor`, `admin` and the like no account may take.
+const DEV: &str = "@rsalianto";
 
 #[derive(Clone, Debug)]
 struct Message {
@@ -128,6 +131,12 @@ impl Messenger {
         let recent = rows.iter().rev().map(|r| Message { id: r.get(0), owner: r.get(1), name: r.get(2), signed: r.get(3), text: r.get(4), at: r.get(5) }).collect();
         let braked = pool.get().await?.query_opt("SELECT value FROM messenger_setting WHERE key = 'accounts_only'", &[]).await?.is_some_and(|r| r.get::<_, String>(0) == "true");
         Ok(Arc::new(Self { pool, room: Mutex::new(Room { recent, ..Room::default() }), accounts_only: AtomicBool::new(braked) }))
+    }
+
+    /// When tradoor's developer last wrote, of the messages held: 0 if not lately.
+    /// Told with each presence ping, so a page shows a message of theirs it has not seen.
+    pub fn dev_at(&self) -> i64 {
+        self.room().recent.iter().rev().find(|m| by_dev(m)).map_or(0, |m| m.at)
     }
 
     fn room(&self) -> MutexGuard<'_, Room> {
@@ -547,6 +556,11 @@ fn separated(chars: &[char]) -> bool {
     false
 }
 
+/// A message from tradoor's developer: signed, so the name is an account's username.
+fn by_dev(m: &Message) -> bool {
+    m.signed && m.name.eq_ignore_ascii_case(DEV)
+}
+
 /// A guest's name, the same for a browser every time and nothing of its id.
 fn guest(owner: &str) -> String {
     let hash = Sha256::digest(format!("tradoor-messenger:{owner}").as_bytes());
@@ -558,18 +572,37 @@ fn guest(owner: &str) -> String {
 #[derive(Deserialize)]
 pub struct After {
     after: Option<i64>,
+    before: Option<i64>,
+}
+
+/// Messages a page is first given, and given each time it scrolls back for older.
+const PAGE: usize = 30;
+
+/// The newest `PAGE` of these, and whether older ones are held.
+fn newest<'a>(messages: impl Iterator<Item = &'a Message>) -> (Vec<Value>, bool) {
+    let all: Vec<&Message> = messages.collect();
+    let from = all.len().saturating_sub(PAGE);
+    (all[from..].iter().map(|m| m.public()).collect(), from > 0)
 }
 
 /// `GET /api/messenger?after=<id>`: the messages newer than a page has, those
-/// taken down lately, and how many have tradoor on screen.
+/// taken down lately, and how many have tradoor on screen. With no `after` the
+/// newest few, and `before=<id>` the few older than that, each saying whether
+/// there are more (`more`): a page opens on the last of the talk, not all of it.
 pub async fn read(State(state): State<AppState>, Query(q): Query<After>) -> Response {
     let after = q.after.unwrap_or(0);
-    let (messages, gone) = {
+    let (messages, more, gone) = {
         let room = state.messenger.room();
-        (room.recent.iter().filter(|m| m.id > after).map(Message::public).collect::<Vec<_>>(), room.gone.iter().copied().collect::<Vec<_>>())
+        let (messages, more) = match q.before {
+            Some(before) => newest(room.recent.iter().filter(|m| m.id < before)),
+            None if after <= 0 => newest(room.recent.iter()),
+            None => (room.recent.iter().filter(|m| m.id > after).map(Message::public).collect(), false),
+        };
+        (messages, more, room.gone.iter().copied().collect::<Vec<_>>())
     };
     let accounts_only = state.messenger.accounts_only.load(Ordering::Relaxed);
-    ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "messages": messages, "gone": gone, "online": state.presence.online().max(1), "accountsOnly": accounts_only }))).into_response()
+    let answer = json!({ "messages": messages, "more": more, "gone": gone, "online": state.presence.online().max(1), "accountsOnly": accounts_only });
+    ([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -965,5 +998,15 @@ mod tests {
         assert_ne!(guest(id), guest("zyxwvutsrq9876543210"));
         assert!(guest(id).starts_with("guest-") && guest(id).len() == 10);
         assert!(!guest(id).contains("abcd"));
+    }
+
+    #[test]
+    fn only_the_developers_signed_messages_are_theirs() {
+        let m = |name: &str, signed: bool| Message { id: 1, owner: String::new(), name: name.into(), signed, text: String::new(), at: 1 };
+        assert!(by_dev(&m("@rsalianto", true)));
+        assert!(by_dev(&m("@RSalianto", true)), "a username is one account's whatever its capitals");
+        assert!(!by_dev(&m("@rsalianto", false)), "a guest never signs");
+        assert!(!by_dev(&m("@rsalianto_", true)));
+        assert!(!by_dev(&m("guest-1a2b", false)));
     }
 }

@@ -27,7 +27,7 @@ import { referralCard, startReferral } from '../lib/referral';
 import { editing, loadFormulas, setEditing } from '../lib/formulas';
 import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
-import { online, tellPresence } from '../lib/presence';
+import { devUnread, online, tellPresence } from '../lib/presence';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
 import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
@@ -424,6 +424,9 @@ function StatusBar() {
         <span class="dot" aria-hidden="true" />
         <span class="num">{online() || '·'}</span>
         <span class="lbl">{tl('online')}</span>
+        <Show when={devUnread() && !messengerOpen()}>
+          <span class="msgr-new" data-tip="A new message from tradoor's developer" />
+        </Show>
       </button>
       <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="tradoor on Discord — come and talk" aria-label={tl('tradoor on Discord')} />
       <a class="gh" href="https://github.com/tradoor-terminal/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />

@@ -220,11 +220,12 @@ fn now_ms() -> i64 {
 }
 
 /// `POST /api/presence`: this browser has tradoor on screen. Answered with how
-/// many have it on screen now, for the count beside the messenger.
+/// many have it on screen now, for the count beside the messenger, and when
+/// tradoor's developer last wrote in it, for the dot on its button.
 pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let id = owner(&headers)?;
     state.presence.here(&id, now_ms());
-    Ok(Json(json!({ "online": state.presence.online().max(1) })))
+    Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })))
 }
 
 /// The answer for a request without the admin key; none for one with it.

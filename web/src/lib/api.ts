@@ -721,9 +721,10 @@ export interface ScriptBody {
 
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
-  here: () => json<{ online: number }>('/api/presence', { method: 'POST' }),
-  /** tradoor messenger: the messages newer than `after`, those taken down lately, and how many are here. */
-  messenger: (after: number) => json<{ messages: MessengerMessage[]; gone: number[]; online: number; accountsOnly?: boolean }>(`/api/messenger?after=${after}`),
+  here: () => json<{ online: number; dev?: number }>('/api/presence', { method: 'POST' }),
+  /** tradoor messenger: the messages newer than `after` (none: the newest few; `before`: the few older than that), those taken down lately, and how many are here. */
+  messenger: (after: number, before?: number) =>
+    json<{ messages: MessengerMessage[]; more?: boolean; gone: number[]; online: number; accountsOnly?: boolean }>(before ? `/api/messenger?before=${before}` : `/api/messenger?after=${after}`),
   sendMessage: (text: string) => json<MessengerMessage>('/api/messenger', { method: 'POST', body: { text } }),
   reportMessage: (id: number) => send(`/api/messenger/${id}/report`, { method: 'POST' }),
   async health(): Promise<{ ok: boolean; db: boolean }> {
