@@ -165,6 +165,12 @@ fn pool(url: &str, size: usize, statement_ms: Option<u64>) -> anyhow::Result<dea
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Huge pages off for this process: with the host's THP "always", every malloc
+    // arena ends up wholly resident in 2 MB pages (~950 MB held for far less in use).
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let cli = Cli::parse();
     if let Some(Command::SignalResearch { out, coins, bars }) = &cli.command {

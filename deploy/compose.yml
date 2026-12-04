@@ -12,6 +12,8 @@ x-app: &app
       condition: service_healthy
   environment:
     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    # glibc keeps a malloc pool per busy thread, up to 16 on two cores; two is plenty.
+    MALLOC_ARENA_MAX: "2"
     # Settings named here reach the program; the rest of .env only fills in this
     # file. Empty is the same as unset: no bot, and Settings says so.
     TRADOOR_TELEGRAM_TOKEN: ${TRADOOR_TELEGRAM_TOKEN:-}
