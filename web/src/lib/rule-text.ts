@@ -148,6 +148,8 @@ export interface RuleSource {
   label: string;
   /** The study it belongs to, null for a bar field. */
   study: string | null;
+  /** One of the usual indicators, read though the chart does not draw it. */
+  more?: boolean;
 }
 
 export const FIELDS: RuleSource[] = [
@@ -174,6 +176,35 @@ export function studySources(studies: StudyMeta[]): RuleSource[] {
   }
   return out;
 }
+
+const NAMES: Record<string, string> = { ema: 'EMA', sma: 'SMA', rsi: 'RSI', vwap: 'VWAP', macd: 'MACD', bb: 'BB', stochrsi: 'Stoch RSI' };
+const LINE_NAMES: Record<string, string> = { upper: 'Upper', basis: 'Basis', lower: 'Lower', macd: 'MACD', signal: 'Signal', histogram: 'Histogram', k: '%K', d: '%D' };
+
+/** How the form names a study's line it has no chart label for: `ema:34/ema` is "EMA 34". */
+export function sourceLabel(token: string): string {
+  const [study = '', key = ''] = token.split('/');
+  const [kind = '', ...params] = study.split(':');
+  const name = NAMES[kind];
+  if (!name || !key) return token;
+  const head = [name, ...params].join(' ');
+  return LINE_NAMES[key] ? `${head} · ${LINE_NAMES[key]}` : head;
+}
+
+/** The usual indicators at their usual settings, offered though the chart does not draw them. */
+const MORE = ['ema:21/ema', 'sma:50/sma', 'vwap/vwap', 'rsi:14/rsi', 'macd:12:26:9/macd', 'macd:12:26:9/signal', 'macd:12:26:9/histogram', 'bb:20:2/upper', 'bb:20:2/basis', 'bb:20:2/lower', 'stochrsi:14:14:3:3/k', 'stochrsi:14:14:3:3/d'];
+
+/** The usual indicators' lines the chart's own do not already give. */
+export function moreSources(chart: RuleSource[]): RuleSource[] {
+  return MORE.filter((t) => !chart.some((s) => s.value === t)).map((t) => ({ value: t, label: sourceLabel(t), study: t.split('/')[0]!, more: true }));
+}
+
+const LENGTHED = /^(ema|sma|rsi|bb):(\d+)/;
+
+/** A line's length where a reader may type it (EMA, SMA, RSI, BB), else null. */
+export const lengthOf = (token: string): string | null => LENGTHED.exec(token)?.[2] ?? null;
+
+/** The line at another length: `ema:21/ema` at 34 is `ema:34/ema`. */
+export const withLength = (token: string, n: string): string => token.replace(LENGTHED, (_, kind: string) => `${kind}:${n}`);
 
 export interface RulePreset {
   label: string;
@@ -244,6 +275,26 @@ export function presets(studies: StudyMeta[]): RulePreset[] {
       );
     }
   }
+  // The usual ones, though the chart draws none of them: what a reader asks for first.
+  const against = (left: string, op: RuleOp, other: string) => [newRow(left, op, { against: 'line', line: other })];
+  const usual: RulePreset[] = [
+    { label: 'Price crosses above VWAP', rows: against('close', 'crossing_up', 'vwap/vwap') },
+    { label: 'Price crosses below VWAP', rows: against('close', 'crossing_down', 'vwap/vwap') },
+    { label: 'Price crosses above EMA 200', rows: against('close', 'crossing_up', 'ema:200/ema') },
+    { label: 'Price crosses below EMA 200', rows: against('close', 'crossing_down', 'ema:200/ema') },
+    { label: 'EMA 9 crosses above EMA 21', rows: against('ema:9/ema', 'crossing_up', 'ema:21/ema') },
+    { label: 'EMA 9 crosses below EMA 21', rows: against('ema:9/ema', 'crossing_down', 'ema:21/ema') },
+    { label: 'Golden cross (SMA 50 above SMA 200)', rows: against('sma:50/sma', 'crossing_up', 'sma:200/sma') },
+    { label: 'Death cross (SMA 50 below SMA 200)', rows: against('sma:50/sma', 'crossing_down', 'sma:200/sma') },
+    { label: 'MACD crosses above Signal', rows: against('macd:12:26:9/macd', 'crossing_up', 'macd:12:26:9/signal') },
+    { label: 'MACD crosses below Signal', rows: against('macd:12:26:9/macd', 'crossing_down', 'macd:12:26:9/signal') },
+    { label: 'RSI 14 enters oversold (below 30)', rows: [newRow('rsi:14/rsi', 'crossing_down', { value: '30' })] },
+    { label: 'RSI 14 enters overbought (above 70)', rows: [newRow('rsi:14/rsi', 'crossing_up', { value: '70' })] },
+    { label: 'Stoch RSI: %K crosses above %D', rows: against('stochrsi:14:14:3:3/k', 'crossing_up', 'stochrsi:14:14:3:3/d') },
+    { label: 'Stoch RSI: %K crosses below %D', rows: against('stochrsi:14:14:3:3/k', 'crossing_down', 'stochrsi:14:14:3:3/d') },
+  ];
+  const have = new Set(out.map((p) => writeRule(p.rows, !!p.any)));
+  for (const p of usual) if (!have.has(writeRule(p.rows, false))) out.push(p);
   out.push(
     { label: 'Volume spike (over 2× its 20-bar average)', rows: [newRow('volume', 'greater', { against: 'average', times: '2', bars: '20' })] },
     { label: 'Price up 5% within 12 bars', rows: [newRow('close', 'moving_up', { value: '5', bars: '12' })] },

@@ -1,6 +1,8 @@
 /**
  * The alert form's Indicator mode: a rule over the built-in indicators, one to
- * four rows, each a line of the chart's studies (or a bar field) against a
+ * four rows, each a line of the chart's studies, of the usual indicators the
+ * chart need not draw (EMA, SMA, RSI and BB at a length typed, VWAP, MACD, Stoch
+ * RSI), or a bar field, against a
  * number, another line, a channel or its own average, or a divergence; weighed
  * on a timeframe's closed bars (crates/core/src/rules.rs).
  *
@@ -18,7 +20,7 @@ import { chartSlot, send } from '../engine/client';
 import { chartStudies } from '../lib/chart-studies';
 import { tl } from '../lib/i18n';
 import { checkRule, type RuleCheck } from '../lib/rule-check';
-import { FIELDS, rowFilled, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
+import { FIELDS, lengthOf, moreSources, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
 import { allTimeframes } from '../lib/timeframes';
 import { formatAlertTime } from '../lib/timezone';
 import { isSection, sectionName } from '../lib/watchlist';
@@ -91,9 +93,10 @@ export function RuleAlertForm(props: {
   const markets = createMemo(() => choices().find((c) => c.value === marketsChoice())?.markets ?? null);
 
   const sources = createMemo<RuleSource[]>(() => {
-    const list = [...FIELDS, ...studySources(studies())];
-    // An edited rule's line whose study has left the chart is still offered as it is.
-    for (const r of rows()) for (const t of [r.left, r.line, r.lo, r.hi]) if (t && t.includes('/') && !list.some((s) => s.value === t)) list.push({ value: t, label: t, study: null });
+    const chart = [...FIELDS, ...studySources(studies())];
+    const list = [...chart, ...moreSources(chart)];
+    // A line at a length typed, or an edited rule's whose study has left the chart, is offered as it is.
+    for (const r of rows()) for (const t of [r.left, r.line, r.lo, r.hi]) if (t && t.includes('/') && !list.some((s) => s.value === t)) list.push({ value: t, label: sourceLabel(t), study: null, more: true });
     return list;
   });
   const lines = () => sources().filter((s) => s.value !== 'volume' && s.value !== 'quote');
@@ -136,9 +139,29 @@ export function RuleAlertForm(props: {
 
   // The values are read as accessors: a preset replaces a row, and its selects follow.
   const sourceSelect = (value: () => string, set: (v: string) => void, list: () => RuleSource[] = sources) => (
-    <select value={value()} onChange={(e) => set(e.currentTarget.value)}>
-      <For each={list()}>{(s) => <option value={s.value} selected={s.value === value()}>{tl(s.label)}</option>}</For>
-    </select>
+    <>
+      <select value={value()} onChange={(e) => set(e.currentTarget.value)}>
+        <For each={list().filter((s) => !s.more)}>{(s) => <option value={s.value} selected={s.value === value()}>{tl(s.label)}</option>}</For>
+        <optgroup label={tl('More indicators')}>
+          <For each={list().filter((s) => s.more)}>{(s) => <option value={s.value} selected={s.value === value()}>{tl(s.label)}</option>}</For>
+        </optgroup>
+      </select>
+      <Show when={lengthOf(value())}>
+        {(n) => (
+          <input
+            inputmode="numeric"
+            class="rl-n"
+            aria-label={tl('Length')}
+            data-tip={tl('Length')}
+            value={n()}
+            onInput={(e) => {
+              const v = e.currentTarget.value.trim();
+              if (/^[1-9]\d{0,3}$/.test(v)) set(withLength(value(), v));
+            }}
+          />
+        )}
+      </Show>
+    </>
   );
   /** A channel's bound: a number typed, or a line picked. */
   const bound = (value: () => string, set: (v: string) => void) => (

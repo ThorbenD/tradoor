@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import type { StudyMeta } from '../engine/protocol.ts';
-import { newRow, presets, readRuleText, rowFilled, studySources, writeRow, writeRule } from './rule-text.ts';
+import { lengthOf, moreSources, newRow, presets, readRuleText, rowFilled, sourceLabel, studySources, withLength, writeRow, writeRule } from './rule-text.ts';
 
 const meta = (id: string, label: string, keys: [string, string][]): StudyMeta => ({ id, label, group: 'price', hidden: false, stats: [], lines: keys.map(([key, l]) => ({ id: `${id}:${key}`, label: l, color: '#fff', width: 1 })) });
 
@@ -49,4 +49,24 @@ Deno.test('a row is filled when the fields its condition reads are', () => {
   assertEquals(rowFilled(newRow('close', 'crossing', { against: 'line', line: 'ema:50/ema' })), true, 'the empty value is not read');
   assertEquals(rowFilled(newRow('close', 'moving_up', { value: '5', bars: ' ' })), false);
   assertEquals(rowFilled(newRow('rsi:14/rsi', 'bull_div')), true, 'a divergence starts filled');
+});
+
+Deno.test('the usual indicators are offered though the chart draws none, at a length typed', () => {
+  const chart = studySources([meta('rsi:14', 'RSI 14', [['rsi', 'RSI 14']])]);
+  const more = moreSources(chart);
+  assertEquals(more.some((s) => s.value === 'rsi:14/rsi'), false, 'the chart already gives it');
+  assertEquals(more.find((s) => s.value === 'vwap/vwap')?.label, 'VWAP');
+  assertEquals(more.find((s) => s.value === 'macd:12:26:9/signal')?.label, 'MACD 12 26 9 · Signal');
+  assertEquals(sourceLabel('ema:34/ema'), 'EMA 34');
+  assertEquals(sourceLabel('formula:abc/x'), 'formula:abc/x');
+  assertEquals([lengthOf('ema:21/ema'), lengthOf('bb:20:2/upper'), lengthOf('vwap/vwap'), lengthOf('close')], ['21', '20', null, null]);
+  assertEquals([withLength('ema:21/ema', '34'), withLength('bb:20:2/upper', '30')], ['ema:34/ema', 'bb:30:2/upper']);
+});
+
+Deno.test('the usual presets come with an empty chart, and once where the chart gives the same', () => {
+  const empty = presets([]).map((p) => p.label);
+  for (const want of ['Price crosses above VWAP', 'EMA 9 crosses above EMA 21', 'Golden cross (SMA 50 above SMA 200)', 'MACD crosses above Signal', 'Stoch RSI: %K crosses above %D']) assertEquals(empty.includes(want), true, want);
+  const withRsi = presets([meta('rsi:14', 'RSI 14', [['rsi', 'RSI 14']])]);
+  assertEquals(withRsi.filter((p) => writeRule(p.rows, false) === 'rsi:14/rsi crossing_down 30').length, 1);
+  assertEquals(withRsi.at(-3)!.label.startsWith('Volume spike'), true);
 });
