@@ -77,6 +77,8 @@ fn source(name: &str) -> &'static str {
         "volumedelta" => include_str!("../sources/volumedelta.frost"),
         "cvdaggregated" => include_str!("../sources/cvdaggregated.frost"),
         "obv" => include_str!("../sources/obv.frost"),
+        "emacross" => include_str!("../sources/emacross.frost"),
+        "smacross" => include_str!("../sources/smacross.frost"),
         "flowmarks" => include_str!("../sources/flowmarks.frost"),
         _ => panic!("no source {name}"),
     }
@@ -260,6 +262,29 @@ fn the_ribbon_ema_200_and_volume_are_the_charts_own() {
     let out = run_source("volume", &[], &c);
     same("volume", line(&out, "Volume"), &volume, true);
     assert!(out.plots[0].colors.as_ref().unwrap().iter().zip(&c).all(|(col, k)| (*col == 0x26a6_9a99) == (k.close >= k.open)), "green where it closed up");
+}
+
+#[test]
+fn ema_and_sma_cross_draw_the_averages_mark_their_crosses_and_tell_them() {
+    use tradoor_core::indicators::{cross_over, cross_under, ema, sma};
+    let c = candles();
+    let close: Series = c.iter().map(|k| Some(k.close)).collect();
+    for (name, (fast, slow), average, titles) in [("emacross", (9, 21), ema as fn(&[Option<f64>], usize) -> Series, ("Fast EMA", "Slow EMA")), ("smacross", (50, 200), sma, ("Fast SMA", "Slow SMA"))] {
+        let out = run_source(name, &[], &c);
+        let (f, s) = (average(&close, fast), average(&close, slow));
+        same(titles.0, line(&out, titles.0), &f, true);
+        same(titles.1, line(&out, titles.1), &s, true);
+        let at = |hits: &[Option<bool>]| hits.iter().enumerate().filter(|(_, h)| **h == Some(true)).map(|(i, _)| i).collect::<Vec<_>>();
+        let marked = |m: usize| out.marks[m].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>();
+        assert_eq!(marked(0), at(&cross_over(&f, &s)), "{name}: up where the fast one goes above");
+        assert_eq!(marked(1), at(&cross_under(&f, &s)), "{name}: down where it goes below");
+        assert!(!marked(0).is_empty() && !marked(1).is_empty(), "{name}: the test bars cross both ways");
+        // Both crosses are alerts, each with its own mark where it held.
+        assert_eq!(out.alerts.len(), 2, "{name}");
+        assert_eq!(out.marks[out.alerts[0].mark].hits, out.marks[0].hits, "{name}: the up alert holds where Up is marked");
+        let lengths = run_source(name, &[5.0, 30.0], &c);
+        same("set lengths", line(&lengths, titles.0), &average(&close, 5), true);
+    }
 }
 
 #[test]

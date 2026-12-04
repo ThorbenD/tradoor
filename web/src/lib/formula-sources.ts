@@ -9,6 +9,7 @@ import avwap from '../../../crates/frost-script/sources/avwap.frost?raw';
 import bb from '../../../crates/frost-script/sources/bb.frost?raw';
 import cvd from '../../../crates/frost-script/sources/cvd.frost?raw';
 import ema from '../../../crates/frost-script/sources/ema.frost?raw';
+import emacross from '../../../crates/frost-script/sources/emacross.frost?raw';
 import flowmarks from '../../../crates/frost-script/sources/flowmarks.frost?raw';
 import cvdaggregated from '../../../crates/frost-script/sources/cvdaggregated.frost?raw';
 import ichimoku from '../../../crates/frost-script/sources/ichimoku.frost?raw';
@@ -21,6 +22,7 @@ import ribbon from '../../../crates/frost-script/sources/ribbon.frost?raw';
 import rsi from '../../../crates/frost-script/sources/rsi.frost?raw';
 import sessions from '../../../crates/frost-script/sources/sessions.frost?raw';
 import sma from '../../../crates/frost-script/sources/sma.frost?raw';
+import smacross from '../../../crates/frost-script/sources/smacross.frost?raw';
 import stochrsi from '../../../crates/frost-script/sources/stochrsi.frost?raw';
 import supertrend from '../../../crates/frost-script/sources/supertrend.frost?raw';
 import swingmap from '../../../crates/frost-script/sources/swingmap.frost?raw';
@@ -69,6 +71,18 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'Bars whose net taker flow in dollars ran past a size, marked where they closed, the dot larger each time the flow doubles it: from each bar’s own buyers, so as far back as the chart goes, on any market. A Frost Script to copy and change: add another exchange’s flow with delta("bybit-perp").',
     keywords: 'flow net taker marks delta buyers sellers orderflow aggressor big minute dots frost script',
   },
+  'tradoor.emacross': {
+    name: 'EMA Cross',
+    where: 'on candles',
+    about: 'A fast and a slow EMA, 9 and 21 to start with, an Up mark where the fast one goes above and Down where it goes below. Each cross is an alert(…), so it can be an alert of its own: Alerts, Script. A Frost Script, its whole source in the editor.',
+    keywords: 'ema cross crossover crossunder exponential moving average fast slow 9 21 golden death signal alert frost script',
+  },
+  'tradoor.smacross': {
+    name: 'SMA Cross',
+    where: 'on candles',
+    about: 'A fast and a slow SMA, 50 and 200 to start with, Golden where the fast one goes above and Death where it goes below. Each cross is an alert(…), so it can be an alert of its own: Alerts, Script. A Frost Script, its whole source in the editor.',
+    keywords: 'sma cross crossover crossunder simple moving average fast slow 50 200 golden cross death cross signal alert frost script',
+  },
   'tradoor.obv': {
     name: 'On-Balance Volume',
     where: 'own pane',
@@ -77,7 +91,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.obv': obv };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -95,7 +109,7 @@ export const UNWRITTEN: Record<string, string> = {
 };
 
 /** To start from in the editor: the built-ins, and one that is not. */
-export const EXAMPLES: { name: string; source: string }[] = [{ name: 'SuperTrend', source: supertrend }, ...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }];
+export const EXAMPLES: { name: string; source: string }[] = [{ name: 'SuperTrend', source: supertrend }, ...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.
