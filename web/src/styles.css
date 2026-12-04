@@ -1311,6 +1311,17 @@ table.venues tr.off td { color: var(--dim); }
 .rl-times { display: flex; flex-wrap: wrap; gap: 4px; }
 .rl-times button { padding: 1px 6px; border: 1px solid var(--border); color: var(--text); font: inherit; }
 .rl-times button:hover { border-color: var(--primary); }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* As in Settings: text a phone does not zoom into when it is tapped, fields
+     tall enough to hold it (the 18px a select has elsewhere cut it off on
+     iPhone), and a drawn caret instead of Safari's. */
+  .al-form input:not([type=checkbox]):not([type=radio]), .al-form select { font-size: 1rem; height: 36px; }
+  .al-form input:not([type=checkbox]):not([type=radio]) { padding: 0 10px; }
+  .al-form select { padding: 0 30px 0 10px; border-radius: 0; -webkit-appearance: none; appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+  .rl-line > .rl-n { flex-basis: 56px; width: 56px; }
+}
 
 .toasts { position: fixed; right: 12px; bottom: 34px; z-index: 80; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
 .toast { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--primary); background: var(--surface); box-shadow: 0 8px 28px #000c; font-size: .75rem; pointer-events: auto; animation: toast-in 0.18s ease-out; }
