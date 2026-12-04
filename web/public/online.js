@@ -222,6 +222,8 @@
 
   async function scripts() {
     scriptsRead = Date.now();
+    // Read with the scripts, whichever way they are asked for.
+    void scriptAlerts();
     // Switched again before this answers: only the last asked is shown.
     const asked = ++scriptsAsked;
     const list = $('fx-list');
@@ -491,10 +493,7 @@
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     }
     // A list is read only when its section is shown.
-    if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) {
-      void scripts();
-      void scriptAlerts();
-    }
+    if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {
