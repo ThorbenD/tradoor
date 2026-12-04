@@ -35,6 +35,22 @@ interface State {
 const [state, setState] = createStore<State>({ alerts: [], log: [], loaded: false, error: null, account: true });
 export const alertState = state;
 
+/** The markets the page weighs an alert on: a watchlist's that are left to it, or the alert's own. */
+export function pageMarkets(a: Alert): string[] {
+  if (!a.markets) return [a.market];
+  const served = new Set(a.servedMarkets ?? []);
+  return a.markets.filter((m) => !served.has(m) && (a.repeat || a.firedBars?.[m] === undefined));
+}
+
+/** An active alert that stops when the last tradoor tab closes: the server weighs none or only part of it. */
+export function leftToPage(a: Alert): boolean {
+  if (!a.active || !onClose(a.condition) || !(a.rule || a.script) || !a.timeframe) return false;
+  return a.markets ? pageMarkets(a).length > 0 : !a.served;
+}
+
+/** How many alerts this tab has to stay open for: the top bar and the tab's title say so. */
+export const pageOnlyAlerts = (): number => state.alerts.filter(leftToPage).length;
+
 /** How often a tab reads the list again, for what fired elsewhere. */
 const REFRESH_MS = 30_000;
 

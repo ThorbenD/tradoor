@@ -17,7 +17,7 @@ import { tabTitle } from '../lib/tab-title';
 import { CHART_THEME, FONT_BOLD, FONT_PX, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
 import { allTimeframes, stepTimeframe, tfLabel, tfName } from '../lib/timeframes';
 import { loadMarks } from '../lib/exchanges';
-import { showAlertsPanel, startAlerts, unread } from '../lib/alerts';
+import { pageOnlyAlerts, showAlertsPanel, startAlerts, unread } from '../lib/alerts';
 import { Toasts } from '../components/Toasts';
 import { toast } from '../lib/toasts';
 import { session, takeNotice } from '../lib/owner';
@@ -512,7 +512,9 @@ export function App() {
   if (!IS_CRAWLER) {
     createEffect(() => {
       const chart = targetChart();
-      document.title = chart ? tabTitle(marketOf(chart), lastPrice(chart.id)) : pageTitle;
+      // A dot first while this tab holds alerts no server weighs: closing it stops them.
+      const held = pageOnlyAlerts() > 0 ? '● ' : '';
+      document.title = held + (chart ? tabTitle(marketOf(chart), lastPrice(chart.id)) : pageTitle);
     });
   }
   onMount(() => {
@@ -586,7 +588,16 @@ export function App() {
           </Show>
         </span>
         <Health />
-        <button class="item icon alerts-btn" data-tip="Price alerts" onClick={showAlertsPanel}>
+        <Show when={pageOnlyAlerts()}>
+          {(n) => (
+            <button class="item held-alerts" data-tip="These alerts are checked by this browser alone: under 15m, or past what the server weighs for you. Closing the last tradoor tab stops them." onClick={showAlertsPanel}>
+              <span class="dot">●</span>
+              <span class="long">{n() === 1 ? tl('1 alert needs this tab open') : `${n()} ${tl('alerts need this tab open')}`}</span>
+              <span class="short">{n()}</span>
+            </button>
+          )}
+        </Show>
+        <button class="item icon alerts-btn" data-tip="Alerts" onClick={showAlertsPanel}>
           <Icon name="alarm" size={13} />
           <Show when={unread() > 0}>
             <span class="al-badge">{unread()}</span>

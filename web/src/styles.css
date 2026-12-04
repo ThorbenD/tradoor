@@ -1236,6 +1236,11 @@ table.venues tr.off td { color: var(--dim); }
 /* ------------------------------------------------------------ alerts */
 .al-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; margin-left: 4px; padding: 0 4px; border-radius: 8px; background: var(--bear); color: #fff; font-size: .5625rem; font-weight: 700; line-height: 1; }
 .alerts-btn { position: relative; }
+/* Alerts that stop when the last tab closes: said beside the alerts button. */
+.held-alerts { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); font-size: .6875rem; white-space: nowrap; }
+.held-alerts .dot { font-size: .5rem; }
+.held-alerts .short { display: none; }
+@media (max-width: 760px) { .held-alerts .long { display: none; } .held-alerts .short { display: inline; } }
 .alerts-btn .al-badge { position: absolute; top: 1px; right: -2px; margin: 0; }
 /* The tradoor owl over a live chart (components/ChartMark): it plays now and then, and opens the rewards. */
 .chart-mark { position: absolute; z-index: 5; display: block; width: 34px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; }
