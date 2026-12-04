@@ -258,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
             signals::start(work.clone(), &doh, catalog.clone(), notify.clone(), site);
             let training = training::Live::new();
             training::start(work.clone(), doh.clone(), training.clone());
+            let presence = presence::Presence::start(&cli.admin_key, work.clone());
             let state = api::AppState {
                 econ,
                 open_interest,
@@ -269,7 +270,7 @@ async fn main() -> anyhow::Result<()> {
                 liquidations: (!tickers.is_empty()).then(|| liquidations::Collector::start(work.clone(), tickers, doh.clone())),
                 pool,
                 work,
-                presence: presence::Presence::start(&cli.admin_key),
+                presence,
                 data: DataDir::new(&cli.data_dir),
                 catalog,
                 relay: relay::Relay::new(doh)?,

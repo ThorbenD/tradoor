@@ -10,6 +10,9 @@
 //! holds it; it is compared in time that does not depend on how much of it was
 //! right; and wrong ones are refused past a few a minute from one address, and
 //! from everyone together.
+//!
+//! For the page's graph, the most here at once in each five minutes is kept in
+//! `presence_sample` for a week: a count, never who.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +35,10 @@ const DAY_MS: i64 = 86_400_000;
 const MAX_BROWSERS: usize = 50_000;
 /// How often the peak is read and the day's oldest let go.
 const TICK: Duration = Duration::from_secs(30);
+/// One point of the graph: the most here at once in this long.
+const SAMPLE_MS: i64 = 5 * 60_000;
+/// Points kept: a week of them.
+const KEEP_MS: i64 = 7 * DAY_MS;
 /// A key shorter than this is refused, and the page stays off.
 const MIN_KEY: usize = 32;
 /// Wrong keys from one address, and from every address together.
@@ -47,6 +54,8 @@ pub struct Presence {
     up: Instant,
     /// How many are here now, as last worked out: what every page is told.
     online: AtomicUsize,
+    /// The five minutes being sampled, from when, and the most here in them so far.
+    sample: Mutex<(i64, usize)>,
 }
 
 /// How many are here, worked out at `now`.
@@ -59,7 +68,7 @@ struct Counts {
 }
 
 impl Presence {
-    pub fn start(key: &str) -> Arc<Self> {
+    pub fn start(key: &str, pool: deadpool_postgres::Pool) -> Arc<Self> {
         let key = key.trim();
         let key = match key.len() {
             0 => None,
@@ -69,13 +78,15 @@ impl Presence {
             }
             _ => Some(key.to_string()),
         };
-        let presence = Arc::new(Self { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key, started: now_ms(), up: Instant::now(), online: AtomicUsize::new(0) });
+        let presence = Arc::new(Self { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key, started: now_ms(), up: Instant::now(), online: AtomicUsize::new(0), sample: Mutex::new((0, 0)) });
         let ticking = presence.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(TICK);
             loop {
                 every.tick().await;
-                ticking.tick(now_ms());
+                if let Some((at, online)) = ticking.tick(now_ms()) {
+                    keep_sample(&pool, at, online).await;
+                }
             }
         });
         presence
@@ -101,7 +112,9 @@ impl Presence {
     }
 
     /// The peak so far today, and the browsers not seen for a day let go.
-    fn tick(&self, now: i64) {
+    /// Answers with the five minutes just ended, when one has: from when, and
+    /// the most here in them.
+    fn tick(&self, now: i64) -> Option<(i64, usize)> {
         let online = self.counts(now).online;
         self.online.store(online, Ordering::Relaxed);
         if let Ok(mut peak) = self.peak.lock() {
@@ -116,6 +129,19 @@ impl Presence {
         if let Ok(mut seen) = self.seen.lock() {
             seen.retain(|_, at| now - *at < DAY_MS);
         }
+        let at = now - now.rem_euclid(SAMPLE_MS);
+        let Ok(mut sample) = self.sample.lock() else { return None };
+        let ended = (sample.0 != at && sample.0 != 0).then_some(*sample);
+        if sample.0 != at {
+            *sample = (at, 0);
+        }
+        sample.1 = sample.1.max(online);
+        ended
+    }
+
+    /// The five minutes being sampled now, so far.
+    fn sampling(&self) -> Option<(i64, usize)> {
+        self.sample.lock().ok().map(|s| *s).filter(|s| s.0 != 0)
     }
 
     /// Whether `headers` carry the key: false when there is none to carry.
@@ -129,6 +155,64 @@ impl Presence {
 /// Equal, in time that depends on the length alone.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// One point of the graph written, and those past a week let go. Not written
+/// is only logged: the graph has a gap there.
+async fn keep_sample(pool: &deadpool_postgres::Pool, at: i64, online: usize) {
+    let write = async {
+        let client = pool.get().await?;
+        client.execute("INSERT INTO presence_sample (at, online) VALUES ($1, $2) ON CONFLICT (at) DO UPDATE SET online = GREATEST(presence_sample.online, EXCLUDED.online)", &[&at, &(online as i32)]).await?;
+        client.execute("DELETE FROM presence_sample WHERE at < $1", &[&(at - KEEP_MS)]).await?;
+        anyhow::Ok(())
+    };
+    if let Err(e) = write.await {
+        tracing::warn!(error = %e, "keeping a presence sample");
+    }
+}
+
+/// The last day's points, oldest first, the five minutes under way last: `[at, online]`.
+async fn history(state: &AppState, now: i64) -> Vec<[i64; 2]> {
+    let read = async {
+        let rows = state.pool.get().await?.query("SELECT at, online FROM presence_sample WHERE at >= $1 ORDER BY at", &[&(now - DAY_MS)]).await?;
+        anyhow::Ok(rows.iter().map(|r| [r.get::<_, i64>(0), r.get::<_, i32>(1) as i64]).collect::<Vec<_>>())
+    };
+    let mut points = read.await.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "admin status: the presence history");
+        Vec::new()
+    });
+    if let Some((at, online)) = state.presence.sampling() {
+        points.retain(|p| p[0] != at);
+        points.push([at, online as i64]);
+    }
+    points
+}
+
+/// Messages sent, refused and expired a day, the last week, per way of telling:
+/// `[{ day, channel, sent, failed, expired }]`, the newest day first.
+async fn notify_days(state: &AppState, now: i64) -> Value {
+    let since = now - now.rem_euclid(DAY_MS) - 6 * DAY_MS;
+    let read = async {
+        let rows = state
+            .pool
+            .get()
+            .await?
+            .query(
+                "SELECT day, channel, sent, failed, expired FROM notify_sent WHERE day >= $1
+                 UNION ALL SELECT day, 'telegram', sent, 0, 0 FROM telegram_sent WHERE day >= $1
+                 ORDER BY 1 DESC, 2",
+                &[&since],
+            )
+            .await?;
+        anyhow::Ok(rows.iter().map(|r| json!({ "day": r.get::<_, i64>(0), "channel": r.get::<_, String>(1), "sent": r.get::<_, i64>(2), "failed": r.get::<_, i64>(3), "expired": r.get::<_, i64>(4) })).collect::<Vec<_>>())
+    };
+    match read.await {
+        Ok(rows) => Value::Array(rows),
+        Err(e) => {
+            tracing::warn!(error = %e, "admin status: notifications a day");
+            Value::Null
+        }
+    }
 }
 
 fn now_ms() -> i64 {
@@ -175,13 +259,16 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
     let (db_ok, db_ms, telegram) = telegram_counts(&state, now).await;
     let scripts = crate::scripts::counts(&state, now).await;
     let (discord, push) = notify_counts(&state, now).await;
+    let history = history(&state, now).await;
+    let days = notify_days(&state, now).await;
     let pool = |p: &deadpool_postgres::Pool| {
         let s = p.status();
         json!({ "max": s.max_size, "open": s.size, "inUse": s.size.saturating_sub(s.available), "waiting": s.waiting })
     };
     let body = json!({
         "now": now,
-        "users": { "online": counts.online, "signedIn": signed_in, "last15m": counts.recent, "today": counts.today, "peakToday": peak.0, "peakAt": peak.1 },
+        "users": { "online": counts.online, "signedIn": signed_in, "last15m": counts.recent, "today": counts.today, "peakToday": peak.0, "peakAt": peak.1, "history": history, "sampleMs": SAMPLE_MS },
+        "notifyDays": days,
         "telegram": telegram,
         "discord": discord,
         "push": push,
@@ -300,7 +387,7 @@ mod tests {
     use super::*;
 
     fn presence(key: Option<&str>) -> Presence {
-        Presence { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key: key.map(str::to_string), started: 0, up: Instant::now(), online: AtomicUsize::new(0) }
+        Presence { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key: key.map(str::to_string), started: 0, up: Instant::now(), online: AtomicUsize::new(0), sample: Mutex::new((0, 0)) }
     }
 
     #[test]
@@ -321,6 +408,22 @@ mod tests {
         p.tick(now + DAY_MS + 1);
         assert!(p.seen.lock().unwrap().is_empty(), "a day without a word lets a browser go");
         assert_eq!(p.peak.lock().unwrap().1, 0, "a new day starts its own peak");
+    }
+
+    #[test]
+    fn each_five_minutes_keeps_the_most_here_at_once_in_them() {
+        let p = presence(None);
+        let at = 20_000 * DAY_MS;
+        p.here("a", at);
+        p.here("b", at);
+        assert_eq!(p.tick(at), None, "the first five minutes have only begun");
+        p.seen.lock().unwrap().remove("b");
+        assert_eq!(p.tick(at + 60_000), None);
+        assert_eq!(p.sampling(), Some((at, 2)), "the most so far, not the last");
+        p.here("a", at + SAMPLE_MS);
+        assert_eq!(p.tick(at + SAMPLE_MS), Some((at, 2)), "ended, it is handed on to be kept");
+        assert_eq!(p.sampling(), Some((at + SAMPLE_MS, 1)));
+        assert_eq!(p.tick(at + SAMPLE_MS + 30_000), None, "once");
     }
 
     #[test]
@@ -355,8 +458,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_short_key_leaves_the_page_off() {
-        assert!(Presence::start("short").key.is_none());
-        assert!(Presence::start("").key.is_none());
-        assert!(Presence::start(&"x".repeat(MIN_KEY)).key.is_some());
+        let pool = || deadpool_postgres::Config { url: Some("postgres://nobody@127.0.0.1:1/none".into()), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap();
+        assert!(Presence::start("short", pool()).key.is_none());
+        assert!(Presence::start("", pool()).key.is_none());
+        assert!(Presence::start(&"x".repeat(MIN_KEY), pool()).key.is_some());
     }
 }
