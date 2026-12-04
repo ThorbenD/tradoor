@@ -118,6 +118,7 @@
     <nav class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="dashboard" class="on">Dashboard</button>
       <button type="button" role="tab" data-tab="scripts">Frost Script</button>
+      <button type="button" role="tab" data-tab="alerts">Alerts</button>
       <button type="button" role="tab" data-tab="messenger">Messenger</button>
     </nav>
     <div class="tab" id="tab-dashboard">
@@ -233,6 +234,35 @@
       </div>
       <div id="fx-list" class="list"></div>
       <p class="note">Remove hides a script and runs it for no one: it is kept, its author sees why, and Restore brings it back. Delete is for good.</p>
+    </div>
+    </div>
+    <div class="tab" id="tab-alerts" hidden>
+    <div class="card">
+      <h2>Indicator alerts</h2>
+      <div class="rows">
+        <div><span>on now</span><b id="ra-active">–</b></div>
+        <div><span>people with one on</span><b id="ra-people">–</b></div>
+        <div><span>on the server · in a tab</span><b id="ra-server">–</b></div>
+        <div><span>fired today, UTC · people</span><b id="ra-today">–</b></div>
+        <div><span>made, ever · by</span><b id="ra-ever">–</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Rules most set</h2>
+      <div id="ra-top" class="list"></div>
+    </div>
+    <div class="card scripts">
+      <h2 id="ra-summary">Indicator alerts</h2>
+      <div class="bar">
+        <button type="button" data-ra="all" class="on">All</button>
+        <button type="button" data-ra="on">On</button>
+        <button type="button" data-ra="server">Server</button>
+        <button type="button" data-ra="browser">Browser</button>
+        <input id="ra-find" type="search" placeholder="Find by rule, market or author" spellcheck="false" autocomplete="off" aria-label="Find an indicator alert">
+        <button type="button" id="ra-refresh">Refresh</button>
+      </div>
+      <div id="ra-list" class="list"></div>
+      <p class="note">The newest 300. Server: weighed at each close with no page open (signed in, 15m and up, on the six exchanges the server reads); Browser: only while its owner has tradoor open. Read only.</p>
     </div>
     <div class="card scripts">
       <h2 id="sa-summary">Script alerts</h2>

@@ -724,7 +724,19 @@ pub async fn clear_log(State(state): State<AppState>, headers: HeaderMap) -> Api
 /// `GET /api/admin/script-alerts`: the newest script alerts, for the owner's
 /// status page: which script, where, whether the server weighs it, how often
 /// it fired, and why one stopped. Its author as the short id alone.
-pub async fn admin_scripts(State(state): State<AppState>, headers: HeaderMap) -> axum::response::Response {
+pub async fn admin_scripts(state: State<AppState>, headers: HeaderMap) -> axum::response::Response {
+    admin_list(state, headers, "script").await
+}
+
+/// `GET /api/admin/rule-alerts`: the newest indicator alerts, as the script
+/// alerts are listed, each with its rule as a sentence; and over all of them,
+/// how many are on, whose, how many the server weighs, what fired today and
+/// the rules most set.
+pub async fn admin_rules(state: State<AppState>, headers: HeaderMap) -> axum::response::Response {
+    admin_list(state, headers, "rule").await
+}
+
+async fn admin_list(State(state): State<AppState>, headers: HeaderMap, condition: &'static str) -> axum::response::Response {
     use axum::response::IntoResponse;
     if let Some(answer) = crate::presence::refused(&state, &headers) {
         return answer;
@@ -733,53 +745,91 @@ pub async fn admin_scripts(State(state): State<AppState>, headers: HeaderMap) ->
         let client = state.pool.get().await?;
         let rows = client
             .query(
-                "WITH a AS (SELECT * FROM alert WHERE condition = 'script' ORDER BY created_at DESC LIMIT 300),
+                "WITH a AS (SELECT * FROM alert WHERE condition = $1 ORDER BY created_at DESC LIMIT 300),
                       n AS (SELECT alert_id, count(*) AS fires FROM alert_log WHERE alert_id IN (SELECT id FROM a) GROUP BY alert_id)
-                 SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at, COALESCE(n.fires, 0)
+                 SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at, COALESCE(n.fires, 0), a.rule, a.repeat
                  FROM a LEFT JOIN n ON n.alert_id = a.id ORDER BY a.created_at DESC",
-                &[],
+                &[&condition],
             )
             .await?;
         // Whether the server weighs each: its owner's alerts together, as the list works it out.
-        let mut owners: Vec<String> = rows.iter().map(|r| r.get::<_, String>(1)).collect();
-        owners.sort_unstable();
-        owners.dedup();
+        // Every owner with one of these on, so the count of served ones is whole past the newest 300.
+        let owners: Vec<String> = client.query("SELECT DISTINCT owner FROM alert WHERE condition = $1 AND active UNION SELECT owner FROM alert WHERE id = ANY($2)", &[&condition, &rows.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>()]).await?.iter().map(|r| r.get(0)).collect();
         let accounts: std::collections::HashSet<String> = client.query("SELECT DISTINCT owner FROM account WHERE owner = ANY($1)", &[&owners]).await?.iter().map(|r| r.get(0)).collect();
         let theirs = client.query(&format!("SELECT {COLUMNS}, owner FROM alert WHERE owner = ANY($1) AND active AND condition IN ('rule', 'script') ORDER BY id"), &[&owners]).await?;
         let mut by_owner: HashMap<String, Vec<crate::rule_watch::Asked>> = HashMap::new();
+        let mut kind: HashMap<i64, &str> = HashMap::new();
         for r in &theirs {
+            kind.insert(r.get(0), if r.get::<_, String>(2) == "script" { "script" } else { "rule" });
             by_owner.entry(r.get(21)).or_default().push(crate::rule_watch::Asked::of(r));
         }
         let mut served: HashMap<i64, Vec<String>> = HashMap::new();
         for (owner, asked) in &by_owner {
             served.extend(crate::rule_watch::served(asked, accounts.contains(owner)));
         }
-        anyhow::Ok(
-            rows.iter()
-                .map(|r| {
-                    let id: i64 = r.get(0);
-                    json!({
-                        "id": id,
-                        "author": crate::api::short_owner(&r.get::<_, String>(1)),
-                        "market": r.get::<_, String>(2),
-                        "markets": r.get::<_, Option<Vec<String>>>(3).map_or(1, |m| m.len()),
-                        "timeframe": r.get::<_, Option<String>>(4),
-                        "active": r.get::<_, bool>(5),
-                        "error": r.get::<_, Option<String>>(6),
-                        "name": r.get::<_, Option<String>>(7),
-                        "created": r.get::<_, i64>(8),
-                        "lastFired": r.get::<_, Option<i64>>(9),
-                        "fires": r.get::<_, i64>(10),
-                        "server": served.contains_key(&id),
-                    })
+        let totals = client
+            .query_one(
+                "SELECT count(*) FILTER (WHERE active), count(DISTINCT owner) FILTER (WHERE active), count(*), count(DISTINCT owner)
+                 FROM alert WHERE condition = $1",
+                &[&condition],
+            )
+            .await?;
+        let day = crate::liquidations::now_ms() / 86_400_000 * 86_400_000;
+        let today = client
+            .query_one("SELECT count(*), count(DISTINCT owner) FROM alert_log WHERE condition = $1 AND time >= $2", &[&condition, &day])
+            .await?;
+        let top: Vec<Value> = if condition == "rule" {
+            client
+                .query("SELECT rule, count(*) AS n FROM alert WHERE condition = 'rule' AND active AND rule IS NOT NULL GROUP BY rule ORDER BY n DESC, rule LIMIT 8", &[])
+                .await?
+                .iter()
+                .map(|r| json!({ "rule": rule_title(r.get::<_, Option<String>>(0).as_deref()), "alerts": r.get::<_, i64>(1) }))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let list: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let id: i64 = r.get(0);
+                let name = if condition == "rule" { rule_title(r.get::<_, Option<String>>(11).as_deref()) } else { r.get::<_, Option<String>>(7) };
+                json!({
+                    "id": id,
+                    "author": crate::api::short_owner(&r.get::<_, String>(1)),
+                    "account": accounts.contains(&r.get::<_, String>(1)),
+                    "market": r.get::<_, String>(2),
+                    "markets": r.get::<_, Option<Vec<String>>>(3).map_or(1, |m| m.len()),
+                    "timeframe": r.get::<_, Option<String>>(4),
+                    "active": r.get::<_, bool>(5),
+                    "error": r.get::<_, Option<String>>(6),
+                    "name": name,
+                    "created": r.get::<_, i64>(8),
+                    "lastFired": r.get::<_, Option<i64>>(9),
+                    "fires": r.get::<_, i64>(10),
+                    "repeat": r.get::<_, bool>(12),
+                    "server": served.contains_key(&id),
                 })
-                .collect::<Vec<_>>(),
-        )
+            })
+            .collect();
+        let on_server = served.keys().filter(|id| kind.get(id) == Some(&condition)).count();
+        anyhow::Ok(json!({
+            "alerts": list,
+            "totals": {
+                "active": totals.get::<_, i64>(0),
+                "people": totals.get::<_, i64>(1),
+                "all": totals.get::<_, i64>(2),
+                "everPeople": totals.get::<_, i64>(3),
+                "server": on_server,
+                "firedToday": today.get::<_, i64>(0),
+                "peopleToday": today.get::<_, i64>(1),
+            },
+            "top": top,
+        }))
     };
     match read.await {
-        Ok(list) => (StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(json!({ "alerts": list }))).into_response(),
+        Ok(body) => (StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response(),
         Err(e) => {
-            tracing::warn!(error = %e, "admin: script alerts");
+            tracing::warn!(error = %e, condition, "admin: alert list");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }

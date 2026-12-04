@@ -222,8 +222,6 @@
 
   async function scripts() {
     scriptsRead = Date.now();
-    // Read with the scripts, whichever way they are asked for.
-    void scriptAlerts();
     // Switched again before this answers: only the last asked is shown.
     const asked = ++scriptsAsked;
     const list = $('fx-list');
@@ -364,6 +362,76 @@
   $('sa-refresh').addEventListener('click', () => void scriptAlerts());
   $('sa-find').addEventListener('input', findAlerts);
 
+  // ---- indicator alerts: how many, whose, where weighed, the rules most set, and the newest 300.
+  let alertsRead = 0;
+  let raShow = 'all';
+  async function alerts() {
+    alertsRead = Date.now();
+    void scriptAlerts();
+    const list = $('ra-list');
+    const res = await admin('/api/admin/rule-alerts').catch(() => null);
+    if (!res?.ok) {
+      list.replaceChildren(el('div', 'empty', res ? `The server answered ${res.status}.` : 'No answer from the server.'));
+      return;
+    }
+    const { alerts: rows, totals: t, top } = await res.json();
+    set('ra-active', n(t.active));
+    set('ra-people', n(t.people));
+    set('ra-server', `${n(t.server)} · ${n(t.active - t.server)}`);
+    set('ra-today', `${n(t.firedToday)} · ${n(t.peopleToday)}`);
+    set('ra-ever', `${n(t.all)} · ${n(t.everPeople)}`);
+    $('ra-top').replaceChildren(
+      ...(top.length
+        ? top.map((r) => {
+            const row = el('div', 'script');
+            const head = el('div', 'head');
+            head.append(el('span', 'name', r.rule || 'A rule'), el('span', 'meta', `${n(r.alerts)} on`));
+            row.append(head);
+            return row;
+          })
+        : [el('div', 'empty', 'No indicator alerts on.')]),
+    );
+    set('ra-summary', rows.length ? `Indicator alerts: ${n(t.all)}, ${n(t.active)} on${t.all > rows.length ? `, the newest ${n(rows.length)}` : ''}` : 'No indicator alerts');
+    if (!rows.length) {
+      list.replaceChildren(el('div', 'empty', 'No indicator alerts yet.'));
+      return;
+    }
+    list.replaceChildren(
+      ...rows.map((a) => {
+        const box = el('div', 'script');
+        const where = a.markets > 1 ? `${a.market} and ${a.markets - 1} more` : a.market;
+        box.dataset.find = `${a.name ?? ''} ${a.market} ${a.author}`.toLowerCase();
+        box.dataset.state = `${a.active ? 'on' : 'off'} ${a.active ? (a.server ? 'server' : 'browser') : ''}`;
+        const head = el('div', 'head');
+        head.append(el('span', 'name', a.name || 'A rule'), el('span', 'meta', `${where} · ${a.timeframe ?? '?'}${a.repeat ? ' · every time' : ''}`));
+        if (a.active) head.append(el('span', a.server ? 'pub' : 'meta', a.server ? 'Server' : 'Browser'));
+        if (a.error) head.append(el('span', 'mistake', `stopped: ${a.error}`));
+        else if (!a.active) head.append(el('span', 'gone', a.lastFired ? 'fired, off' : 'off'));
+        head.append(el('span', 'meta', `fired ${n(a.fires)}×${a.lastFired ? ` · last ${when(a.lastFired)}` : ''} · by ${a.author}${a.account ? '' : ' (no account)'} · made ${when(a.created)}`));
+        box.append(head);
+        return box;
+      }),
+    );
+    findRules();
+  }
+
+  /** Only the indicator alerts shown by the buttons whose rule, market or author holds what is typed. */
+  function findRules() {
+    const q = $('ra-find').value.trim().toLowerCase();
+    for (const box of $('ra-list').querySelectorAll('.script')) {
+      box.hidden = (q !== '' && !box.dataset.find.includes(q)) || (raShow !== 'all' && !box.dataset.state.split(' ').includes(raShow));
+    }
+  }
+  for (const b of document.querySelectorAll('[data-ra]')) {
+    b.addEventListener('click', () => {
+      raShow = b.dataset.ra;
+      for (const o of document.querySelectorAll('[data-ra]')) o.classList.toggle('on', o === b);
+      findRules();
+    });
+  }
+  $('ra-refresh').addEventListener('click', () => void alerts());
+  $('ra-find').addEventListener('input', findRules);
+
   // ---- tradoor messenger: the newest messages, each taken down, or all its sender's with a mute.
   let messagesRead = 0;
   async function messages() {
@@ -483,7 +551,7 @@
   $('fx-find').addEventListener('input', find);
 
   // ---- the sections, one shown at a time, kept in the address's #.
-  const TABS = ['dashboard', 'scripts', 'messenger'];
+  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger'];
   let tab = 'dashboard';
   function open(name) {
     tab = TABS.includes(name) ? name : 'dashboard';
@@ -494,6 +562,7 @@
     }
     // A list is read only when its section is shown.
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
+    if (key && tab === 'alerts' && Date.now() - alertsRead > 5_000) void alerts();
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {
@@ -526,6 +595,7 @@
       set('state', res ? `● the server answered ${res.status}` : '● no answer', 'bad');
     }
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 60_000) void scripts();
+    if (key && tab === 'alerts' && Date.now() - alertsRead > 60_000) void alerts();
     if (key && $('ms-fold').open && Date.now() - messagesRead > 15_000) void messages();
     if (document.visibilityState === 'visible') timer = setTimeout(read, EVERY_MS);
   }
