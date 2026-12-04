@@ -733,9 +733,10 @@ pub async fn admin_scripts(State(state): State<AppState>, headers: HeaderMap) ->
         let client = state.pool.get().await?;
         let rows = client
             .query(
-                "SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at,
-                        (SELECT count(*) FROM alert_log l WHERE l.alert_id = a.id)
-                 FROM alert a WHERE a.condition = 'script' ORDER BY a.created_at DESC LIMIT 300",
+                "WITH a AS (SELECT * FROM alert WHERE condition = 'script' ORDER BY created_at DESC LIMIT 300),
+                      n AS (SELECT alert_id, count(*) AS fires FROM alert_log WHERE alert_id IN (SELECT id FROM a) GROUP BY alert_id)
+                 SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at, COALESCE(n.fires, 0)
+                 FROM a LEFT JOIN n ON n.alert_id = a.id ORDER BY a.created_at DESC",
                 &[],
             )
             .await?;
@@ -745,10 +746,13 @@ pub async fn admin_scripts(State(state): State<AppState>, headers: HeaderMap) ->
         owners.dedup();
         let accounts: std::collections::HashSet<String> = client.query("SELECT DISTINCT owner FROM account WHERE owner = ANY($1)", &[&owners]).await?.iter().map(|r| r.get(0)).collect();
         let theirs = client.query(&format!("SELECT {COLUMNS}, owner FROM alert WHERE owner = ANY($1) AND active AND condition IN ('rule', 'script') ORDER BY id"), &[&owners]).await?;
+        let mut by_owner: HashMap<String, Vec<crate::rule_watch::Asked>> = HashMap::new();
+        for r in &theirs {
+            by_owner.entry(r.get(21)).or_default().push(crate::rule_watch::Asked::of(r));
+        }
         let mut served: HashMap<i64, Vec<String>> = HashMap::new();
-        for owner in &owners {
-            let asked: Vec<crate::rule_watch::Asked> = theirs.iter().filter(|r| r.get::<_, String>(21) == *owner).map(crate::rule_watch::Asked::of).collect();
-            served.extend(crate::rule_watch::served(&asked, accounts.contains(owner)));
+        for (owner, asked) in &by_owner {
+            served.extend(crate::rule_watch::served(asked, accounts.contains(owner)));
         }
         anyhow::Ok(
             rows.iter()
