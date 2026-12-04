@@ -121,7 +121,20 @@ async fn refresh(pool: deadpool_postgres::Pool, tx: watch::Sender<Arc<Vec<Watche
 
 async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
-    let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active AND condition NOT IN ('rule', 'script') ORDER BY id", &[]).await?;
+    // Followed here only for a reader who is someone: signed in, or with a
+    // Telegram chat or Discord account linked, each a real account elsewhere.
+    // A browser id made by a script, with no one to tell, fires in its page.
+    let rows = client
+        .query(
+            "SELECT a.id, a.owner, a.market, a.condition, a.price FROM alert a
+             WHERE a.active AND a.condition NOT IN ('rule', 'script')
+               AND (EXISTS (SELECT 1 FROM account c WHERE c.owner = a.owner)
+                    OR EXISTS (SELECT 1 FROM telegram_chat t WHERE t.owner = a.owner)
+                    OR EXISTS (SELECT 1 FROM discord_user d WHERE d.owner = a.owner))
+             ORDER BY a.id",
+            &[],
+        )
+        .await?;
     Ok(rows
         .iter()
         .filter_map(|r| {

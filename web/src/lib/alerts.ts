@@ -28,9 +28,11 @@ interface State {
   log: AlertLog[];
   loaded: boolean;
   error: string | null;
+  /** Signed in with Telegram or Discord: only an account makes alerts. */
+  account: boolean;
 }
 
-const [state, setState] = createStore<State>({ alerts: [], log: [], loaded: false, error: null });
+const [state, setState] = createStore<State>({ alerts: [], log: [], loaded: false, error: null, account: true });
 export const alertState = state;
 
 /** How often a tab reads the list again, for what fired elsewhere. */
@@ -70,8 +72,8 @@ const changed = () => channel?.postMessage('changed');
 
 export async function loadAlerts(): Promise<void> {
   try {
-    const { alerts, log } = await api.alerts();
-    setState({ alerts, log, loaded: true, error: null });
+    const { alerts, log, account } = await api.alerts();
+    setState({ alerts, log, loaded: true, error: null, account: account !== false });
   } catch (e) {
     setState({ loaded: true, error: errorText(e) });
   }

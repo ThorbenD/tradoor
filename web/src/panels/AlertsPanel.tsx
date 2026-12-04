@@ -9,6 +9,7 @@ import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, onClose, rose } from '../lib/alert-rules';
 import { RuleAlertForm, type RuleFormValue } from '../components/RuleAlertForm';
+import { AccountCard } from '../components/Account';
 import { pageOnly } from '../lib/rule-text';
 import { ScriptAlertForm, type ScriptFormValue } from '../components/ScriptAlertForm';
 import {
@@ -22,6 +23,7 @@ import {
   deleteAlert,
   digitsFor,
   editAlert,
+  loadAlerts,
   markLogSeen,
   openMarket,
   restartAlert,
@@ -399,11 +401,15 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               {tl('Message')}
               <input placeholder={tl('Optional')} maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
             </label>
+            <Show when={f().id === null && !alertState.account}>
+              <div class="rl-note rl-page">{tl('Alerts are kept for an account: sign in with Telegram or Discord to make one.')}</div>
+              <AccountCard onSignedIn={() => void loadAlerts()} />
+            </Show>
             <div class="al-form-actions">
               <button type="button" class="tb" onClick={() => setForm(null)}>
                 {tl('Cancel')}
               </button>
-              <button type="submit" class="tb on">
+              <button type="submit" class="tb on" disabled={f().id === null && !alertState.account}>
                 {f().id === null ? tl('Create') : tl('Save')}
               </button>
             </div>
@@ -449,10 +455,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                         served(a) === 'all'
                           ? 'The server weighs it at each close too: it fires with no page open'
                           : served(a) === 'some'
-                            ? 'The server weighs its markets on Binance and Bybit; the rest only while a tradoor page is open'
+                            ? 'The server weighs its markets on Binance, Bybit, OKX, Bitget, BingX and Hyperliquid; the rest only while a tradoor page is open'
                             : pageOnly(a.timeframe ?? '')
                               ? 'Under 15m: checked by this browser only, while a tradoor tab is open. It stops when the last one closes.'
-                              : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 100 markets, from 15m up, on Binance and Bybit'
+                              : 'Weighed only while a tradoor page is open: the server weighs a signed-in account’s first 100 markets, from 15m up, on Binance, Bybit, OKX, Bitget, BingX and Hyperliquid'
                       }
                     >
                       • {served(a) === 'all' ? tl('Server') : served(a) === 'some' ? tl('Server, part') : tl('Page only')}

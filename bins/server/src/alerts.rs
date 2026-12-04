@@ -30,8 +30,9 @@ use tradoor_venues::MarketRef;
 use crate::api::{owner, ApiError, ApiResult, AppState};
 
 pub const CONDITIONS: [&str; 5] = ["crossing", "crossing_up", "crossing_down", "greater", "less"];
-/// Alerts one browser keeps; TradingView's largest plan allows 800.
-pub const MAX_PER_OWNER: i64 = 800;
+/// Alerts one account keeps: indicator and script alerts, and price alerts.
+pub const MAX_INDICATOR: i64 = 200;
+pub const MAX_PRICE: i64 = 1000;
 /// Log entries kept per browser, newest first.
 const LOG_KEPT: i64 = 500;
 const MAX_MESSAGE: usize = 280;
@@ -274,7 +275,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
             v
         })
         .collect();
-    Ok(Json(json!({ "alerts": list, "log": log.iter().map(log_json).collect::<Vec<_>>() })))
+    Ok(Json(json!({ "alerts": list, "log": log.iter().map(log_json).collect::<Vec<_>>(), "account": account })))
 }
 
 /// A list's first market, and the list when it names more than one.
@@ -292,9 +293,31 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     let owner = owner(&headers)?;
     let input = parse_body(&body).map_err(ApiError::bad_request)?;
     let client = state.pool.get().await?;
-    let held: i64 = client.query_one("SELECT count(*) FROM alert WHERE owner = $1", &[&owner]).await?.get(0);
-    if held >= MAX_PER_OWNER {
-        return Err(ApiError::bad_request(format!("a browser may keep at most {MAX_PER_OWNER} alerts; delete some first")));
+    // Alerts are an account's: a signed-in reader is one person, and a script
+    // making browser ids by the thousand cannot fill the table or the watchers.
+    if client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_none() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "sign in with Telegram or Discord to make alerts".into()));
+    }
+    let indicator = on_close(&input.condition);
+    let held: i64 = client.query_one("SELECT count(*) FROM alert WHERE owner = $1 AND (condition IN ('rule', 'script')) = $2", &[&owner, &indicator]).await?.get(0);
+    let (max, kind) = if indicator { (MAX_INDICATOR, "indicator and script") } else { (MAX_PRICE, "price") };
+    if held >= max {
+        return Err(ApiError::bad_request(format!("an account may keep at most {max} {kind} alerts; delete some first")));
+    }
+    let rule = input.rule.as_ref().map(|r| &r.0).filter(|r| !r.is_empty());
+    let timeframe = input.rule.as_ref().map(|r| &r.1);
+    let source = input.script.as_ref().map(|s| &s.source);
+    let inputs = input.script.as_ref().map(|s| &s.inputs);
+    let same = client
+        .query_opt(
+            "SELECT 1 FROM alert WHERE owner = $1 AND active AND market = $2 AND condition = $3 AND price = $4
+               AND rule IS NOT DISTINCT FROM $5 AND timeframe IS NOT DISTINCT FROM $6 AND markets IS NOT DISTINCT FROM $7
+               AND source IS NOT DISTINCT FROM $8 AND inputs IS NOT DISTINCT FROM $9 LIMIT 1",
+            &[&owner, &input.market, &input.condition, &input.price, &rule, &timeframe, &input.markets, &source, &inputs],
+        )
+        .await?;
+    if same.is_some() {
+        return Err(ApiError(StatusCode::CONFLICT, "this alert is set already".into()));
     }
     let row = client
         .query_one(
