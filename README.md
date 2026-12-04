@@ -41,7 +41,7 @@
 <p align="center">
   <picture>
     <source type="image/avif" srcset="https://raw.githubusercontent.com/tradoor-terminal/tradoor/main/docs/screenshots/demo.avif">
-    <img src="docs/screenshots/demo.webp" alt="A tour of the live site: a BTCUSDT chart panned and zoomed, a footprint up close in delta and bid × ask, TPO profiles by day, a Frost Script swing map, six charts on one screen, the DOM and tape, and the Community showcase" width="100%">
+    <img src="docs/screenshots/demo.webp" alt="A 30-second tour of the live site: the workspace, a BTCUSDT chart panned and zoomed, a footprint in delta and bid × ask, the order book heatmap, TPO profiles by day, the DOM and tape, six charts on one screen, a Fibonacci retracement drawn, EMA Cross added and its Frost Script source opened, an indicator alert with how often it would have fired, and the strategy tester's results and equity" width="100%">
   </picture>
 </p>
 
@@ -52,6 +52,8 @@
 **🔥 Live from the source.** Fifteen exchanges streamed straight to the browser: trades fold into the forming bar and order books fill the DOM.
 
 **❄️ Your own indicators.** Frost Script, a small language that can only draw on its chart, with a Community to share scripts in.
+
+**🔔 Alerts that keep watching.** RSI, Stoch RSI, crosses, MACD, Bollinger, VWAP, volume or your own Frost Script, on one market or a whole watchlist, weighed on the server and sent to Telegram, Discord or your phone with tradoor closed.
 
 **🧪 Backtests in your browser.** Rules picked from lists or a Frost Script strategy, filled with each exchange's fees, slippage and funding, beside the chart or under it.
 
@@ -73,8 +75,8 @@
 - Panels split, tab and dock by drag; layouts saved by name
 - One minute to a year, linear or log, bar replay on any chart
 - Drawings belong to the market and show on every chart and timeframe of it
-- Watchlists, price alerts to Telegram, themes, a US economic calendar
-- Signed in with Telegram, the same workspace on every device
+- Watchlists, themes, a US economic calendar
+- Signed in with Telegram or Discord, the same workspace on every device
 - Thirteen languages, chosen in Settings: English, Spanish, French, Portuguese, Russian, Turkish, Chinese, Japanese, Korean, Thai, Vietnamese, Indonesian and Malay
 
 ### Fifteen exchanges
@@ -115,6 +117,20 @@ The order book by price on all fifteen exchanges: bids, asks, what traded at eac
 - TPO profiles by day, week, month or session, with value area, POC, single prints and poor highs and lows
 - Footprints as delta, bid and ask, volume, cluster or ladder, with a per-bar table
 - Footprint history kept on the server for BTC and ETH; any other coin is recorded in your own browser
+
+### Alerts
+
+<p align="center">
+  <img src="docs/screenshots/alerts.webp" alt="A new indicator alert for BTCUSDT: Stoch RSI %K crossing up through %D on 1h, and how often it would have fired in the last 1000 bars, with the latest times" width="100%">
+</p>
+
+- Indicator alerts on the chart's studies with your settings, or EMA, SMA, RSI and Bollinger at any length without adding them: oversold and overbought, divergences, crosses, MACD signal and histogram, bands, VWAP and last period's levels, volume spikes and price moves
+- Up to four conditions, all or any of them; ready-made presets, yours from the chart and tradoor's
+- How often it would have fired over the last 1,000 bars, before you save it
+- One rule on a whole watchlist, each market firing on its own, and your own Frost Script with `alert()`
+- Price alerts once or every time, re-armed when the price goes back
+- From 15 minutes up on Binance, Bybit, OKX, Bitget, BingX and Hyperliquid they run on the server, 24/7, to Telegram, Discord or a browser notification; shorter ones and other exchanges run in your open tab, which says so
+- Ten alert sounds made in the browser, for alerts, liquidations and big trades
 
 ### Liquidations, flow and signals
 
@@ -175,8 +191,9 @@ tradoor's own language for indicators.
 - **Draws:** lines, histograms, levels, fills, marks, labels, boxes, a table, background shading and candle colours.
 - **Language:** texts, lists, your own functions, loops, and colours as `#hex` or `rgb()`.
 - **Settings:** numbers, tick boxes, colours, choices and dates, like any built-in.
+- **Alerts:** `alert(condition, "Text")` marks the bars where it held and makes the script an alert of its own, on one market or a watchlist, weighed at each close on the server or in your tab.
 - **Other markets:** `cvd("bybit-perp")`, `close("okx-spot:ETH")` and the like read another exchange's market on the chart's bars, loaded and streamed when first read.
-- **Built-ins as source:** 20 built-ins are written in Frost Script. Open one's settings and the Source tab shows it, giving the same numbers. The five that need more than candles and their buyers say why.
+- **Built-ins as source:** most built-ins are written in Frost Script, EMA Cross and SMA Cross with their alerts among them. Open one's settings and the Source tab shows it, giving the same numbers. The five that need more than candles and their buyers say why.
 - **Strategies:** `long`, `short`, `exit`, `stop` and `target` make a script a strategy for the strategy tester.
 - **From Pine Script v6:** the editor copies instructions for an AI chat (Claude, ChatGPT, Gemini…) that converts a Pine v6 indicator or strategy. A conversion pasted with its line breaks lost, or with Pine left in it, is mended on the spot.
 - **Community:** share a script under a username chosen once, with a description. Every public one is drawn live on the [showcase](https://tradoorterminal.com/community.html).
@@ -311,7 +328,7 @@ To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `
 
 <br>
 
-Each browser makes a random id (Settings → Advanced) that its drawings, layout, watchlists, indicators and alerts are kept under. Sign in with Telegram to carry them to other devices.
+Each browser makes a random id (Settings → Advanced) that its drawings, layout, watchlists, indicators and alerts are kept under. Sign in with Telegram or Discord to carry them to other devices.
 
 ```sh
 docker compose exec server tradoor-server adopt <your-browser-id>   # claim drawings saved before ids existed

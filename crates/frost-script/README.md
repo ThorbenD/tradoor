@@ -1,6 +1,6 @@
 # Frost Script
 
-tradoor's own language for indicators and strategies. A script reads the chart's candles and draws on the chart, or gives orders for a backtest; it has no way to reach the page, the network, storage or an account.
+tradoor's own language for indicators, alerts and strategies. A script reads the chart's candles and draws on the chart, tells an alert when a condition holds, or gives orders for a backtest; it has no way to reach the page, the network, storage or an account.
 
 ```
 input length = 20 min 2 max 500 "Length"
@@ -17,6 +17,8 @@ mark(crossover(close, average), "Up", below, green)
 
 - **Draws:** lines, histograms, levels, fills, marks, labels, boxes, a table, background shading and candle colours, on the price chart or in a pane of its own.
 - **Backtests:** a script that gives orders (`long`, `short`, `exit`, `stop`, `target`) is a strategy. It is filled bar by bar as an exchange would fill it: at the next open, with fees, slippage, funding and liquidation, and with a lower timeframe's bars deciding a bar that reached both its stop and its target ([`src/strategy.rs`](src/strategy.rs)).
+- **Alerts:** `alert(condition, "Text")` marks each bar where the condition held, and makes the script an alert of its own. At each close it is run again, in the page or on the server (`bins/server/src/rule_watch.rs`, under `ALERT_STEPS`, 5 million steps), and sends the text of each `alert` that held on the bar just closed. 8 a script; the text may be made from values.
+- **Other markets:** `close("okx-spot:ETH")`, `cvd("bybit-perp")` and the like read another market on the chart's bars. Not in an alert's script, which reads its own market alone.
 - **Language:** numbers, texts, lists, functions of your own, `if`, `for … by`, `while`, `break`, `continue`, `state` kept from bar to bar, `x[n]` to look back.
 - **Built in:** the usual averages and windows (`sma`, `ema`, `rsi`, `atr`, `highest`, `pivothigh`, `crossover`…), maths, dates, and colours as `#hex`, `rgb()` and `alpha()`.
 - **Settings:** numbers, tick boxes, colours, choices and dates, shown in the chart's settings like any built-in's.
@@ -40,12 +42,12 @@ A script someone else wrote can draw a wrong line at worst.
 src/syntax.rs    text → tokens → tree; every node counts its depth as it is made
 src/compile.rs   the tree checked and written out: names, kinds, functions inlined per call
 src/run.rs       the per-bar machine, counting steps; lists are rings
-src/lib.rs       the limits, the output types, `run` and `describe`
+src/lib.rs       the limits, the output types, `run`, `run_alerts`, `backtest` and `describe`
 src/tests.rs     every built-in source against tradoor's own indicators, mistakes, limits, hostile scripts
-sources/*.frost  tradoor's 18 built-in indicators written in Frost Script, and a SuperTrend example
+sources/*.frost  tradoor's built-in indicators written in Frost Script, EMA and SMA Cross with alerts, and a SuperTrend example
 ```
 
-`crates/frost-script-wasm` is the browser's module: a C ABI of bytes and numbers, no imports, loaded by the chart's worker only when a chart has a script. The server (`bins/server/src/scripts.rs`) checks saved scripts with the same crate.
+`crates/frost-script-wasm` is the browser's module: a C ABI of bytes and numbers, no imports, loaded by the chart's worker only when a chart has a script. The server checks saved scripts (`bins/server/src/scripts.rs`) and runs script alerts (`bins/server/src/rule_watch.rs`) with the same crate.
 
 Each built-in's file gives exactly the numbers of the indicator it is named after, and shows in that indicator's Source tab. They are the best place to start.
 

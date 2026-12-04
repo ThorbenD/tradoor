@@ -97,6 +97,7 @@
       <li><a href="#shapes">Lines, labels and boxes</a></li>
       <li><a href="#table">The table</a></li>
       <li><a href="#strategies">Strategies and backtests</a></li>
+      <li><a href="#alerts">Alerts</a></li>
       <li><a href="#examples">Examples</a></li>
       <li><a href="#from-pine">From Pine Script, with an AI</a></li>
       <li><a href="#mistakes">Mistakes and messages</a></li>
@@ -118,7 +119,7 @@
 
     <h2 id="start">Your first script</h2>
     <ol>
-      <li>On a chart, open <b>Add an indicator</b> and press <b>New Frost Script</b>. Writing a script needs you <a href="#account">signed in with Telegram</a>.</li>
+      <li>On a chart, open <b>Add an indicator</b> and press <b>New Frost Script</b>. Writing a script needs you <a href="#account">signed in with Telegram or Discord</a>.</li>
       <li>The editor opens on a small script. Change it, or start from one of the examples on the left.</li>
       <li>Under the text it says <b>✓ Checks</b>, or which line and column a mistake is on — click the message to go there.</li>
       <li><b>Save and add to chart</b>. The script is now one of your indicators, in the picker under <b>My scripts</b>, with its own settings, style and source.</li>
@@ -366,6 +367,7 @@ upper, lower = band(base, atr(14))</code></pre>
       <tr><td><code>title(text)</code></td><td>The script's name in the legend, in place of its name and number settings, written from texts and settings: <code>title("CVD · " + kind + " · " + unit)</code>.</td></tr>
       <tr><td><code>fill("Upper", "Lower", color)</code></td><td>Shades between two lines drawn above it, named by their titles.</td></tr>
       <tr><td><code>mark(condition, "Text", above or below, color)</code></td><td>A mark at the bar where the condition is true: below its low (green unless named) or above its high (red unless named). Text up to 12 characters, or none.</td></tr>
+      <tr><td><code>alert(condition, "Text")</code></td><td>An amber mark above each bar where the condition held, and an alert that can be set on the script: see <a href="#alerts">Alerts</a>. The text may be made from values.</td></tr>
       <tr><td><code>background(color)</code></td><td>Shades the bar's whole height, in its pane; <code>na</code> leaves it.</td></tr>
       <tr><td><code>barcolor(color)</code></td><td>Colours the bar's candle; <code>na</code> leaves it as it is.</td></tr>
       <tr><td><code>pane own</code></td><td>Draws the script in a pane of its own below the chart, with its own scale. <code>pane price</code>, the default, draws on the price chart.</td></tr>
@@ -425,8 +427,28 @@ stop(inlong ? entryprice * 0.98 : entryprice * 1.02)</code></pre>
     <p>The tester's own settings add the account around it: capital and order size (a share of the equity, a fixed amount, or a share risked at the stop), leverage and liquidation, each exchange's fees, slippage, a stop, target and trailing stop by percent, ATRs or R, the longest a position is held, a perpetual's funding, and the stretch tested. Without a script, its rule builder writes one: pick the conditions from lists, then open it as code to take it further.</p>
     <p>Its report: the figures (net profit against holding the coin, drawdown, profit factor, Sharpe and more), every trade, the equity and its drawdowns, the months, how the results spread, how far each trade went against it, and the trades drawn again at random a thousand times. The optimizer tries a grid of a script's settings, and can keep part of the bars back to judge its pick on bars it never saw; <b>Markets</b> runs the same strategy on your watchlists' markets. A forward test reports the trades from the moment it starts apart, and a notice can say when a bar closes with an order, while tradoor is open.</p>
 
+    <h2 id="alerts">Alerts</h2>
+    <p>A script that calls <code>alert</code> can be an alert of its own: <b>Alerts → Script</b>, pick the script, its settings, a timeframe and one market or a whole watchlist. At each bar's close the script is run again, and every <code>alert</code> whose condition holds on the bar that just closed sends its text.</p>
+<pre><code>input fast = 9 min 2 max 500 "Fast"
+input slow = 21 min 2 max 1000 "Slow"
+fastLine = ema(close, fast)
+slowLine = ema(close, slow)
+plot(fastLine, "Fast EMA", blue)
+plot(slowLine, "Slow EMA", orange)
+alert(crossover(fastLine, slowLine), "Crossed up at " + str(close))
+alert(crossunder(fastLine, slowLine), "Crossed down at " + str(close))</code></pre>
+    <ul>
+      <li><code>alert(condition, "Text")</code>, at the top level as <code>plot</code> is. The text may be made from values, so it can say the price or a setting: <code>"RSI at " + str(rsi(close, 14), 1)</code>.</li>
+      <li>On the chart, each bar where an alert's condition held gets an amber mark above it, so you see how often it would have fired before you set it. Each <code>alert</code> counts as one of the script's marks.</li>
+      <li>Only closed bars count: an alert is never sent from a bar still forming, so it cannot fire and then un-fire.</li>
+      <li>Signed in, an alert on 15 minutes or longer is weighed on tradoor's server on Binance, Bybit, OKX, Bitget, BingX and Hyperliquid, and reaches Telegram, Discord or a browser notification with tradoor closed. Shorter timeframes and other exchanges are weighed in your browser while tradoor is open; the alert list says which.</li>
+      <li>An alert's script reads its own market alone: one that reads another, as <code>cvd("bybit-perp")</code> does, cannot be set as an alert.</li>
+      <li>On the server a script has a smaller budget for each close: 5 million steps. One that runs past it, or ends in an error, is stopped, and the alert list says why.</li>
+      <li>The built-in <b>EMA Cross</b> and <b>SMA Cross</b> are written this way: open their <b>Source</b> tab to start from one.</li>
+    </ul>
+
     <h2 id="examples">Examples</h2>
-    <p>The editor's examples are tradoor's built-in indicators written in Frost Script, each giving exactly the built-in's numbers: SMA, EMA, the EMA 12/25 ribbon and EMA 200, Bollinger Bands, Keltner Channels, Ichimoku, RSI, Stochastic RSI, MACD, ATR, VWAP, anchored VWAP, the historical key levels, the swing structure map, trading sessions, moon phases, volume, volume delta and cumulative volume delta, and a SuperTrend; and CVD Aggregated, one coin's CVD on every exchange you tick, which reads the other markets with <code>cvd("bybit-perp")</code>; on-balance volume, <code>cum(sign(change(close)) * volume)</code>; and Net Taker Flow Marks, the bars whose net taker flow ran past a size, a dot larger each time it doubles: <code>delta() * close</code>, with <code>delta("bybit-perp") * close("bybit-perp")</code> to add another exchange's. Open any of them, or any built-in's <b>Source</b> tab, to read it.</p>
+    <p>The editor's examples are tradoor's built-in indicators written in Frost Script, each giving exactly the built-in's numbers: SMA, EMA, the EMA 12/25 ribbon and EMA 200, Bollinger Bands, Keltner Channels, Ichimoku, RSI, Stochastic RSI, MACD, ATR, VWAP, anchored VWAP, the historical key levels, the swing structure map, trading sessions, moon phases, volume, volume delta and cumulative volume delta, a SuperTrend, and EMA Cross and SMA Cross, whose crosses are alerts; and CVD Aggregated, one coin's CVD on every exchange you tick, which reads the other markets with <code>cvd("bybit-perp")</code>; on-balance volume, <code>cum(sign(change(close)) * volume)</code>; and Net Taker Flow Marks, the bars whose net taker flow ran past a size, a dot larger each time it doubles: <code>delta() * close</code>, with <code>delta("bybit-perp") * close("bybit-perp")</code> to add another exchange's. Open any of them, or any built-in's <b>Source</b> tab, to read it.</p>
     <h3>SuperTrend, with a mark at each turn</h3>
 <pre><code>input length = 10 min 1 max 1000 "ATR length"
 input mult = 3 min 0.1 max 10 step 0.1 "Multiplier"
@@ -483,7 +505,7 @@ if islast {
       <summary>Read the instructions</summary>
       <pre id="ai-text">Loading…</pre>
     </details>
-    <div class="note">What Frost Script has no word for stays behind: other timeframes and symbols (<code>request.security</code>), strategies, alerts, the clock (<code>timenow</code>), polylines, matrices and maps. The AI is told to say what it left out, and to turn a strategy's entries into marks.</div>
+    <div class="note">A strategy's entries, exits, stops and targets become its orders, <code>alert()</code> and <code>alertcondition()</code> become <code>alert</code>, and <code>request.security</code> of another symbol on the chart's timeframe reads that market. What Frost Script has no word for stays behind: other timeframes, a strategy's pyramiding and partial exits, the clock (<code>timenow</code>), polylines, matrices and maps. The AI is told to say what it left out.</div>
 
     <h2 id="mistakes">Mistakes and messages</h2>
     <p>A script is checked as it is typed. A mistake says its line and column and what is wrong, and the line's number turns red. Some you will meet:</p>
@@ -513,6 +535,7 @@ if islast {
       <tr><td>Variables, counting each function call's own</td><td>1,000</td></tr>
       <tr><td>Functions · lists · a list's values</td><td>64 · 32 · 5,000</td></tr>
       <tr><td>Lines, histograms and levels · fills · marks · backgrounds</td><td>32 · 16 · 16 · 4</td></tr>
+      <tr><td>Alerts, each counted as a mark · steps an alert's run takes on the server at a close</td><td>8 · 5 million</td></tr>
       <tr><td>Shapes kept: lines · labels · boxes</td><td>500 · 500 · 200</td></tr>
       <tr><td>Table</td><td>4 columns, 16 rows</td></tr>
       <tr><td>A length (sma, ema, highest…)</td><td>5,000</td></tr>
@@ -535,7 +558,7 @@ if islast {
 
     <h2 id="account">Your scripts and your account</h2>
     <ul>
-      <li>Writing and keeping scripts needs you signed in with Telegram: Settings, Account. Signed out, you can read the examples and every built-in's source.</li>
+      <li>Writing and keeping scripts needs you signed in with Telegram or Discord: Settings, Account. Signed out, you can read the examples and every built-in's source.</li>
       <li>Your scripts are kept on tradoor's server with your account, so they follow you to every device you sign in on. Up to 100.</li>
       <li>A script on a chart is part of that chart's layout, with its settings and style, like any indicator.</li>
       <li>Deleting a script takes it off the charts of the layout you are in, and it draws on no chart anywhere after.</li>
@@ -548,7 +571,7 @@ if islast {
       <li>A script is <b>private</b> until you make it public: yours alone, on your charts.</li>
       <li>Set it to <b>Public</b> beside its name in the editor, write its <b>description</b> — what it shows, and how to read it, in 30 characters at least — and save. It is listed in the Community under your <b>username</b>, for anyone to add to a chart, signed in or not, and the chart's legend shows it beside the script's name. A public script must check.</li>
       <li>Every public script is on the <a href="/community.html">Community showcase</a>, a page of its own with a link for each to share. Its chart there is drawn live by tradoor's engine, on the market and timeframe of the chart you shared it from, with your settings: open the editor from that chart before you save. No picture is kept.</li>
-      <li>Your username is yours to choose, in place of your Telegram name, so you can stay anonymous: <b>Settings, Account</b>, or the editor the first time you share. It is 3 to 20 letters a to z, digits and <code>_</code>, starting with a letter, and one no one else has. <b>You choose it once</b>: it can never be changed, and stays with your Telegram account, so a name on a script always means the same author.</li>
+      <li>Your username is yours to choose, in place of your Telegram or Discord name, so you can stay anonymous: <b>Settings, Account</b>, or the editor the first time you share. It is 3 to 20 letters a to z, digits and <code>_</code>, starting with a letter, and one no one else has. <b>You choose it once</b>: it can never be changed, and stays with your account, so a name on a script always means the same author.</li>
       <li>A change you save to a public script reaches every chart it is on.</li>
       <li>Set it back to <b>Private</b>, or delete it, and it leaves the Community and draws on no one else's chart.</li>
       <li>On a Community script, <b>Copy</b> opens a copy of your own in the editor, to read or to change. Its <b>Source</b> tab shows its text on the chart, too.</li>

@@ -188,6 +188,10 @@ candles(open, high, low, close, title, color, wickcolor, bordercolor)
 ohlc(open, high, low, close, title, color)      plotbar; one candles or ohlc a script
 fill("Title A", "Title B", color)               an opaque colour is shaded
 mark(condition, "Text", above or below, color)  plotshape, plotchar, plotarrow
+alert(condition, "Text")         alert() and alertcondition(): told on a closed
+                                 bar where it holds; the text may be made from
+                                 values ("RSI " + str(r, 1)); 8 at most, each
+                                 counted as a mark
 background(color)                               bgcolor; opaque is shaded
 barcolor(color)                                 barcolor
 pane own                                        overlay=false
@@ -286,9 +290,10 @@ table.cell(t, c, r, text, text_color=x, bgcolor=y)   cell(c, r, text, x, y)
 
 NOT AVAILABLE: SAY SO, DO NOT FAKE IT
 
-request.security and any other timeframe or symbol; strategy.* beyond the
-orders above (pyramiding, several named entries at once, partial exits,
-strategy.equity and the trade lists); alert() and alertcondition();
+request.security of another timeframe (another symbol on the chart's
+timeframe is OTHER MARKETS above); strategy.* beyond the orders above
+(pyramiding, several named entries at once, partial exits, strategy.equity and
+the trade lists); alert.freq_* (an alert is told once a closed bar);
 timenow and the clock (use the newest bar's time instead); polyline.*;
 matrix.* and map.*; str.* functions other than str.tostring; syminfo.* other
 than the price step; text lists; methods and types of your own; imports.
