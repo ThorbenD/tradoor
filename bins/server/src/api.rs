@@ -144,6 +144,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/announcement", get(crate::announce::current))
         .route("/admin/announcement", get(crate::announce::read).put(crate::announce::publish).delete(crate::announce::take_down))
         .route("/admin/scripts", get(crate::scripts::moderate_list))
+        .route("/admin/script-alerts", get(crate::alerts::admin_scripts))
         .route("/admin/scripts/{id}", get(crate::scripts::moderate_read).post(crate::scripts::moderate))
         .route("/scripts", get(crate::scripts::list).post(crate::scripts::create))
         .route("/scripts/{id}", axum::routing::put(crate::scripts::update).delete(crate::scripts::delete))

@@ -39,6 +39,26 @@ export function fires(condition: AlertCondition, level: number, prev: number | n
   }
 }
 
+/** How far back from its level, as a share of it, the price goes before an alert firing every time is armed again (alert_watch REARM). */
+export const REARM = 0.002;
+/** Firings of one alert every time are at least this far apart (alerts EVERY_TIME_GAP_MS). */
+export const EVERY_TIME_GAP_MS = 60_000;
+
+/** Whether `cur` has gone far enough back from `level` to arm an alert firing every time again: the server's rule (alert_watch::rearms). */
+export function rearms(condition: AlertCondition, level: number, cur: number): boolean {
+  const band = Math.abs(level) * REARM;
+  switch (condition) {
+    case 'greater':
+    case 'crossing_up':
+      return cur <= level - band;
+    case 'less':
+    case 'crossing_down':
+      return cur >= level + band;
+    case 'crossing':
+      return Math.abs(cur - level) >= band;
+  }
+}
+
 /**
  * Which way the price came to the level: true it rose to it, false it fell,
  * null when nothing says. The price the level was set from decides it — set it

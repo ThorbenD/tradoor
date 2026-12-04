@@ -17,6 +17,8 @@
 //! a trigger names its market, and an alert running once stops for that market
 //! alone, then for good when every market has fired (`alert_fired`).
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -39,7 +41,9 @@ const MAX_MESSAGE: usize = 280;
 /// Markets one watchlist alert may name.
 pub const MAX_MARKETS: usize = 50;
 
-const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets, script_name, source, inputs, error";
+const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets, script_name, source, inputs, error, armed";
+/// A price alert firing every time fires again no sooner than this.
+pub const EVERY_TIME_GAP_MS: i64 = 60_000;
 const LOG_COLUMNS: &str = "id, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text";
 /// What a script alert's trigger may say, from its alert(…) calls.
 const MAX_FIRED_TEXT: usize = 400;
@@ -69,6 +73,7 @@ fn row_json(r: &tokio_postgres::Row) -> Value {
         "markets": r.get::<_, Option<Vec<String>>>(15),
         "script": r.get::<_, Option<String>>(17).map(|source| json!({ "name": r.get::<_, Option<String>>(16), "source": source, "inputs": r.get::<_, Option<Vec<f64>>>(18).unwrap_or_default() })),
         "error": r.get::<_, Option<String>>(19),
+        "armed": r.get::<_, bool>(20),
     })
 }
 
@@ -236,7 +241,7 @@ pub fn parse_body(body: &Value) -> Result<AlertInput, String> {
         };
         return Ok(AlertInput { market, condition: "rule".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some(rule), repeat, markets, script: None });
     }
-    Ok(AlertInput { market, condition: condition(b.get("condition"))?, price: price(b.get("price"))?, message: message(b.get("message"))?, at_price, style, rule: None, repeat: false, markets: None, script: None })
+    Ok(AlertInput { market, condition: condition(b.get("condition"))?, price: price(b.get("price"))?, message: message(b.get("message"))?, at_price, style, rule: None, repeat, markets: None, script: None })
 }
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -261,21 +266,48 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     let list: Vec<Value> = alerts
         .iter()
         .map(|r| {
-            let mut v = row_json(r);
+            let mut v = with_served(r, &served);
             let id = r.get::<_, i64>(0);
-            if on_close(r.get(2)) {
-                let mine = served.get(&id);
-                v["served"] = json!(mine.is_some());
-                if v["markets"].is_array() {
-                    v["servedMarkets"] = json!(mine.cloned().unwrap_or_default());
-                    let bars: serde_json::Map<String, Value> = fired.iter().filter(|f| f.get::<_, i64>(0) == id).map(|f| (f.get::<_, String>(1), json!(f.get::<_, i64>(2)))).collect();
-                    v["firedBars"] = Value::Object(bars);
-                }
+            if on_close(r.get(2)) && v["markets"].is_array() {
+                let bars: serde_json::Map<String, Value> = fired.iter().filter(|f| f.get::<_, i64>(0) == id).map(|f| (f.get::<_, String>(1), json!(f.get::<_, i64>(2)))).collect();
+                v["firedBars"] = Value::Object(bars);
             }
             v
         })
         .collect();
     Ok(Json(json!({ "alerts": list, "log": log.iter().map(log_json).collect::<Vec<_>>(), "account": account })))
+}
+
+/// Which of an owner's indicator and script alerts the server weighs, and on
+/// which markets (`rule_watch::served`), as the list works it out.
+async fn served_of(client: &tokio_postgres::Client, owner: &str) -> Result<HashMap<i64, Vec<String>>, tokio_postgres::Error> {
+    let account = client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_some();
+    let rows = client.query(&format!("SELECT {COLUMNS} FROM alert WHERE owner = $1 AND active AND condition IN ('rule', 'script') ORDER BY id"), &[&owner]).await?;
+    let asked: Vec<crate::rule_watch::Asked> = rows.iter().map(crate::rule_watch::Asked::of).collect();
+    Ok(crate::rule_watch::served(&asked, account))
+}
+
+/// An alert as the page reads it, an indicator or script one with whether the
+/// server weighs it: answered with every change, not only in the list, so a
+/// new one does not read "Page only" until the list is read again.
+fn with_served(r: &tokio_postgres::Row, served: &HashMap<i64, Vec<String>>) -> Value {
+    let mut v = row_json(r);
+    if on_close(r.get(2)) {
+        let mine = served.get(&r.get::<_, i64>(0));
+        v["served"] = json!(mine.is_some());
+        if v["markets"].is_array() {
+            v["servedMarkets"] = json!(mine.cloned().unwrap_or_default());
+        }
+    }
+    v
+}
+
+/// An alert row answered to its owner, with `with_served`.
+async fn answered(client: &tokio_postgres::Client, owner: &str, r: &tokio_postgres::Row) -> Result<Value, tokio_postgres::Error> {
+    if !on_close(r.get(2)) {
+        return Ok(row_json(r));
+    }
+    Ok(with_served(r, &served_of(client, owner).await?))
 }
 
 /// A list's first market, and the list when it names more than one.
@@ -341,7 +373,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
             ],
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "alert": row_json(&row) }))))
+    Ok((StatusCode::CREATED, Json(json!({ "alert": answered(&client, &owner, &row).await? }))))
 }
 
 /// Stop an alert at the price that met it and write its log line, returning
@@ -359,8 +391,16 @@ pub async fn record_trigger(
     now: i64,
     approach: Option<f64>,
 ) -> Result<Option<(tokio_postgres::Row, tokio_postgres::Row)>, tokio_postgres::Error> {
+    // One firing every time stays on, unarmed until the price has gone back
+    // from the level (`alert_watch::rearms`), and a minute at least apart.
     let fired = client
-        .query_opt(&format!("UPDATE alert SET active = FALSE, triggered_at = $3, trigger_price = $4 WHERE id = $1 AND owner = $2 AND active RETURNING {COLUMNS}"), &[&id, &owner, &now, &value])
+        .query_opt(
+            &format!(
+                "UPDATE alert SET active = repeat, armed = FALSE, triggered_at = $3, trigger_price = $4
+                 WHERE id = $1 AND owner = $2 AND active AND armed AND (NOT repeat OR triggered_at IS NULL OR triggered_at <= $5) RETURNING {COLUMNS}"
+            ),
+            &[&id, &owner, &now, &value, &(now - EVERY_TIME_GAP_MS)],
+        )
         .await?;
     let Some(fired) = fired else { return Ok(None) };
     let from = fired.get::<_, Option<f64>>(9).or(approach);
@@ -449,7 +489,7 @@ async fn write_log(client: &tokio_postgres::Client, owner: &str, id: i64, fired:
 }
 
 /// Edit, restart or trigger one alert:
-/// `{price?, condition?, message?}` edits it (and restarts it, as TradingView does);
+/// `{price?, condition?, message?, repeat?}` edits it (and restarts it);
 /// `{style}` restyles its line and leaves it as it was;
 /// `{active: true}` restarts a stopped one; `{triggered: {value}}` records a trigger
 /// — the alert stops and the log gains a line. A rule alert's trigger names its
@@ -482,11 +522,18 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
             record_trigger(&client, &owner, id, value, now, approach).await?
         };
         let Some((fired, log)) = recorded else {
-            return Ok(Json(json!({ "alert": row_json(&row), "log": null })));
+            return Ok(Json(json!({ "alert": answered(&client, &owner, &row).await?, "log": null })));
         };
         let market = market.map_or_else(|| fired.get::<_, String>(1), str::to_string);
         crate::telegram::notify_fired(state.notify.as_ref(), &owner, &fired, &market, value, now, approach, text.as_deref()).await;
-        return Ok(Json(json!({ "alert": row_json(&fired), "log": log_json(&log) })));
+        return Ok(Json(json!({ "alert": answered(&client, &owner, &fired).await?, "log": log_json(&log) })));
+    }
+
+    // The page saw the price go back from the level: a price alert firing every
+    // time may fire again.
+    if b.get("rearm") == Some(&Value::Bool(true)) {
+        let armed = client.query_opt(&format!("UPDATE alert SET armed = TRUE WHERE id = $1 AND owner = $2 AND active AND repeat AND NOT armed RETURNING {COLUMNS}"), &[&id, &owner]).await?;
+        return Ok(Json(json!({ "alert": row_json(armed.as_ref().unwrap_or(&row)) })));
     }
 
     if on_close(row.get(2)) {
@@ -508,7 +555,11 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         Some(v) => style(v).map_err(ApiError::bad_request)?,
         None => row.get(10),
     };
-    let restart = b.get("active") == Some(&Value::Bool(true)) || b.contains_key("price") || b.contains_key("condition");
+    let new_repeat = match b.get("repeat") {
+        Some(v) => v.as_bool().ok_or_else(|| ApiError::bad_request("repeat must be true or false"))?,
+        None => row.get(13),
+    };
+    let restart = b.get("active") == Some(&Value::Bool(true)) || b.contains_key("price") || b.contains_key("condition") || b.contains_key("repeat");
     let stop = b.get("active") == Some(&Value::Bool(false));
     let active = if stop { false } else { restart || row.get::<_, bool>(5) };
     // A level moved is a level set afresh: the price it was moved from is the
@@ -517,12 +568,13 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let updated = client
         .query_one(
             &format!(
-                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9,
+                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9, repeat = $10,
+                        armed = CASE WHEN $7 THEN TRUE ELSE armed END,
                         triggered_at = CASE WHEN $7 THEN NULL ELSE triggered_at END,
                         trigger_price = CASE WHEN $7 THEN NULL ELSE trigger_price END
                  WHERE id = $1 AND owner = $2 RETURNING {COLUMNS}"
             ),
-            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style],
+            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style, &new_repeat],
         )
         .await?;
     Ok(Json(json!({ "alert": row_json(&updated) })))
@@ -604,7 +656,7 @@ async fn update_rule(client: &tokio_postgres::Client, owner: &str, id: i64, row:
             ],
         )
         .await?;
-    Ok(Json(json!({ "alert": row_json(&updated) })))
+    Ok(Json(json!({ "alert": answered(client, owner, &updated).await? })))
 }
 
 /// Watchlist alerts started again: each market may fire anew, but not on a bar
@@ -658,7 +710,7 @@ pub async fn restart_all(State(state): State<AppState>, headers: HeaderMap) -> A
     if !ids.is_empty() {
         rearm(&client, &ids).await?;
     }
-    let n = client.execute("UPDATE alert SET active = TRUE, triggered_at = NULL, trigger_price = NULL, error = NULL WHERE owner = $1 AND NOT active", &[&owner]).await?;
+    let n = client.execute("UPDATE alert SET active = TRUE, armed = TRUE, triggered_at = NULL, trigger_price = NULL, error = NULL WHERE owner = $1 AND NOT active", &[&owner]).await?;
     Ok(Json(json!({ "restarted": n })))
 }
 
@@ -667,6 +719,66 @@ pub async fn clear_log(State(state): State<AppState>, headers: HeaderMap) -> Api
     let client = state.pool.get().await?;
     client.execute("DELETE FROM alert_log WHERE owner = $1", &[&owner]).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/admin/script-alerts`: the newest script alerts, for the owner's
+/// status page: which script, where, whether the server weighs it, how often
+/// it fired, and why one stopped. Its author as the short id alone.
+pub async fn admin_scripts(State(state): State<AppState>, headers: HeaderMap) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Some(answer) = crate::presence::refused(&state, &headers) {
+        return answer;
+    }
+    let read = async {
+        let client = state.pool.get().await?;
+        let rows = client
+            .query(
+                "SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at,
+                        (SELECT count(*) FROM alert_log l WHERE l.alert_id = a.id)
+                 FROM alert a WHERE a.condition = 'script' ORDER BY a.created_at DESC LIMIT 300",
+                &[],
+            )
+            .await?;
+        // Whether the server weighs each: its owner's alerts together, as the list works it out.
+        let mut owners: Vec<String> = rows.iter().map(|r| r.get::<_, String>(1)).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let accounts: std::collections::HashSet<String> = client.query("SELECT DISTINCT owner FROM account WHERE owner = ANY($1)", &[&owners]).await?.iter().map(|r| r.get(0)).collect();
+        let theirs = client.query(&format!("SELECT {COLUMNS}, owner FROM alert WHERE owner = ANY($1) AND active AND condition IN ('rule', 'script') ORDER BY id"), &[&owners]).await?;
+        let mut served: HashMap<i64, Vec<String>> = HashMap::new();
+        for owner in &owners {
+            let asked: Vec<crate::rule_watch::Asked> = theirs.iter().filter(|r| r.get::<_, String>(21) == *owner).map(crate::rule_watch::Asked::of).collect();
+            served.extend(crate::rule_watch::served(&asked, accounts.contains(owner)));
+        }
+        anyhow::Ok(
+            rows.iter()
+                .map(|r| {
+                    let id: i64 = r.get(0);
+                    json!({
+                        "id": id,
+                        "author": crate::api::short_owner(&r.get::<_, String>(1)),
+                        "market": r.get::<_, String>(2),
+                        "markets": r.get::<_, Option<Vec<String>>>(3).map_or(1, |m| m.len()),
+                        "timeframe": r.get::<_, Option<String>>(4),
+                        "active": r.get::<_, bool>(5),
+                        "error": r.get::<_, Option<String>>(6),
+                        "name": r.get::<_, Option<String>>(7),
+                        "created": r.get::<_, i64>(8),
+                        "lastFired": r.get::<_, Option<i64>>(9),
+                        "fires": r.get::<_, i64>(10),
+                        "server": served.contains_key(&id),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    match read.await {
+        Ok(list) => (StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(json!({ "alerts": list }))).into_response(),
+        Err(e) => {
+            tracing::warn!(error = %e, "admin: script alerts");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 #[cfg(test)]

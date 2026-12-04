@@ -1,5 +1,5 @@
 /**
- * Price alerts as TradingView lists them: every alert with its state — Active,
+ * Price alerts as a list: every alert with its state — Active,
  * or Stopped once it has triggered — and a log of what fired. An alert is made
  * from the chart's price axis (the clock by the crosshair's price) or here,
  * where it may also be a rule on the chart's indicators (components/RuleAlertForm).
@@ -163,7 +163,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const chart = targetChart();
     const chartId = chart && marketOf(chart) === a.market ? chart.id : null;
     if (onClose(a.condition)) setForm({ id: a.id, kind: a.condition === 'script' ? 'script' : 'rule', market: a.market, condition: 'crossing', price: '', message: a.message ?? '', chartId, timeframe: a.timeframe ?? '1h', rule: a.rule ?? null, repeat: !!a.repeat, markets: a.markets ?? null, script: a.script ?? null });
-    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition as AlertCondition, price: String(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: false, markets: null, script: null });
+    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition as AlertCondition, price: String(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: !!a.repeat, markets: null, script: null });
   };
   /** What the rule form last wrote, null while it writes nothing. */
   const [ruleValue, setRuleValue] = createSignal<RuleFormValue | null>(null);
@@ -228,8 +228,8 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     }
     const atPrice = marketPrice(f.market);
     try {
-      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice);
-      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice });
+      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice, f.repeat);
+      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice, repeat: f.repeat });
       setForm(null);
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
@@ -384,6 +384,16 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                     {tl('Price')}
                     <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
                   </label>
+                  <label>
+                    {tl('Trigger')}
+                    <select value={f().repeat ? 'every' : 'once'} onChange={(e) => setForm({ ...f(), repeat: e.currentTarget.value === 'every' })}>
+                      <option value="once">{tl('Only once')}</option>
+                      <option value="every">{tl('Every time')}</option>
+                    </select>
+                  </label>
+                  <Show when={f().repeat}>
+                    <div class="rl-note">{tl('Fires each time the price meets the level, at most once a minute; after each time, the price has to go 0.2% back from the level first.')}</div>
+                  </Show>
                 </>
               }
             >
@@ -440,6 +450,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   </Show>
                   <Show when={!a.active && a.triggeredAt}>
                     <span class="dim">• {formatAlertTime(a.triggeredAt!)}</span>
+                  </Show>
+                  <Show when={a.active && a.repeat && !onClose(a.condition)}>
+                    <span class="dim" data-tip={a.armed === false ? 'Fired: armed again once the price goes 0.2% back from the level' : 'Fires each time the price meets the level'}>
+                      • {a.armed === false ? tl('Every time, waiting') : tl('Every time')}
+                    </span>
                   </Show>
                   <Show when={a.markets}>
                     {(list) => (

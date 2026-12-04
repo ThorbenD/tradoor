@@ -15,7 +15,7 @@
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKind, type AlertLog, type AlertRule, type AlertScript, type AlertStyle, type Catalog } from './api';
-import { alertTitle, fires, onClose, rose } from './alert-rules';
+import { alertTitle, EVERY_TIME_GAP_MS, fires, onClose, rearms, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
 import { readJson, writePref } from './prefs';
@@ -101,9 +101,9 @@ function lastStyle(): AlertStyle | undefined {
   return s && typeof s === 'object' && !Array.isArray(s) ? (s as AlertStyle) : undefined;
 }
 
-export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number): Promise<Alert> {
+export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, repeat = false): Promise<Alert> {
   askNotifications();
-  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle() });
+  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle(), repeat });
   ensurePanel();
   upsert(alert);
   changed();
@@ -136,7 +136,7 @@ export async function editRuleAlert(id: number, patch: { rule?: string; script?:
   changed();
 }
 
-export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number }): Promise<void> {
+export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number; repeat?: boolean }): Promise<void> {
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -247,9 +247,20 @@ function onPrice(market: string, cur: number): void {
   last.set(market, cur);
   for (const a of state.alerts) {
     if (onClose(a.condition)) continue;
-    if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition as AlertCondition, a.price, prev, cur)) continue;
+    if (!a.active || a.market !== market || firing.has(a.id)) continue;
+    const condition = a.condition as AlertCondition;
+    // Every time: once fired, armed again when the price has gone back from the level.
+    if (a.repeat && a.armed === false) {
+      if (!rearms(condition, a.price, cur)) continue;
+      firing.add(a.id);
+      upsert({ ...a, armed: true });
+      api.updateAlert(a.id, { rearm: true }).then(({ alert }) => upsert(alert), () => {}).finally(() => firing.delete(a.id));
+      continue;
+    }
+    if (!fires(condition, a.price, prev, cur)) continue;
+    if (a.repeat && a.triggeredAt && Date.now() - a.triggeredAt < EVERY_TIME_GAP_MS) continue;
     firing.add(a.id);
-    upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
+    upsert({ ...a, active: !!a.repeat, armed: false, triggeredAt: Date.now(), triggerPrice: cur });
     announce(a, cur, prev);
     api.triggerAlert(a.id, cur, prev).then(recorded, () => {}).finally(() => firing.delete(a.id));
   }

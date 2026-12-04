@@ -57,6 +57,27 @@ pub struct Watched {
     pub symbol: String,
     pub condition: String,
     pub price: f64,
+    /// Fires every time, armed again once the price has gone back from the level.
+    pub repeat: bool,
+    pub armed: bool,
+}
+
+/// How far back from its level, as a share of it, the price must go before an
+/// alert firing every time is armed again: a price wavering on the level does
+/// not fire it over and over.
+pub const REARM: f64 = 0.002;
+
+/// Whether `cur` has gone far enough back from `level` to arm an alert of
+/// `condition` again: below it for one that fires going up, above for one going
+/// down, either side for a cross. The page follows the same rule.
+pub fn rearms(condition: &str, level: f64, cur: f64) -> bool {
+    let band = level.abs() * REARM;
+    match condition {
+        "greater" | "crossing_up" => cur <= level - band,
+        "less" | "crossing_down" => cur >= level + band,
+        "crossing" => (cur - level).abs() >= band,
+        _ => false,
+    }
 }
 
 /// Whether a move from `prev` to `cur` meets `condition` at `level`: the rule
@@ -126,7 +147,7 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     // A browser id made by a script, with no one to tell, fires in its page.
     let rows = client
         .query(
-            "SELECT a.id, a.owner, a.market, a.condition, a.price FROM alert a
+            "SELECT a.id, a.owner, a.market, a.condition, a.price, a.repeat, a.armed FROM alert a
              WHERE a.active AND a.condition NOT IN ('rule', 'script')
                AND (EXISTS (SELECT 1 FROM account c WHERE c.owner = a.owner)
                     OR EXISTS (SELECT 1 FROM telegram_chat t WHERE t.owner = a.owner)
@@ -141,7 +162,7 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
             let market: String = r.get(2);
             let m = MarketRef::parse(&market)?;
             (!stream_urls(m.venue).is_empty()).then_some(())?;
-            Some(Watched { id: r.get(0), owner: r.get(1), market, venue: m.venue, symbol: m.symbol, condition: r.get(3), price: r.get(4) })
+            Some(Watched { id: r.get(0), owner: r.get(1), market, venue: m.venue, symbol: m.symbol, condition: r.get(3), price: r.get(4), repeat: r.get(5), armed: r.get(6) })
         })
         .collect())
 }
@@ -244,14 +265,33 @@ async fn session(
                     }
                     let Some(market) = markets.get_mut(theirs.as_str()) else { continue };
                     let prev = market.last.replace(price);
+                    // An alert firing every time that fired is armed again once the price has gone back.
+                    if market.alerts.iter().any(|a| a.repeat && !a.armed) {
+                        let back: Vec<i64> = market.alerts.iter_mut().filter(|a| a.repeat && !a.armed && rearms(&a.condition, a.price, price)).map(|a| {
+                            a.armed = true;
+                            a.id
+                        }).collect();
+                        for id in back {
+                            if let Err(e) = rearm(pool, id).await {
+                                tracing::warn!(alert = id, error = %e, "arming an alert again");
+                            }
+                        }
+                    }
                     // Between the nearest levels nothing can fire: most trades end here.
                     if !market.may_fire(prev, price) {
                         continue;
                     }
                     market.fresh = false;
-                    let due: Vec<Watched> = market.alerts.iter().filter(|a| !fired.contains(&a.id) && fires(&a.condition, a.price, prev, price)).cloned().collect();
+                    let due: Vec<Watched> = market.alerts.iter().filter(|a| a.armed && (a.repeat || !fired.contains(&a.id)) && fires(&a.condition, a.price, prev, price)).cloned().collect();
                     for alert in due {
-                        fired.insert(alert.id);
+                        // Once: done for this session. Every time: unarmed until the price goes back.
+                        if alert.repeat {
+                            if let Some(a) = market.alerts.iter_mut().find(|a| a.id == alert.id) {
+                                a.armed = false;
+                            }
+                        } else {
+                            fired.insert(alert.id);
+                        }
                         if let Err(e) = trigger(pool, notify, &alert, price, prev).await {
                             tracing::warn!(alert = alert.id, error = %e, "recording an alert trigger");
                         }
@@ -345,6 +385,11 @@ impl Markets {
     }
 }
 
+async fn rearm(pool: &deadpool_postgres::Pool, id: i64) -> anyhow::Result<()> {
+    pool.get().await?.execute("UPDATE alert SET armed = TRUE WHERE id = $1 AND active AND repeat AND NOT armed", &[&id]).await?;
+    Ok(())
+}
+
 async fn trigger(pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>, alert: &Watched, value: f64, approach: Option<f64>) -> anyhow::Result<()> {
     let client = pool.get().await?;
     let now = now_ms();
@@ -357,6 +402,15 @@ async fn trigger(pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_alert_firing_every_time_is_armed_again_once_the_price_has_gone_back() {
+        // 0.2% of 50 000 is 100.
+        assert!(!rearms("crossing_up", 50_000.0, 49_950.0) && rearms("crossing_up", 50_000.0, 49_900.0), "below, by the band");
+        assert!(!rearms("greater", 50_000.0, 50_500.0), "still above: not again");
+        assert!(rearms("crossing_down", 50_000.0, 50_100.0) && !rearms("less", 50_000.0, 49_000.0));
+        assert!(rearms("crossing", 50_000.0, 49_900.0) && rearms("crossing", 50_000.0, 50_100.0) && !rearms("crossing", 50_000.0, 50_040.0));
+    }
 
     #[test]
     fn a_level_fires_the_way_the_page_fires_it() {
@@ -405,7 +459,7 @@ mod tests {
     }
 
     fn watched(id: i64, venue: Venue, symbol: &str, condition: &str, price: f64) -> Watched {
-        Watched { id, owner: "o".into(), market: format!("{}:{symbol}", venue.id()), venue, symbol: symbol.into(), condition: condition.into(), price }
+        Watched { id, owner: "o".into(), market: format!("{}:{symbol}", venue.id()), venue, symbol: symbol.into(), condition: condition.into(), price, repeat: false, armed: true }
     }
 
     #[test]
@@ -445,6 +499,8 @@ mod tests {
             symbol: symbol.into(),
             condition: "crossing".into(),
             price: 1.0,
+            repeat: false,
+            armed: true,
         };
         let list = [alert(1, Venue::BinancePerp, "BTCUSDT"), alert(2, Venue::BybitPerp, "SOLUSDT"), alert(3, Venue::BinancePerp, "BTCUSDT"), alert(4, Venue::BinancePerp, "ETHUSDT")];
         assert_eq!(symbols_of(Venue::BinancePerp, &list), ["BTCUSDT", "ETHUSDT"]);

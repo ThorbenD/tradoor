@@ -290,7 +290,7 @@ export function RuleAlertForm(props: {
         {tl('Trigger')}
         <select value={repeat() ? 'bar' : 'once'} onChange={(e) => setRepeat(e.currentTarget.value === 'bar')}>
           <option value="once">{tl('Only once')}</option>
-          <option value="bar">{tl('Once per bar close')}</option>
+          <option value="bar">{tl('Every time (each bar close)')}</option>
         </select>
       </label>
       <LookBack look={look()} jump={jump} />

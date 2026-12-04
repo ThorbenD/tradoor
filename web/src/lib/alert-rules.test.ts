@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { alertTitle, fires, rose } from './alert-rules.ts';
+import { alertTitle, fires, rearms, rose } from './alert-rules.ts';
 
 Deno.test('a cross needs a price on each side of the level', () => {
   assertEquals(fires('crossing', 100, null, 101), false, 'the first price only arms it');
@@ -34,4 +34,12 @@ Deno.test('a level set above the price rises to it, one below falls to it', () =
   assertEquals(rose('greater', 100, null), true, 'the condition says it without help');
   assertEquals(rose('less', 100, null), false);
   assertEquals(rose('less', 100, 90), true, 'the price it was set from wins');
+});
+
+Deno.test('an alert firing every time is armed again once the price has gone back, as the server arms it', () => {
+  // 0.2% of 50 000 is 100.
+  assertEquals([rearms('crossing_up', 50_000, 49_950), rearms('crossing_up', 50_000, 49_900)], [false, true], 'below, by the band');
+  assertEquals(rearms('greater', 50_000, 50_500), false, 'still above: not again');
+  assertEquals([rearms('crossing_down', 50_000, 50_100), rearms('less', 50_000, 49_000)], [true, false]);
+  assertEquals([rearms('crossing', 50_000, 49_900), rearms('crossing', 50_000, 50_100), rearms('crossing', 50_000, 50_040)], [true, true, false]);
 });

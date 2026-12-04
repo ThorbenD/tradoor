@@ -322,6 +322,46 @@
     return box;
   }
 
+  // ---- script alerts: which script, where, whether the server weighs it, how often it fired.
+  async function scriptAlerts() {
+    const list = $('sa-list');
+    const res = await admin('/api/admin/script-alerts').catch(() => null);
+    if (!res?.ok) {
+      list.replaceChildren(el('div', 'empty', res ? `The server answered ${res.status}.` : 'No answer from the server.'));
+      return;
+    }
+    const { alerts } = await res.json();
+    const on = alerts.filter((a) => a.active).length;
+    set('sa-summary', alerts.length ? `Script alerts: ${n(alerts.length)}, ${n(on)} on${alerts.length >= 300 ? ', the newest 300' : ''}` : 'No script alerts');
+    if (!alerts.length) {
+      list.replaceChildren(el('div', 'empty', 'No script alerts yet.'));
+      return;
+    }
+    list.replaceChildren(
+      ...alerts.map((a) => {
+        const box = el('div', 'script');
+        const where = a.markets > 1 ? `${a.market} and ${a.markets - 1} more` : a.market;
+        box.dataset.find = `${a.name ?? ''} ${a.market} ${a.author}`.toLowerCase();
+        const head = el('div', 'head');
+        head.append(el('span', 'name', a.name || 'A script'), el('span', 'meta', `${where} · ${a.timeframe ?? '?'}`), el('span', a.server ? 'pub' : 'meta', a.server ? 'Server' : 'Browser'));
+        if (a.error) head.append(el('span', 'mistake', `stopped: ${a.error}`));
+        else if (!a.active) head.append(el('span', 'gone', 'stopped'));
+        head.append(el('span', 'meta', `fired ${n(a.fires)}×${a.lastFired ? ` · last ${when(a.lastFired)}` : ''} · by ${a.author} · made ${when(a.created)}`));
+        box.append(head);
+        return box;
+      }),
+    );
+    findAlerts();
+  }
+
+  /** Only the script alerts whose script, market or author holds what is typed. */
+  function findAlerts() {
+    const q = $('sa-find').value.trim().toLowerCase();
+    for (const box of $('sa-list').querySelectorAll('.script')) box.hidden = q !== '' && !box.dataset.find.includes(q);
+  }
+  $('sa-refresh').addEventListener('click', () => void scriptAlerts());
+  $('sa-find').addEventListener('input', findAlerts);
+
   // ---- tradoor messenger: the newest messages, each taken down, or all its sender's with a mute.
   let messagesRead = 0;
   async function messages() {
@@ -451,7 +491,10 @@
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     }
     // A list is read only when its section is shown.
-    if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
+    if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) {
+      void scripts();
+      void scriptAlerts();
+    }
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {

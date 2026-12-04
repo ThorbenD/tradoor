@@ -234,6 +234,15 @@
       <div id="fx-list" class="list"></div>
       <p class="note">Remove hides a script and runs it for no one: it is kept, its author sees why, and Restore brings it back. Delete is for good.</p>
     </div>
+    <div class="card scripts">
+      <h2 id="sa-summary">Script alerts</h2>
+      <div class="bar">
+        <input id="sa-find" type="search" placeholder="Find by script, market or author" spellcheck="false" autocomplete="off" aria-label="Find a script alert">
+        <button type="button" id="sa-refresh">Refresh</button>
+      </div>
+      <div id="sa-list" class="list"></div>
+      <p class="note">Alerts on a script's alert(…) calls, the newest 300. Server: weighed at each close with no page open (signed in, 15m and up, on the six exchanges the server reads); Browser: only while its author has tradoor open.</p>
+    </div>
     </div>
     <div class="tab" id="tab-messenger" hidden>
     <div class="card messenger">
