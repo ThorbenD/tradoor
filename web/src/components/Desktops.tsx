@@ -6,6 +6,7 @@
  * Loaded after the page.
  */
 import { createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { tl, tlf } from '../lib/i18n';
 import { addDesktop, freshLayout, removeDesktop, renameDesktop } from '../workspace/desktop-edits';
 import { MAX_DESKTOPS } from '../workspace/model';
@@ -160,72 +161,76 @@ export function PhoneDesktops() {
           <text x="14" y="9.6" text-anchor="middle" dominant-baseline="central" fill="currentColor">{place()}</text>
         </svg>
       </button>
+      {/* On the page itself: the button sits in a fixed, scrolling bar when two charts share the
+          screen, and a phone clipped the sheet to it, or put the charts over it. */}
       <Show when={open()}>
-        <div class="mscrim" onClick={shut} />
-        <section class="mdesks" role="dialog" aria-label={tl('Desktops')}>
-          <div class="cap">{tl('Desktops')}</div>
-          <For each={doc.desktops}>
-            {(d, i) => (
-              <div class="row" classList={{ cur: d.id === activeDesktop() }}>
-                <Show
-                  when={editing() === d.id}
-                  fallback={
-                    <button
+        <Portal>
+          <div class="mscrim" onClick={shut} />
+          <section class="mdesks" role="dialog" aria-label={tl('Desktops')}>
+            <div class="cap">{tl('Desktops')}</div>
+            <For each={doc.desktops}>
+              {(d, i) => (
+                <div class="row" classList={{ cur: d.id === activeDesktop() }}>
+                  <Show
+                    when={editing() === d.id}
+                    fallback={
+                      <button
+                        class="grow"
+                        onClick={() => {
+                          switchDesktop(d.id);
+                          shut();
+                        }}
+                      >
+                        <b>{i() + 1}</b>
+                        <span>{d.name}</span>
+                      </button>
+                    }
+                  >
+                    <input
                       class="grow"
+                      value={d.name}
+                      placeholder={String(i() + 1)}
+                      maxLength={24}
+                      aria-label={tl('Desktop name')}
+                      ref={(el) => queueMicrotask(() => el.focus())}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                      onBlur={(e) => {
+                        setEditing(null);
+                        update((x) => renameDesktop(x, d.id, e.currentTarget.value, Date.now()));
+                      }}
+                    />
+                  </Show>
+                  <button class="act" onClick={() => setEditing(d.id)}>
+                    {tl('Rename')}
+                  </button>
+                  <Show when={doc.desktops.length > 1}>
+                    <button
+                      class="act danger"
                       onClick={() => {
-                        switchDesktop(d.id);
-                        shut();
+                        if (closing() !== d.id) return void setClosing(d.id);
+                        setClosing(null);
+                        closeDesktop(d.id);
                       }}
                     >
-                      <b>{i() + 1}</b>
-                      <span>{d.name}</span>
+                      {closing() === d.id ? tl('Sure?') : tl('Close')}
                     </button>
-                  }
-                >
-                  <input
-                    class="grow"
-                    value={d.name}
-                    placeholder={String(i() + 1)}
-                    maxLength={24}
-                    aria-label={tl('Desktop name')}
-                    ref={(el) => queueMicrotask(() => el.focus())}
-                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                    onBlur={(e) => {
-                      setEditing(null);
-                      update((x) => renameDesktop(x, d.id, e.currentTarget.value, Date.now()));
-                    }}
-                  />
-                </Show>
-                <button class="act" onClick={() => setEditing(d.id)}>
-                  {tl('Rename')}
-                </button>
-                <Show when={doc.desktops.length > 1}>
-                  <button
-                    class="act danger"
-                    onClick={() => {
-                      if (closing() !== d.id) return void setClosing(d.id);
-                      setClosing(null);
-                      closeDesktop(d.id);
-                    }}
-                  >
-                    {closing() === d.id ? tl('Sure?') : tl('Close')}
-                  </button>
-                </Show>
-              </div>
-            )}
-          </For>
-          <Show when={doc.desktops.length < MAX_DESKTOPS}>
-            <button
-              class="add"
-              onClick={() => {
-                newDesktop();
-                shut();
-              }}
-            >
-              + {tl('New desktop')}
-            </button>
-          </Show>
-        </section>
+                  </Show>
+                </div>
+              )}
+            </For>
+            <Show when={doc.desktops.length < MAX_DESKTOPS}>
+              <button
+                class="add"
+                onClick={() => {
+                  newDesktop();
+                  shut();
+                }}
+              >
+                + {tl('New desktop')}
+              </button>
+            </Show>
+          </section>
+        </Portal>
       </Show>
     </>
   );

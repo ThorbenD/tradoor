@@ -756,6 +756,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 }
 .rangebar { display: flex; align-items: center; gap: 1px; flex: 0 0 22px; height: 22px; padding: 0 4px; border-top: 1px solid var(--border); background: var(--surface-2); font-size: .6875rem; white-space: nowrap; overflow: hidden; }
 .rangebar .tb { padding: 1px 5px; font-size: .625rem; color: var(--dim); }
+/* Picked, on the accent: the page's colour, as everywhere else, not the faint grey of the rest. */
+.rangebar .tb.on { color: var(--bg); }
 /* Beside the bars' count, and meant to be found: a frame and its word. */
 .rangebar .maxbtn { flex: none; margin-left: 6px; padding: 0 6px; height: 16px; border: 1px solid var(--muted); color: var(--text); }
 .rangebar .maxbtn.on { border-color: var(--primary); color: var(--bg); }
