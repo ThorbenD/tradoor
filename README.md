@@ -78,7 +78,8 @@
 - One second to a year, and timeframes of your own (7m, 3h, 5D, 18M…); linear, log or inverted, bar replay on any chart
 - Panes that move, fold and maximize, the price scale on either side, a watermark, grid and candle colours of your own
 - Drawings belong to the market and show on every chart and timeframe of it
-- Watchlists, 18 themes, a US economic calendar
+- Watchlists, a US economic calendar
+- 24 themes picked whole in Settings: dark, light, light charts on a dark page, black and white candles, and the looks of the Binance, Bybit, Hyperliquid and trade.xyz apps; every colour can be changed after
 - Signed in with Telegram or Discord, the same workspace on every device
 - tradoor messenger: one public room for everyone on the site, with how many are online
 - Thirteen languages, chosen in Settings: English, Spanish, French, Portuguese, Russian, Turkish, Chinese, Japanese, Korean, Thai, Vietnamese, Indonesian and Malay
