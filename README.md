@@ -86,7 +86,7 @@
 ### Themes
 
 <p align="center">
-  <img src="docs/screenshots/themes.webp" alt="The same BTCUSDT 4h chart in six themes: Ink on Paper, a white chart with white and black candles on a dark page; Cobalt Night, black with white and blue candles; Hyperliquid; Daylight, all white with green and red candles; Sketchbook, white with green and rose candles outlined in charcoal; and trade.xyz" width="100%">
+  <img src="docs/screenshots/themes.webp" alt="The same BTCUSDT 4h chart in six themes: Ink on Paper, a white chart with white and black candles on a dark page; Cobalt Night, black with white and blue candles; Hyperliquid; Daylight, all white with green and red candles; Sketchbook, white with green and rose candles outlined in charcoal; and Binance" width="100%">
 </p>
 
 24 themes, each picked whole in Settings: dark, light, light charts on a dark page, black and white candles, and the looks of the Binance, Bybit, Hyperliquid and trade.xyz apps. Every colour can be changed after, and the theme is kept with the workspace, so it follows your account.
@@ -94,7 +94,7 @@
 ### Seventeen exchanges
 
 <p align="center">
-  <img src="docs/screenshots/exchanges.webp" alt="The symbol search for BTC: its spot and perpetual markets on every exchange, Binance, OKX, Bybit, Hyperliquid, Bitget, Gate, Bitunix, Coinbase and on, with price, change and volume, the busiest first, and tabs for crypto, stocks, ETFs, indices, forex and commodities" width="100%">
+  <img src="docs/screenshots/exchanges.webp" alt="The symbol search for BTC: the seventeen exchanges with how many markets each lists, then BTC's spot and perpetual markets on every exchange, Binance, OKX, Bybit, Hyperliquid, Bitget, Gate, Bitunix, Coinbase and on, with price, change and volume, the busiest first, and tabs for crypto, stocks, ETFs, indices, forex and commodities" width="100%">
 </p>
 
 Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bitfinex, Deribit, Coinbase, Bitstamp, BingX, BloFin and Bitunix: some 19,500 spot and perpetual markets in one search, grouped as crypto, stocks, ETFs, indices, forex and commodities. Also TOTAL, TOTAL2, TOTAL3, BTC.D and the other market measures, the VIX, Indonesia's IHSG, and the S&amp;P 500 and Nasdaq-100 as trade.xyz perpetuals.
