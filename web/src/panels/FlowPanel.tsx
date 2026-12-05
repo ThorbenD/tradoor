@@ -18,6 +18,7 @@
  * (lib/flow-local), and those rows say so.
  */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { api, errorText, type FlowCoin, type FlowEvent, type FlowMarket, type FlowSpan, type FlowState } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
@@ -159,9 +160,6 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
       setDrag({ coin, to: landing(ev.clientX) });
     };
     const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      removeEventListener('pointercancel', up);
       const d = drag();
       setDrag(null);
       document.documentElement.style.cursor = '';
@@ -173,9 +171,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
       list.splice(d.to > from ? d.to - 1 : d.to, 0, d.coin);
       patchPanel(props.panel.id, { order: list });
     };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
-    addEventListener('pointercancel', up);
+    pointerDrag(move, up);
   };
 
   /** Record a coin for the span asked for, counted from now if it already is. */

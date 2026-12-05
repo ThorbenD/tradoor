@@ -84,3 +84,22 @@ export function Switch(props: { on: boolean; label: string; onChange: (on: boole
     />
   );
 }
+
+/** A settings row: its label, in the reader's language, and the controls; `tip` says more on hover. */
+export function SettingRow(props: { label: string; tip?: string; children: JSX.Element }) {
+  return (
+    <div class="drow" data-tip={props.tip ? tl(props.tip) : undefined}>
+      <span class="dlabel">{tl(props.label)}</span>
+      <div class="dctl">{props.children}</div>
+    </div>
+  );
+}
+
+export function Check(props: { label: string; checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <label class="dcheck">
+      <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.currentTarget.checked)} />
+      {tl(props.label)}
+    </label>
+  );
+}

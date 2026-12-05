@@ -7,6 +7,7 @@
  * reader chooses to share. Loaded the first time a chart opens it.
  */
 import { createMemo, createSignal, For, lazy, Match, onCleanup, Show, Switch } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import type { PoolData } from '../engine/backtest-worker';
 import type { BacktestResult, StrategyRun } from '../engine/protocol';
 import { barOf, money, pct, ratio, REASONS, shareOf, span, statsOf, tradesCsv, tradesOf, venueFees, type Stats, type TradeRow } from '../lib/backtest';
@@ -85,11 +86,8 @@ export function StrategyTester(props: TesterProps) {
     if (props.beside) props.onChange({ width: Math.round(Math.min(window.innerWidth * 0.7, Math.max(300, startW + startX - e.clientX))) });
     else props.onChange({ height: Math.round(Math.min(window.innerHeight * 0.85, Math.max(140, startH + startY - e.clientY))) });
   };
-  const stop = () => {
-    window.removeEventListener('pointermove', drag);
-    window.removeEventListener('pointerup', stop);
-  };
-  onCleanup(stop);
+  let stop = () => {};
+  onCleanup(() => stop());
 
   const share = async () => {
     const s = props.state;
@@ -120,8 +118,7 @@ export function StrategyTester(props: TesterProps) {
           startH = props.state.height;
           startX = e.clientX;
           startW = props.state.width;
-          window.addEventListener('pointermove', drag);
-          window.addEventListener('pointerup', stop);
+          stop = pointerDrag(drag);
         }}
       />
       <header class="bt-head">

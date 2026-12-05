@@ -3,6 +3,7 @@
  * shows on the chart at once; Ok saves it, Cancel puts the drawing back.
  */
 import { StyleMenu } from './StyleMenu';
+import { pointerDrag } from '../lib/drag';
 import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from 'solid-js';
 import type { DrawingPoint } from '../engine/protocol';
 import type { Drawing } from '../lib/api';
@@ -27,7 +28,7 @@ import { useDismiss } from '../lib/dismiss';
 import { ColorField } from './ColorField';
 import { PositionTicket } from './PositionTicket';
 import { tl } from '../lib/i18n';
-import { Tabs } from './controls';
+import { Check, SettingRow, Tabs } from './controls';
 
 export interface DrawingPatch {
   style: Style;
@@ -145,12 +146,7 @@ export function DrawingSettings(props: {
     const dx = e.clientX - r.left;
     const dy = e.clientY - r.top;
     const move = (ev: PointerEvent) => setPos({ x: ev.clientX - dx - parent.left, y: Math.max(0, ev.clientY - dy - parent.top) });
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-    };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    pointerDrag(move);
   };
 
   onMount(() => {
@@ -212,42 +208,42 @@ export function DrawingSettings(props: {
 
         <Show when={tab() === 'style'}>
           <Show when={isPosition(kind)}>
-            <Row label="Lines">
+            <SettingRow label="Lines">
               <ColorField value={str('color', '#9598a1')} onChange={(v) => set('color', v)} />
-            </Row>
-            <Row label="Stop color">
+            </SettingRow>
+            <SettingRow label="Stop color">
               <ColorField value={str('stopLine', '#f2364566')} onChange={(v) => set('stopLine', v)} />
               <ColorField value={str('stopFill', '#f236451a')} onChange={(v) => set('stopFill', v)} title={tl('Stop background')} />
-            </Row>
-            <Row label="Target color">
+            </SettingRow>
+            <SettingRow label="Target color">
               <ColorField value={str('profitLine', '#d1d4dc')} onChange={(v) => set('profitLine', v)} />
               <ColorField value={str('profitFill', '#d1d4dc1a')} onChange={(v) => set('profitFill', v)} title={tl('Target background')} />
-            </Row>
-            <Row label="Text">
+            </SettingRow>
+            <SettingRow label="Text">
               <ColorField value={str('textColor', '#ffffff')} onChange={(v) => set('textColor', v)} />
               <SizeSelect value={num('textSize', 11)} onChange={(v) => set('textSize', v)} />
-            </Row>
+            </SettingRow>
             <Check label="Compact stats mode" checked={flag('compact')} onChange={(v) => set('compact', v)} />
             <Check label="Always show stats" checked={flag('alwaysStats')} onChange={(v) => set('alwaysStats', v)} />
           </Show>
 
           <Show when={kind === 'callout' || kind === 'signpost' || kind === 'comment'}>
-            <Row label="Box">
+            <SettingRow label="Box">
               <ColorField value={str('color', '#2962ff')} onChange={(v) => set('color', v)} />
-            </Row>
+            </SettingRow>
           </Show>
           <Show when={kind === 'text' || kind === 'callout' || kind === 'signpost' || kind === 'comment'}>
-            <Row label="Text">
+            <SettingRow label="Text">
               <ColorField value={str('textColor', '#2962ff')} onChange={(v) => set('textColor', v)} />
               <SizeSelect value={num('textSize', 14)} onChange={(v) => set('textSize', v)} />
-            </Row>
+            </SettingRow>
             <textarea class="dtext" rows={4} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
-            <Row label="Background">
+            <SettingRow label="Background">
               <input type="checkbox" checked={str('textBg') !== ''} onChange={(e) => set('textBg', e.currentTarget.checked ? '#2962ff33' : '')} />
               <Show when={str('textBg') !== ''}>
                 <ColorField value={str('textBg')} onChange={(v) => set('textBg', v)} />
               </Show>
-            </Row>
+            </SettingRow>
           </Show>
 
           <Show when={kind === 'channel' || kind === 'fib' || kind === 'fibext'}>
@@ -259,80 +255,80 @@ export function DrawingSettings(props: {
               onChange={(levels) => set('levels', serializeLevels(levels))}
             />
             <Show when={kind === 'fib' || kind === 'fibext'}>
-              <Row label="Trend line">
+              <SettingRow label="Trend line">
                 <LineField color={str('color', '#787b86')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-              </Row>
+              </SettingRow>
               <Check label="Labels" checked={flag('levelLabels', true)} onChange={(v) => set('levelLabels', v)} />
             </Show>
             <Show when={kind === 'channel'}>
-              <Row label="Lines">
+              <SettingRow label="Lines">
                 <LineField color={str('color', '#2962ff')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-              </Row>
+              </SettingRow>
             </Show>
             <ExtendRow flag={flag} set={set} />
-            <Row label="Background">
+            <SettingRow label="Background">
               <input type="checkbox" checked={flag('fillOn', true)} onChange={(e) => set('fillOn', e.currentTarget.checked)} />
               <ColorField value={str('fill', '#2962ff1f')} onChange={(v) => set('fill', v)} />
-            </Row>
+            </SettingRow>
           </Show>
 
           <Show when={kind === 'rect'}>
-            <Row label="Border">
+            <SettingRow label="Border">
               <LineField color={str('color', '#9c27b0')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-            </Row>
-            <Row label="Background">
+            </SettingRow>
+            <SettingRow label="Background">
               <input type="checkbox" checked={flag('fillOn', true)} onChange={(e) => set('fillOn', e.currentTarget.checked)} />
               <ColorField value={str('fill', '#9c27b033')} onChange={(v) => set('fill', v)} />
-            </Row>
+            </SettingRow>
             <Check label="Middle line" checked={flag('middle')} onChange={(v) => set('middle', v)} />
             <ExtendRow flag={flag} set={set} />
           </Show>
 
           <Show when={kind === 'avwap'}>
-            <Row label="VWAP">
+            <SettingRow label="VWAP">
               <LineField color={str('color', '#ff9800')} width={num('width', 1.5)} dash={str('dash', 'solid') as Dash} set={set} />
-            </Row>
+            </SettingRow>
             <For each={parseLevels(style().bands, 'avwap')}>
               {(band, i) => (
-                <Row label={`Bands #${i() + 1}`}>
+                <SettingRow label={`Bands #${i() + 1}`}>
                   <ColorField value={band.color} onChange={(c) => set('bands', serializeLevels(parseLevels(style().bands, 'avwap').map((b, j) => (j === i() ? { ...b, color: c } : b))))} />
                   <DashSelect value={band.dash} onChange={(d) => set('bands', serializeLevels(parseLevels(style().bands, 'avwap').map((b, j) => (j === i() ? { ...b, dash: d } : b))))} />
-                </Row>
+                </SettingRow>
               )}
             </For>
-            <Row label="Background">
+            <SettingRow label="Background">
               <input type="checkbox" checked={flag('fillOn', true)} onChange={(e) => set('fillOn', e.currentTarget.checked)} />
               <ColorField value={str('fill', '#4caf500f')} onChange={(v) => set('fill', v)} />
-            </Row>
+            </SettingRow>
           </Show>
           <Show when={PROFILE_KINDS.has(kind)}>
             <ProfileStyle kind={kind} str={str} num={num} flag={flag} set={set} />
           </Show>
 
           <Show when={MARK_KINDS.has(kind)}>
-            <Row label="Color">
+            <SettingRow label="Color">
               <ColorField value={str('color', kind === 'markup' ? '#26a69a' : kind === 'markdown' ? '#ef5350' : '#2962ff')} onChange={(v) => set('color', v)} />
-            </Row>
+            </SettingRow>
           </Show>
           <Show when={SHAPE_KINDS.has(kind)}>
-            <Row label="Border">
+            <SettingRow label="Border">
               <LineField color={str('color', '#9c27b0')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-            </Row>
-            <Row label="Background">
+            </SettingRow>
+            <SettingRow label="Background">
               <input type="checkbox" checked={flag('fillOn', true)} onChange={(e) => set('fillOn', e.currentTarget.checked)} />
               <ColorField value={str('fill', '#9c27b033')} onChange={(v) => set('fill', v)} />
-            </Row>
+            </SettingRow>
           </Show>
 
           <Show when={kind === 'measure'}>
-            <Row label="Color">
+            <SettingRow label="Color">
               <ColorField value={str('color', '#2962ff')} onChange={(v) => set('color', v)} />
               <ColorField value={str('fill', '#2962ff33')} onChange={(v) => set('fill', v)} title={tl('Background')} />
-            </Row>
+            </SettingRow>
           </Show>
 
           <Show when={LINE_KINDS.has(kind)}>
-            <Row label="Line">
+            <SettingRow label="Line">
               <LineField color={str('color', '#2962ff')} width={num('width', 1.5)} dash={str('dash', 'solid') as Dash} set={set} />
               <Show when={kind === 'trendline'}>
                 <ArrowToggle title={tl('Left end')} on={flag('leftArrow')} left onChange={(v) => set('leftArrow', v)} />
@@ -340,7 +336,7 @@ export function DrawingSettings(props: {
               <Show when={kind === 'trendline' || kind === 'path'}>
                 <ArrowToggle title={tl('Right end')} on={flag('rightArrow')} onChange={(v) => set('rightArrow', v)} />
               </Show>
-            </Row>
+            </SettingRow>
             <Show when={kind === 'trendline'}>
               <ExtendRow flag={flag} set={set} />
               <Check label="Middle point" checked={flag('middle')} onChange={(v) => set('middle', v)} />
@@ -357,17 +353,17 @@ export function DrawingSettings(props: {
         </Show>
 
         <Show when={tab() === 'text'}>
-          <Row label="Text">
+          <SettingRow label="Text">
             <ColorField value={str('textColor', str('color', '#2962ff'))} onChange={(v) => set('textColor', v)} />
             <SizeSelect value={num('textSize', 11)} onChange={(v) => set('textSize', v)} />
-          </Row>
+          </SettingRow>
           <textarea class="dtext" rows={3} placeholder={tl('Add text')} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
         </Show>
 
         <Show when={tab() === 'coordinates'}>
           <For each={points()}>
             {(p, i) => (
-              <Row label={`#${i() + 1}`}>
+              <SettingRow label={`#${i() + 1}`}>
                 <input class="dinput num" type="number" step="any" data-tip="Price" value={Number(p.price.toFixed(props.precision))} onChange={(e) => setPrice(i(), Number(e.currentTarget.value))} />
                 <input
                   class="dinput"
@@ -376,7 +372,7 @@ export function DrawingSettings(props: {
                   value={new Date(p.time).toISOString().slice(0, 16)}
                   onChange={(e) => setTime(i(), Date.parse(`${e.currentTarget.value}:00Z`))}
                 />
-              </Row>
+              </SettingRow>
             )}
           </For>
           <p class="dnote">{tl('Times are UTC.')}</p>
@@ -454,12 +450,12 @@ function VwapInputs(props: Read) {
   return (
     <>
       <div class="dsection">{tl('Bands settings')}</div>
-      <Row label="Bands calculation">
+      <SettingRow label="Bands calculation">
         <select class="dinput" value={props.str('bandMode', 'sd')} onChange={(e) => props.set('bandMode', e.currentTarget.value)}>
           <option value="sd">{tl('Standard deviation')}</option>
           <option value="pct">{tl('Percentage')}</option>
         </select>
-      </Row>
+      </SettingRow>
       <For each={bands()}>
         {(band, i) => (
           <div class="drow">
@@ -483,11 +479,11 @@ function VwapInputs(props: Read) {
           </div>
         )}
       </For>
-      <Row label="Source">
+      <SettingRow label="Source">
         <select class="dinput" value={props.str('source', '0')} onChange={(e) => props.set('source', Number(e.currentTarget.value))}>
           <For each={SOURCES}>{(s, i) => <option value={i()}>{s}</option>}</For>
         </select>
-      </Row>
+      </SettingRow>
       <p class="dnote">{tl('Bands at standard deviations of price around the VWAP, or at a percent of it, as the VWAP indicator draws them.')}</p>
     </>
   );
@@ -514,27 +510,27 @@ function NumberField(props: { value: number; min: number; max: number; step?: nu
 function ProfileInputs(props: ReadFlags & { kind: string }) {
   return (
     <>
-      <Row label="Rows layout">
+      <SettingRow label="Rows layout">
         <select class="dinput" value={props.str('rowsBy', 'rows')} onChange={(e) => props.set('rowsBy', e.currentTarget.value)}>
           <option value="rows">{tl('Number of rows')}</option>
           <option value="ticks">{tl('Ticks per row')}</option>
         </select>
-      </Row>
-      <Row label="Row size">
+      </SettingRow>
+      <SettingRow label="Row size">
         <NumberField value={props.num('rows', 24)} min={1} max={1000} onChange={(v) => props.set('rows', Math.round(v))} />
-      </Row>
+      </SettingRow>
       <p class="dnote">{tl('More rows make thinner bars, so low volume nodes stand out. Up to 1000.')}</p>
-      <Row label="Volume">
+      <SettingRow label="Volume">
         <select class="dinput" value={props.str('volume', 'updown')} onChange={(e) => props.set('volume', e.currentTarget.value)}>
           <option value="updown">{tl('Buy/Sell')}</option>
           <option value="total">{tl('Total')}</option>
           <option value="delta">{tl('Delta')}</option>
         </select>
-      </Row>
+      </SettingRow>
       <p class="dnote">{tl('Buying and selling from the exchange’s taker flow; where it gives none, from where each bar closed in its range. Delta is the buying less the selling.')}</p>
-      <Row label="Value area volume">
+      <SettingRow label="Value area volume">
         <NumberField value={props.num('valueArea', 70)} min={1} max={100} onChange={(v) => props.set('valueArea', v)} />
-      </Row>
+      </SettingRow>
       <Check label="Extend right" checked={props.flag('extendRight')} onChange={(v) => props.set('extendRight', v)} />
     </>
   );
@@ -554,31 +550,31 @@ function ProfileStyle(props: ReadFlags & { kind: string }) {
   return (
     <>
       <Check label="Volume profile" checked={props.flag('profileOn', true)} onChange={(v) => props.set('profileOn', v)} />
-      <Row label="Values">
+      <SettingRow label="Values">
         <input type="checkbox" checked={props.flag('values')} onChange={(e) => props.set('values', e.currentTarget.checked)} />
         <ColorField value={props.str('valuesColor', '#9598a1')} onChange={(v) => props.set('valuesColor', v)} />
-      </Row>
-      <Row label="Width (% of the box)">
+      </SettingRow>
+      <SettingRow label="Width (% of the box)">
         <NumberField value={props.num('profileWidth', 30)} min={1} max={100} onChange={(v) => props.set('profileWidth', v)} />
-      </Row>
-      <Row label="Placement">
+      </SettingRow>
+      <SettingRow label="Placement">
         <select class="dinput narrow" value={props.str('placement', props.kind === 'avprofile' ? 'right' : 'left')} onChange={(e) => props.set('placement', e.currentTarget.value)}>
           <option value="left">{tl('Left')}</option>
           <option value="right">{tl('Right')}</option>
         </select>
-      </Row>
-      <Row label="Buy volume">
+      </SettingRow>
+      <SettingRow label="Buy volume">
         <ColorField value={props.str('upColor', '#a4c5885a')} onChange={(v) => props.set('upColor', v)} />
-      </Row>
-      <Row label="Sell volume">
+      </SettingRow>
+      <SettingRow label="Sell volume">
         <ColorField value={props.str('downColor', '#d971615a')} onChange={(v) => props.set('downColor', v)} />
-      </Row>
-      <Row label="Value area buy">
+      </SettingRow>
+      <SettingRow label="Value area buy">
         <ColorField value={props.str('vaUpColor', '#a4c588be')} onChange={(v) => props.set('vaUpColor', v)} />
-      </Row>
-      <Row label="Value area sell">
+      </SettingRow>
+      <SettingRow label="Value area sell">
         <ColorField value={props.str('vaDownColor', '#d97161be')} onChange={(v) => props.set('vaDownColor', v)} />
-      </Row>
+      </SettingRow>
       <For each={lines}>
         {(l) => (
           <div class="drow">
@@ -596,33 +592,15 @@ function ProfileStyle(props: ReadFlags & { kind: string }) {
           </div>
         )}
       </For>
-      <Row label="Histogram box">
+      <SettingRow label="Histogram box">
         <ColorField value={props.str('boxColor', `${main().slice(0, 7)}0e`)} onChange={(v) => props.set('boxColor', v)} />
-      </Row>
+      </SettingRow>
       <Check label="Labels on price scale" checked={props.flag('scaleLabels', props.kind === 'avprofile')} onChange={(v) => props.set('scaleLabels', v)} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- pieces
-
-function Row(props: { label: string; children: JSX.Element }) {
-  return (
-    <div class="drow">
-      <span class="dlabel">{tl(props.label)}</span>
-      <div class="dctl">{props.children}</div>
-    </div>
-  );
-}
-
-function Check(props: { label: string; checked: boolean; onChange(v: boolean): void }) {
-  return (
-    <label class="dcheck">
-      <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.currentTarget.checked)} />
-      {tl(props.label)}
-    </label>
-  );
-}
 
 function SizeSelect(props: { value: number; onChange(v: number): void }) {
   return (
@@ -635,7 +613,7 @@ function SizeSelect(props: { value: number; onChange(v: number): void }) {
 function ExtendRow(props: { flag(key: string, fallback?: boolean): boolean; set(key: string, v: boolean): void }) {
   const value = () => (props.flag('extendLeft') ? (props.flag('extendRight') ? 'both' : 'left') : props.flag('extendRight') ? 'right' : 'none');
   return (
-    <Row label="Extend">
+    <SettingRow label="Extend">
       <select
         class="dinput"
         value={value()}
@@ -650,7 +628,7 @@ function ExtendRow(props: { flag(key: string, fallback?: boolean): boolean; set(
         <option value="right">{tl('Extend right')}</option>
         <option value="both">{tl('Extend both')}</option>
       </select>
-    </Row>
+    </SettingRow>
   );
 }
 

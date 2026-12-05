@@ -5,6 +5,7 @@
  * switches it on; until then none of it costs a byte or a socket.
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
@@ -340,12 +341,7 @@ export function Heatmap(own: HeatmapProps) {
       const ok = which === 'min' ? Math.min(v, other * 0.98) : Math.max(v, other * 1.02);
       change({ [which]: Number(ok.toPrecision(3)) });
     };
-    const up = () => {
-      removeEventListener('pointermove', moveTo);
-      removeEventListener('pointerup', up);
-    };
-    addEventListener('pointermove', moveTo);
-    addEventListener('pointerup', up);
+    pointerDrag(moveTo);
     moveTo(e);
   };
   const resetRange = () => change({ min: 0, max: 0, gamma: HEAT_DEFAULTS.gamma });

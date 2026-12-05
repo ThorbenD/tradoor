@@ -12,6 +12,7 @@
  * once it rests.
  */
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { createStore } from 'solid-js/store';
 import { mobile, setOverlay } from '../app/ui';
 import { call } from '../engine/client';
@@ -255,10 +256,9 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     setDrag({ from: press.from, label: isSection(item) ? sectionName(item).toUpperCase() : symbolOf(item), x: e.clientX, y: e.clientY, ...dropAt(press.from, e.clientY) });
   };
 
+  let unfollow = () => {};
   const onUp = () => {
-    removeEventListener('pointermove', onMove);
-    removeEventListener('pointerup', onUp);
-    removeEventListener('pointercancel', onUp);
+    unfollow();
     const d = drag();
     if (press?.started) {
       dragged = true;
@@ -276,9 +276,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const onDown = (e: PointerEvent, item: string) => {
     if (e.button !== 0 || editing() !== null || (e.target as HTMLElement).closest('button, input')) return;
     press = { from: items().indexOf(item), x: e.clientX, y: e.clientY, started: false };
-    addEventListener('pointermove', onMove);
-    addEventListener('pointerup', onUp);
-    addEventListener('pointercancel', onUp);
+    unfollow = pointerDrag(onMove, onUp);
   };
   onCleanup(onUp);
 

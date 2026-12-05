@@ -7,6 +7,7 @@
  * chart is clicked next, and the rest act on the chart in use.
  */
 import { createSignal, For, Show } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { useDismiss } from '../lib/dismiss';
 import { armedTool, cycleMagnet, layersOpen, magnet, setArmedTool, setLayersOpen, TOOL_KEYS, type ChartController, type MagnetMode } from '../app/ui';
 import { Icon, type IconName } from '../lib/icons';
@@ -282,13 +283,7 @@ export function FavBar() {
     e.preventDefault();
     const from = { x: e.clientX - barAt().x, y: e.clientY - barAt().y };
     const move = (m: PointerEvent) => setBarAt(clamp({ x: m.clientX - from.x, y: m.clientY - from.y }));
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      writePref('favBarAt', JSON.stringify(barAt()));
-    };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    pointerDrag(move, () => writePref('favBarAt', JSON.stringify(barAt())));
   };
   return (
     <div class="favbar" ref={bar} style={{ left: `${clamp(barAt()).x}px`, top: `${clamp(barAt()).y}px` }} onPointerDown={(e) => e.stopPropagation()}>

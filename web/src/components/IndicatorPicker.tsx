@@ -24,6 +24,7 @@ import type { ChartPanelState } from '../workspace/model';
 import { doc, patchPanel } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
 import { Tabs } from './controls';
+import { Dialog } from './Dialog';
 
 /** What the engine keeps of a chart's list (`parse_studies`). */
 const MOST_STUDIES = 12;
@@ -363,97 +364,92 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
   );
 
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
-      <div
-        class="dialog medium picker"
-        onPointerDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            props.onClose();
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            move(e.key === 'ArrowDown' ? 1 : -1);
-          } else if (e.key === 'Enter') {
-            e.preventDefault();
-            pick(current());
-          }
-        }}
-      >
-        <header>
+    <Dialog
+      class="medium picker"
+      head={
+        <>
           <Icon name="search" size={12} />
           <input ref={input} class="q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tl('Search indicators')} aria-label={tl('Search indicators')} />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <Tabs
-          class="ind-tabs"
-          label={tl('Which indicators')}
-          items={TABS.map((t) => ({
-            id: t.id,
-            label: (
-              <>
-                <Show when={t.id !== 'built-in'}>
-                  <Icon name="ice" size={11} />
-                </Show>
-                {tl(t.label)}
-                <Show when={q()}>
-                  <span class="n">{found()[t.id].length}</span>
-                </Show>
-              </>
-            ),
-          }))}
-          value={tab()}
-          onChange={choose}
-        />
-        <div class="list" ref={list} role="listbox">
-          <Show when={tab() !== 'built-in' || defs.state !== 'errored'} fallback={<div class="empty warn">▲ {errorText(defs.error)}</div>}>
-            <Show when={flat().length > 0 || (!q() && tab() === 'built-in')} fallback={<Empty />}>
-              <For each={sections()}>
-                {(section, s) => (
-                  <>
-                    <Show when={tl(section.title)}>
-                      <div class="ind-head">
-                        <span>{tl(section.title)}</span>
-                        <Show when={section.showcase}>
-                          <a class="ind-hint" href="/community.html" target="_blank" rel="noopener" data-tip="Every public script, with its description and source, on a page of its own to share">
-                            {tl('The showcase ↗')}
-                          </a>
-                        </Show>
-                        <Show when={section.title === 'Favourites' && !session() && favourites().length > 0}>
-                          <button
-                            class="ind-hint"
-                            data-tip="Without signing in, your favourites stay in this browser. Sign in with Telegram and they follow you to every device"
-                            onClick={() => {
-                              props.onClose();
-                              setOverlay({ kind: 'settings' });
-                            }}
-                          >
-                            {tl('This browser only · sign in to keep them')}
-                          </button>
-                        </Show>
-                      </div>
-                    </Show>
-                    <Show when={section.title === 'Favourites' && section.items.length === 0}>
-                      <div class="ind-none">
-                        <Icon name="star" size={11} /> {tl('Star an indicator to keep it here')}
-                      </div>
-                    </Show>
-                    <For each={section.items}>{(entry, i) => <Row entry={entry} index={sections().slice(0, s()).reduce((n, x) => n + x.items.length, 0) + i()} />}</For>
-                  </>
-                )}
-              </For>
-            </Show>
+        </>
+      }
+      focus={false}
+      onKey={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          move(e.key === 'ArrowDown' ? 1 : -1);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          pick(current());
+        }
+      }}
+      onClose={() => props.onClose()}
+    >
+      <Tabs
+        class="ind-tabs"
+        label={tl('Which indicators')}
+        items={TABS.map((t) => ({
+          id: t.id,
+          label: (
+            <>
+              <Show when={t.id !== 'built-in'}>
+                <Icon name="ice" size={11} />
+              </Show>
+              {tl(t.label)}
+              <Show when={q()}>
+                <span class="n">{found()[t.id].length}</span>
+              </Show>
+            </>
+          ),
+        }))}
+        value={tab()}
+        onChange={choose}
+      />
+      <div class="list" ref={list} role="listbox">
+        <Show when={tab() !== 'built-in' || defs.state !== 'errored'} fallback={<div class="empty warn">▲ {errorText(defs.error)}</div>}>
+          <Show when={flat().length > 0 || (!q() && tab() === 'built-in')} fallback={<Empty />}>
+            <For each={sections()}>
+              {(section, s) => (
+                <>
+                  <Show when={tl(section.title)}>
+                    <div class="ind-head">
+                      <span>{tl(section.title)}</span>
+                      <Show when={section.showcase}>
+                        <a class="ind-hint" href="/community.html" target="_blank" rel="noopener" data-tip="Every public script, with its description and source, on a page of its own to share">
+                          {tl('The showcase ↗')}
+                        </a>
+                      </Show>
+                      <Show when={section.title === 'Favourites' && !session() && favourites().length > 0}>
+                        <button
+                          class="ind-hint"
+                          data-tip="Without signing in, your favourites stay in this browser. Sign in with Telegram and they follow you to every device"
+                          onClick={() => {
+                            props.onClose();
+                            setOverlay({ kind: 'settings' });
+                          }}
+                        >
+                          {tl('This browser only · sign in to keep them')}
+                        </button>
+                      </Show>
+                    </div>
+                  </Show>
+                  <Show when={section.title === 'Favourites' && section.items.length === 0}>
+                    <div class="ind-none">
+                      <Icon name="star" size={11} /> {tl('Star an indicator to keep it here')}
+                    </div>
+                  </Show>
+                  <For each={section.items}>{(entry, i) => <Row entry={entry} index={sections().slice(0, s()).reduce((n, x) => n + x.items.length, 0) + i()} />}</For>
+                </>
+              )}
+            </For>
           </Show>
-        </div>
-        <footer class="ind-about">
-          <span>{tl(current()?.about) ?? blurb()}</span>
-          <button class="dbtn fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
-            <Icon name="ice" size={12} /> {tl('New Frost Script')}
-          </button>
-        </footer>
+        </Show>
       </div>
-    </div>
+      <footer class="ind-about">
+        <span>{tl(current()?.about) ?? blurb()}</span>
+        <button class="dbtn fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
+          <Icon name="ice" size={12} /> {tl('New Frost Script')}
+        </button>
+      </footer>
+    </Dialog>
   );
 }

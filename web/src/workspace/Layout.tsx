@@ -4,6 +4,7 @@
  * strip, between its tabs, which reorders them.
  */
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { lazy } from '../lib/lazy';
 import { chartControllers, controllersChanged, covered, dragging, mobileMenu, setDragging, setJournalOpen, setMobile, setMobileMenu, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
 import { DrawingRail } from '../panels/DrawingRail';
@@ -286,17 +287,12 @@ function SplitView(props: { node: SplitNode }) {
       setLive(next);
     };
     const end = () => {
-      gutter.removeEventListener('pointermove', move);
-      gutter.removeEventListener('pointerup', end);
-      gutter.removeEventListener('pointercancel', end);
       const final = live();
       setLive(null);
       setActive(-1);
       if (final) update((d) => setSizes(d, props.node.id, final));
     };
-    gutter.addEventListener('pointermove', move);
-    gutter.addEventListener('pointerup', end);
-    gutter.addEventListener('pointercancel', end);
+    pointerDrag(move, end, gutter);
   };
 
   return (

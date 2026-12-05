@@ -7,6 +7,7 @@
  * and its place in the legend kept.
  */
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
+import { pointerDrag } from '../lib/drag';
 import { Portal } from 'solid-js/web';
 import { studyCatalog } from '../engine/client';
 import type { StudyMeta, StudyParam } from '../engine/protocol';
@@ -19,7 +20,7 @@ import { doc, patchPanel, update } from '../workspace/store';
 import { formulaDefinition, formulaLabels, formulaOf, isFormulaKind, isOurs, setEditing } from '../lib/formulas';
 import { SOURCES, UNWRITTEN } from '../lib/formula-sources';
 import { ColorField } from './ColorField';
-import { NumField, Tabs } from './controls';
+import { NumField, SettingRow, Tabs } from './controls';
 import { tl, tlf } from '../lib/i18n';
 
 const WIDTHS = [1, 1.5, 2, 3, 4];
@@ -156,12 +157,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     const onMove = (m: PointerEvent) => setAt({ left: clamp(from.left + m.clientX - x0, 8 - DIALOG_WIDTH + 80, innerWidth - 80), top: clamp(from.top + m.clientY - y0, 0, innerHeight - 40) });
-    const onUp = () => {
-      el.removeEventListener('pointermove', onMove);
-      el.removeEventListener('pointerup', onUp);
-    };
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerup', onUp);
+    pointerDrag(onMove, undefined, el);
   };
 
   let box!: HTMLDivElement;
@@ -198,10 +194,9 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
     const set = (v: number) => setValue(p.index, p.param, ui, v);
     // A Frost Script's setting of its own kind: a tick, a colour, one of a list, a moment.
     const row = (control: JSX.Element) => (
-      <div class="drow" data-tip={tl(ui.hint)}>
-        <span class="dlabel">{tl(ui.label)}</span>
-        <div class="dctl">{control}</div>
-      </div>
+      <SettingRow label={ui.label} tip={ui.hint}>
+        {control}
+      </SettingRow>
     );
     if (p.param.kind === 'bool' || ui.toggle) return row(<input type="checkbox" aria-label={tl(ui.label)} checked={value() !== 0} onChange={(e) => set(e.currentTarget.checked ? 1 : 0)} />);
     if (p.param.kind === 'colour') {
@@ -265,62 +260,56 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
       );
     }
     return (
-      <div class="drow" data-tip={tl(ui.hint)}>
-        <span class="dlabel">{tl(ui.label)}</span>
-        <div class="dctl">
-          <Show
-            when={ui.options}
-            fallback={
-              <>
-                <Show when={ui.band !== undefined}>
-                  <input type="checkbox" aria-label={tlf('{0} on', tl(ui.label))} checked={value() > 0} onChange={(e) => set(e.currentTarget.checked ? ui.band! : 0)} />
-                </Show>
-                <Show when={ui.band === undefined || value() > 0} fallback={<span class="dim">{tl('off')}</span>}>
-                  {/* A 0 typed on the way to 0.5 must not turn the band off under the fingers. */}
-                  <NumField class="dinput narrow num" value={value()} step={p.param.step} label={tl(ui.label)} onValue={(v) => (ui.band !== undefined && v <= 0 ? undefined : set(v))} />
-                </Show>
-              </>
-            }
-          >
-            {(options) => (
-              <select class="dinput" aria-label={tl(ui.label)} onChange={(e) => set(Number(e.currentTarget.value))}>
-                <For each={ui.order ?? options().map((_, i) => i)}>
-                  {(i) => (
-                    <option value={i} selected={value() === i}>
-                      {tl(options()[i]!)}
-                    </option>
-                  )}
-                </For>
-              </select>
-            )}
-          </Show>
-        </div>
-      </div>
+      <SettingRow label={ui.label} tip={ui.hint}>
+        <Show
+          when={ui.options}
+          fallback={
+            <>
+              <Show when={ui.band !== undefined}>
+                <input type="checkbox" aria-label={tlf('{0} on', tl(ui.label))} checked={value() > 0} onChange={(e) => set(e.currentTarget.checked ? ui.band! : 0)} />
+              </Show>
+              <Show when={ui.band === undefined || value() > 0} fallback={<span class="dim">{tl('off')}</span>}>
+                {/* A 0 typed on the way to 0.5 must not turn the band off under the fingers. */}
+                <NumField class="dinput narrow num" value={value()} step={p.param.step} label={tl(ui.label)} onValue={(v) => (ui.band !== undefined && v <= 0 ? undefined : set(v))} />
+              </Show>
+            </>
+          }
+        >
+          {(options) => (
+            <select class="dinput" aria-label={tl(ui.label)} onChange={(e) => set(Number(e.currentTarget.value))}>
+              <For each={ui.order ?? options().map((_, i) => i)}>
+                {(i) => (
+                  <option value={i} selected={value() === i}>
+                    {tl(options()[i]!)}
+                  </option>
+                )}
+              </For>
+            </select>
+          )}
+        </Show>
+      </SettingRow>
     );
   };
 
   const Num = (p: { input: NumberInput }) => {
     const i = p.input;
     return (
-      <div class="drow" data-tip={tl(i.hint)}>
-        <span class="dlabel">{tl(i.label)}</span>
-        <div class="dctl">
-          <NumField
-            class="dinput narrow num"
-            value={numberOf(styles(), owner(i.owner), i.key, i.default)}
-            step={i.step ?? 1}
-            label={tl(i.label)}
-            onValue={(v) => {
-              if (v >= i.min && v <= i.max) {
-                setProblem(null);
-                patch({ studyStyles: withNumber(styles(), owner(i.owner), i.key, Math.round(v), i.default) });
-              } else {
-                setProblem(tlf('{0} runs from {1} to {2}.', tl(i.label), i.min, i.max));
-              }
-            }}
-          />
-        </div>
-      </div>
+      <SettingRow label={i.label} tip={i.hint}>
+        <NumField
+          class="dinput narrow num"
+          value={numberOf(styles(), owner(i.owner), i.key, i.default)}
+          step={i.step ?? 1}
+          label={tl(i.label)}
+          onValue={(v) => {
+            if (v >= i.min && v <= i.max) {
+              setProblem(null);
+              patch({ studyStyles: withNumber(styles(), owner(i.owner), i.key, Math.round(v), i.default) });
+            } else {
+              setProblem(tlf('{0} runs from {1} to {2}.', tl(i.label), i.min, i.max));
+            }
+          }}
+        />
+      </SettingRow>
     );
   };
 

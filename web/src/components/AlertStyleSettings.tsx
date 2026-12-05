@@ -6,6 +6,7 @@
 import { createSignal, For, onCleanup, onMount } from 'solid-js';
 import type { AlertStyle } from '../lib/api';
 import { ColorField } from './ColorField';
+import { SettingRow } from './controls';
 import { tl } from '../lib/i18n';
 
 /** The line every alert has until given another: the theme's alert green, dashed, a pixel wide. */
@@ -60,25 +61,19 @@ export function AlertStyleSettings(props: { title: string; style: AlertStyle | u
       </header>
       <div class="dbody">
         <p class="dnote">{tl(props.title)}</p>
-        <div class="drow">
-          <span class="dlabel">{tl('Colour')}</span>
-          <div class="dctl">
-            <ColorField value={style().color ?? DEFAULT.color} title={tl('Colour and opacity')} onChange={(color) => set({ ...style(), color })} />
-          </div>
-        </div>
-        <div class="drow">
-          <span class="dlabel">{tl('Line')}</span>
-          <div class="dctl">
-            <select class="dinput narrow" data-tip="Thickness" value={String(style().width ?? DEFAULT.width)} onChange={(e) => set({ ...style(), width: Number(e.currentTarget.value) })}>
-              <For each={WIDTHS}>{(w) => <option value={w}>{w}{tl('px')}</option>}</For>
-            </select>
-            <select class="dinput narrow" data-tip="Line style" value={style().dash ?? DEFAULT.dash} onChange={(e) => set({ ...style(), dash: e.currentTarget.value as AlertStyle['dash'] })}>
-              <option value="solid">───</option>
-              <option value="dashed">- - -</option>
-              <option value="dotted">·····</option>
-            </select>
-          </div>
-        </div>
+        <SettingRow label="Colour">
+          <ColorField value={style().color ?? DEFAULT.color} title={tl('Colour and opacity')} onChange={(color) => set({ ...style(), color })} />
+        </SettingRow>
+        <SettingRow label="Line">
+          <select class="dinput narrow" data-tip="Thickness" value={String(style().width ?? DEFAULT.width)} onChange={(e) => set({ ...style(), width: Number(e.currentTarget.value) })}>
+            <For each={WIDTHS}>{(w) => <option value={w}>{w}{tl('px')}</option>}</For>
+          </select>
+          <select class="dinput narrow" data-tip="Line style" value={style().dash ?? DEFAULT.dash} onChange={(e) => set({ ...style(), dash: e.currentTarget.value as AlertStyle['dash'] })}>
+            <option value="solid">───</option>
+            <option value="dashed">- - -</option>
+            <option value="dotted">·····</option>
+          </select>
+        </SettingRow>
       </div>
       <footer>
         <button class="dbtn" data-tip="The chart's own: green, dashed, a pixel" onClick={() => set({})}>

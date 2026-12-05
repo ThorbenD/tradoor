@@ -6,6 +6,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { tl, tlx } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
+import { Dialog } from './Dialog';
 import './help.css';
 
 /** A row: what it does, and how — key combos (any of them), or something done with the mouse. */
@@ -186,74 +187,65 @@ export function Help(props: { onClose(): void }) {
   });
   let input!: HTMLInputElement;
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
-      <div
-        class="dialog hk"
-        tabIndex={-1}
-        ref={() => queueMicrotask(() => input.focus())}
-        onPointerDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' || (e.key === '?' && e.target !== input)) {
-            e.stopPropagation();
-            props.onClose();
-          }
-        }}
-      >
-        <header>
-          <span class="title caps">{tl('Keyboard & mouse')}</span>
-          <input ref={input} class="q" placeholder={tl('Find a shortcut: undo, magnet, alert…')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <nav class="hk-sections" aria-label={tl('Sections')}>
-          <button classList={{ on: section() === 'all' }} onClick={() => setSection('all')}>
-            {tl('All')}
-          </button>
-          <For each={sections()}>
+    <Dialog
+      class="hk"
+      title={tl('Keyboard & mouse')}
+      head={<input ref={input} class="q" placeholder={tl('Find a shortcut: undo, magnet, alert…')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />}
+      focus={() => input}
+      onKey={(e) => {
+        if (e.key !== '?' || e.target === input) return;
+        e.stopPropagation();
+        props.onClose();
+      }}
+      onClose={() => props.onClose()}
+    >
+      <nav class="hk-sections" aria-label={tl('Sections')}>
+        <button classList={{ on: section() === 'all' }} onClick={() => setSection('all')}>
+          {tl('All')}
+        </button>
+        <For each={sections()}>
+          {(s) => (
+            <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
+              {tl(s.title)}
+            </button>
+          )}
+        </For>
+      </nav>
+      <div class="hk-body">
+        <div class="hk-cols">
+          <For each={shown()} fallback={<p class="empty">{tl('Nothing matches “')}{query()}”</p>}>
             {(s) => (
-              <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
-                {tl(s.title)}
-              </button>
+              <section class="hk-section">
+                <h3>{tl(s.title)}</h3>
+                <For each={s.rows}>
+                  {(r) => (
+                    <div class="hk-row">
+                      <span class="hk-what">{r.what === 'Open' ? tlx('help', 'Open') : tl(r.what)}</span>
+                      <Keys row={r} />
+                    </div>
+                  )}
+                </For>
+              </section>
             )}
           </For>
-        </nav>
-        <div class="hk-body">
-          <div class="hk-cols">
-            <For each={shown()} fallback={<p class="empty">{tl('Nothing matches “')}{query()}”</p>}>
-              {(s) => (
-                <section class="hk-section">
-                  <h3>{tl(s.title)}</h3>
-                  <For each={s.rows}>
-                    {(r) => (
-                      <div class="hk-row">
-                        <span class="hk-what">{r.what === 'Open' ? tlx('help', 'Open') : tl(r.what)}</span>
-                        <Keys row={r} />
-                      </div>
-                    )}
-                  </For>
-                </section>
-              )}
-            </For>
-          </div>
-          {/* The same words as the README's Disclaimer, shortened. */}
-          <Show when={!query().trim()}>
-            <section class="hk-note">
-              <h3>{tl('Disclaimer')}</h3>
-              <p>{tl('tradoor terminal is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, a broker or an exchange, and it never holds your money. Nothing it shows — charts, indicators, signals, alerts, backtests or shared scripts — is advice to buy or sell.')}</p>
-              <p>{tl('Market data comes from the exchanges and can be late, incomplete or wrong. Trading, above all with leverage, can lose all you put in. Every trade is your own decision and your own risk: tradoor terminal and its authors are not liable for any loss.')}</p>
-            </section>
-          </Show>
         </div>
-        <footer>
-          <span>
-            <kbd class="hk-cap">{tl('key')}</kbd> {tl('on the keyboard')} · <span class="hk-mouse">{tl('mouse')}</span> {tl('with the pointer')}
-          </span>
-          <span>
-            <kbd class="hk-cap">?</kbd> {tl('opens this anywhere')}
-          </span>
-        </footer>
+        {/* The same words as the README's Disclaimer, shortened. */}
+        <Show when={!query().trim()}>
+          <section class="hk-note">
+            <h3>{tl('Disclaimer')}</h3>
+            <p>{tl('tradoor terminal is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, a broker or an exchange, and it never holds your money. Nothing it shows — charts, indicators, signals, alerts, backtests or shared scripts — is advice to buy or sell.')}</p>
+            <p>{tl('Market data comes from the exchanges and can be late, incomplete or wrong. Trading, above all with leverage, can lose all you put in. Every trade is your own decision and your own risk: tradoor terminal and its authors are not liable for any loss.')}</p>
+          </section>
+        </Show>
       </div>
-    </div>
+      <footer>
+        <span>
+          <kbd class="hk-cap">{tl('key')}</kbd> {tl('on the keyboard')} · <span class="hk-mouse">{tl('mouse')}</span> {tl('with the pointer')}
+        </span>
+        <span>
+          <kbd class="hk-cap">?</kbd> {tl('opens this anywhere')}
+        </span>
+      </footer>
+    </Dialog>
   );
 }
