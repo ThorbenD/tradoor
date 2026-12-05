@@ -22,6 +22,7 @@ interface Described {
 const STUDIES: Record<string, Described> = {
   ema: { name: 'Exponential Moving Average', category: 'Trend and averages', keywords: 'ma moving', about: 'Average close, weighted towards recent bars.' },
   sma: { name: 'Simple Moving Average', category: 'Trend and averages', keywords: 'ma moving', about: 'Plain average of the last N closes: every bar in the window counts the same.' },
+  supertrend: { name: 'SuperTrend', category: 'Trend and averages', keywords: 'super trend atr trailing stop buy sell signal direction flip', about: 'A stop a multiple of ATR from price that only moves with it: under the bars while the trend is up, over them while down, turning when a close crosses it, with a Buy or Sell mark on the turn and the stretch to price shaded.' },
   ichimoku: { name: 'Ichimoku Cloud', category: 'Trend and averages', keywords: 'kumo tenkan kijun senkou chikou', about: 'Conversion and base lines at the bar, a cloud between two spans carried ahead of it, and price carried behind it.' },
   vwap: { name: 'Volume Weighted Average Price', category: 'VWAP', keywords: 'session bands deviation value area vah val anchored monthly', about: 'Average price paid since the session, week, month, quarter or year opened, each trade weighted by its size. The first band is the value area, about two thirds of the volume, and last period’s VWAP and value area are labelled at the right. Sessions are UTC days.' },
   vwaplevels: { name: 'VWAP Levels', category: 'VWAP', keywords: 'levels only labels vah val value area weekly monthly quarterly yearly previous pwvah pmval', about: 'The VWAP and value area of the week, month, quarter and year, and of the last of each, as labels at the right edge with no lines: pmVAH is last month’s value area high. Worked out from hourly bars for the day, week and month and daily bars for the quarter and year, so a minute chart has the year’s too.' },
@@ -220,6 +221,7 @@ export function anotherId(def: StudyDefinition, active: readonly string[], start
 export function instanceLabel(id: string): string {
   const [kind, ...params] = id.split(':');
   // A script's settings run to a score of numbers that say nothing read in a row.
+  if (kind === 'supertrend') return params.slice(0, 2).join(' ');
   return params.length === 0 || kind!.startsWith('fx-') || ['vwap', 'vwaplevels', 'oi', 'vpvr', 'volumedelta', 'cvd'].includes(kind!) ? 'On chart' : params.join(' ');
 }
 
@@ -254,6 +256,12 @@ const OI_LABELS: Record<(typeof OI_VENUES)[number], string> = {
 const PARAMS: Record<string, Record<string, ParamUi>> = {
   bb: { mult: { label: 'Multiplier', hint: 'Standard deviations from the average to each band' } },
   keltner: { mult: { label: 'Multiplier', hint: 'ATRs from the average to each band' }, atr: { label: 'ATR length' } },
+  supertrend: {
+    length: { label: 'ATR length' },
+    mult: { label: 'ATR multiplier', hint: 'ATRs from the source to the stop' },
+    source: { label: 'Source', options: ['(H+L+C)/3', 'Open', 'High', 'Low', 'Close', '(H+L)/2', '(O+H+L+C)/4', '(H+L+C+C)/4'], order: [5, 4, 1, 2, 3, 0, 6, 7], hint: 'The price the stop is measured from' },
+    method: { label: 'ATR calculation', options: ['Wilder (RMA)', 'Simple average'], hint: 'Wilder’s smoothing of true range, as ATR has it, or a plain average of it' },
+  },
   ichimoku: { conversion: { label: 'Conversion length' }, base: { label: 'Base length' }, span: { label: 'Leading span B length' }, shift: { label: 'Displacement', hint: 'How far the spans run ahead and price runs behind, counted the usual way: 26 moves them 25 bars' } },
   vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
@@ -323,6 +331,7 @@ const LABELS: Record<string, Record<string, string>> = {
   macd: { histogram: 'Histogram, above zero' },
   vwap: { upper1: 'Value Area High', lower1: 'Value Area Low', prevVwap: 'Previous VWAP', prevVah: 'Previous VAH', prevVal: 'Previous VAL', upper2: 'Upper band 2', lower2: 'Lower band 2', upper3: 'Upper band 3', lower3: 'Lower band 3' },
   swingmap: { zigzag: 'Zigzag' },
+  supertrend: { up: 'Up trend', down: 'Down trend' },
   volumedelta: { histogram: 'Delta, above zero', cvd: 'Cumulative delta' },
   cvd: { cvd: 'CVD', ema: 'EMA of CVD' },
   ichimoku: { conversion: 'Conversion line', base: 'Base line', lagging: 'Lagging span', leadA: 'Leading span A', leadB: 'Leading span B' },
@@ -342,6 +351,12 @@ export function toHex(css: string): string {
   const alpha = Math.round(Number(m[4] ?? 1) * 255);
   return `#${hex(Number(m[1]))}${hex(Number(m[2]))}${hex(Number(m[3]))}${alpha === 255 ? '' : hex(alpha)}`;
 }
+
+/** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
+const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'sessions', 'moon', 'flow']);
+
+/** Its Style rows and, where it has values on the axis, one to keep them off it. */
+export const withScaleRow = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, { key: 'scale', label: 'Labels on price scale', onlyToggle: true }]);
 
 /** A study's rows on the Style tab: the lines it draws, and what else it paints. */
 export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[] {
@@ -363,6 +378,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
     out.splice(at < 0 ? out.length : at, 0, ...fills.filter(([n]) => out.some((p) => p.key === `upper${n}`)).map(([n, label, color]): StylePlot => ({ key: `fill${n}`, label, color, noWidth: true })));
   }
   if (kind === 'bb' || kind === 'keltner') out.push({ key: 'fill', label: 'Background', color: '#2196f31a', noWidth: true });
+  if (kind === 'supertrend') out.push({ key: 'upFill', label: 'Up trend shading', color: '#26a69a1f', noWidth: true }, { key: 'downFill', label: 'Down trend shading', color: '#ff4d5f1f', noWidth: true }, { key: 'buy', label: 'Buy', color: '#26a69a', noWidth: true }, { key: 'sell', label: 'Sell', color: '#ff4d5f', noWidth: true });
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });

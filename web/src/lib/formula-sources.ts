@@ -11,6 +11,7 @@ import cvd from '../../../crates/frost-script/sources/cvd.frost?raw';
 import ema from '../../../crates/frost-script/sources/ema.frost?raw';
 import emacross from '../../../crates/frost-script/sources/emacross.frost?raw';
 import flowmarks from '../../../crates/frost-script/sources/flowmarks.frost?raw';
+import fvg from '../../../crates/frost-script/sources/fvg.frost?raw';
 import cvdaggregated from '../../../crates/frost-script/sources/cvdaggregated.frost?raw';
 import ichimoku from '../../../crates/frost-script/sources/ichimoku.frost?raw';
 import keltner from '../../../crates/frost-script/sources/keltner.frost?raw';
@@ -38,6 +39,7 @@ export const SOURCES: Record<string, { name: string; source: string }> = {
   ema: { name: 'Exponential Moving Average', source: ema },
   bb: { name: 'Bollinger Bands', source: bb },
   keltner: { name: 'Keltner Channels', source: keltner },
+  supertrend: { name: 'SuperTrend', source: supertrend },
   ichimoku: { name: 'Ichimoku Cloud', source: ichimoku },
   rsi: { name: 'Relative Strength Index', source: rsi },
   stochrsi: { name: 'Stochastic RSI', source: stochrsi },
@@ -71,6 +73,12 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'Bars whose net taker flow in dollars ran past a size, marked where they closed, the dot larger each time the flow doubles it: from each bar’s own buyers, so as far back as the chart goes, on any market. A Frost Script to copy and change: add another exchange’s flow with delta("bybit-perp").',
     keywords: 'flow net taker marks delta buyers sellers orderflow aggressor big minute dots frost script',
   },
+  'tradoor.fvg': {
+    name: 'FVG Order Blocks',
+    where: 'on candles',
+    about: 'Fair value gaps, three bars whose first and third never traded at the same price, shaded with their size in percent, and the block each starts: one ATR deep on its far side, carried right until a close goes through it, the latest few each way. A Frost Script: each new gap is an alert(…).',
+    keywords: 'fvg fair value gap imbalance order block ob smart money smc ict zone supply demand liquidity void frost script',
+  },
   'tradoor.emacross': {
     name: 'EMA Cross',
     where: 'on candles',
@@ -91,7 +99,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -108,8 +116,8 @@ export const UNWRITTEN: Record<string, string> = {
   oi: 'It reads open interest from the exchanges, beside the candles. A script is given the candles alone.',
 };
 
-/** To start from in the editor: the built-ins, and one that is not. */
-export const EXAMPLES: { name: string; source: string }[] = [{ name: 'SuperTrend', source: supertrend }, ...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
+/** To start from in the editor: the built-ins, and tradoor's own scripts. */
+export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.

@@ -18,6 +18,8 @@ pub enum StudyKind {
     Macd,
     Atr,
     Keltner,
+    /// A stop trailing price by a multiple of ATR, turning to the other side when a close crosses it.
+    Supertrend,
     Ichimoku,
     Sessions,
     Moon,
@@ -47,6 +49,7 @@ impl StudyKind {
             Self::Macd => "macd",
             Self::Atr => "atr",
             Self::Keltner => "keltner",
+            Self::Supertrend => "supertrend",
             Self::Ichimoku => "ichimoku",
             Self::Sessions => "sessions",
             Self::Moon => "moon",
@@ -160,11 +163,13 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 21] = [
+pub static STUDIES: [StudyDefinition; 22] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
     StudyDefinition { kind: StudyKind::Keltner, short: "KC", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1), p("atr", 10, 1, 1000)] },
+    // `source` a place in `source_price`, 5 (H+L)/2, no volume; `method` 0 Wilder's ATR, 1 an SMA of true range.
+    StudyDefinition { kind: StudyKind::Supertrend, short: "SuperTrend", group: Group::Price, params: &[p("length", 10, 1, 1000), x("mult", 3.0, 0.1), p("source", 5, 0, 7), p("method", 0, 0, 1)] },
     StudyDefinition { kind: StudyKind::Ichimoku, short: "Ichimoku", group: Group::Price, params: &[p("conversion", 9, 1, 1000), p("base", 26, 1, 1000), p("span", 52, 1, 1000), p("shift", 26, 1, 500)] },
     StudyDefinition { kind: StudyKind::Rsi, short: "RSI", group: Group::Pct, params: &[p("length", 14, 2, 1000)] },
     StudyDefinition { kind: StudyKind::StochRsi, short: "Stoch RSI", group: Group::Pct, params: &[p("rsi", 14, 2, 1000), p("stoch", 14, 2, 1000), p("k", 3, 1, 100), p("d", 3, 1, 100)] },
@@ -265,6 +270,10 @@ impl StudySpec {
         }
         if self.kind == StudyKind::VisibleProfile {
             return format!("{short} {}", self.param(0));
+        }
+        // Its length and multiplier: the source and the ATR's working are in its settings.
+        if self.kind == StudyKind::Supertrend {
+            return format!("{short} {} {}", self.param(0), plain(self.number(1)));
         }
         if self.kind == StudyKind::Vwap {
             let mut label = format!("{short} ");
@@ -446,6 +455,8 @@ pub struct StudyMarker {
     pub plot: &'static str,
     /// A ring, not a disc.
     pub hollow: bool,
+    /// Where it sits, where not off the bar's high or low: a dot there and its text boxed beyond it.
+    pub price: Option<f64>,
 }
 
 /// The shade between two lines, in another colour where they have crossed.
@@ -606,6 +617,7 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
             study.lines = vec![StudyLine::inked("upper", "Upper", mixed(&basis, &atr, 1.0, k), "#2962ff"), StudyLine::inked("basis", "Basis", basis.clone(), "#2962ff"), StudyLine::inked("lower", "Lower", mixed(&basis, &atr, 1.0, -k), "#2962ff")];
             study.fills = vec![StudyFill::between("upper", "lower", "fill", BAND_FILL)];
         }
+        StudyKind::Supertrend => (study.lines, study.fills, study.markers) = supertrend(candles, spec),
         StudyKind::Ichimoku => (study.lines, study.fills) = ichimoku(candles, &close, [param(0), param(1), param(2)], param(3)),
         StudyKind::Sessions => (study.boxes, study.stats) = sessions(candles),
         StudyKind::Moon => study.markers = moon_marks(candles),
@@ -673,6 +685,63 @@ fn bar_length(candles: &[Candle]) -> Option<i64> {
 fn mixed(a: &Series, b: &Series, of_a: f64, of_b: f64) -> Series {
     a.iter().zip(b).map(|(x, y)| Some(of_a * (*x)? + of_b * (*y)?)).collect()
 }
+
+/// SuperTrend: a stop `mult` ATRs from the source that only moves with price,
+/// below it while the trend is up and above it while down, turning when a close
+/// crosses the stop of the bar before. Each side a line of its own, broken at the
+/// turn, shaded to the bar's (O+H+L+C)/4, and a Buy or Sell mark on the turn.
+fn supertrend(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<StudyFill>, Vec<StudyMarker>) {
+    let (length, mult, source) = (spec.param(0).max(1), spec.number(1), spec.param(2).min(7));
+    let atr = if spec.param(3) == 1 { indicators::sma(&indicators::true_range(candles), length) } else { indicators::atr(candles, length) };
+    let n = candles.len();
+    let (mut up_line, mut down_line, mut mid) = (vec![None; n], vec![None; n], vec![None; n]);
+    let mut markers = Vec::new();
+    let (mut up_prev, mut down_prev): (Option<f64>, Option<f64>) = (None, None);
+    let mut trend = 1i8;
+    for (i, c) in candles.iter().enumerate() {
+        mid[i] = Some((c.open + c.high + c.low + c.close) / 4.0);
+        let Some(range) = atr[i] else { continue };
+        let src = source_price(source, [c.open, c.high, c.low, c.close, c.volume]);
+        let prev_close = if i > 0 { Some(candles[i - 1].close) } else { None };
+        let (mut up, mut down) = (src - mult * range, src + mult * range);
+        let up1 = up_prev.unwrap_or(up);
+        let down1 = down_prev.unwrap_or(down);
+        if prev_close.is_some_and(|p| p > up1) && up1 > up {
+            up = up1;
+        }
+        if prev_close.is_some_and(|p| p < down1) && down1 < down {
+            down = down1;
+        }
+        let was = trend;
+        if trend == -1 && c.close > down1 {
+            trend = 1;
+        } else if trend == 1 && c.close < up1 {
+            trend = -1;
+        }
+        if trend == 1 {
+            up_line[i] = Some(up);
+        } else {
+            down_line[i] = Some(down);
+        }
+        // The first bar with a stop has no trend before it to turn from.
+        if trend != was && up_prev.is_some() {
+            let buy = trend == 1;
+            markers.push(StudyMarker { time: c.open_time, above: !buy, text: (if buy { "Buy" } else { "Sell" }).to_string(), tone: if buy { Tone::Bull } else { Tone::Bear }, plot: if buy { "buy" } else { "sell" }, hollow: false, price: Some(if buy { up } else { down }) });
+        }
+        (up_prev, down_prev) = (Some(up), Some(down));
+    }
+    // Only the side in force on the newest bar has a badge: the other's last value is a stop long gone.
+    let stop = |key, label, values: Series, color| StudyLine { width: 2.0, badge: values.last().is_some_and(Option::is_some), ..StudyLine::inked(key, label, values, color) };
+    let mid = StudyLine { style: LineStyle::None, badge: false, ..StudyLine::inked("mid", "Middle", mid, "#787b86") };
+    (
+        vec![stop("up", "Up trend", up_line, ST_UP), stop("down", "Down trend", down_line, ST_DOWN), mid],
+        vec![StudyFill::between("up", "mid", "upFill", "#26a69a1f"), StudyFill::between("mid", "down", "downFill", "#ff4d5f1f")],
+        markers,
+    )
+}
+
+const ST_UP: &str = "#26a69a";
+const ST_DOWN: &str = "#ff4d5f";
 
 /// The cloud as it is usually drawn: conversion and base lines at the bar, the
 /// two leading spans ahead of it and price behind it by `shift` less one, so the
@@ -759,7 +828,7 @@ fn moon_marks(candles: &[Candle]) -> Vec<StudyMarker> {
         .map(|(at, full)| {
             let i = candles.partition_point(|c| c.open_time <= at) - 1;
             let (plot, ink) = if full { ("full", "#f5efc8") } else { ("new", "#9aa0a6") };
-            StudyMarker { time: candles[i].open_time, above: full, text: String::new(), tone: Tone::Ink(ink), plot, hollow: !full }
+            StudyMarker { time: candles[i].open_time, above: full, text: String::new(), tone: Tone::Ink(ink), plot, hollow: !full, price: None }
         })
         .collect()
 }
@@ -1345,7 +1414,7 @@ fn swing_map(candles: &[Candle], left: usize, right: usize) -> (Vec<StudyLine>, 
                 zigzag[prev.index + k] = Some(prev.price + (p.price - prev.price) * k as f64 / span as f64);
             }
         }
-        markers.push(StudyMarker { time: p.time, above: p.high, text, tone: if p.high { Tone::Bear } else { Tone::Bull }, plot: "labels", hollow: false });
+        markers.push(StudyMarker { time: p.time, above: p.high, text, tone: if p.high { Tone::Bear } else { Tone::Bull }, plot: "labels", hollow: false, price: None });
     }
 
     let avg = |xs: &[f64]| (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64);
@@ -1781,6 +1850,40 @@ mod tests {
         assert_eq!(line(&study, "lower")[59], Some(basis[59].unwrap() - 2.5 * atr[59].unwrap()));
         assert_eq!((study.fills[0].upper, study.fills[0].lower, study.fills[0].key), ("upper", "lower", "fill"));
         assert_eq!(parse_studies("keltner", 12)[0].id(), "keltner:20:2:10");
+    }
+
+    #[test]
+    fn supertrend_trails_one_side_and_turns_on_a_close_through_it() {
+        // Forty days up, forty down: one turn, to a sell, and its stop held above.
+        let price = |i: usize| if i < 40 { 100.0 + 2.0 * i as f64 } else { 178.0 - 2.0 * (i - 40) as f64 };
+        let candles = series("2026-08-01", 80, DAY, |i| (Some(price(i)), Some(price(i) + 1.0), Some(price(i) - 1.0), Some(price(i)), None));
+        let study = compute_study(&parse_studies("supertrend", 12)[0], &candles);
+        assert_eq!((study.id.as_str(), study.label.as_str()), ("supertrend:10:3:5:0", "SuperTrend 10 3"));
+        let (up, down) = (line(&study, "up"), line(&study, "down"));
+        assert!(up[..9].iter().chain(&down[..9]).all(Option::is_none), "no stop before ATR has its bars");
+        for i in 9..80 {
+            assert!(up[i].is_some() != down[i].is_some(), "one side a bar, bar {i}");
+        }
+        for i in 10..40 {
+            assert!(up[i] >= up[i - 1], "an up stop never loosens, bar {i}");
+            assert!(up[i].unwrap() < candles[i].close);
+        }
+        assert!(!study.lines[0].badge && study.lines[1].badge, "the badge is the side in force");
+        assert_eq!(study.markers.len(), 1);
+        let turn = candles.iter().position(|c| c.open_time == study.markers[0].time).unwrap();
+        assert!(turn > 40 && down[turn].is_some() && up[turn - 1].is_some());
+        assert!(candles[turn].close < up[turn - 1].unwrap(), "turns on the close through the stop before");
+        assert_eq!((study.markers[0].text.as_str(), study.markers[0].above, study.markers[0].plot, study.markers[0].price), ("Sell", true, "sell", down[turn]));
+        for i in turn + 1..80 {
+            assert!(down[i] <= down[i - 1], "a down stop never loosens, bar {i}");
+        }
+
+        let atr = indicators::atr(&candles, 10);
+        assert_eq!(up[9], Some(price(9) - 3.0 * atr[9].unwrap()), "(H+L)/2 less three ATRs");
+        let sma = compute_study(&parse_studies("supertrend:7:2:4:1", 12)[0], &candles);
+        assert_eq!(sma.label, "SuperTrend 7 2");
+        let tr_sma = indicators::sma(&indicators::true_range(&candles), 7);
+        assert_eq!(line(&sma, "up")[6], Some(price(6) - 2.0 * tr_sma[6].unwrap()));
     }
 
     #[test]

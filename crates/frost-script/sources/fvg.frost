@@ -1,0 +1,170 @@
+// FVG Order Blocks
+// A fair value gap is three bars where the first bar's high and the third
+// bar's low never meet (rising), or its low and the third's high (falling):
+// price ran too fast to trade there. Each gap past the size filter is shaded
+// with its size in percent and starts a block one ATR deep on its far side,
+// carried to the right until a close goes through it. A newer block over an
+// older one takes its place, and only the latest few each way are kept.
+input filter = 0.5 min 0 max 100 step 0.1 "Smallest gap %"
+input showGaps = true "Fair value gaps"
+input blocks = 6 min 1 max 30 "Blocks each way"
+input showBroken = false "Broken blocks"
+input signals = false "Retest marks"
+input bullColor = #14be94 "Rising"
+input bearColor = #c21919 "Falling"
+
+depth = atr(200)
+upGap = (low - high[2]) / low * 100
+downGap = (low[2] - high) / low[2] * 100
+// The largest gap of late: a block's shade deepens with its gap's share of it.
+biggestUp = highest(upGap, 200)
+biggestDown = highest(downGap, 200)
+bullGap = high[2] < low and close[1] > open[1] and upGap > filter and not isna(depth)
+bearGap = low[2] > high and close[1] < open[1] and downGap > filter and not isna(depth)
+ahead = bar + 15
+
+// The gaps' own boxes and their texts, the latest 60.
+state gapBox = list()
+state gapText = list()
+// Each way's blocks: the box, its text, its top and bottom.
+state upBox = list()
+state upText = list()
+state upTop = list()
+state upBottom = list()
+state downBox = list()
+state downText = list()
+state downTop = list()
+state downBottom = list()
+// Blocks a close went through, kept grey where asked, the latest 20.
+state brokenBox = list()
+
+fn keepGap(b, t) {
+  gapBox.push(b)
+  gapText.push(t)
+  if gapBox.size() > 60 {
+    delete(gapBox.shift())
+    delete(gapText.shift())
+  }
+}
+
+fn broke(b, t) {
+  delete(t)
+  if showBroken {
+    set_x2(b, bar)
+    set_color(b, alpha(gray, 0.18))
+    set_width(b, 0.5)
+    brokenBox.push(b)
+    if brokenBox.size() > 20 {
+      delete(brokenBox.shift())
+    }
+  } else {
+    delete(b)
+  }
+}
+
+// ---- The blocks already standing: broken by a close through them, else carried on
+retestUp = false
+i = upBox.size() - 1
+while i >= 0 {
+  if close < upBottom.get(i) {
+    broke(upBox.get(i), upText.get(i))
+    upBox.remove(i)
+    upText.remove(i)
+    upTop.remove(i)
+    upBottom.remove(i)
+  } else {
+    top = upTop.get(i)
+    if low > top and low[1] <= top {
+      retestUp = true
+    }
+    set_x2(upBox.get(i), ahead)
+    set_x(upText.get(i), ahead)
+  }
+  i = i - 1
+}
+retestDown = false
+i = downBox.size() - 1
+while i >= 0 {
+  if close > downTop.get(i) {
+    broke(downBox.get(i), downText.get(i))
+    downBox.remove(i)
+    downText.remove(i)
+    downTop.remove(i)
+    downBottom.remove(i)
+  } else {
+    bottom = downBottom.get(i)
+    if high < bottom and high[1] >= bottom {
+      retestDown = true
+    }
+    set_x2(downBox.get(i), ahead)
+    set_x(downText.get(i), ahead)
+  }
+  i = i - 1
+}
+
+// ---- A new gap, and the block it starts
+if bullGap {
+  size = str(round(upGap, 2)) + "%"
+  if showGaps {
+    keepGap(box(bar - 1, low, bar + 5, high[2], color = alpha(gray, 0.3), border = na), label(bar + 2, (low + high[2]) / 2, size, color = na, place = center, size = tiny, box = false))
+  }
+  top = high[2]
+  bottom = high[2] - depth
+  i = upBox.size() - 1
+  while i >= 0 {
+    if upTop.get(i) >= bottom and upBottom.get(i) <= top {
+      delete(upBox.get(i))
+      delete(upText.get(i))
+      upBox.remove(i)
+      upText.remove(i)
+      upTop.remove(i)
+      upBottom.remove(i)
+    }
+    i = i - 1
+  }
+  upBox.push(box(bar - 1, top, ahead, bottom, color = alpha(bullColor, 0.1 + 0.25 * min(upGap / biggestUp, 1)), border = bullColor))
+  upText.push(label(ahead, (top + bottom) / 2, size, color = na, place = left, size = small, box = false))
+  upTop.push(top)
+  upBottom.push(bottom)
+  if upBox.size() > blocks {
+    delete(upBox.shift())
+    delete(upText.shift())
+    upTop.shift()
+    upBottom.shift()
+  }
+}
+if bearGap {
+  size = str(round(downGap, 2)) + "%"
+  if showGaps {
+    keepGap(box(bar - 1, low[2], bar + 5, high, color = alpha(gray, 0.3), border = na), label(bar + 2, (low[2] + high) / 2, "-" + size, color = na, place = center, size = tiny, box = false))
+  }
+  top = low[2] + depth
+  bottom = low[2]
+  i = downBox.size() - 1
+  while i >= 0 {
+    if downTop.get(i) >= bottom and downBottom.get(i) <= top {
+      delete(downBox.get(i))
+      delete(downText.get(i))
+      downBox.remove(i)
+      downText.remove(i)
+      downTop.remove(i)
+      downBottom.remove(i)
+    }
+    i = i - 1
+  }
+  downBox.push(box(bar - 1, top, ahead, bottom, color = alpha(bearColor, 0.1 + 0.25 * min(downGap / biggestDown, 1)), border = bearColor))
+  downText.push(label(ahead, (top + bottom) / 2, size, color = na, place = left, size = small, box = false))
+  downTop.push(top)
+  downBottom.push(bottom)
+  if downBox.size() > blocks {
+    delete(downBox.shift())
+    delete(downText.shift())
+    downTop.shift()
+    downBottom.shift()
+  }
+}
+
+mark(signals and retestUp, "▲", below, bullColor)
+mark(signals and retestDown, "▼", above, bearColor)
+alert(bullGap, "Rising fair value gap of " + str(round(upGap, 2)) + "%")
+alert(bearGap, "Falling fair value gap of " + str(round(downGap, 2)) + "%")

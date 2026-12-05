@@ -1186,7 +1186,7 @@ impl Chart {
                         // The forming bar's too, past the closed ones, now that formulas run over it.
                         let Some(time) = self.bar(i).map(|b| b.time) else { continue };
                         if *hit != 0.0 {
-                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false });
+                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false, price: None });
                         }
                     }
                 }
@@ -2882,6 +2882,17 @@ impl Chart {
                     Tone::Ink(ink) => Color::parse(ink).unwrap_or(t.text),
                     Tone::Rgba(v) => Color::rgba(v),
                 });
+                // On a price of its own: a dot there, and its text in a box of its colour beyond it.
+                if let Some(price) = m.price {
+                    let y = pane.scale.y(price) as f32;
+                    f.circle(x, y, 3.5, color);
+                    let size = t.font_px - 1.0;
+                    let (w, h) = (m.text.chars().count() as f32 * self.char_width * size / t.font_px + 10.0, size + 6.0);
+                    let top = if m.above { y - 6.0 - h } else { y + 6.0 };
+                    f.rect(x - w / 2.0, top, w, h, color);
+                    f.text(x, top + h / 2.0, m.text.clone(), color.ink(), Align::Center, Baseline::Middle, size, None, Some(pane.plot));
+                    continue;
+                }
                 let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
                 let y = if m.above { pane.scale.y(c.high) as f32 - 3.0 - 2.0 * radius } else { pane.scale.y(c.low) as f32 + 3.0 + 2.0 * radius };
                 if m.hollow {
@@ -3044,7 +3055,8 @@ impl Chart {
             badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: format_price(a.price, Some(p)), bg, fg: bg.contrast_text(), mark: None });
         }
         let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
-        for (index, study) in self.visible_studies() {
+        // A study's "scale" style off keeps all its values off the axis.
+        for (index, study) in self.visible_studies().filter(|(_, s)| !self.styles.of(&s.id, "scale").off) {
             let Some(pane_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
             let pane = self.panes[pane_index];
             for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {

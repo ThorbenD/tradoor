@@ -1,26 +1,47 @@
 // SuperTrend
-// A stop that trails price by `mult` average true ranges and turns to the
-// other side when a close crosses it, with a mark where the trend turns.
+// A stop `mult` average true ranges from the source that only moves with
+// price: under the bars while the trend is up, over them while down. A close
+// through the last bar's stop turns it, with a Buy or Sell label on the stop where it turns,
+// and the stretch from each stop to the bar's (O+H+L+C)/4 shaded.
 input length = 10 min 1 max 1000 "ATR length"
-input mult = 3 min 0.1 max 10 step 0.1 "Multiplier"
-band = mult * atr(length)
+input mult = 3 min 0.1 max 10 step 0.1 "ATR multiplier"
+input source = "(H+L)/2" from "Close", "Open", "High", "Low", "(H+L)/2", "(H+L+C)/3", "(O+H+L+C)/4" "Source"
+input method = "Wilder (RMA)" from "Wilder (RMA)", "Simple average" "ATR calculation"
+input signals = true "Buy and Sell marks"
+input shading = true "Shading"
+
+src = source == "Close" ? close : source == "Open" ? open : source == "High" ? high : source == "Low" ? low : source == "(H+L+C)/3" ? hlc3 : source == "(O+H+L+C)/4" ? ohlc4 : hl2
+range = method == "Simple average" ? sma(tr, length) : atr(length)
+
+state up = na
+state down = na
 state trend = 1
-state stop = na
-if trend == 1 {
-  stop = isna(stop) ? hl2 - band : max(hl2 - band, stop)
-  if close < stop {
-    trend = -1
-    stop = hl2 + band
-  }
-} else {
-  stop = isna(stop) ? hl2 + band : min(hl2 + band, stop)
-  if close > stop {
-    trend = 1
-    stop = hl2 - band
-  }
+// The first bar with a stop has no trend before it to turn from.
+had = not isna(up)
+up1 = isna(up) ? src - mult * range : up
+down1 = isna(down) ? src + mult * range : down
+up = src - mult * range
+down = src + mult * range
+up = close[1] > up1 ? max(up, up1) : up
+down = close[1] < down1 ? min(down, down1) : down
+was = trend
+trend = isna(range) ? trend : trend == -1 and close > down1 ? 1 : trend == 1 and close < up1 ? -1 : trend
+turned = trend != was and had
+
+plot(trend == 1 ? up : na, "Up trend", green, 2)
+plot(trend == -1 ? down : na, "Down trend", red, 2)
+plot(ohlc4, "Middle", na)
+fill("Up trend", "Middle", shading ? alpha(green, 0.12) : na)
+fill("Middle", "Down trend", shading ? alpha(red, 0.12) : na)
+buy = turned and trend == 1
+sell = turned and trend == -1
+plot(buy ? up : na, "Up trend begins", green, 4, dots)
+plot(sell ? down : na, "Down trend begins", red, 4, dots)
+if signals and buy {
+  label(bar, up, "Buy", color = green, textcolor = white, place = below, size = small)
 }
-turned = changed(trend)
-plot(trend == 1 ? stop : na, "Long stop", green)
-plot(trend == -1 ? stop : na, "Short stop", red)
-mark(turned and trend == 1, "Buy", below, green)
-mark(turned and trend == -1, "Sell", above, red)
+if signals and sell {
+  label(bar, down, "Sell", color = red, textcolor = white, place = above, size = small)
+}
+alert(buy, "SuperTrend Buy")
+alert(sell, "SuperTrend Sell")

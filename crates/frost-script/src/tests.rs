@@ -80,6 +80,7 @@ fn source(name: &str) -> &'static str {
         "emacross" => include_str!("../sources/emacross.frost"),
         "smacross" => include_str!("../sources/smacross.frost"),
         "flowmarks" => include_str!("../sources/flowmarks.frost"),
+        "fvg" => include_str!("../sources/fvg.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -179,20 +180,47 @@ fn the_weeks_vwap_is_the_charts_own_from_its_first_whole_week() {
 }
 
 #[test]
-fn supertrend_trails_price_and_marks_each_turn() {
+fn supertrend_is_the_charts_own() {
     let c = candles();
-    let out = run_source("supertrend", &[10.0, 3.0], &c);
-    let (long, short) = (line(&out, "Long stop"), line(&out, "Short stop"));
-    let buys = out.marks[0].hits.iter().filter(|h| **h).count();
-    let sells = out.marks[1].hits.iter().filter(|h| **h).count();
-    assert!(buys > 3 && sells > 3, "a walk that trends both ways turns: {buys} buys, {sells} sells");
-    for i in 20..c.len() {
-        assert!(long[i].is_nan() || short[i].is_nan(), "one side at a time, bar {i}");
-        if !long[i].is_nan() {
-            assert!(long[i] <= c[i].close, "a long stop sits below the close, bar {i}");
+    for (inputs, id) in [(&[10.0, 3.0][..], "supertrend:10:3:5:0"), (&[7.0, 2.5, 0.0, 1.0][..], "supertrend:7:2.5:4:1")] {
+        let out = run_source("supertrend", inputs, &c);
+        let study = compute_study(&parse_studies(id, 12)[0], &c);
+        let want = |key: &str| study.lines.iter().find(|l| l.key == key).unwrap().values.clone();
+        same("Up trend", line(&out, "Up trend"), &want("up"), true);
+        same("Down trend", line(&out, "Down trend"), &want("down"), true);
+        let index = |t: i64| c.iter().position(|k| k.open_time == t).unwrap();
+        let turns: Vec<(usize, bool)> = study.markers.iter().map(|m| (index(m.time), m.text == "Buy")).collect();
+        let turns: Vec<(usize, bool, Option<f64>)> = study.markers.iter().zip(turns).map(|(m, (i, buy))| (i, buy, m.price)).collect();
+        let marked: Vec<(usize, bool, Option<f64>)> = out.labels.iter().map(|l| (l.x as usize, l.text == "Buy", Some(l.y))).collect();
+        assert!(turns.len() > 6, "{} turns to compare", turns.len());
+        assert_eq!(marked, turns, "{id}");
+    }
+    let out = run_source("supertrend", &[10.0, 3.0, 4.0, 0.0, 0.0], &c);
+    assert!(out.labels.is_empty(), "no labels with the signals off");
+}
+
+#[test]
+fn fvg_blocks_stand_where_no_close_has_gone_through_them() {
+    let c = candles();
+    let out = run_source("fvg", &[0.0, 1.0, 6.0, 0.0, 0.0], &c);
+    let n = c.len() as f64;
+    // Gaps end five bars on; blocks run past the newest bar.
+    let blocks: Vec<_> = out.boxes.iter().filter(|b| b.x2 > n).collect();
+    let gaps = out.boxes.len() - blocks.len();
+    assert!(gaps > 10 && gaps <= 60, "{gaps} gaps");
+    assert!(!blocks.is_empty() && blocks.len() <= 12, "{} blocks, six each way at most", blocks.len());
+    for b in &blocks {
+        let (top, bottom) = (b.y1.max(b.y2), b.y1.min(b.y2));
+        let from = b.x1 as usize + 2;
+        let rising = b.border == 0x14be_94ff;
+        for k in &c[from..] {
+            assert!(if rising { k.close >= bottom } else { k.close <= top }, "a close through a block breaks it");
         }
     }
-    assert_eq!((out.marks[0].text.as_str(), out.marks[0].above, out.marks[1].above), ("Buy", false, true));
+    // One text a block, by its right edge, and one a gap.
+    assert_eq!(out.labels.len(), out.boxes.len());
+    let off = run_source("fvg", &[0.0, 0.0, 6.0, 0.0, 0.0], &c);
+    assert!(off.boxes.iter().all(|b| b.x2 > n), "gaps hidden: blocks alone");
 }
 
 #[test]
