@@ -1443,6 +1443,10 @@ const calls: Handlers = {
     slot.afterInput();
     return used;
   },
+  drawingAt: ({ id, x, y }) => {
+    const d = slots.get(id)?.engine.drawing_menu_at(x, y) ?? -1;
+    return d < 0 ? null : d;
+  },
   priceAt: ({ id, y }) => {
     const p = slots.get(id)?.engine.price_at(y);
     return p !== undefined && Number.isFinite(p) ? p : null;

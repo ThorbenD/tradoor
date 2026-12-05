@@ -4023,11 +4023,23 @@ impl Chart {
     }
 
     fn drawing_at(&self, x: f32, y: f32) -> Option<i64> {
+        self.drawing_near(x, y, false)
+    }
+
+    /// The reader's own drawing under a right-click, a locked one too: its menu unlocks it.
+    pub fn drawing_menu_at(&self, x: f32, y: f32) -> Option<i64> {
+        if self.tool.is_some() || !matches!(self.zone(x, y), Zone::Plot(_)) {
+            return None;
+        }
+        self.drawing_near(x, y, true).filter(|id| *id >= 0)
+    }
+
+    fn drawing_near(&self, x: f32, y: f32, locked: bool) -> Option<i64> {
         let (mut best, mut best_distance) = (None, HIT_TOLERANCE);
         for d in &self.drawings {
             let Some(placed) = self.place(d, false) else { continue };
             // Only where it is drawn: a line in a lower pane is not caught over the candles.
-            if placed.shape.style.locked || !placed.plot.contains(x, y) {
+            if (placed.shape.style.locked && !(locked && d.id.is_some_and(|id| id >= 0))) || !placed.plot.contains(x, y) {
                 continue;
             }
             let distance = drawings::distance(&placed, (x, y), placed.plot);
@@ -5912,6 +5924,22 @@ mod tests {
         assert_eq!(c.take_events(), vec![Event::DeleteRequested(7)]);
         assert!(c.key("Escape"));
         assert!(!c.key("Escape"), "nothing left to cancel");
+    }
+
+    #[test]
+    fn a_right_click_finds_the_readers_drawing_locked_or_not() {
+        let mut c = chart();
+        let price = c.panes[0].scale.price(180.0);
+        let mut level = DrawingShape::new(Some(7), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price }]);
+        level.style.set("locked", "true");
+        let mut page = DrawingShape::new(Some(-5), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price: c.panes[0].scale.price(300.0) }]);
+        page.style.set("locked", "true");
+        c.set_drawings(vec![level, page]);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.drawing_at(50.0, 183.0), None, "a locked one is not picked");
+        assert_eq!(c.drawing_menu_at(50.0, 183.0), Some(7), "but its menu opens");
+        assert_eq!(c.drawing_menu_at(50.0, 300.0), None, "the page's own lines have none");
+        assert_eq!(c.drawing_menu_at(50.0, 240.0), None);
     }
 
     #[test]

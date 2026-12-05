@@ -411,6 +411,11 @@ impl ChartEngine {
         self.chart.price_at_y(y)
     }
 
+    /// The reader's drawing under a right-click, -1 when none.
+    pub fn drawing_menu_at(&self, x: f32, y: f32) -> f64 {
+        self.chart.drawing_menu_at(self.chart.chart_x(x), y).map_or(-1.0, |id| id as f64)
+    }
+
     pub fn cursor(&self) -> String {
         self.chart.cursor().css().to_string()
     }

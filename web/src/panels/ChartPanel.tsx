@@ -301,6 +301,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   useDismiss(footprintMenu, () => setFootprintMenu(null));
   useDismiss(menu, () => setMenu(null));
   useDismiss(alertMenu, () => setAlertMenu(null));
+  /** The drawing a right-click landed on, and where its menu opens. */
+  const [drawMenu, setDrawMenu] = createSignal<{ id: number; x: number; y: number } | null>(null);
+  useDismiss(drawMenu, () => setDrawMenu(null));
   useDismiss(tfMenu, () => setTfMenu(null));
 
   let box!: HTMLDivElement;
@@ -1945,6 +1948,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               return;
             }
             const p = local(e);
+            setDrawMenu(null);
             // On an alert's line or badge: that alert's own menu, not the chart's.
             const over = hoveredAlert();
             if (over) {
@@ -1957,10 +1961,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - 170)), axis: true });
               return;
             }
-            // On a TPO profile: that profile's own menu, over the chart's.
-            const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
-            const fill = fillable();
-            setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150))), tpo: profile, fill });
+            // On a drawing: that drawing's own menu, a locked one's too; else the chart's.
+            void call('drawingAt', { id: sid, x: p.x, y: p.y }).then((hit) => {
+              if (hit !== null && drawings().some((d) => d.id === hit)) {
+                setMenu(null);
+                setDrawMenu({ id: hit, x: Math.max(0, Math.min(p.x, box.clientWidth - 200)), y: Math.max(0, Math.min(p.y, box.clientHeight - 190)) });
+                return;
+              }
+              // On a TPO profile: that profile's own menu, over the chart's.
+              const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
+              const fill = fillable();
+              setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150))), tpo: profile, fill });
+            });
           }}
         >
           {/* A hairline over the chart while the footprint is fetched or filled: how far, or that something is under way. */}
@@ -2259,6 +2271,46 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </>
             )}
           </For>
+          <Show when={drawMenu() && drawings().find((d) => d.id === drawMenu()!.id)} keyed>
+            {(d) => {
+              const m = drawMenu()!;
+              const act = (fn: () => void) => () => {
+                setDrawMenu(null);
+                fn();
+              };
+              const set = (patch: Style) => void changeDrawing(d.id, { style: { ...d.style, ...patch } });
+              return (
+                <div class="menu draw-menu" style={{ left: `${m.x}px`, top: `${m.y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+                  <button onClick={act(() => setEditing(d.id))}>
+                    <Icon name="settings" size={14} />
+                    {tl('Settings')}
+                  </button>
+                  <button onClick={act(() => void saveDrawing({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe }))}>
+                    <Icon name="copy" size={14} />
+                    {tl('Clone')}
+                  </button>
+                  <hr />
+                  <button onClick={act(() => set({ locked: !d.style.locked }))}>
+                    <Icon name={d.style.locked ? 'unlock' : 'lock'} size={14} />
+                    {d.style.locked ? tl('Unlock') : tl('Lock')}
+                  </button>
+                  <button
+                    onClick={act(() => {
+                      if (selected() === d.id) setSelected(null);
+                      set({ hidden: true });
+                    })}
+                  >
+                    <Icon name="eyeOff" size={14} />
+                    {tl('Hide')}
+                  </button>
+                  <button onClick={act(() => void deleteDrawing(d.id))}>
+                    <Icon name="trash" size={14} />
+                    {tl('Remove')}<span class="dim">Del</span>
+                  </button>
+                </div>
+              );
+            }}
+          </Show>
           <Show when={alertMenu()}>
             {(m) => (
               <div class="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>

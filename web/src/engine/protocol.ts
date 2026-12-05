@@ -283,6 +283,8 @@ export interface Calls {
   formulaDescribe: { args: { source: string }; result: FormulaDescription };
   studyCatalog: { args: Record<string, never>; result: StudyDefinition[] };
   key: { args: { id: string; key: string }; result: boolean };
+  /** The reader's drawing under a right-click, null when none. */
+  drawingAt: { args: { id: string; x: number; y: number }; result: number | null };
   /** The price at a height on a chart's main pane, null when it has none. */
   priceAt: { args: { id: string; y: number }; result: number | null };
   /** `profile: false` skips the session profile; `bars` caps the history read (1,500 by default). */
