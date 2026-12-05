@@ -36,14 +36,17 @@ export interface FeedChart {
 
 /** Gives back what the worker's footprint is now of. */
 export function feedFootprint(k: typeof Kit, c: FeedChart): string {
-  c.setLoading(true);
-  c.setSince(null);
-  c.setNone(false);
   const { market: market_, barMs, settings, flow } = c;
   // What was drawn is another market's or timeframe's: gone until this one's
-  // lands. Going in or out of a replay it is the same bars, and stays.
+  // lands. Going in or out of a replay it is the same bars, and stays, as it
+  // does on a chart shown again: fetched afresh behind the cells it still has.
   const drawing = `${market_}|${barMs}|${settings.ticks}|${settings.unit}|${flow}`;
-  if (drawing !== c.drawn) send({ t: 'footprint', id: c.sid, flat: new Float64Array(), grid: 0, fitted: true });
+  c.setNone(false);
+  if (drawing !== c.drawn) {
+    c.setLoading(true);
+    c.setSince(null);
+    send({ t: 'footprint', id: c.sid, flat: new Float64Array(), grid: 0, fitted: true });
+  }
   if (c.replaying()) {
     // Bars either side of the cursor, asked for ahead of it: a replay's next
     // bar is drawn at once, and none past the cursor ever reach the chart.
@@ -145,8 +148,11 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
   let lastServer = 0;
   const seen = new k.SeenBars(barMs);
   const filled = flow ? null : k.filledOver(market_, barMs, settings, tick, () => draw());
+  // Nothing is drawn before the first load lands: a trade or a hand fill
+  // drawing an empty grid would wipe the cells a chart shown again still has.
+  let landed = false;
   const draw = () => {
-    if (dropped) return;
+    if (dropped || !landed) return;
     let bars = shown;
     if (book && grid > 0) {
       const barStart = Math.floor(Date.now() / barMs) * barMs;
@@ -188,6 +194,7 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
         shown = bars;
         grid = fp.grid;
         fitted = fp.fitted;
+        landed = true;
         draw();
         c.setLoading(false);
       },

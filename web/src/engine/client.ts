@@ -130,6 +130,8 @@ export interface HeldChart {
   readonly feed: HTMLCanvasElement;
   /** Whether the canvases have been handed to the engine yet. */
   created: boolean;
+  /** What the panel last fed this chart's footprint, kept with it while it is parked. */
+  footprint?: { drawn: string; bars: readonly unknown[]; since: number | null };
 }
 
 const charts = new Map<string, HeldChart>();

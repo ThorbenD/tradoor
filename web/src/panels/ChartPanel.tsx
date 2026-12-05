@@ -21,9 +21,11 @@ import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import type { Levels } from '../lib/footprint';
 import { formulaRuns } from '../lib/formulas';
-import { recordable, recordedMarkets, recorderSettings } from '../lib/fp-settings';
+import { recordable, recordedMarkets, recordedNow, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
 type FpKit = typeof import('../lib/fp-kit');
+/** The kit once loaded: a chart shown again has it from its first run. */
+let kitLoaded: FpKit | null = null;
 import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
 import { useDismiss } from '../lib/dismiss';
 import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from '../lib/format';
@@ -396,15 +398,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // ---------------------------------------------------------------- footprint
   // Volume by price, in place of the candles. The server records nine markets
   // at a minute apiece; a chart of longer bars adds those minutes together.
-  const [recorded, setRecorded] = createSignal<Map<string, number>>(new Map());
+  // A chart shown again starts from the list already in, or for a moment it is
+  // no footprint chart and drops the cells it kept while parked.
+  const [recorded, setRecorded] = createSignal<Map<string, number>>(recordedNow() ?? new Map());
   /** Whether the server's list is in: until it is, no market can be told for the browser to record. */
-  const [recordedRead, setRecordedRead] = createSignal(false);
+  const [recordedRead, setRecordedRead] = createSignal(recordedNow() !== null);
   void recordedMarkets().then((m) => {
     setRecorded(m);
     setRecordedRead(true);
   });
   /** The recorder, trade streams and minute book, once this chart has needed them. */
-  const [kit, setKit] = createSignal<FpKit | null>(null);
+  const [kit, setKit] = createSignal<FpKit | null>(kitLoaded);
   /** The footprint comes from this browser's own recordings, not the server's. */
   const browserFootprint = () => !recorded().has(market()) && recorderSettings().on && recordable(market());
   /** Whether this market's footprint can be asked for at all. */
@@ -447,7 +451,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** A replay stands where there is no footprint at all. */
   const [fpNone, setFpNone] = createSignal(false);
   /** The oldest bar this browser's recordings reach, once read. */
-  const [fpSince, setFpSince] = createSignal<number | null>(null);
+  const [fpSince, setFpSince] = createSignal<number | null>(chart.footprint?.since ?? null);
   /**
    * What the footprint is doing, said in the legend, and how far along a thin
    * line over the chart shows: a share done, `busy` while there is no telling, or none.
@@ -503,12 +507,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // records a market the server does not: a layout of the server's markets never loads it.
   createEffect(() => {
     const needed = !props.training && (props.panel.footprint === true || tpoFlow() || (recordedRead() && browserFootprint()));
-    if (needed && !kit()) void import('../lib/fp-kit').then(setKit, () => undefined);
+    if (needed && !kit()) void import('../lib/fp-kit').then((k) => setKit((kitLoaded = k)), () => undefined);
   });
+  // Kept with the chart while it is parked: shown again, the worker's cells stay up.
+  const fpKept = (chart.footprint ??= { drawn: '', bars: [], since: null });
   /** The bars and settings the footprint on the chart is of. */
-  let fpDrawn = '';
+  let fpDrawn = fpKept.drawn;
   /** The footprint's bars on the chart now, oldest first: a right-click looks its bar up in them. */
-  let fpBars: readonly Levels[] = [];
+  let fpBars = fpKept.bars as readonly Levels[];
   /** Bars filled by hand from a right-click on one with no cells (lib/fp-hand). */
   const hand = createMemo(() => kit()?.handFills());
   /** The bar a right-click may offer to fill: under the pointer, with nothing of its footprint, or only part. */
@@ -522,7 +528,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     if (!footprintOn() && !flow) {
       send({ t: 'footprint', id: sid, flat: new Float64Array(), grid: 0, fitted: true });
       setFpLoading(false);
-      fpDrawn = '';
+      fpDrawn = fpKept.drawn = '';
       return;
     }
     // Shown as loading until the kit is in; this runs again then.
@@ -531,7 +537,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       setFpLoading(true);
       return;
     }
-    fpDrawn = k.feedFootprint(k, {
+    fpDrawn = fpKept.drawn = k.feedFootprint(k, {
       sid,
       market: market(),
       barMs: tfMs(timeframe()),
@@ -542,9 +548,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       replayAt,
       browser: browserFootprint,
       recorded,
-      setBars: (bars) => (fpBars = bars),
+      setBars: (bars) => (fpBars = fpKept.bars = bars),
       setLoading: setFpLoading,
-      setSince: setFpSince,
+      setSince: (at) => setFpSince((fpKept.since = at)),
       setNone: setFpNone,
     });
   });

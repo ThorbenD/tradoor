@@ -49,10 +49,14 @@ export const recordable = (market: string): boolean => {
 
 /** The markets this server records, asked for once. */
 let recorded: Promise<Map<string, number>> | null = null;
+let recordedKnown: Map<string, number> | null = null;
 export function recordedMarkets(): Promise<Map<string, number>> {
   recorded ??= api
     .footprintMarkets()
     .then((r) => new Map(r.markets.map((m) => [m.market, m.tick])))
-    .catch(() => new Map<string, number>());
+    .catch(() => new Map<string, number>())
+    .then((m) => (recordedKnown = m));
   return recorded;
 }
+/** The list, once in: a chart shown again starts from it rather than from none. */
+export const recordedNow = (): Map<string, number> | null => recordedKnown;
