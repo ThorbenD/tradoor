@@ -195,7 +195,7 @@ export const THEMES: readonly ThemePreset[] = [
       bull: '#2FB417', bear: '#000000', ribbonFast: '#2FB417', ribbonSlow: '#000000', ema200: '#30C5B1',
       tpo: '#2FB417', tpoOutside: '#B9C4C2', tpoPoc: '#1C2826',
       drawing: '#14A38F', drawingSelected: '#7FD9CB', ...CLASSIC_STUDIES,
-      'ui.primary': '#2FB417', 'ui.bg': '#F4F7F6', 'ui.surface': '#FFFFFF', 'ui.border': '#D9E8E5', 'ui.text': '#1C2826', 'ui.bull': '#2FB417', 'ui.bear': '#E53935',
+      'ui.primary': '#299E14', 'ui.bg': '#F4F7F6', 'ui.surface': '#FFFFFF', 'ui.border': '#D9E8E5', 'ui.text': '#1C2826', 'ui.bull': '#2FB417', 'ui.bear': '#E53935',
       'ui.scheme': 'light',
     },
   },
