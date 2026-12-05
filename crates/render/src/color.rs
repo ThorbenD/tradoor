@@ -88,6 +88,13 @@ impl Color {
         let luminance = 0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b);
         if luminance > 0.179 { Color::hex(0x0f0f0f) } else { Color::hex(0xf2f5f2) }
     }
+
+    /// This colour, or the background's dark or light text where the two are
+    /// too close in brightness to read: white candles' colour on a white chart.
+    pub fn readable_on(self, background: Color) -> Color {
+        let luminance = |c: Color| 0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b);
+        if (luminance(self) - luminance(background)).abs() < 45.0 { background.contrast_text().with_alpha(self.a) } else { self }
+    }
 }
 
 #[cfg(test)]
@@ -115,5 +122,13 @@ mod tests {
         assert_eq!(Color::parse("rgba(170, 253, 53, 0.2)"), Some(Color { r: 170, g: 253, b: 53, a: 51 }));
         assert_eq!(Color::parse("red"), None);
         assert_eq!(Color::hex(0xffffff).contrast_text(), Color::hex(0x0f0f0f));
+    }
+
+    #[test]
+    fn text_too_close_to_its_background_takes_the_contrast_colour() {
+        let white = Color::hex(0xffffff);
+        assert_eq!(Color::hex(0xf7f7f7).readable_on(white), Color::hex(0x0f0f0f));
+        assert_eq!(Color::hex(0x000000).readable_on(Color::hex(0x0b0b0d)), Color::hex(0xf2f5f2));
+        assert_eq!(Color::hex(0xf23645).readable_on(white), Color::hex(0xf23645), "a red reads on white");
     }
 }

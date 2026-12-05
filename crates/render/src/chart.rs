@@ -2307,7 +2307,9 @@ impl Chart {
             Some(l) if now - l.at < LIQUIDATION_ENTER => row * (1.0 - (now - l.at).max(0) as f32 / LIQUIDATION_ENTER as f32),
             _ => 0.0,
         };
-        let (long, short) = (self.styles.color("liquidations", "long", t.bear), self.styles.color("liquidations", "short", t.bull));
+        // White or black candles on a chart of the same: the text takes the
+        // background's contrast colour rather than vanish into it.
+        let (long, short) = (self.styles.color("liquidations", "long", t.bear).readable_on(t.background), self.styles.color("liquidations", "short", t.bull).readable_on(t.background));
         for (slot, l) in self.liquidations.iter().rev().filter(|l| l.usd >= smallest).take(LIQUIDATION_ROWS).enumerate() {
             let age = (now - l.at).max(0);
             if age >= LIQUIDATION_TTL {
@@ -5179,16 +5181,20 @@ mod tests {
         let now = 1_800_000_000_000;
         c.push_liquidation(2_000_000.0, true, 0, now);
         c.push_liquidation(500.0, false, 0, now);
-        let ink = Color::hex(0x123456);
-        c.set_styles("liquidations/long=#123456,,;liquidations/short=#123456,,");
+        let ink = Color::hex(0x3388dd);
+        c.set_styles("liquidations/long=#3388dd,,;liquidations/short=#3388dd,,");
         c.pointer_leave();
         let seen = |c: &mut Chart, at: i64| {
             let frame = c.render_feed(at);
             frame.texts.iter().filter(|t| t.color.r == ink.r && t.color.g == ink.g && t.color.b == ink.b).count()
         };
         assert_eq!(seen(&mut c, now + 2_000), 2);
-        c.set_styles("liquidations/long=#123456,,;liquidations/short=#123456,,;liquidations/min=1000");
+        c.set_styles("liquidations/long=#3388dd,,;liquidations/short=#3388dd,,;liquidations/min=1000");
         assert_eq!(seen(&mut c, now + 2_000), 1, "the small one is left out");
+        // A colour the chart's background would swallow takes its contrast text.
+        c.set_styles("liquidations/long=#0d100e,,");
+        let frame = c.render_feed(now + 2_000);
+        assert!(frame.texts.iter().filter(|t| t.text.starts_with("LONG")).all(|t| t.color.r > 200), "light text on the dark chart");
     }
 
     fn chart() -> Chart {

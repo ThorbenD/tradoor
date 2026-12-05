@@ -711,10 +711,10 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .layer .btns { display: flex; gap: 1px; padding: 0 1px; opacity: 0.75; transition: opacity 0.1s; }
 .legend:hover .layer .btns { opacity: 0.9; }
 .layer:hover .btns, .layer.off .btns { opacity: 1; }
-/* The row under the pointer has its buttons in a box: drawn by a shadow, which
-   takes no room, and no taller than the icons, so it stays inside its own row
+/* The row under the pointer in a box, its name and figures with its buttons:
+   drawn by a shadow, which takes no room, so it stays inside its own row
    (with a border and a negative margin it reached the row above). */
-.layer:hover .btns { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.layer:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .layer .btns button { padding: 0 3px; }
 /* A finger cannot hover, so on a touch screen the eye and the rest are always
    out: without them an indicator there could be neither hidden nor removed. */
