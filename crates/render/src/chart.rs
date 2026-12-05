@@ -2726,6 +2726,8 @@ impl Chart {
             let tone = |up_style: PlotStyle, down_style: PlotStyle| if up { up_style } else { down_style }.color.map_or(fill, |c| c.with_alpha(alpha));
             let wick_color = tone(wick_up, wick_down);
             let (yh, yl, yo, yc) = (s.y(b.high) as f32, s.y(b.low) as f32, s.y(b.open) as f32, s.y(b.close) as f32);
+            // On an inverted scale the high lies below the low: the wicks run from the body's ends either way.
+            let (yh, yl) = (yh.min(yl), yh.max(yl));
             let (top, bottom) = (yo.min(yc), yo.max(yc));
             if body_dev < 2.0 {
                 f.vline(x, yh, yl, wick, fill);
@@ -5315,6 +5317,14 @@ mod tests {
             assert!((wide * dpr - dpr.floor().max(1.0)).abs() < 1e-6, "one CSS pixel on dpr {dpr}");
             assert!(body > 40.0 && body as i32 % 2 == 1);
         }
+    }
+
+    #[test]
+    fn an_inverted_chart_keeps_its_wicks() {
+        let mut c = chart();
+        let upright = c.render(1_800_000_000_000).vertex_count();
+        c.set_invert_scale(true);
+        assert_eq!(c.render(1_800_000_000_000).vertex_count(), upright, "every wick drawn upside down too");
     }
 
     #[test]
