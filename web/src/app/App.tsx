@@ -305,6 +305,26 @@ function applyTheme(): void {
       else document.documentElement.style.removeProperty(t.css);
     });
   }
+  // A chart lighter or darker than the page around it (a white chart on a dark page): its legends take the chart's colours.
+  createEffect(() => {
+    const root = document.documentElement;
+    const value = (name: string) => doc.theme[name] ?? [...CHART_THEME, ...UI_THEME].find((t) => t.name === name)?.value ?? '#000000';
+    const light = (hex: string) => {
+      const n = parseInt(hex.slice(1, 7), 16);
+      return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140;
+    };
+    const chart = value('background');
+    const differs = light(chart) !== light(value('ui.surface'));
+    root.toggleAttribute('data-chart-light', differs && light(chart));
+    root.toggleAttribute('data-chart-dark', differs && !light(chart));
+    if (differs) {
+      root.style.setProperty('--chart-bg', chart);
+      root.style.setProperty('--chart-border', value('border'));
+    } else {
+      root.style.removeProperty('--chart-bg');
+      root.style.removeProperty('--chart-border');
+    }
+  });
 }
 
 function Health() {

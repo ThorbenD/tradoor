@@ -666,6 +666,14 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .legend .ohlc { display: inline-flex; gap: 9px; }
 .legend .ohlc i { margin-right: 3px; color: var(--dim); font-style: normal; }
 .layer { display: flex; align-items: center; gap: 6px; padding: 0 3px; pointer-events: auto; background: color-mix(in oklab, var(--surface) 72%, transparent); }
+/* A chart lighter or darker than the page (App sets these): its legend in the chart's colours, the shades mixed again from them. */
+:root[data-chart-light] .legend, :root[data-chart-dark] .legend {
+  --surface: var(--chart-bg); --border: var(--chart-border);
+  --surface-2: color-mix(in oklab, var(--surface), var(--text) 4%); --surface-3: color-mix(in oklab, var(--surface), var(--text) 8%);
+  --muted: color-mix(in oklab, var(--text) 55%, var(--surface)); --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
+}
+:root[data-chart-light] .legend { --text: #131722; }
+:root[data-chart-dark] .legend { --text: #e6e6e6; }
 .layer .name { color: var(--muted); }
 .layer.off .name { color: var(--dim); text-decoration: line-through; }
 /* The eye, the settings and the remove: always out, in the legend's own grey
