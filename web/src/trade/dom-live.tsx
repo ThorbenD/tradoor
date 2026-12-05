@@ -19,6 +19,7 @@ import type { Order, Position } from '../training/model';
 import { cancel, coinOfMarket, exits, flatten, follow, move, order, placeOf, resume, trade } from './client';
 import { coins, price, usd } from './format';
 import { isExit, type Venue } from './protocol';
+import { tl } from '../lib/i18n';
 import './trade.css';
 
 const SIZE_KEY = 'domLiveUsd';
@@ -97,7 +98,7 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
             <div class="dom-trade">
               <span class="om-testnet">Testnet</span>
               <span class="dim" data-tip="Testnet is a market of its own, at its own prices">
-                This DOM shows mainnet's book, so it does not trade testnet: the Trade panel's DOM button opens one of testnet's.
+                {tl("This DOM shows mainnet's book, so it does not trade testnet: the Trade panel's DOM button opens one of testnet's.")}
               </span>
             </div>
           }
@@ -109,13 +110,13 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
               <span class="dim">USD</span>
             </label>
             <button class="tb dom-buy" disabled={busy()} data-tip="Buy at the market" onClick={() => atMarket(true)}>
-              Buy
+              {tl('Buy')}
             </button>
             <button class="tb dom-sell" disabled={busy()} data-tip="Sell at the market" onClick={() => atMarket(false)}>
-              Sell
+              {tl('Sell')}
             </button>
             <button class="tb" disabled={busy() || !pos()} data-tip="Close the position at the market, and its TP / SL; orders waiting to open stay" onClick={() => void act(() => flatten(id(), coin()))}>
-              Flat
+              {tl('Flat')}
             </button>
             <button
               class="tb"
@@ -126,16 +127,16 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
                 if (p) void act(() => order(id(), { coin: p.coin, buy: p.size < 0, size: Math.abs(p.size) * 2, kind: 'market' }));
               }}
             >
-              Reverse
+              {tl('Reverse')}
             </button>
             <button class="tb" disabled={busy() || liveOrders().length === 0} data-tip="Cancel this coin's orders" onClick={() => void act(() => cancel(id(), liveOrders().map((o) => ({ coin: o.coin, oid: o.oid }))))}>
-              Cancel all
+              {tl('Cancel all')}
             </button>
             <span class="spacer" />
-            <Show when={pos()} fallback={<span class="dim" data-tip="Click your order to cancel it, drag it to move it; Shift-click a row for the stop, Ctrl-click for the take profit">Click a bid to buy, an ask to sell</span>}>
+            <Show when={pos()} fallback={<span class="dim" data-tip="Click your order to cancel it, drag it to move it; Shift-click a row for the stop, Ctrl-click for the take profit">{tl('Click a bid to buy, an ask to sell')}</span>}>
               {(p) => (
                 <span class="num">
-                  <span classList={{ bull: p().size > 0, bear: p().size < 0 }}>{p().size > 0 ? 'Long' : 'Short'}</span> {coins(p().size, dec())} {coin()} <span class="dim">@</span> {price(p().entry)}{' '}
+                  <span classList={{ bull: p().size > 0, bear: p().size < 0 }}>{p().size > 0 ? tl('Long') : tl('Short')}</span> {coins(p().size, dec())} {coin()} <span class="dim">@</span> {price(p().entry)}{' '}
                   <span classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>{usd(p().pnl, true)}</span>
                 </span>
               )}

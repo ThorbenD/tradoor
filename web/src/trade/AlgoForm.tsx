@@ -9,6 +9,7 @@ import { toast } from '../lib/toasts';
 import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
 import type { AlgoSpec, AlgoState, BoundsAction } from './protocol';
+import { tl, tlf } from '../lib/i18n';
 
 export type AlgoKind = 'chase' | 'twap' | 'scale' | 'swarm';
 export const ALGO_KINDS: { id: AlgoKind; label: string; tip: string }[] = [
@@ -25,10 +26,10 @@ const num = (s: string, d = 0) => (Number.isFinite(Number(s)) && s.trim() !== ''
 function Field(props: { label: string; tip?: string; value: string; set: (v: string) => void; unit?: string; placeholder?: string }) {
   return (
     <label class="om-field" data-tip={props.tip}>
-      <span>{props.label}</span>
-      <input class="om-input num" inputmode="decimal" placeholder={props.placeholder} value={props.value} onInput={(e) => props.set(e.currentTarget.value)} />
+      <span>{tl(props.label)}</span>
+      <input class="om-input num" inputmode="decimal" placeholder={tl(props.placeholder)} value={props.value} onInput={(e) => props.set(e.currentTarget.value)} />
       <Show when={props.unit}>
-        <span class="dim">{props.unit}</span>
+        <span class="dim">{tl(props.unit)}</span>
       </Show>
     </label>
   );
@@ -130,7 +131,7 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
     setBusy(true);
     const no = await runAlgo(s);
     setBusy(false);
-    setLast(no ? { ok: false, text: no } : { ok: true, text: `${ALGO_KINDS.find((k) => k.id === props.kind)!.label} started` });
+    setLast(no ? { ok: false, text: no } : { ok: true, text: tlf('{0} started', tl(ALGO_KINDS.find((k) => k.id === props.kind)!.label)) });
     if (no) toast({ title: 'Not started', body: no, tone: 'warn' });
   };
 
@@ -138,13 +139,13 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
     <>
       <Show when={props.kind === 'chase'}>
         <label class="om-field" data-tip="Where the order sits">
-          <span>Follows</span>
+          <span>{tl('Follows')}</span>
           <select value={mode()} onChange={(e) => setMode(e.currentTarget.value as ChaseMode)}>
-            <option value="join">The best price on its side</option>
-            <option value="aggressive">One tick inside the spread (AGGR)</option>
-            <option value="back">So many ticks back</option>
-            <option value="maintain">Stalk: a distance off, both ways</option>
-            <option value="trail">Stalk: a distance off, closing only</option>
+            <option value="join">{tl('The best price on its side')}</option>
+            <option value="aggressive">{tl('One tick inside the spread (AGGR)')}</option>
+            <option value="back">{tl('So many ticks back')}</option>
+            <option value="maintain">{tl('Stalk: a distance off, both ways')}</option>
+            <option value="trail">{tl('Stalk: a distance off, closing only')}</option>
           </select>
         </label>
         <Show when={mode() === 'back'}>
@@ -155,7 +156,7 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
         </Show>
         <div class="om-opts">
           <label class="om-check" data-tip="Follows the price however far it goes, until filled or stopped">
-            <input type="checkbox" checked={untilFilled()} onChange={(e) => setUntilFilled(e.currentTarget.checked)} /> Until filled
+            <input type="checkbox" checked={untilFilled()} onChange={(e) => setUntilFilled(e.currentTarget.checked)} /> {tl('Until filled')}
           </label>
         </div>
         <Show when={!untilFilled()}>
@@ -163,11 +164,11 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
         </Show>
         <Field label="At most" tip="Minutes it may take; 0 for as long as it takes" value={limitMin()} set={setLimitMin} unit="min" />
         <label class="om-field" data-tip="At its limit or its time">
-          <span>Then</span>
+          <span>{tl('Then')}</span>
           <select value={onEnd()} onChange={(e) => setOnEnd(e.currentTarget.value as 'cancel')}>
-            <option value="cancel">Cancel what is left</option>
-            <option value="keep">Leave it resting as a limit</option>
-            <option value="market">Take the rest at the market</option>
+            <option value="cancel">{tl('Cancel what is left')}</option>
+            <option value="keep">{tl('Leave it resting as a limit')}</option>
+            <option value="market">{tl('Take the rest at the market')}</option>
           </select>
         </label>
       </Show>
@@ -181,23 +182,23 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
           <Field label="Uneven" tip="Each slice's size moved by up to this much, so it is not seen" value={irregular()} set={setIrregular} unit="%" />
         </div>
         <label class="om-field">
-          <span>Slices</span>
+          <span>{tl('Slices')}</span>
           <select value={sliceHow()} onChange={(e) => setSliceHow(e.currentTarget.value as 'market')}>
-            <option value="market">At the market</option>
-            <option value="chase">Chased first: maker fees</option>
+            <option value="market">{tl('At the market')}</option>
+            <option value="chase">{tl('Chased first: maker fees')}</option>
           </select>
         </label>
         <Show when={sliceHow() === 'chase'}>
           <div class="om-two">
             <Field label="For" tip="The part of each slice's interval it is chased for" value={timeout()} set={setTimeout_} unit="%" />
             <select value={onTimeout()} onChange={(e) => setOnTimeout(e.currentTarget.value as 'market')} data-tip="A slice not filled by then">
-              <option value="market">then at the market</option>
-              <option value="next">then into the next slice</option>
+              <option value="market">{tl('then at the market')}</option>
+              <option value="next">{tl('then into the next slice')}</option>
             </select>
           </div>
         </Show>
         <label class="om-check" data-tip="Only while the price is between two levels">
-          <input type="checkbox" checked={boundsOn()} onChange={(e) => setBoundsOn(e.currentTarget.checked)} /> Price bounds
+          <input type="checkbox" checked={boundsOn()} onChange={(e) => setBoundsOn(e.currentTarget.checked)} /> {tl('Price bounds')}
         </label>
         <Show when={boundsOn()}>
           <div class="om-two">
@@ -205,12 +206,12 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
             <Field label="High" value={high()} set={setHigh} placeholder={price(props.book()?.ask)} />
           </div>
           <label class="om-field">
-            <span>Outside</span>
+            <span>{tl('Outside')}</span>
             <select value={boundsAction()} onChange={(e) => setBoundsAction(e.currentTarget.value as BoundsAction)}>
-              <option value="pause">Pause until it is back</option>
-              <option value="abort">Stop the TWAP</option>
-              <option value="finish">Do the rest at once</option>
-              <option value="close">Stop and close the position</option>
+              <option value="pause">{tl('Pause until it is back')}</option>
+              <option value="abort">{tl('Stop the TWAP')}</option>
+              <option value="finish">{tl('Do the rest at once')}</option>
+              <option value="close">{tl('Stop and close the position')}</option>
             </select>
           </label>
         </Show>
@@ -223,7 +224,7 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
         <For each={[true, false]}>
           {(buy) => (
             <div class="om-shares" data-tip={buy ? 'From 0.1% under the best bid, so far down: for a buy' : 'From 0.1% over the best ask, so far up: for a sell'}>
-              <span class="dim">{buy ? 'Under the bid' : 'Over the ask'}</span>
+              <span class="dim">{buy ? tl('Under the bid') : tl('Over the ask')}</span>
               <For each={[0.005, 0.01, 0.02, 0.05]}>
                 {(r) => (
                   <button class="tb" onClick={() => near(0.001, r, buy)}>
@@ -236,17 +237,17 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
         </For>
         <Field label="Orders" tip="2 to 100" value={count()} set={setCount} />
         <label class="om-field" data-tip="Bunches the orders towards the first price (left) or the second (right)">
-          <span>Prices</span>
+          <span>{tl('Prices')}</span>
           <input type="range" min="-1" max="1" step="0.1" value={priceSkew()} onInput={(e) => setPriceSkew(Number(e.currentTarget.value))} />
-          <span class="dim num">{priceSkew() === 0 ? 'even' : priceSkew() < 0 ? 'to From' : 'to To'}</span>
+          <span class="dim num">{priceSkew() === 0 ? tl('even') : priceSkew() < 0 ? tl('to From') : tl('to To')}</span>
         </label>
         <label class="om-field" data-tip="Bigger orders towards the first price (left) or the second (right)">
-          <span>Sizes</span>
+          <span>{tl('Sizes')}</span>
           <input type="range" min="-1" max="1" step="0.1" value={sizeSkew()} onInput={(e) => setSizeSkew(Number(e.currentTarget.value))} />
-          <span class="dim num">{sizeSkew() === 0 ? 'even' : sizeSkew() < 0 ? 'to From' : 'to To'}</span>
+          <span class="dim num">{sizeSkew() === 0 ? tl('even') : sizeSkew() < 0 ? tl('to From') : tl('to To')}</span>
         </label>
         <label class="om-check">
-          <input type="checkbox" checked={postOnly()} onChange={(e) => setPostOnly(e.currentTarget.checked)} /> Post only
+          <input type="checkbox" checked={postOnly()} onChange={(e) => setPostOnly(e.currentTarget.checked)} /> {tl('Post only')}
         </label>
       </Show>
       <Show when={props.kind === 'swarm'}>
@@ -257,10 +258,10 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
       </Show>
       <div class="om-sides">
         <button class="om-buy" disabled={busy() || props.watching || props.locked} onClick={() => void go(true)}>
-          {ALGO_KINDS.find((k) => k.id === props.kind)!.label} buy
+          {tlf('{0} buy', tl(ALGO_KINDS.find((k) => k.id === props.kind)!.label))}
         </button>
         <button class="om-sell" disabled={busy() || props.watching || props.locked} onClick={() => void go(false)}>
-          {ALGO_KINDS.find((k) => k.id === props.kind)!.label} sell
+          {tlf('{0} sell', tl(ALGO_KINDS.find((k) => k.id === props.kind)!.label))}
         </button>
       </div>
       <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {l().text}</p>}</Show>
@@ -290,7 +291,7 @@ export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
   return (
     <div class="om-algo" classList={{ live: live() }}>
       <span classList={{ bull: a().spec.buy, bear: !a().spec.buy }}>
-        {KIND_NAME[a().spec.kind]} {a().spec.buy ? 'buy' : 'sell'}
+        {tl(KIND_NAME[a().spec.kind])} {tl(a().spec.buy ? 'buy' : 'sell')}
       </span>
       <span class="num">
         {coins(a().filled, props.szDecimals)} / {coins(a().spec.size, props.szDecimals)} {a().spec.coin}
@@ -304,7 +305,7 @@ export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
       <span class="dim om-algo-detail">{a().status === 'running' ? a().detail : `${a().status}: ${a().detail}`}</span>
       <Show when={live()}>
         <button class="tb" onClick={() => stopAlgo(a().id)}>
-          Stop
+          {tl('Stop')}
         </button>
       </Show>
     </div>

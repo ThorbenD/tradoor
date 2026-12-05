@@ -268,7 +268,7 @@ export function SymbolSearch(props: {
           </div>
         </Show>
         <div ref={list} class="list" onScroll={onScroll}>
-          <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}. A market typed as venue:SYMBOL — binance-perp:BTCUSDT — still opens with Enter.</div>}>
+          <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}{tl('. A market typed as venue:SYMBOL — binance-perp:BTCUSDT — still opens with Enter.')}</div>}>
             <Show when={markets.state === 'ready'} fallback={<div class="empty">{tl('Loading markets from every venue…')}</div>}>
               <Show when={pair()}>
                 {(p) => (

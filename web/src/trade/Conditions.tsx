@@ -5,6 +5,7 @@
  */
 import { createSignal, For, Index, Show, type Accessor } from 'solid-js';
 import { TIMEFRAMES, type Condition, type Timeframe } from './protocol';
+import { tl, tlx } from '../lib/i18n';
 
 type Kind = Condition['kind'];
 const KINDS: { id: Kind; label: string }[] = [
@@ -61,17 +62,17 @@ export function ConditionsEditor(props: { state: ReturnType<typeof useConditions
   return (
     <div class="om-when">
       <div class="om-when-head">
-        <span>Only when</span>
+        <span>{tl('Only when')}</span>
         <Show when={s.rows().length > 1}>
           <div class="om-seg om-join">
             <button classList={{ on: s.join() === 'and' }} onClick={() => s.setJoin('and')}>
-              all
+              {tl('all')}
             </button>
             <button classList={{ on: s.join() === 'or' }} onClick={() => s.setJoin('or')}>
-              any
+              {tl('any')}
             </button>
           </div>
-          <span class="dim">of these</span>
+          <span class="dim">{tl('of these')}</span>
         </Show>
       </div>
       {/* By place: each edit makes a new row object, which <For> took for a new row, its inputs made anew (focus lost at each key). */}
@@ -79,7 +80,7 @@ export function ConditionsEditor(props: { state: ReturnType<typeof useConditions
         {(r, at) => (
           <div class="om-when-row">
             <select value={r().kind} onChange={(e) => set(at, { kind: e.currentTarget.value as Kind })}>
-              <For each={KINDS}>{(k) => <option value={k.id}>{k.label}</option>}</For>
+              <For each={KINDS}>{(k) => <option value={k.id}>{tl(k.label)}</option>}</For>
             </select>
             <Show
               when={r().kind !== 'time'}
@@ -94,16 +95,16 @@ export function ConditionsEditor(props: { state: ReturnType<typeof useConditions
                 <For each={props.coins}>{(c) => <option value={c}>{c}</option>}</For>
               </select>
               <Show when={r().kind === 'ratio'}>
-                <span class="dim">in</span>
+                <span class="dim">{tl('in')}</span>
                 <select value={r().of} onChange={(e) => set(at, { of: e.currentTarget.value })}>
                   <For each={props.coins}>{(c) => <option value={c}>{c}</option>}</For>
                 </select>
               </Show>
               <select value={r().above ? 'above' : 'below'} onChange={(e) => set(at, { above: e.currentTarget.value === 'above' })}>
-                <option value="above">over</option>
-                <option value="below">under</option>
+                <option value="above">{tlx('condition', 'over')}</option>
+                <option value="below">{tlx('condition', 'under')}</option>
               </select>
-              <input class="om-input num" inputmode="decimal" placeholder={r().kind === 'volume' ? '$' : 'level'} value={r().value} onInput={(e) => set(at, { value: e.currentTarget.value })} />
+              <input class="om-input num" inputmode="decimal" placeholder={r().kind === 'volume' ? '$' : tl('level')} value={r().value} onInput={(e) => set(at, { value: e.currentTarget.value })} />
             </Show>
             <button class="tb" data-tip="Take this condition away" onClick={() => (s.rows().length > 1 ? s.setRows(s.rows().filter((_, j) => j !== at)) : s.setOn(false))}>
               ✕
@@ -113,10 +114,10 @@ export function ConditionsEditor(props: { state: ReturnType<typeof useConditions
       </Index>
       <Show when={s.rows().length < 5}>
         <button class="om-when-add" onClick={() => s.setRows([...s.rows(), draft(s.rows()[0]?.coin ?? '')])}>
-          + Another condition
+          + {tl('Another condition')}
         </button>
       </Show>
-      <p class="dim om-note">Checked while tradoor is open; candles once each closes. The order goes out, held to your guards, the moment they are met.</p>
+      <p class="dim om-note">{tl('Checked while tradoor is open; candles once each closes. The order goes out, held to your guards, the moment they are met.')}</p>
     </div>
   );
 }

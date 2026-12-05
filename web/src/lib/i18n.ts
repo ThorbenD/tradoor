@@ -15,6 +15,9 @@ export { setWords };
 /** Left out (an optional label) stays left out. */
 export const tl = <S extends string | undefined>(s: S): S => ((s && words()[s]) || s) as S;
 
+/** An English word that means different things in different places: its catalog key is `context|word`. */
+export const tlx = (context: string, s: string): string => words()[`${context}|${s}`] || s;
+
 /** A sentence with values in it, written {0}, {1}… in the catalog: translated, then filled in. */
 export const tlf = (s: string, ...v: unknown[]): string => tl(s).replace(/\{(\d+)\}/g, (_, i: string) => String(v[+i] ?? ''));
 

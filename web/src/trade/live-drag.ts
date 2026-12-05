@@ -6,6 +6,7 @@
 import { toast } from '../lib/toasts';
 import { moveDraft } from './chart-live';
 import { exits, move, trade } from './client';
+import { tl, tlf } from '../lib/i18n';
 
 type Style = Record<string, string | number | boolean>;
 type Ghost = { side: 'tp' | 'sl'; y: number; text: string } | null;
@@ -21,7 +22,7 @@ const words = (side: 'tp' | 'sl', px: number | null, s: Style): string => {
 };
 
 const said = (coin: unknown, what: string, no: string | null, at: number) =>
-  toast(no ? { tone: 'warn', title: `${coin} not changed`, body: no } : { tone: 'info', title: `${coin} ${what} set`, body: `at ${at.toPrecision(6)}` });
+  toast(no ? { tone: 'warn', title: tlf('{0} not changed', coin), body: no } : { tone: 'info', title: tlf('{0} {1} set', coin, tl(what)), body: tlf('at {0}', at.toPrecision(6)) });
 
 /** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go. */
 export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void }): void {
@@ -46,7 +47,7 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
     // A take profit goes where the position gains, a stop where it loses.
     const gains = s.long ? at > mark : at < mark;
     const tp = o.side === 'tp';
-    if (tp !== gains) return void toast({ tone: 'warn', title: `Not a ${tp ? 'take profit' : 'stop'} there`, body: `A ${s.long ? 'long' : 'short'}'s ${tp ? 'take profit' : 'stop'} goes ${tp === !!s.long ? 'above' : 'below'} the price` });
+    if (tp !== gains) return void toast({ tone: 'warn', title: tl(tp ? 'Not a take profit there' : 'Not a stop there'), body: tlf(tp === !!s.long ? "A {0}'s {1} goes above the price" : "A {0}'s {1} goes below the price", tl(s.long ? 'long' : 'short'), tl(tp ? 'take profit' : 'stop')) });
     said(s.coin, tp ? 'take profit' : 'stop', await exits(String(s.account), String(s.coin), tp ? at : null, tp ? null : at), at);
   };
   addEventListener('pointermove', move);
@@ -69,5 +70,5 @@ export async function dropLine(s: Style | undefined, at: number | undefined): Pr
   }
   const order = trade.states()[account]?.orders.find((x) => String(x.oid) === String(s.oid));
   const no = order ? await move(account, order, at) : 'That order is gone';
-  if (no) toast({ tone: 'warn', title: `${s.coin} not changed`, body: no }, 10_000);
+  if (no) toast({ tone: 'warn', title: tlf('{0} not changed', s.coin), body: no }, 10_000);
 }

@@ -8,6 +8,7 @@ import { createEffect, createSignal, onMount } from 'solid-js';
 import { toast } from '../lib/toasts';
 import { price } from './format';
 import { VENUE_NAME, type AccountRef, type Position } from './protocol';
+import { tl } from '../lib/i18n';
 
 const W = 1200;
 const H = 630;
@@ -133,9 +134,9 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
     <div class="backdrop" onPointerDown={() => props.onClose()}>
       <div class="dialog om-card" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && props.onClose()} tabIndex={-1}>
         <header>
-          <span class="title caps">Share the position</span>
+          <span class="title caps">{tl('Share the position')}</span>
           <span class="spacer" />
-          <span class="dim">Your address is never on it</span>
+          <span class="dim">{tl('Your address is never on it')}</span>
           <button class="x" onClick={() => props.onClose()}>
             esc ✕
           </button>
@@ -144,18 +145,18 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
         <footer>
           <span class="om-card-opts">
             <label class="om-check">
-              <input type="checkbox" checked={money()} onChange={(e) => setMoney(e.currentTarget.checked)} /> The money
+              <input type="checkbox" checked={money()} onChange={(e) => setMoney(e.currentTarget.checked)} /> {tl('The money')}
             </label>
             <label class="om-check">
-              <input type="checkbox" checked={prices()} onChange={(e) => setPrices(e.currentTarget.checked)} /> Entry and mark
+              <input type="checkbox" checked={prices()} onChange={(e) => setPrices(e.currentTarget.checked)} /> {tl('Entry and mark')}
             </label>
           </span>
           <span class="om-card-acts">
             <button class="dbtn" onClick={() => void copy()}>
-              Copy
+              {tl('Copy')}
             </button>
             <button class="dbtn" onClick={() => void save()}>
-              Save PNG
+              {tl('Save PNG')}
             </button>
           </span>
         </footer>

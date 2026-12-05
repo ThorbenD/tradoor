@@ -4,7 +4,7 @@
  * as a dashed pill of its own, so a key and a click never look alike.
  */
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { tl } from '../lib/i18n';
+import { tl, tlx } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
 import './help.css';
 
@@ -227,7 +227,7 @@ export function Help(props: { onClose(): void }) {
                   <For each={s.rows}>
                     {(r) => (
                       <div class="hk-row">
-                        <span class="hk-what">{tl(r.what)}</span>
+                        <span class="hk-what">{r.what === 'Open' ? tlx('help', 'Open') : tl(r.what)}</span>
                         <Keys row={r} />
                       </div>
                     )}

@@ -106,7 +106,7 @@ export function StrategyTester(props: TesterProps) {
     const r = ok();
     if (!r || r.next === 0) return null;
     const at = Number.isFinite(r.nextLimit) && r.next !== 2 ? ` · limit ${r.nextLimit.toFixed(props.precision)}` : '';
-    return r.next === 1 ? `Next open: long${at}` : r.next === -1 ? `Next open: short${at}` : 'Next open: exit';
+    return r.next === 1 ? tlf('Next open: long{0}', at) : r.next === -1 ? tlf('Next open: short{0}', at) : tl('Next open: exit');
   };
 
   return (
@@ -152,7 +152,7 @@ export function StrategyTester(props: TesterProps) {
           <Icon name="alarm" size={13} />
         </button>
         <button class="tb bt-live" classList={{ on: liveOpen() }} data-tip="Trade this strategy on an account as its bars close" onClick={() => setLiveOpen(!liveOpen())}>
-          Live
+          {tl('Live')}
         </button>
         <Show when={!mobile()}>
           <button class="iconbtn" aria-label={props.beside ? tl('Put the tester under the chart') : tl('Put the tester beside the chart')} data-tip={props.beside ? 'Under the chart' : 'Beside the chart: the chart and the settings side by side'} onClick={() => props.onChange({ dock: props.beside ? 'bottom' : 'right' })}>
@@ -338,20 +338,20 @@ function Summary(props: TesterProps & { result: Ok; rows: TradeRow[]; stats: Sta
       <ul class="bt-notes dim">
         <li>
           {r().time.length.toLocaleString('en-US')} {tl('bars of')} {props.timeframe}, {when(first())} {tl('to')} {when(last())}
-          {props.state.settings.since > 0 ? tlf(' · trades from {0}', when(props.state.settings.since)) : props.state.settings.days > 0 ? tlf(' · trades from the last {0} days', props.state.settings.days) : props.state.settings.days < 0 ? (props.exhausted ? ' · the market’s whole history' : props.loading ? ' · reading back to the market’s first bar…' : tlf(' · as far back as tradoor reads on {0}: a 4-hour or daily chart reaches further', props.timeframe)) : ''}
-          {r().time.length >= 100_000 ? ' · 100,000 bars a test at most: the newest' : ''}
-          {props.loading ? ' · loading more…' : ''}
+          {props.state.settings.since > 0 ? tlf(' · trades from {0}', when(props.state.settings.since)) : props.state.settings.days > 0 ? tlf(' · trades from the last {0} days', props.state.settings.days) : props.state.settings.days < 0 ? (props.exhausted ? tl(' · the market’s whole history') : props.loading ? tl(' · reading back to the market’s first bar…') : tlf(' · as far back as tradoor reads on {0}: a 4-hour or daily chart reaches further', props.timeframe)) : ''}
+          {r().time.length >= 100_000 ? tl(' · 100,000 bars a test at most: the newest') : ''}
+          {props.loading ? tl(' · loading more…') : ''}
         </li>
         <li>
           {props.state.settings.fill === 'close' ? tl('Filled at the close of the bar an order is given on') : tl('Filled at the next bar’s open, never on the bar that gave the order')} {tl('· fees')} {fees()[0]}{tl('% taker,')} {fees()[1]}{tl('% maker')}{props.state.settings.autoFees ? tlf(' ({0}’s exchange, first tier)', symbolOf(props.market)) : ''} {tl('· slippage')} {props.state.settings.slippage}%
         </li>
         <li>
-          <Show when={r().inner} fallback={props.state.settings.magnify ? `No shorter timeframe to look inside ${props.timeframe} bars: a bar that reached both a stop and a target is taken as stopped` : 'A bar that reached both a stop and a target is taken as stopped'}>
+          <Show when={r().inner} fallback={props.state.settings.magnify ? tlf('No shorter timeframe to look inside {0} bars: a bar that reached both a stop and a target is taken as stopped', props.timeframe) : tl('A bar that reached both a stop and a target is taken as stopped')}>
             {r().magnified > 0 || r().ambiguous > 0 ? tlf('{0} bars that reached both a stop and a target read from their {1} bars', r().magnified, r().inner) : tlf('A bar that reaches both a stop and a target is read from its {0} bars: none did', r().inner)}
           </Show>
           <Show when={r().ambiguous > 0}>
             {' '}
-            · <span class="warn">{r().ambiguous} {tl('taken as stopped')}</span>{tl(', the worse of the two')}{r().reading ? ' (reading their lower bars…)' : ''}
+            · <span class="warn">{r().ambiguous} {tl('taken as stopped')}</span>{tl(', the worse of the two')}{r().reading ? tl(' (reading their lower bars…)') : ''}
           </Show>
         </li>
         <li>
@@ -388,7 +388,7 @@ function warnings(props: TesterProps & { result: Ok; rows: TradeRow[]; stats: St
   if (open && rows.length === 1 && !guarded) {
     const side = open.long ? 'long' : 'short';
     const exits = st.source === 'rules' ? (open.long ? st.rules.exitLong : st.rules.exitShort).list.length : 1;
-    out.push(`Its one trade, a ${side} since ${when(open.entryTime)}, is still open, so there is no win rate or profit factor yet: ${exits === 0 ? `no rule exits a ${side}, ` : ''}no stop or target is set, and the other side's entry never came to reverse it. Add an exit rule, or a stop or take profit under Account and orders.`);
+    out.push(tlf('Its one trade, a {0} since {1}, is still open, so there is no win rate or profit factor yet: {2}no stop or target is set, and the other side\'s entry never came to reverse it. Add an exit rule, or a stop or take profit under Account and orders.', tl(side), when(open.entryTime), exits === 0 ? tlf('no rule exits a {0}, ', tl(side)) : ''));
   }
   if (st.source === 'rules') {
     const sides: ['long' | 'short', boolean][] = [['long', true], ['short', false]];
@@ -396,7 +396,7 @@ function warnings(props: TesterProps & { result: Ok; rows: TradeRow[]; stats: St
       const set = long ? st.rules.long : st.rules.short;
       const wanted = (long && s.side !== 'short') || (!long && s.side !== 'long');
       if (!wanted || set.list.length === 0 || rows.some((t) => t.long === long)) continue;
-      out.push(`No ${side} was entered: its ${set.list.length > 1 && set.all ? `${set.list.length} conditions were never all true on the same bar` : 'condition never came true'} on these ${props.result.time.length.toLocaleString('en-US')} bars.${set.list.length > 1 && set.all ? ' A cross and a level rarely meet on one bar: try “any of these”, or a level on its own.' : ''}`);
+      out.push(`${tlf('No {0} was entered: {1} on these {2} bars.', tl(side), set.list.length > 1 && set.all ? tlf('its {0} conditions were never all true on the same bar', set.list.length) : tl('its condition never came true'), props.result.time.length.toLocaleString('en-US'))}${set.list.length > 1 && set.all ? ` ${tl('A cross and a level rarely meet on one bar: try “any of these”, or a level on its own.')}` : ''}`);
     }
   }
   return out;

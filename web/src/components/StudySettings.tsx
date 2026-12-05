@@ -60,7 +60,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
   };
   const setValue = (i: number, param: StudyParam, ui: ParamUi, value: number) => {
     if (!(value >= param.min && value <= param.max)) {
-      setProblem(`${ui.label} runs from ${param.min} to ${param.max}.`);
+      setProblem(tlf('{0} runs from {1} to {2}.', tl(ui.label), param.min, param.max));
       return;
     }
     const next = values();
@@ -273,7 +273,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
             fallback={
               <>
                 <Show when={ui.band !== undefined}>
-                  <input type="checkbox" aria-label={`${ui.label} on`} checked={value() > 0} onChange={(e) => set(e.currentTarget.checked ? ui.band! : 0)} />
+                  <input type="checkbox" aria-label={tlf('{0} on', tl(ui.label))} checked={value() > 0} onChange={(e) => set(e.currentTarget.checked ? ui.band! : 0)} />
                 </Show>
                 <Show when={ui.band === undefined || value() > 0} fallback={<span class="dim">{tl('off')}</span>}>
                   {/* A 0 typed on the way to 0.5 must not turn the band off under the fingers. */}
@@ -315,7 +315,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
                 setProblem(null);
                 patch({ studyStyles: withNumber(styles(), owner(i.owner), i.key, Math.round(v), i.default) });
               } else {
-                setProblem(`${i.label} runs from ${i.min} to ${i.max}.`);
+                setProblem(tlf('{0} runs from {1} to {2}.', tl(i.label), i.min, i.max));
               }
             }}
           />
@@ -414,7 +414,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
             <p class="dnote">
               {(() => {
                 const by = formula && !isOurs(kind) ? formulaOf(kind)?.by : undefined;
-                return by ? `@${by}'s script from the Community, as it is written. Read it before you trade on it; open a copy to make one of your own.` : formula && !isOurs(kind) ? 'Your script, as it is written.' : 'How tradoor works it out, written in Frost Script with its usual settings. Open a copy to make a script of your own.';
+                return by ? tlf("@{0}'s script from the Community, as it is written. Read it before you trade on it; open a copy to make one of your own.", by) : formula && !isOurs(kind) ? tl('Your script, as it is written.') : tl('How tradoor works it out, written in Frost Script with its usual settings. Open a copy to make a script of your own.');
               })()}
             </p>
             <Show when={formula ? formulaOf(kind)?.about : undefined}>{(a) => <p class="fx-described">{a()}</p>}</Show>

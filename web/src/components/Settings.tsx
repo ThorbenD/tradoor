@@ -499,7 +499,7 @@ function PushCard() {
         throw new Error(
           brave
             ? 'Brave keeps push off: turn on Settings → Privacy and security → "Use Google services for push messaging", restart Brave, then try again.'
-            : `This browser could not reach its push service (${e instanceof Error ? e.message : String(e)}). A VPN or network that blocks Google can cause it, as can browsers built without Google's services. Try another browser, or Telegram or Discord.`,
+            : tlf("This browser could not reach its push service ({0}). A VPN or network that blocks Google can cause it, as can browsers built without Google's services. Try another browser, or Telegram or Discord.", e instanceof Error ? e.message : String(e)),
         );
       }
       const j = sub.toJSON();
@@ -1089,8 +1089,8 @@ function BrowserFootprints() {
   refresh();
   const total = () => (used() ?? []).reduce((sum, m) => sum + m.bytes, 0);
   const remove = (market?: string) => {
-    const what = market ? `${symbolOf(market)} (${venueLabel(market)})'s footprint` : 'every footprint';
-    if (!confirm(`Delete ${what} recorded in this browser? This cannot be undone; the server's own markets are not touched.`)) return;
+    const what = market ? tlf("{0} ({1})'s footprint", symbolOf(market), venueLabel(market)) : tl('every footprint');
+    if (!confirm(tlf("Delete {0} recorded in this browser? This cannot be undone; the server's own markets are not touched.", what))) return;
     if (!market) void import('../engine/heat-store').then((h) => h.forgetHeat());
     void forgetRecorded(market).then(refresh);
   };

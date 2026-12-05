@@ -334,7 +334,7 @@ function Dashboard(props: { trades: Trade[]; price: (market: string, v: number |
       <Show when={s().closed > 0} fallback={<p class="jh-none dim">{tl('Nothing closed in this period.')}</p>}>
         <section class="jx-summary">
           <div class="jx-hero">
-            <span class="jx-cap">Net P&L</span>
+            <span class="jx-cap">{tl('Net P&L')}</span>
             <span class={`jx-net ${tone(s().totalPnl)}`}>{money(s().totalPnl)}</span>
             <span class="muted num">
               {rText(s().totalR)} {tl('over')} {s().closed} {tl('trade')}{s().closed === 1 ? '' : 's'}
@@ -403,7 +403,7 @@ function Dashboard(props: { trades: Trade[]; price: (market: string, v: number |
 
         <div class="jx-two">
           <section class="jx-box">
-            <h3>P&L calendar</h3>
+            <h3>{tl('P&L calendar')}</h3>
             <Calendar trades={list()} />
           </section>
           <section class="jx-box">
@@ -447,7 +447,7 @@ function axisMoney(v: number): string {
 
 const dayMonth = (ms: number): string => {
   const d = new Date(ms);
-  return `${MONTHS[d.getMonth()]!.slice(0, 3)} ${d.getDate()}`;
+  return `${tl(SHORT_MONTHS[d.getMonth()]!)} ${d.getDate()}`;
 };
 
 /** The running total of closed trades from nothing, over time, each point read under the pointer or with the arrow keys. */
@@ -540,6 +540,7 @@ function Equity(props: { trades: Trade[] }) {
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const CAL_UNIT_KEY = 'journal-calendar-unit';
@@ -590,7 +591,7 @@ function Calendar(props: { trades: Trade[] }) {
           ‹
         </button>
         <span class="jx-cal-month">
-          {MONTHS[month().m]} {month().y}
+          {tlf('{0} {1}', tl(MONTHS[month().m]), month().y)}
         </span>
         <button class="iconbtn" aria-label={tl('Next month')} onClick={() => step(1)}>
           ›
@@ -607,7 +608,7 @@ function Calendar(props: { trades: Trade[] }) {
         </div>
       </div>
       <div class="jx-cal-grid">
-        <For each={WEEKDAYS}>{(d) => <span class="jx-wd">{d}</span>}</For>
+        <For each={WEEKDAYS}>{(d) => <span class="jx-wd">{tl(d)}</span>}</For>
         <span class="jx-wd">{tl('Week')}</span>
         <For each={weeks()}>
           {(week) => (
@@ -747,10 +748,10 @@ const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', '
 
 /** `Today`, `Yesterday`, else `Tuesday 28 October`, with the year when it is not this one. */
 function dayName(day: string): string {
-  if (day === localDay(Date.now())) return 'Today';
-  if (day === localDay(Date.now() - 86_400_000)) return 'Yesterday';
+  if (day === localDay(Date.now())) return tl('Today');
+  if (day === localDay(Date.now() - 86_400_000)) return tl('Yesterday');
   const [y, m, d] = day.split('-').map(Number) as [number, number, number];
-  return `${WEEKDAY_NAMES[new Date(y, m - 1, d).getDay()]} ${d} ${MONTHS[m - 1]}${y === new Date().getFullYear() ? '' : ` ${y}`}`;
+  return `${tl(WEEKDAY_NAMES[new Date(y, m - 1, d).getDay()])} ${d} ${tl(MONTHS[m - 1])}${y === new Date().getFullYear() ? '' : ` ${y}`}`;
 }
 
 /** `14:05` in this browser's time. */
@@ -854,7 +855,7 @@ function History(props: { trades: Trade[]; price: (market: string, v: number | n
         <Show when={live().length > 0}>
           <section class="jh-day">
             <header class="jh-dayhead">
-              <span class="jh-dayname">Open &amp; planned</span>
+              <span class="jh-dayname">{tl('Open & planned')}</span>
               <span class="grow" />
               <span class="dim">{many(live().length)}</span>
             </header>
@@ -964,8 +965,8 @@ const lev = (x: number): string => `${x > 0 ? +x.toFixed(1) : 1}×`;
 function Synced(props: { from: string }) {
   const net = () => props.from.split(':')[1] ?? '';
   return (
-    <span class={`jh-sync${net() === 'testnet' ? ' test' : ''}`} data-tip={`Synced from your ${venueName(props.from)} account${net() === 'testnet' ? ' on testnet' : ''}: what the exchange filled, kept up to date`}>
-      {net() === 'testnet' ? 'testnet' : 'synced'}
+    <span class={`jh-sync${net() === 'testnet' ? ' test' : ''}`} data-tip={tlf(net() === 'testnet' ? 'Synced from your {0} account on testnet: what the exchange filled, kept up to date' : 'Synced from your {0} account: what the exchange filled, kept up to date', venueName(props.from))}>
+      {tl(net() === 'testnet' ? 'testnet' : 'synced')}
     </span>
   );
 }
@@ -979,7 +980,7 @@ function Badge(props: { trade: Trade }) {
   const tip = () => (props.trade.synced ? 'The exchange’s fills decide this one' : props.trade.auto ? (props.trade.tracked ? 'Price decides this one' : 'Kept by hand: this market’s prices are not read here') : 'Set by hand');
   return (
     <span class={`jh-badge ${outcome(props.trade)}`} data-tip={tip()}>
-      {STATUS_LABEL[props.trade.status]}
+      {tl(STATUS_LABEL[props.trade.status])}
     </span>
   );
 }
@@ -1230,7 +1231,7 @@ function Editor(props: {
     if (m === 'auto' && moved() && t().tracked) return 'Its prices changed, so price weighs it again from the start once saved.';
     if (m === 'auto')
       return t().tracked
-        ? `Open at the entry${t().legs.length > 0 ? ', its partials filled as price reaches them' : ''}, then closed at the target or the stop. Now: ${STATUS_LABEL[t().status]}.`
+        ? tlf('Open at the entry{0}, then closed at the target or the stop. Now: {1}.', t().legs.length > 0 ? tl(', its partials filled as price reaches them') : '', tl(STATUS_LABEL[t().status]))
         : 'This market’s prices are not read here, so close it by hand when it is done.';
     if (m === 'closed') return 'Closed by hand at this price: price no longer decides it.';
     if (m === 'breakeven') return 'Out at the entry: no gain, no loss.';
@@ -1253,7 +1254,7 @@ function Editor(props: {
         <div class="jr-drawer-body">
           <div class={`jd-hero ${heroTone()}`}>
             <div class="jd-result">
-              <span class="jd-pnl num">{result() !== null ? money(result()) : isLive(t()) || t().status === 'cancelled' ? STATUS_LABEL[t().status] : money(pnl(t()))}</span>
+              <span class="jd-pnl num">{result() !== null ? money(result()) : isLive(t()) || t().status === 'cancelled' ? tl(STATUS_LABEL[t().status]) : money(pnl(t()))}</span>
               <Show when={result() !== null || (!isLive(t()) && t().status !== 'cancelled')}>
                 <span class="jd-r num">{t().synced ? onMargin() : rText(heroR())}</span>
               </Show>
@@ -1332,7 +1333,7 @@ function Editor(props: {
                     return (
                       <li>
                         <span class="dim">{stamp(f.at)}</span>
-                        <span>{FILL_LABEL[f.kind]}</span>
+                        <span>{tl(FILL_LABEL[f.kind])}</span>
                         <span>
                           {IN.has(f.kind) ? '+' : '−'}
                           {qtyOf(f.qty)}
@@ -1599,9 +1600,9 @@ function ReviewTab(props: { trades: Trade[] }) {
           {(q) => (
             <label class="jr-q">
               <span>
-                <span class="badge">{q.badge}</span> {q.question}
+                <span class="badge">{tl(q.badge)}</span> {tl(q.question)}
               </span>
-              <span class="dim">{q.prompt}</span>
+              <span class="dim">{tl(q.prompt)}</span>
               <textarea
                 class="jr-in"
                 rows={3}

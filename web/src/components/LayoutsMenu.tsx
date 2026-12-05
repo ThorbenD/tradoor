@@ -37,13 +37,13 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
 
   const pick = (id: string) => {
     const preset = LAYOUTS.find((l) => l.id === id)!;
-    if (!confirm(`Lay the workspace out as ${preset.name}? The layout in use is replaced; save it first to keep it.`)) return;
+    if (!confirm(tlf('Lay the workspace out as {0}? The layout in use is replaced; save it first to keep it.', tl(preset.name)))) return;
     update((d) => applyLayout(d, preset));
     done();
   };
 
   const open = async (id: string, name: string) => {
-    if (!confirm(`Open ${name}? The layout in use is replaced; save it first to keep it.`)) return;
+    if (!confirm(tlf('Open {0}? The layout in use is replaced; save it first to keep it.', name))) return;
     try {
       const next = validate((await api.workspace(id)).doc);
       if (!next) throw new Error('it is not a layout this version reads');
@@ -58,7 +58,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
     const name = prompt('Save this layout as', doc.name)?.trim();
     if (!name) return;
     const same = saved()?.layouts.find((l) => l.name === name);
-    if (same && !confirm(`Save over ${name}?`)) return;
+    if (same && !confirm(tlf('Save over {0}?', name))) return;
     try {
       update((d) => void (d.name = name));
       const id = same?.id ?? `l-${slug(name).slice(0, 40)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -71,7 +71,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   };
 
   const remove = async (id: string, name: string) => {
-    if (!confirm(`Delete ${name}? The layout in use stays as it is.`)) return;
+    if (!confirm(tlf('Delete {0}? The layout in use stays as it is.', name))) return;
     try {
       await api.deleteLayout(id);
       void refetch();
@@ -102,7 +102,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
         toast({ tone: 'warn', title: tlf('{0} is not a tradoor layout', file.name), body: 'Export one from Layouts to see what a layout file holds.' });
         return;
       }
-      if (!confirm(`Open ${next.name} from ${file.name}? The layout in use is replaced; save it first to keep it.`)) return;
+      if (!confirm(tlf('Open {0} from {1}? The layout in use is replaced; save it first to keep it.', next.name, file.name))) return;
       take(next);
       done();
     });

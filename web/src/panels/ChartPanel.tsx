@@ -47,7 +47,7 @@ import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
-import { tl, tlf } from '../lib/i18n';
+import { tl, tlf, tlx } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
 /** Steps a second a replay can play at. */
@@ -438,20 +438,20 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const filling = status?.filling;
     if (filling) {
       return {
-        text: filling.done > 0 ? `filling from Binance · back to ${formatClock(filling.back).slice(0, 5)}` : 'filling from Binance…',
+        text: filling.done > 0 ? tlf('filling from Binance · back to {0}', formatClock(filling.back).slice(0, 5)) : 'filling from Binance…',
         tip: "The last day's hours no tab had this market open, from Binance's trade history: the newest first, paced to keep within its limits, as far as its calls reach",
         // Done when the day is in, or the calls are spent: whichever comes first.
         progress: Math.max(filling.done / filling.of, filling.calls),
       };
     }
     if (fpLoading()) return { text: 'reading footprint…', tip: 'What this browser recorded, from its own storage', progress: 'busy' };
-    if (!status?.live) return { text: `footprint: connecting to ${venue}…`, tip: 'Trades come from the exchange itself, the same socket as the DOM and tape', progress: 'busy' };
+    if (!status?.live) return { text: tlf('footprint: connecting to {0}…', venue), tip: 'Trades come from the exchange itself, the same socket as the DOM and tape', progress: 'busy' };
     // Binance kept its history from this network: said, or the bars it would fill look like a footprint gone wrong.
     const stopped = status.stopped;
     if (stopped) {
-      const why = { refused: 'refuses its trade history to', throttled: 'is limiting calls from', unreachable: 'does not answer' }[stopped.why];
+      const why = { refused: 'Binance refuses its trade history to this network (a VPN?) · trying again at {0}', throttled: 'Binance is limiting calls from this network (a VPN?) · trying again at {0}', unreachable: 'Binance does not answer this network (a VPN?) · trying again at {0}' }[stopped.why];
       return {
-        text: `Binance ${why} this network (a VPN?) · trying again at ${formatClock(stopped.retry).slice(0, 5)}`,
+        text: tlf(why, formatClock(stopped.retry).slice(0, 5)),
         tip: 'Bars this browser did not record come from Binance\'s trade history, and none came: a VPN, a firewall or a region Binance does not serve keeps it away. Those bars stay candles until a call gets through.',
         progress: null,
         warn: true,
@@ -462,8 +462,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const at = Date.now() - since < 86_400_000 ? formatClock(since).slice(0, 5) : formatDateTime(since).slice(0, 16);
     const fills = /^Binance/.test(venue);
     return {
-      text: fills ? `footprint from this browser, since ${at}` : `footprint since ${at} · ${venue} keeps no trade history for earlier bars`,
-      tip: `Recorded in this browser while tradoor is open, kept ${recorderSettings().days} days: a bar with no cells is from before, or when it was closed.${fills ? " Binance's history fills the last day's gaps." : ''} Settings, General.`,
+      text: fills ? tlf('footprint from this browser, since {0}', at) : tlf('footprint since {0} · {1} keeps no trade history for earlier bars', at, venue),
+      tip: `${tlf('Recorded in this browser while tradoor is open, kept {0} days: a bar with no cells is from before, or when it was closed.', recorderSettings().days)}${fills ? ` ${tl("Binance's history fills the last day's gaps.")}` : ''} ${tl('Settings, General.')}`,
       progress: null,
     };
   };
@@ -904,7 +904,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         chart.created = true;
         if (paused()) send({ t: 'visible', id: sid, value: false });
       } catch (e) {
-        setStatus((s) => ({ ...s, loading: false, error: `this browser cannot draw off the main thread (${errorText(e)})` }));
+        setStatus((s) => ({ ...s, loading: false, error: tlf('this browser cannot draw off the main thread ({0})', errorText(e)) }));
       }
     }
     const observer = new ResizeObserver(() => {
@@ -1024,7 +1024,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           answered = true;
           setPing(`ping ${Date.now() - sentAt}ms · worker ${r.worker} up ${r.up}s · got ${r.got} · asked ${r.asked ?? '–'} · slots ${r.slots} · ${debugClient()} · canvases ${document.querySelectorAll('canvas').length}`);
         },
-        (e) => setPing(`ping failed: ${errorText(e)}`),
+        (e) => setPing(tlf('ping failed: {0}', errorText(e))),
       );
       setTimeout(() => !answered && setPing(`ping LOST (${new Date().toLocaleTimeString()})`), 1_500);
     }, 2_000);
@@ -1524,7 +1524,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   async function clearDrawings(record = true): Promise<void> {
     const list = drawings();
     const n = list.length;
-    if (n === 0 || (record && !confirm(`Remove all ${n} drawings on ${symbolOf(market())}, on every timeframe? Ctrl+Z brings them back.`))) return;
+    if (n === 0 || (record && !confirm(tlf('Remove all {0} drawings on {1}, on every timeframe? Ctrl+Z brings them back.', n, symbolOf(market()))))) return;
     if (record) history.record({ kind: 'clear', items: list.map((d) => ({ ref: history.ref(d.id), drawing: d })) });
     setDrawings([]);
     setSelected(null);
@@ -2051,7 +2051,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               {(item) => (
                 <button onClick={() => tpoSet(item.key, tpoOn(item.key) ? '0' : '1')}>
                   {tl(item.label)}
-                  <span class={tpoOn(item.key) ? 'bull' : 'dim'}>{tpoOn(item.key) ? 'on' : tl('off')}</span>
+                  <span class={tpoOn(item.key) ? 'bull' : 'dim'}>{tl(tpoOn(item.key) ? 'on' : 'off')}</span>
                 </button>
               )}
             </For>
@@ -2212,7 +2212,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         >
           {/* A hairline over the chart while the footprint is fetched or filled: how far, or that something is under way. */}
           <Show when={hand()?.error()} keyed>
-            {(e) => <div class="fp-error" role="status">{e.text}</div>}
+            {(e) => <div class="fp-error" role="status">{tl(e.text)}</div>}
           </Show>
           <Show when={fpProgress()}>
             {(p) => <div class="fp-progress" classList={{ busy: p().share === 'busy' }} style={{ width: p().share === 'busy' ? undefined : `${Math.max(2, Math.round((p().share as number) * 100))}%` }} />}
@@ -2272,7 +2272,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
           <Show when={tool() !== '' || selected() !== null || drawError() || replayPicking()}>
             <div class="hint" classList={{ 'over-replay': replayOpen() && !(footprintOn() && props.panel.footprintStats === true) }}>
-              {replayPicking() ? tlf('{0} the bar to replay from: every bar after it is hidden{1}', mobile() ? tl('Tap') : tl('Click'), mobile() ? '' : ' · esc cancels') : tool() ? (mobile() && engineKind(tool()) !== 'brush' ? TOUCH_STEPS : TOOL_STEPS[tool()]) : selected() !== null ? tl('Drawing selected · double-click for settings · Delete removes it, esc deselects') : ''}
+              {replayPicking() ? tlf('{0} the bar to replay from: every bar after it is hidden{1}', mobile() ? tl('Tap') : tl('Click'), mobile() ? '' : ' · esc cancels') : tool() ? tl(mobile() && engineKind(tool()) !== 'brush' ? TOUCH_STEPS : TOOL_STEPS[tool()]) : selected() !== null ? tl('Drawing selected · double-click for settings · Delete removes it, esc deselects') : ''}
               <Show when={drawError()}>{(err) => <span class="warn"> ▲ {err()}</span>}</Show>
             </div>
           </Show>
@@ -2362,7 +2362,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <Show when={exitDrag()}>
             {(d) => (
               <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl' }} style={{ top: `${d().y}px`, left: `${plotLeft()}px`, width: `${axisX()}px` }}>
-                <span>{d().text}</span>
+                <span>{tl(d().text)}</span>
               </div>
             )}
           </Show>
@@ -2416,7 +2416,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <Show when={fpNote()}>
                   {(note) => (
                     <span class="dim" classList={{ warn: note().warn }} data-tip={note().tip}>
-                      {` · ${note().text}`}
+                      {` · ${tl(note().text)}`}
                     </span>
                   )}
                 </Show>
@@ -2761,8 +2761,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <span class="spacer" />
         <Show when={status().error}>{(err) => <span class="warn" data-tip={err()}>▲ {err()} · </span>}</Show>
         <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Seconds: a month kept by the server for BTC and ETH, elsewhere built from live trades' : 'Candles from the exchange; this market is not archived here'}>
-          {status().loading ? 'loading… · ' : ''}
-          {status().bars.toLocaleString('en-US')} {tl('bars')}{status().source ? ` · ${status().source}` : ''} · {zoneLabel()}
+          {status().loading ? tl('loading… · ') : ''}
+          {status().bars.toLocaleString('en-US')} {tl('bars')}{status().source ? ` · ${tlx('source', status().source!)}` : ''} · {zoneLabel()}
         </span>
         {/* With more than one thing on screen: this chart alone, and back. */}
         <Show when={!props.training && !mobile() && doc.root.kind === 'split'}>

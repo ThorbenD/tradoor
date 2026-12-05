@@ -10,7 +10,7 @@ import { arrange, countdown, dayName, isDue, nextOf, shiftDay, surprise } from '
 import { formatDateTime, formatHm, timeZone, zoneLabel } from '../lib/timezone';
 import type { EconPanelState } from '../workspace/model';
 import { patchPanel } from '../workspace/store';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { Segmented } from '../components/controls';
 
 const SETTLED_MS = 60_000;
@@ -135,7 +135,7 @@ export function EconPanel(props: { panel: EconPanelState }) {
   const dayHead = (key: string) => (key === today() ? 'Today' : key === shiftDay(today(), 1) ? 'Tomorrow' : key === shiftDay(today(), -1) ? 'Yesterday' : '');
   const tip = (e: EconEvent) => {
     const side = surprise(e.actual, e.forecast);
-    const parts = [e.actual && `Actual ${e.actual}${side > 0 ? ', above forecast' : side < 0 ? ', below forecast' : ''}`, e.forecast && `Forecast ${e.forecast}`, e.previous && `Previous ${e.previous}`].filter(Boolean);
+    const parts = [e.actual && `${tlf('Actual {0}', e.actual)}${side > 0 ? tl(', above forecast') : side < 0 ? tl(', below forecast') : ''}`, e.forecast && tlf('Forecast {0}', e.forecast), e.previous && tlf('Previous {0}', e.previous)].filter(Boolean);
     return [e.title, ...parts].join(' | ');
   };
   const setScope = (value: 'all' | 'core') => patchPanel(props.panel.id, { scope: value });

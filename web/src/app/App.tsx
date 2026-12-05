@@ -52,7 +52,7 @@ import {
   update,
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
-import { tl, tlf } from '../lib/i18n';
+import { tl, tlf, tlx } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
@@ -118,7 +118,7 @@ function commands(): Command[] {
   for (const type of PANEL_TYPES) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
   if (focus) {
     list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
-    for (const color of LINK_COLORS) list.push({ group: 'Link', label: `Link this panel to ${color}`, run: () => setPanelLink(focus.id, color) });
+    for (const color of LINK_COLORS) list.push({ group: 'Link', label: tlf('Link this panel to {0}', tlx('color', color)), run: () => setPanelLink(focus.id, color) });
     list.push({ group: 'Panel', label: `Close ${panelTitle(focus)}`, run: () => update((d) => removePanel(d, focus.id)) });
   }
   list.push(
@@ -406,7 +406,7 @@ function StatusBar() {
         {([key, label]) => (
           <span class="hint-key">
             <kbd>{key}</kbd>
-            {label}
+            {tlx('status', label!)}
           </span>
         )}
       </For>

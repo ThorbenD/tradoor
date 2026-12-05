@@ -208,7 +208,7 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
                         <Show when={v.market && parseMarket(v.market) && symbolOf(v.market) !== ticker() ? symbolOf(v.market) : null}>{(sym) => <span class="dim">{sym()}</span>}</Show>
                       </td>
                       <td>
-                        <span class={`conn ${state()}`}>{STATUS_LABEL[state()]}</span>
+                        <span class={`conn ${state()}`}>{tl(STATUS_LABEL[state()])}</span>
                       </td>
                       <td class="num">{v.market ? `${perVenue(v.venue).length} · ${usd(sum(perVenue(v.venue)))}` : '—'}</td>
                     </tr>

@@ -240,11 +240,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     setMenu(false);
     f().catch(failed(what));
   };
-  const triggered = (n: number) => `${n} triggered alert${n === 1 ? '' : 's'}`;
+  const triggered = (n: number) => tlf(n === 1 ? '{0} triggered alert' : '{0} triggered alerts', n);
   const entries = (n: number) => `${n} log ${n === 1 ? 'entry' : 'entries'}`;
   const restartTriggered = run(restartAllAlerts, 'Alerts not restarted');
   const deleteTriggered = () => {
-    if (confirm(`Delete ${triggered(stopped())}?`)) run(() => clearAlerts('stopped'), 'Alerts not deleted')();
+    if (confirm(tlf('Delete {0}?', triggered(stopped())))) run(() => clearAlerts('stopped'), 'Alerts not deleted')();
     else setMenu(false);
   };
   const clearLog = () => {
@@ -323,7 +323,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               <button
                 disabled={!alertState.alerts.length}
                 onClick={() => {
-                  if (!confirm(`Delete all ${alertState.alerts.length} alerts?`)) return;
+                  if (!confirm(tlf('Delete all {0} alerts?', alertState.alerts.length))) return;
                   run(() => clearAlerts('all'), 'Alerts not deleted')();
                 }}
               >

@@ -221,7 +221,7 @@ export function PositionTicket(props: {
 
       <div class="tlegs">
         <div class="tlegs-head">
-          <span class="tlabel tlegs-title">Partials &amp; averaging</span>
+          <span class="tlabel tlegs-title">{tl('Partials & averaging')}</span>
           <span class="grow" />
           <For each={LEG_GROUPS}>
             {(g) => (
@@ -265,7 +265,7 @@ export function PositionTicket(props: {
           when={!settled()}
           fallback={
             <p class="tnote num">
-              {STATUS_LABEL[trade()!.status]} {stamp(trade()!.closedAt)} · {money(pnl(trade()!))} · {rText(rMultiple(trade()!))}
+              {tl(STATUS_LABEL[trade()!.status])} {stamp(trade()!.closedAt)} · {money(pnl(trade()!))} · {rText(rMultiple(trade()!))}
             </p>
           }
         >
@@ -283,7 +283,7 @@ export function PositionTicket(props: {
         {(t) => (
           <div class="tstatus num">
             <span class="tlabel">{tl('Journal')}</span>
-            <span>{STATUS_LABEL[t().status]}</span>
+            <span>{tl(STATUS_LABEL[t().status])}</span>
             <Show when={t().status === 'planned'}>
               <span class="dim">{tl('waiting for the entry')}</span>
             </Show>
@@ -293,7 +293,7 @@ export function PositionTicket(props: {
             <For each={t().fills.filter((f) => f.kind !== 'entry')}>
               {(f) => (
                 <span class="dim">
-                  {FILL_LABEL[f.kind]} {qtyText(f.qty / lot())} @ {round(f.price)} · {stamp(f.at)}
+                  {tl(FILL_LABEL[f.kind])} {qtyText(f.qty / lot())} @ {round(f.price)} · {stamp(f.at)}
                 </span>
               )}
             </For>

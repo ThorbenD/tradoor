@@ -348,7 +348,7 @@ export function Messenger(props: { onClose(): void }) {
       </footer>
       <p class="msgr-hint">
         {tl('$BTC shows its live price · no links')}
-        <Show when={!as()}>{session() ? ' · choose a username in Settings to write as @name' : ' · sign in with Telegram and choose a username to write as @name'}</Show>
+        <Show when={!as()}>{tl(session() ? ' · choose a username in Settings to write as @name' : ' · sign in with Telegram and choose a username to write as @name')}</Show>
       </p>
     </section>
   );

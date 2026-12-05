@@ -32,7 +32,7 @@ export function LayoutPicker(props: { onClose(): void }) {
   const counts = [...new Set(TEMPLATES.map((t) => t.count))];
   const pick = (t: Template) => {
     const n = surplus(doc, t);
-    if (n > 0 && !confirm(`This layout has room for ${t.count} chart${t.count > 1 ? 's' : ''}: the last ${n} will be closed. Their drawings stay with their tickers.`)) return;
+    if (n > 0 && !confirm(tlf(t.count > 1 ? 'This layout has room for {0} charts: the last {1} will be closed. Their drawings stay with their tickers.' : 'This layout has room for {0} chart: the last {1} will be closed. Their drawings stay with their tickers.', t.count, n))) return;
     update((d) => void applyTemplate(d, t));
     props.onClose();
   };

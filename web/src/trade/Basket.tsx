@@ -11,6 +11,7 @@ import { toast } from '../lib/toasts';
 import { order, placeOf, trade } from './client';
 import { coins, usd } from './format';
 import type { AccountRef, Position } from './protocol';
+import { tl, tlf } from '../lib/i18n';
 
 interface Leg {
   account: string;
@@ -106,7 +107,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     );
     setOpened([...opened(), ...done]);
     setBusy(false);
-    toast({ tone: errors.length ? 'warn' : 'info', title: errors.length ? 'Basket opened in part' : 'Basket opened', body: errors.length ? errors.join('; ') : `${legs().length} legs, ${usd(money)}` });
+    toast({ tone: errors.length ? 'warn' : 'info', title: errors.length ? 'Basket opened in part' : 'Basket opened', body: errors.length ? errors.join('; ') : tlf('{0} legs, {1}', legs().length, usd(money)) });
   };
 
   // Not the coins' whole positions (it closed a long the basket never opened): what it opened,
@@ -139,7 +140,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     <div class="om-basket">
       <Show when={saved().length}>
         <div class="om-shares">
-          <span class="dim">Kept</span>
+          <span class="dim">{tl('Kept')}</span>
           <For each={saved()}>
             {(b) => (
               <button class="tb" onClick={() => (setLegs(b.legs), setName(b.name))}>
@@ -154,8 +155,8 @@ export function Basket(props: { account: AccountRef; coin: string }) {
         {(l, i) => (
           <div class="om-leg">
             <select value={l().long ? 'long' : 'short'} onChange={(e) => set(i, { long: e.currentTarget.value === 'long' })} classList={{ bull: l().long, bear: !l().long }}>
-              <option value="long">Long</option>
-              <option value="short">Short</option>
+              <option value="long">{tl('Long')}</option>
+              <option value="short">{tl('Short')}</option>
             </select>
             <select value={l().coin} onChange={(e) => set(i, { coin: e.currentTarget.value })}>
               <For each={coinsOf(l().account)}>{(c) => <option value={c}>{c}</option>}</For>
@@ -175,30 +176,30 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       </Index>
       <div class="om-shares">
         <button class="om-when-add" onClick={() => setLegs([...legs(), { account: props.account.id, coin: props.coin, long: true, weight: 10 }])}>
-          + A leg
+          + {tl('A leg')}
         </button>
         <span class="spacer" />
         <span class="dim num" classList={{ warn: Math.abs(total() - 100) > 0.01 }}>
-          {total()}% {Math.abs(total() - 100) > 0.01 ? '(shared out as the weights stand)' : ''}
+          {total()}% {Math.abs(total() - 100) > 0.01 ? tl('(shared out as the weights stand)') : ''}
         </span>
       </div>
       <label class="om-field">
-        <span>Size</span>
+        <span>{tl('Size')}</span>
         <input class="om-input num" inputmode="decimal" value={size()} onInput={(e) => setSize(e.currentTarget.value)} />
-        <span class="dim">USD in all</span>
+        <span class="dim">{tl('USD in all')}</span>
       </label>
       <div class="om-sides">
         <button class="om-buy" disabled={busy() || !trading().length} onClick={() => void open()}>
-          Open the basket
+          {tl('Open the basket')}
         </button>
         <button class="om-sell" disabled={busy() || !trading().length} onClick={() => void close()}>
-          Close the basket
+          {tl('Close the basket')}
         </button>
       </div>
       <div class="om-row">
-        <input class="om-input" placeholder="Name it to keep it" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+        <input class="om-input" placeholder={tl('Name it to keep it')} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         <button class="dbtn" disabled={!name().trim()} onClick={save}>
-          Keep
+          {tl('Keep')}
         </button>
       </div>
     </div>
@@ -218,11 +219,11 @@ export function Hedge(props: { account: AccountRef; position: Position }) {
     setBusy(true);
     const no = await order(props.account.id, { coin: coin(), buy: props.position.size < 0, size: worth() / px, kind: 'market' });
     setBusy(false);
-    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? `${props.position.size < 0 ? 'Long' : 'Short'} ${usd(worth())} of ${coin()} against the ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}` });
+    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? tlf('{0} {1} of {2} against the {3} {4}', tl(props.position.size < 0 ? 'Long' : 'Short'), usd(worth()), coin(), props.position.coin, tl(props.position.size > 0 ? 'long' : 'short')) });
   };
   return (
     <div class="om-hedge">
-      <span class="dim">Hedge with</span>
+      <span class="dim">{tl('Hedge with')}</span>
       <select value={coin()} onChange={(e) => setCoin(e.currentTarget.value)}>
         <For each={coins()}>{(c) => <option value={c}>{c}</option>}</For>
       </select>
@@ -230,7 +231,7 @@ export function Hedge(props: { account: AccountRef; position: Position }) {
       <span class="num">{share()}%</span>
       <span class="num dim">{usd(worth())}</span>
       <button class="dbtn" disabled={busy()} onClick={() => void go()}>
-        {props.position.size > 0 ? 'Short' : 'Long'} it
+        {tl(props.position.size > 0 ? 'Short it' : 'Long it')}
       </button>
     </div>
   );

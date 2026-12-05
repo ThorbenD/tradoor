@@ -33,11 +33,11 @@ const TapePanel = lazy(() => import('../panels/TapePanel').then((m) => ({ defaul
 const MIN_CELL = 90;
 
 export function panelTitle(p: Panel): string {
-  if (p.type === 'watchlist') return 'Watchlist';
-  if (p.type === 'alerts') return 'Alerts';
+  if (p.type === 'watchlist') return tl('Watchlist');
+  if (p.type === 'alerts') return tl('Alerts');
   // Flow and Signal list what the server follows, whatever chart they drive.
-  if (p.type === 'flow') return 'Flow';
-  if (p.type === 'signals') return 'Signal';
+  if (p.type === 'flow') return tl('Flow');
+  if (p.type === 'signals') return tl('Signal');
   if (p.type === 'econ' || p.type === 'positions') return tl(PANEL_TITLE[p.type]);
   // Every trade and the book now: no timeframe to them.
   if (p.type === 'dom' || p.type === 'tape' || p.type === 'trade') return `${tl(PANEL_TITLE[p.type])} · ${symbolOf(marketOf(p))}`;

@@ -33,6 +33,7 @@ import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
 import { doc, focusPanel, marketOf, setPanelMarket, update } from '../workspace/store';
 import { MarketButton } from './common';
+import { tl, tlf, tlx } from '../lib/i18n';
 
 /** The account a panel trades with, kept in this browser as the accounts are. */
 export function useAccount(panelId: string, onlyTrading = false) {
@@ -60,14 +61,14 @@ export default function TradePanel(props: { panel: TradePanelState }) {
           <AccountSwitcher value={account()} onPick={pick} />
         </Show>
       </div>
-      <Show when={trade.ready()} fallback={<p class="empty">Opening the accounts…</p>}>
+      <Show when={trade.ready()} fallback={<p class="empty">{tl('Opening the accounts…')}</p>}>
         <Show
           when={account()}
           fallback={
             <div class="om-start">
-              <p>{session() || import.meta.env.DEV ? 'No trading account in this browser yet.' : 'Sign in with Telegram to add a trading account.'}</p>
+              <p>{session() || import.meta.env.DEV ? tl('No trading account in this browser yet.') : tl('Sign in with Telegram to add a trading account.')}</p>
               <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV))}>
-                {session() || import.meta.env.DEV ? 'Add an account' : 'Sign in'}
+                {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
               </button>
             </div>
           }
@@ -119,7 +120,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
                   {(a) => (
                     <button role="option" aria-selected={props.value?.id === a.id} classList={{ cur: props.value?.id === a.id }} onClick={() => (props.onPick(a.id), setOpen(false))}>
                       <span class="grow">{a.label}</span>
-                      <span class="dim num">{trade.states()[a.id] ? usd(trade.states()[a.id]!.value) : a.mode === 'watch' ? 'watch' : ''}</span>
+                      <span class="dim num">{trade.states()[a.id] ? usd(trade.states()[a.id]!.value) : a.mode === 'watch' ? tl('watch') : ''}</span>
                     </button>
                   )}
                 </For>
@@ -127,7 +128,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
             )}
           </For>
           <hr />
-          <button onClick={() => (setOpen(false), manageAccounts())}>Manage accounts…</button>
+          <button onClick={() => (setOpen(false), manageAccounts())}>{tl('Manage accounts…')}</button>
         </div>
       </Show>
     </span>
@@ -138,14 +139,14 @@ export function AccountPicker(props: { value: string; onPick: (id: string) => vo
   return (
     <select class="om-pick" data-tip="Which account" value={props.value} onChange={(e) => props.onPick(e.currentTarget.value)}>
       <Show when={props.all}>
-        <option value="">All accounts</option>
+        <option value="">{tl('All accounts')}</option>
       </Show>
       <For each={trade.accounts()}>
         {(a) => (
           <option value={a.id}>
             {a.label} · {VENUE_NAME[a.venue]}
-            {a.network === 'testnet' ? ' testnet' : ''}
-            {a.mode === 'watch' ? ' · watch' : ''}
+            {a.network === 'testnet' ? ` ${tl('testnet')}` : ''}
+            {a.mode === 'watch' ? ` ${tl('· watch')}` : ''}
           </option>
         )}
       </For>
@@ -159,14 +160,14 @@ function AccountLine(props: { account: AccountRef }) {
   const link = () => trade.links()[placeOf(a())] ?? 'closed';
   return (
     <div class="om-acctline">
-      <span class={`om-dot ${link()}`} data-tip={`The line to ${VENUE_NAME[a().venue]}: ${link()}`} />
+      <span class={`om-dot ${link()}`} data-tip={tlf('The line to {0}: {1}', VENUE_NAME[a().venue], tl(link()))} />
       <span>{VENUE_NAME[a().venue]}</span>
       <Show when={a().network === 'testnet'}>
         <span class="om-testnet">Testnet</span>
       </Show>
       <span class="num dim">{short(a().owner)}</span>
       <Show when={a().mode === 'watch'}>
-        <span class="badge">watch</span>
+        <span class="badge">{tl('watch')}</span>
       </Show>
     </div>
   );
@@ -182,10 +183,10 @@ export function Unlock() {
   };
   return (
     <div class="om-unlock">
-      <span>The keys are locked.</span>
-      <input class="om-input" type="password" placeholder="Passphrase" value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
+      <span>{tl('The keys are locked.')}</span>
+      <input class="om-input" type="password" placeholder={tl('Passphrase')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
       <button class="dbtn" onClick={() => void go()}>
-        Unlock
+        {tl('Unlock')}
       </button>
       <Show when={error()}>
         <span class="warn">{error()}</span>
@@ -215,7 +216,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const c = coin();
     if (!c) return;
     const m = await venueMarket(a(), c);
-    if (!m) return toast({ tone: 'warn', title: 'No DOM for it', body: `tradoor has no ${VENUE_NAME[a().venue]} ${c} market to draw` });
+    if (!m) return toast({ tone: 'warn', title: 'No DOM for it', body: tlf('tradoor has no {0} {1} market to draw', VENUE_NAME[a().venue], c) });
     const held = domOf(a().id);
     if (held) {
       setPanelMarket(held.id, m);
@@ -395,7 +396,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       <Show when={locked()}>
         <Unlock />
       </Show>
-      <Show when={coin()} fallback={<p class="empty">{known() ? `${VENUE_NAME[a().venue]} has no ${symbolOf(props.market)} perpetual to trade.` : trade.down()[placeOf(a())] ? `${VENUE_NAME[a().venue]}${a().network === 'testnet' ? ' testnet' : ''} is not answering (${trade.down()[placeOf(a())]}). Trying again every 15 seconds…` : `Reading ${VENUE_NAME[a().venue]}'s markets…`}</p>}>
+      <Show when={coin()} fallback={<p class="empty">{known() ? tlf('{0} has no {1} perpetual to trade.', VENUE_NAME[a().venue], symbolOf(props.market)) : trade.down()[placeOf(a())] ? tlf('{0} is not answering ({1}). Trying again every 15 seconds…', `${VENUE_NAME[a().venue]}${a().network === 'testnet' ? ' testnet' : ''}`, trade.down()[placeOf(a())]) : tlf("Reading {0}'s markets…", VENUE_NAME[a().venue])}</p>}>
         <div class="om-quote">
           <span class="om-coin">{coin()}-PERP</span>
           <span class="num bull" data-tip="Best bid">
@@ -405,11 +406,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             {price(book()?.ask)}
           </span>
           <span class="spacer" />
-          <button class="tb" data-tip={`A DOM of ${VENUE_NAME[a().venue]}'s own ${a().network === 'testnet' ? 'testnet ' : ''}book for this coin, in a tab of its own: click a bid to buy, an ask to sell`} onClick={() => void openDom()}>
+          <button class="tb" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
             DOM
           </button>
           <button class="tb" disabled={watching()} data-tip="Leverage for this coin, and cross or isolated margin" onClick={() => (setLevValue(data()?.leverage || 10), setLevCross(data()?.cross ?? true), setLevOpen(!levOpen()))}>
-            {data()?.leverage ? `${data()!.cross ? 'Cross' : 'Isolated'} ${data()!.leverage}×` : 'Leverage'}
+            {data()?.leverage ? `${tl(data()!.cross ? 'Cross' : 'Isolated')} ${data()!.leverage}×` : tl('Leverage')}
           </button>
         </div>
         <Show when={levOpen()}>
@@ -417,8 +418,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             <input type="range" min="1" max={info()?.maxLeverage ?? 20} value={levValue()} onInput={(e) => setLevValue(Number(e.currentTarget.value))} />
             <span class="num">{levValue()}×</span>
             <select value={levCross() ? 'cross' : 'isolated'} onChange={(e) => setLevCross(e.currentTarget.value === 'cross')}>
-              <option value="cross">Cross</option>
-              <option value="isolated">Isolated</option>
+              <option value="cross">{tl('Cross')}</option>
+              <option value="isolated">{tl('Isolated')}</option>
             </select>
             <button
               class="dbtn"
@@ -431,50 +432,50 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
                 if (!no) setLevOpen(false);
               }}
             >
-              Set
+              {tlx('button', 'Set')}
             </button>
           </div>
         </Show>
-        <div class="om-seg om-kinds" role="tablist" aria-label="Order kind">
+        <div class="om-seg om-kinds" role="tablist" aria-label={tl('Order kind')}>
           <For each={['market', 'limit', 'stop'] as const}>
             {(k) => (
               <button role="tab" aria-selected={!algo() && !basket() && kind() === k} classList={{ on: !algo() && !basket() && kind() === k }} onClick={() => setKind(k)}>
-                {k === 'market' ? 'Market' : k === 'limit' ? 'Limit' : 'Stop'}
+                {k === 'market' ? tl('Market') : k === 'limit' ? tl('Limit') : tlx('order', 'Stop')}
               </button>
             )}
           </For>
           <For each={ALGO_KINDS}>
             {(k) => (
               <button role="tab" aria-selected={algo() === k.id} classList={{ on: algo() === k.id, algo: true }} data-tip={k.tip} onClick={() => pickAlgo(k.id)}>
-                {k.label}
+                {tl(k.label)}
               </button>
             )}
           </For>
           <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
-            Basket
+            {tl('Basket')}
           </button>
         </div>
         <Show when={!basket()} fallback={<Basket account={a()} coin={coin()!} />}>
         <Show when={!algo() && kind() === 'stop'}>
           <label class="om-field">
-            <span>Trigger</span>
+            <span>{tlx('order', 'Trigger')}</span>
             <input class="om-input num" inputmode="decimal" placeholder={price(mid())} value={trigger()} onInput={(e) => setTrigger(e.currentTarget.value)} {...picked(setTrigger)} data-tip="Type it, or click the chart for a price" />
           </label>
           <label class="om-check">
-            <input type="checkbox" checked={stopLimit()} onChange={(e) => setStopLimit(e.currentTarget.checked)} /> A limit once triggered
+            <input type="checkbox" checked={stopLimit()} onChange={(e) => setStopLimit(e.currentTarget.checked)} /> {tl('A limit once triggered')}
           </label>
         </Show>
         <Show when={!algo() && (kind() === 'limit' || (kind() === 'stop' && stopLimit()))}>
           <label class="om-field">
-            <span>Price</span>
-            <input class="om-input num" inputmode="decimal" placeholder="Price" value={limitPx()} onInput={(e) => setLimitPx(e.currentTarget.value)} {...picked(setLimitPx)} data-tip="Type it, or click the chart for a price" />
+            <span>{tl('Price')}</span>
+            <input class="om-input num" inputmode="decimal" placeholder={tl('Price')} value={limitPx()} onInput={(e) => setLimitPx(e.currentTarget.value)} {...picked(setLimitPx)} data-tip="Type it, or click the chart for a price" />
             <button class="tb" data-tip="The middle of the book" onClick={() => mid() > 0 && setLimitPx(String(Number(mid().toPrecision(6))))}>
-              Mid
+              {tl('Mid')}
             </button>
           </label>
         </Show>
         <label class="om-field">
-          <span>Size</span>
+          <span>{tl('Size')}</span>
           <input class="om-input num" inputmode="decimal" placeholder="0" value={amount()} onInput={(e) => setAmount(e.currentTarget.value)} />
           <select value={unit()} onChange={(e) => (setUnit(e.currentTarget.value as Unit), setAmount(''))}>
             <option value="usd">USD</option>
@@ -484,28 +485,28 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         <div class="om-shares">
           <For each={[0.1, 0.25, 0.5, 1]}>
             {(f) => (
-              <button class="tb" data-tip={`${f * 100}% of the margin available, times the leverage`} disabled={!(state()?.withdrawable ?? 0)} onClick={() => share(f)}>
+              <button class="tb" data-tip={tlf('{0}% of the margin available, times the leverage', f * 100)} disabled={!(state()?.withdrawable ?? 0)} onClick={() => share(f)}>
                 {f * 100}%
               </button>
             )}
           </For>
           <span class="spacer" />
-          <span class="dim num">{size() > 0 ? `${coins(size(), dec())} ${coin()} · ${usd(worth())}${(data()?.leverage ?? 0) > 0 ? ` · margin ${usd(worth() / data()!.leverage)}` : ''}` : ''}</span>
+          <span class="dim num">{size() > 0 ? `${coins(size(), dec())} ${coin()} · ${usd(worth())}${(data()?.leverage ?? 0) > 0 ? ` · ${tl('margin')} ${usd(worth() / data()!.leverage)}` : ''}` : ''}</span>
         </div>
         <Show when={estimate()}>
           {(e) => (
-            <div class="om-est num" data-tip={`Walked down ${VENUE_NAME[a().venue]}'s ${a().network === 'testnet' ? 'testnet ' : ''}book, level by level, for this size. Past your ${pct(e().guard, false)} slippage guard the rest is cancelled.`}>
-              <span class="om-est-k">Est. fill</span>
+            <div class="om-est num" data-tip={tlf(a().network === 'testnet' ? "Walked down {0}'s testnet book, level by level, for this size. Past your {1} slippage guard the rest is cancelled." : "Walked down {0}'s book, level by level, for this size. Past your {1} slippage guard the rest is cancelled.", VENUE_NAME[a().venue], pct(e().guard, false))}>
+              <span class="om-est-k">{tl('Est. fill')}</span>
               <For each={[['Buy', e().buy], ['Sell', e().sell]] as const}>
                 {([side, f]) => (
                   <span class="om-est-side" classList={{ warn: !!f && (f.capped || f.filled < 1 || f.slip > 0.0025) }}>
-                    <span class={side === 'Buy' ? 'bull' : 'bear'}>{side}</span> {f ? price(f.avg) : '—'}
+                    <span class={side === 'Buy' ? 'bull' : 'bear'}>{tl(side)}</span> {f ? price(f.avg) : '—'}
                     <Show when={f}>
                       {(x) => (
                         <span class="dim">
                           {' '}
                           {side === 'Buy' ? '+' : '−'}
-                          {(x().slip * 100).toFixed(2)}%{x().filled < 1 ? ` · ${Math.round(x().filled * 100)}% fills` : ''}
+                          {(x().slip * 100).toFixed(2)}%{x().filled < 1 ? ` · ${tlf('{0}% fills', Math.round(x().filled * 100))}` : ''}
                         </span>
                       )}
                     </Show>
@@ -517,18 +518,18 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         </Show>
         <div class="om-opts">
           <label class="om-check" data-tip="Only makes the position smaller: never opens or adds">
-            <input type="checkbox" checked={reduce()} onChange={(e) => setReduce(e.currentTarget.checked)} /> Reduce only
+            <input type="checkbox" checked={reduce()} onChange={(e) => setReduce(e.currentTarget.checked)} /> {tl('Reduce only')}
           </label>
           <Show when={!algo() && kind() === 'limit'}>
             <label class="om-check" data-tip="Rests on the book or is cancelled: never takes, so it pays the maker fee">
-              <input type="checkbox" checked={post()} onChange={(e) => (setPost(e.currentTarget.checked), e.currentTarget.checked && setIoc(false))} /> Post only
+              <input type="checkbox" checked={post()} onChange={(e) => (setPost(e.currentTarget.checked), e.currentTarget.checked && setIoc(false))} /> {tl('Post only')}
             </label>
             <label class="om-check" data-tip="Immediate or cancel: what does not fill at once is cancelled">
               <input type="checkbox" checked={ioc()} onChange={(e) => (setIoc(e.currentTarget.checked), e.currentTarget.checked && setPost(false))} /> IOC
             </label>
           </Show>
           <label class="om-check" data-tip="Held until a price, a ratio, a candle or a time says so">
-            <input type="checkbox" checked={when.on()} onChange={(e) => when.setOn(e.currentTarget.checked)} /> Only when…
+            <input type="checkbox" checked={when.on()} onChange={(e) => when.setOn(e.currentTarget.checked)} /> {tl('Only when…')}
           </label>
           <Show when={!algo() && !reduce()}>
             <label class="om-check" data-tip="A take profit and a stop, live once the entry fills">
@@ -543,11 +544,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           <div class="om-exits">
             <label class="om-field">
               <span class="bull">TP</span>
-              <input class="om-input num" inputmode="decimal" placeholder="Take profit" value={tp()} onInput={(e) => setTp(e.currentTarget.value)} {...picked(setTp)} />
+              <input class="om-input num" inputmode="decimal" placeholder={tl('Take profit')} value={tp()} onInput={(e) => setTp(e.currentTarget.value)} {...picked(setTp)} />
             </label>
             <label class="om-field">
               <span class="bear">SL</span>
-              <input class="om-input num" inputmode="decimal" placeholder="Stop loss" value={sl()} onInput={(e) => setSl(e.currentTarget.value)} {...picked(setSl)} />
+              <input class="om-input num" inputmode="decimal" placeholder={tl('Stop loss')} value={sl()} onInput={(e) => setSl(e.currentTarget.value)} {...picked(setSl)} />
             </label>
           </div>
         </Show>
@@ -556,10 +557,10 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           fallback={
             <div class="om-sides">
               <button class="om-buy" disabled={busy() || watching() || locked()} onClick={() => void send(true)}>
-                Buy / Long
+                {tl('Buy / Long')}
               </button>
               <button class="om-sell" disabled={busy() || watching() || locked()} onClick={() => void send(false)}>
-                Sell / Short
+                {tl('Sell / Short')}
               </button>
             </div>
           }
@@ -568,23 +569,23 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         </Show>
         </Show>
         <Show when={watching()}>
-          <p class="dim om-note">Watching only: this account has no key to send orders with.</p>
+          <p class="dim om-note">{tl('Watching only: this account has no key to send orders with.')}</p>
         </Show>
         <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {l().text}</p>}</Show>
         <Show when={position()}>
           {(p) => (
             <div class="om-pos num">
-              <span classList={{ bull: p().size > 0, bear: p().size < 0 }}>{p().size > 0 ? 'Long' : 'Short'}</span> {coins(p().size, dec())} @ {price(p().entry)}
+              <span classList={{ bull: p().size > 0, bear: p().size < 0 }}>{p().size > 0 ? tl('Long') : tl('Short')}</span> {coins(p().size, dec())} @ {price(p().entry)}
               <span classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
                 {usd(p().pnl, true)} ({pct(p().roe)})
               </span>
               <Show when={p().liquidation}>
-                <span class="dim">liq {price(p().liquidation)}</span>
+                <span class="dim">{tl('liq')} {price(p().liquidation)}</span>
               </Show>
               <Show when={!watching()}>
                 <span class="spacer" />
                 <button class="tb" classList={{ on: hedge() }} data-tip="Cover it with the other side of another coin" onClick={() => setHedge(!hedge())}>
-                  Hedge
+                  {tl('Hedge')}
                 </button>
               </Show>
             </div>
@@ -595,11 +596,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       <Show when={state()}>
         {(s) => (
           <dl class="om-summary num">
-            <dt>Account</dt>
+            <dt>{tl('Account')}</dt>
             <dd>{usd(s().value)}</dd>
-            <dt>Margin used</dt>
+            <dt>{tl('Margin used')}</dt>
             <dd>{usd(s().marginUsed)}</dd>
-            <dt>Available</dt>
+            <dt>{tl('Available')}</dt>
             <dd>{usd(s().withdrawable)}</dd>
           </dl>
         )}

@@ -20,6 +20,7 @@ import { AlgoList } from '../trade/AlgoForm';
 import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { pickPrice } from '../app/ui';
+import { tl, tlf, tlx } from '../lib/i18n';
 
 /** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
 function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
@@ -27,12 +28,12 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
     const chart = targetChart();
     const m = await venueMarket(props.a, props.coin);
     if (!chart) return toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
-    if (!m) return toast({ tone: 'warn', title: `No ${props.coin} chart`, body: `tradoor has no market for ${props.coin} on this exchange` });
+    if (!m) return toast({ tone: 'warn', title: tlf('No {0} chart', props.coin), body: tlf('tradoor has no market for {0} on this exchange', props.coin) });
     setPanelMarket(chart.id, m);
   };
   return (
-    <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : props.long ? 'Long' : 'Short'}>
-      <button class="om-coinlink" data-tip={`Show ${props.coin} on the chart`} onClick={() => void show()}>
+    <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
+      <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
         {props.coin}
       </button>
       {props.children}
@@ -77,7 +78,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
         <For each={TABS}>
           {(t) => (
             <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
-              {t.label}
+              {tl(t.label)}
               <Show when={t.id === 'positions' && positions().length > 0}>
                 <span class="om-n">{positions().length}</span>
               </Show>
@@ -102,7 +103,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
             when={confirm()}
             fallback={
               <button class="tb om-kill" data-tip={chosen() ? "Cancel this account's orders and close its positions at the market" : 'Cancel every order and close every position, in every account that trades'} onClick={() => setConfirm(true)}>
-                Kill switch
+                {tl('Kill switch')}
               </button>
             }
           >
@@ -117,16 +118,16 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
                 toast(no ? { tone: 'warn', title: 'Not all closed', body: no } : { tone: 'info', title: 'Kill switch', body: 'Every order cancelled, every position closed' }, no ? 12_000 : 5_000);
               }}
             >
-              {chosen() ? 'Cancel all and close all?' : 'Every account: cancel all and close all?'}
+              {chosen() ? tl('Cancel all and close all?') : tl('Every account: cancel all and close all?')}
             </button>
             <button class="tb" onClick={() => setConfirm(false)}>
-              No
+              {tl('No')}
             </button>
           </Show>
         </Show>
       </div>
-      <Show when={trade.ready()} fallback={<p class="empty">Opening the accounts…</p>}>
-        <Show when={trade.accounts().length} fallback={<p class="empty">Add an account in a Trade panel (its Accounts button) to see its positions here.</p>}>
+      <Show when={trade.ready()} fallback={<p class="empty">{tl('Opening the accounts…')}</p>}>
+        <Show when={trade.accounts().length} fallback={<p class="empty">{tl('Add an account in a Trade panel (its Accounts button) to see its positions here.')}</p>}>
           <div class="om-table">
             <Show when={tab() === 'positions'}>
               <Positions list={positions()} many={many()} />
@@ -144,7 +145,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
               <Activity accounts={shown()} many={many()} />
             </Show>
             <Show when={tab() === 'algos'}>
-              <Show when={trade.algos().some((x) => shown().some((a) => a.id === x.spec.account))} fallback={<p class="empty">Chases, TWAPs, scales and swarms started from a Trade panel show here while they run.</p>}>
+              <Show when={trade.algos().some((x) => shown().some((a) => a.id === x.spec.account))} fallback={<p class="empty">{tl('Chases, TWAPs, scales and swarms started from a Trade panel show here while they run.')}</p>}>
                 <div class="om-algos-tab">
                   <AlgoList account={chosen() || undefined} all />
                 </div>
@@ -178,21 +179,21 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
   const byKey = createMemo(() => new Map(props.list.map((r) => [`${r.a.id}|${r.item.coin}`, r])));
   const keys = createMemo(() => [...byKey().keys()]);
   return (
-    <Show when={props.list.length} fallback={<p class="empty">No open positions.</p>}>
+    <Show when={props.list.length} fallback={<p class="empty">{tl('No open positions.')}</p>}>
       <table>
         <thead>
           <tr>
             <Show when={props.many}>
-              <th>Account</th>
+              <th>{tl('Account')}</th>
             </Show>
-            <th>Coin</th>
-            <th class="num">Size</th>
-            <th class="num">Value</th>
-            <th class="num">Entry</th>
-            <th class="num">Mark</th>
-            <th class="num">PnL</th>
-            <th class="num">Liq.</th>
-            <th class="num">Margin</th>
+            <th>{tl('Coin')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Value')}</th>
+            <th class="num">{tl('Entry')}</th>
+            <th class="num">{tl('Mark')}</th>
+            <th class="num">{tl('PnL')}</th>
+            <th class="num">{tl('Liq.')}</th>
+            <th class="num">{tl('Margin')}</th>
             <th class="num">TP / SL</th>
             <th />
           </tr>
@@ -232,7 +233,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     const no = f >= 1 ? await flatten(a().id, p().coin) : await order(a().id, { coin: p().coin, buy: p().size < 0, size: Math.abs(p().size) * f, kind: 'market', reduceOnly: true });
     setBusy(false);
     // Refused, it says so where it was asked: the row alone would look as if nothing happened.
-    if (no) toast({ tone: 'warn', title: `${p().coin} not closed`, body: no }, 10_000);
+    if (no) toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
   };
   return (
     <tr>
@@ -256,7 +257,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         {price(liqOf(a(), p()))}
       </td>
       <td class="num">
-        {usd(p().margin)} <span class="dim">{p().cross ? 'cross' : 'iso'}</span>
+        {usd(p().margin)} <span class="dim">{p().cross ? tl('cross') : tl('iso')}</span>
       </td>
       <td class="num">
         <Show
@@ -280,7 +281,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                 setEditing(false);
               }}
             >
-              Set
+              {tlx('button', 'Set')}
             </button>
             <button class="tb" onClick={() => setEditing(false)}>
               ✕
@@ -290,7 +291,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </td>
       <td class="om-acts">
         <button class="tb" data-tip="A picture of the position, to share" onClick={() => setCard(true)}>
-          Share
+          {tl('Share')}
         </button>
         <Show when={card()}>
           <Portal>
@@ -303,7 +304,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
             fallback={
               <span class="om-parts-wrap">
                 <button class="tb om-part-btn" classList={{ on: parts() }} disabled={busy()} data-tip="Close part of it at the market" onClick={() => setParts(!parts())}>
-                  Close %
+                  {tl('Close %')}
                 </button>
                 <Show when={parts()}>
                   <div class="om-parts" onPointerLeave={() => setParts(false)}>
@@ -311,7 +312,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                   </div>
                 </Show>
                 <button class="tb om-close-btn" disabled={busy()} data-tip="Close at the market, and cancel this coin's orders" onClick={() => want(1)}>
-                  Close
+                  {tlx('position', 'Close')}
                 </button>
               </span>
             }
@@ -319,13 +320,13 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
             {(f) => (
               <span class="om-ask">
                 <span>
-                  {f() >= 1 ? 'Close all' : `Close ${Math.round(f() * 100)}%`} of {p().coin}?
+                  {f() >= 1 ? tlf('Close all of {0}?', p().coin) : tlf('Close {0}% of {1}?', Math.round(f() * 100), p().coin)}
                 </span>
                 <button class="tb om-yes" disabled={busy()} onClick={() => void close(f())}>
-                  Yes
+                  {tl('Yes')}
                 </button>
                 <button class="tb" onClick={() => setAsking(null)}>
-                  No
+                  {tl('No')}
                 </button>
               </span>
             )}
@@ -343,11 +344,11 @@ function OrderCells(props: { a: AccountRef; o: OpenOrder }) {
       <Coin a={props.a} coin={o().coin} />
       <td>
         {o().kind}
-        {o().reduceOnly ? <span class="dim"> · reduce</span> : ''}
-        {o().tif === 'Alo' ? <span class="dim"> · post</span> : ''}
+        {o().reduceOnly ? <span class="dim"> · {tl('reduce')}</span> : ''}
+        {o().tif === 'Alo' ? <span class="dim"> · {tl('post')}</span> : ''}
       </td>
-      <td classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? 'Buy' : 'Sell'}</td>
-      <td class="num">{/market/i.test(o().kind) ? 'Market' : price(o().price)}</td>
+      <td classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
+      <td class="num">{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>
       <td class="num">{o().trigger ? `${/above/i.test(o().triggerCondition) ? '≥ ' : /below/i.test(o().triggerCondition) ? '≤ ' : ''}${price(o().trigger)}` : '—'}</td>
       <td class="num">{coins(o().origSize || o().size, dec(props.a, o().coin))}</td>
     </>
@@ -365,25 +366,25 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
     setBusy(false);
   };
   return (
-    <Show when={props.list.length} fallback={<p class="empty">No open orders.</p>}>
+    <Show when={props.list.length} fallback={<p class="empty">{tl('No open orders.')}</p>}>
       <table>
         <thead>
           <tr>
-            <th class="num">Time</th>
+            <th class="num">{tl('Time')}</th>
             <Show when={props.many}>
-              <th>Account</th>
+              <th>{tl('Account')}</th>
             </Show>
-            <th>Coin</th>
-            <th>Kind</th>
-            <th>Side</th>
-            <th class="num">Price</th>
-            <th class="num">Trigger</th>
-            <th class="num">Size</th>
-            <th class="num">Filled</th>
+            <th>{tl('Coin')}</th>
+            <th>{tl('Kind')}</th>
+            <th>{tl('Side')}</th>
+            <th class="num">{tl('Price')}</th>
+            <th class="num">{tlx('order', 'Trigger')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Filled')}</th>
             <th class="num">
               <Show when={props.list.some((r) => r.a.mode === 'trade')}>
                 <button class="tb" disabled={busy()} data-tip="Cancel every open order shown" onClick={() => void cancelAll()}>
-                  Cancel all
+                  {tl('Cancel all')}
                 </button>
               </Show>
             </th>
@@ -400,7 +401,7 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
                 <td class="om-acts">
                   <Show when={r.a.mode === 'trade'}>
                     <button class="tb" data-tip="Cancel this order" onClick={() => void cancel(r.a.id, [{ coin: r.item.coin, oid: r.item.oid }]).then((no) => no && toast({ tone: 'warn', title: 'Not cancelled', body: no }, 10_000))}>
-                      Cancel
+                      {tl('Cancel')}
                     </button>
                   </Show>
                 </td>
@@ -427,28 +428,28 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
     <>
       <div class="om-refresh">
         <button class="tb" onClick={() => void refetch()}>
-          Refresh
+          {tl('Refresh')}
         </button>
-        <span class="dim">{list.loading ? 'Reading…' : `${list()?.length ?? 0} orders`}</span>
+        <span class="dim">{list.loading ? tl('Reading…') : tlf('{0} orders', list()?.length ?? 0)}</span>
         <Show when={props.accounts.some((a) => a.venue === 'lighter' && a.mode === 'watch')}>
-          <span class="dim">· a watched Lighter account shows no orders: Lighter shows them to its key only</span>
+          <span class="dim">· {tl('a watched Lighter account shows no orders: Lighter shows them to its key only')}</span>
         </Show>
       </div>
-      <Show when={list()?.length} fallback={<p class="empty">{list.loading ? '' : 'No past orders.'}</p>}>
+      <Show when={list()?.length} fallback={<p class="empty">{list.loading ? '' : tl('No past orders.')}</p>}>
         <table>
           <thead>
             <tr>
-              <th class="num">Time</th>
+              <th class="num">{tl('Time')}</th>
               <Show when={props.many}>
-                <th>Account</th>
+                <th>{tl('Account')}</th>
               </Show>
-              <th>Coin</th>
-              <th>Kind</th>
-              <th>Side</th>
-              <th class="num">Price</th>
-              <th class="num">Trigger</th>
-              <th class="num">Size</th>
-              <th>Status</th>
+              <th>{tl('Coin')}</th>
+              <th>{tl('Kind')}</th>
+              <th>{tl('Side')}</th>
+              <th class="num">{tl('Price')}</th>
+              <th class="num">{tlx('order', 'Trigger')}</th>
+              <th class="num">{tl('Size')}</th>
+              <th>{tl('Status')}</th>
             </tr>
           </thead>
           <tbody>
@@ -471,21 +472,21 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
 
 function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) {
   return (
-    <Show when={props.list.length} fallback={<p class="empty">No trades yet.</p>}>
+    <Show when={props.list.length} fallback={<p class="empty">{tl('No trades yet.')}</p>}>
       <table>
         <thead>
           <tr>
-            <th class="num">Time</th>
+            <th class="num">{tl('Time')}</th>
             <Show when={props.many}>
-              <th>Account</th>
+              <th>{tl('Account')}</th>
             </Show>
-            <th>Coin</th>
-            <th>Direction</th>
-            <th class="num">Price</th>
-            <th class="num">Size</th>
-            <th class="num">Value</th>
-            <th class="num">Fee</th>
-            <th class="num">Closed PnL</th>
+            <th>{tl('Coin')}</th>
+            <th>{tl('Direction')}</th>
+            <th class="num">{tl('Price')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Value')}</th>
+            <th class="num">{tl('Fee')}</th>
+            <th class="num">{tl('Closed PnL')}</th>
           </tr>
         </thead>
         <tbody>
@@ -496,7 +497,7 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) 
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.item.coin} />
                 <td classList={{ bull: r.item.buy, bear: !r.item.buy }}>
-                  {r.item.dir} <span class="dim">{r.item.crossed ? 'taker' : 'maker'}</span>
+                  {r.item.dir} <span class="dim">{r.item.crossed ? tl('taker') : tl('maker')}</span>
                 </td>
                 <td class="num">{price(r.item.price)}</td>
                 <td class="num">{coins(r.item.size, dec(r.a, r.item.coin))}</td>
@@ -519,17 +520,17 @@ function Activity(props: { accounts: AccountRef[]; many: boolean }) {
   const byId = () => new Map(trade.accounts().map((a) => [a.id, a]));
   const list = () => trade.activity().filter((x) => ids().has(x.account));
   return (
-    <Show when={list().length} fallback={<p class="empty">Orders sent from tradoor show here, with how long the exchange took to answer.</p>}>
+    <Show when={list().length} fallback={<p class="empty">{tl('Orders sent from tradoor show here, with how long the exchange took to answer.')}</p>}>
       <table>
         <thead>
           <tr>
-            <th class="num">Time</th>
+            <th class="num">{tl('Time')}</th>
             <Show when={props.many}>
-              <th>Account</th>
+              <th>{tl('Account')}</th>
             </Show>
-            <th>What</th>
-            <th>Result</th>
-            <th class="num">Took</th>
+            <th>{tl('What')}</th>
+            <th>{tl('Result')}</th>
+            <th class="num">{tl('Took')}</th>
           </tr>
         </thead>
         <tbody>
@@ -541,7 +542,7 @@ function Activity(props: { accounts: AccountRef[]; many: boolean }) {
                   <td class="om-who">{byId().get(x.account)?.label ?? ''}</td>
                 </Show>
                 <td>{x.what}</td>
-                <td classList={{ warn: x.state === 'refused', dim: x.state === 'sent' }}>{x.state === 'sent' ? 'Sent…' : x.state === 'ok' ? x.detail || 'Done' : x.detail}</td>
+                <td classList={{ warn: x.state === 'refused', dim: x.state === 'sent' }}>{x.state === 'sent' ? tl('Sent…') : x.state === 'ok' ? x.detail || tl('Done') : x.detail}</td>
                 <td class="num dim">{x.state === 'sent' || x.late ? '' : `${x.ms} ms`}</td>
               </tr>
             )}

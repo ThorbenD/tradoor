@@ -153,7 +153,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
       <hr />
       <button
         classList={{ on: !!layersOpen() && layersOpen() === props.target()?.id }}
-        aria-label="Object tree"
+        aria-label={tl('Object tree')}
         data-tip="Object tree — every drawing on this market: hide, clone, delete, group"
         onClick={() => setLayersOpen(layersOpen() === props.target()?.id ? null : (props.target()?.id ?? null))}
       >

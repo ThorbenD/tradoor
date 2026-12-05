@@ -172,7 +172,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
     const h = await trainingApi.history();
     if (announce && seen > 0) {
       for (const t of h.trades.filter((x) => x.id > seen).reverse()) {
-        toast({ title: `${coinOf(t.symbol)} ${t.side} — ${REASON_LABEL[t.reason].toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
+        toast({ title: `${coinOf(t.symbol)} ${tl(t.side)} — ${tl(REASON_LABEL[t.reason]).toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
       }
     }
     seen = Math.max(seen, ...h.trades.map((t) => t.id), 1);
@@ -320,7 +320,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
                 <b class={t.side === 'long' ? 'bull' : 'bear'}>
                   {t.side === 'long' ? '▲' : '▼'} {coinOf(t.symbol)} {t.side} {t.leverage}×
                 </b>
-                <span class="dim">{REASON_LABEL[t.reason]}</span>
+                <span class="dim">{tl(REASON_LABEL[t.reason])}</span>
               </div>
               <div>
                 <span class="dim">{tl('Entry')}</span> {fmt(t.entry, d)} <span class="dim">{stamp(t.openedAt)}</span>
@@ -812,7 +812,7 @@ function Trades(props: { trades: ClosedTrade[]; decimals: (s: string) => number 
                   <td>{coins(t.qty)}</td>
                   <td>{fmt(t.entry, props.decimals(t.symbol))}</td>
                   <td>{fmt(t.exit, props.decimals(t.symbol))}</td>
-                  <td>{REASON_LABEL[t.reason]}</td>
+                  <td>{tl(REASON_LABEL[t.reason])}</td>
                   <td>{money(-t.fees)}</td>
                   <td>{money(t.funding)}</td>
                   <td classList={{ bull: t.net > 0, bear: t.net < 0 }}>
@@ -884,7 +884,7 @@ function Statistics(props: { history: History | null; onRun: (run: number) => vo
             {(r) => (
               <option value={r}>
                 #{r}
-                {r === props.history?.current ? ' (now)' : ''}
+                {r === props.history?.current ? tl(' (now)') : ''}
               </option>
             )}
           </For>
@@ -901,7 +901,7 @@ function Statistics(props: { history: History | null; onRun: (run: number) => vo
             )}
           </For>
         </div>
-        <svg class="tr-curve" viewBox="0 0 600 150" preserveAspectRatio="none" aria-label="Equity curve">
+        <svg class="tr-curve" viewBox="0 0 600 150" preserveAspectRatio="none" aria-label={tl('Equity curve')}>
           <line x1="0" x2="600" y1={path().zero} y2={path().zero} class="tr-zero" />
           <polyline points={path().line} class={path().up ? 'bull' : 'bear'} fill="none" vector-effect="non-scaling-stroke" />
         </svg>

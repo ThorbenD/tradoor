@@ -74,7 +74,7 @@ function Equity(props: { result: Ok; state: BacktestState }) {
         {tl('Equity')} <span class="key eq" /> {tl('against holding the coin')} <span class="key hold" />
         <span class="dim num"> · {formatAlertTime(first())} {tl('to')} {formatAlertTime(last())}</span>
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" class="bt-svg" role="img" aria-label="The equity over the test, and holding the coin">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" class="bt-svg" role="img" aria-label={tl('The equity over the test, and holding the coin')}>
         <path d={path(data().hold, data().lo, data().hi, H)} class="hold" vector-effect="non-scaling-stroke" />
         <path d={path(data().eq, data().lo, data().hi, H)} class="eq" vector-effect="non-scaling-stroke" />
         <Show when={split()}>{(x) => <line x1={x()} x2={x()} y1={0} y2={H} class="split" vector-effect="non-scaling-stroke" />}</Show>
@@ -93,7 +93,7 @@ function Equity(props: { result: Ok; state: BacktestState }) {
           <span class="dim"> {tl('· the dotted line: the forward test’s start')}</span>
         </Show>
       </figcaption>
-      <svg viewBox={`0 0 ${W} 60`} preserveAspectRatio="none" class="bt-svg dd" role="img" aria-label="How far the equity was under its high">
+      <svg viewBox={`0 0 ${W} 60`} preserveAspectRatio="none" class="bt-svg dd" role="img" aria-label={tl('How far the equity was under its high')}>
         <path d={`${path(data().dd, data().worst, 0, 60)}L${W},0L0,0Z`} class="ddfill" />
       </svg>
     </figure>
@@ -124,7 +124,7 @@ function Months(props: { result: Ok }) {
           <thead>
             <tr>
               <th />
-              <For each={MONTHS}>{(m) => <th>{m}</th>}</For>
+              <For each={MONTHS}>{(m) => <th>{tl(m)}</th>}</For>
               <th>{tl('Year')}</th>
             </tr>
           </thead>
@@ -156,7 +156,7 @@ function Spread(props: { rows: TradeRow[] }) {
         {tl('How the results spread')} <span class="dim">{tl('· in')} {d().unit === 'R' ? tl('R, multiples of the first stop’s loss') : tl('percent of the equity')}</span>
       </figcaption>
       <Show when={d().bins.length > 0} fallback={<p class="dim">{tl('No closed trades.')}</p>}>
-        <svg viewBox="0 0 400 120" class="bt-svg" role="img" aria-label="How many trades ended at each result">
+        <svg viewBox="0 0 400 120" class="bt-svg" role="img" aria-label={tl('How many trades ended at each result')}>
           <For each={d().bins}>
             {(b, i) => {
               const w = 400 / d().bins.length;
@@ -203,7 +203,7 @@ function Excursion(props: { rows: TradeRow[] }) {
         {tl('How far each went against it')} <span class="dim">{tl('· across, before it closed; up, what it made. Winners far right say the stop sits too close.')}</span>
       </figcaption>
       <Show when={pts().length > 0} fallback={<p class="dim">{tl('No closed trades.')}</p>}>
-        <svg viewBox="0 0 400 120" class="bt-svg" role="img" aria-label="Each trade's adverse excursion against its result">
+        <svg viewBox="0 0 400 120" class="bt-svg" role="img" aria-label={tl('Each trade\'s adverse excursion against its result')}>
           <line x1={0} x2={400} y1={60} y2={60} class="zero" />
           <For each={pts()}>{(t) => <circle cx={Math.min(1, t.mae / most()) * 392 + 4} cy={60 - clip(t.ret / range()) * 54} r={2.2} class={t.pnl > 0 ? 'pos' : 'neg'} />}</For>
         </svg>

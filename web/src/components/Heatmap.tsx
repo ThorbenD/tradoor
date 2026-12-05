@@ -22,6 +22,7 @@ import type { ChartPanelState } from '../workspace/model';
 import { tfMs } from '../lib/timeframes';
 import { formatClock } from '../lib/timezone';
 import { Segmented, Switch, Tabs } from './controls';
+import { tl, tlf } from '../lib/i18n';
 
 let worker: Worker | null = null;
 const hovers = new Map<string, (cell: HeatHover | null) => void>();
@@ -365,8 +366,8 @@ export function Heatmap(own: HeatmapProps) {
 
   const Choice = <T extends string | number | boolean>(p: { label: string; value: T; options: readonly (readonly [T, string])[]; set: (v: T) => void; tip?: string }) => (
     <div class="heat-row" data-tip={p.tip}>
-      <span class="dim">{p.label}</span>
-      <Segmented label={p.label} items={p.options.map(([id, label]) => ({ id, label }))} value={p.value} onChange={p.set} />
+      <span class="dim">{tl(p.label)}</span>
+      <Segmented label={tl(p.label)} items={p.options.map(([id, label]) => ({ id, label: tl(label) }))} value={p.value} onChange={p.set} />
     </div>
   );
   const onOff = [
@@ -378,12 +379,12 @@ export function Heatmap(own: HeatmapProps) {
     <>
       <Show when={settings().toolbar}>
         <div class="heatbar" onPointerDown={(e) => e.stopPropagation()}>
-          <b>Heatmap</b>
+          <b>{tl('Heatmap')}</b>
           <Slider />
-          <button class="iconbtn" aria-label="Reset intensity range" data-tip="Reset intensity range" onClick={resetRange}>
+          <button class="iconbtn" aria-label={tl('Reset intensity range')} data-tip="Reset intensity range" onClick={resetRange}>
             <Icon name="reset" size={12} />
           </button>
-          <button class="iconbtn" classList={{ on: open() }} aria-label="Heatmap settings" data-tip="Heatmap settings" onClick={() => setOpen((v) => !v)}>
+          <button class="iconbtn" classList={{ on: open() }} aria-label={tl('Heatmap settings')} data-tip="Heatmap settings" onClick={() => setOpen((v) => !v)}>
             <Icon name="settings" size={13} />
           </button>
         </div>
@@ -392,9 +393,9 @@ export function Heatmap(own: HeatmapProps) {
           {(at) => (
           <div class="heatmenu" style={{ left: `${Math.max(8, Math.min(at().left, innerWidth - 328))}px`, top: `${at().top}px` }} onPointerDown={(e) => e.stopPropagation()}>
             <div class="heat-row heat-head">
-              <b>Heatmap</b>
-              <Switch on label="Turn the heatmap off" onChange={() => props.onClose()} />
-              <button class="iconbtn heat-x" aria-label="Close the settings" onClick={() => setOpen(false)}>
+              <b>{tl('Heatmap')}</b>
+              <Switch on label={tl('Turn the heatmap off')} onChange={() => props.onClose()} />
+              <button class="iconbtn heat-x" aria-label={tl('Close the settings')} onClick={() => setOpen(false)}>
                 <Icon name="close" size={12} />
               </button>
             </div>
@@ -402,9 +403,9 @@ export function Heatmap(own: HeatmapProps) {
               <Tabs
                 class="heat-tabs"
                 items={[
-                  { id: 'general', label: 'General' },
-                  { id: 'interaction', label: 'Interaction' },
-                  { id: 'aggregate', label: `Aggregate${markets().length > 1 ? ` ${markets().length}` : ''}` },
+                  { id: 'general', label: tl('General') },
+                  { id: 'interaction', label: tl('Interaction') },
+                  { id: 'aggregate', label: `${tl('Aggregate')}${markets().length > 1 ? ` ${markets().length}` : ''}` },
                 ]}
                 value={tab()}
                 onChange={setTab}
@@ -413,7 +414,7 @@ export function Heatmap(own: HeatmapProps) {
             <Show when={tab() === 'general'}>
               <Choice label="Resolution" value={settings().resolution} options={[['hd', 'HD'], ['sd', 'SD']] as const} set={(resolution) => change({ resolution })} tip="HD: a cell a row of the book, for lower timeframes. SD: four rows a cell, for higher ones" />
               <div class="heat-row heat-maps">
-                <span class="dim">Colormap</span>
+                <span class="dim">{tl('Colormap')}</span>
                 <For each={Object.entries(COLORMAPS)}>
                   {([key, c]) => (
                     <button
@@ -427,16 +428,16 @@ export function Heatmap(own: HeatmapProps) {
                 </For>
               </div>
               <div class="heat-row">
-                <span class="dim">Intensity</span>
+                <span class="dim">{tl('Intensity')}</span>
                 <Slider />
               </div>
               <div class="heat-row">
-                <span class="dim">Minimum</span>
-                <input class="heat-num" type="number" min="0" placeholder={levels() ? unit(levels()!.autoMin) : 'auto'} value={settings().min || ''} onChange={(e) => change({ min: Math.max(0, Number(e.currentTarget.value) || 0) })} />
+                <span class="dim">{tl('Minimum')}</span>
+                <input class="heat-num" type="number" min="0" placeholder={levels() ? unit(levels()!.autoMin) : tl('auto')} value={settings().min || ''} onChange={(e) => change({ min: Math.max(0, Number(e.currentTarget.value) || 0) })} />
               </div>
               <div class="heat-row">
-                <span class="dim">Maximum</span>
-                <input class="heat-num" type="number" min="0" placeholder={levels() ? unit(levels()!.autoMax) : 'auto'} value={settings().max || ''} onChange={(e) => change({ max: Math.max(0, Number(e.currentTarget.value) || 0) })} />
+                <span class="dim">{tl('Maximum')}</span>
+                <input class="heat-num" type="number" min="0" placeholder={levels() ? unit(levels()!.autoMax) : tl('auto')} value={settings().max || ''} onChange={(e) => change({ max: Math.max(0, Number(e.currentTarget.value) || 0) })} />
               </div>
               <Choice label="Auto range" value={settings().sensitivity} options={[['high', 'More'], ['med', 'Some'], ['low', 'Walls']] as const} set={(sensitivity) => change({ sensitivity })} tip="How much lights up where the range is left to the book: used while Minimum or Maximum is empty" />
               <div class="heat-row">
@@ -445,7 +446,7 @@ export function Heatmap(own: HeatmapProps) {
                 <span class="num">{settings().gamma.toFixed(2)}</span>
               </div>
               <div class="heat-row">
-                <span class="dim">Opacity</span>
+                <span class="dim">{tl('Opacity')}</span>
                 <input type="range" min="0.1" max="1" step="0.05" value={settings().opacity} onInput={(e) => change({ opacity: Number(e.currentTarget.value) })} />
                 <span class="num">{Math.round(settings().opacity * 100)}%</span>
               </div>
@@ -458,23 +459,23 @@ export function Heatmap(own: HeatmapProps) {
                 tip="Together: bids and asks summed in the colormap. Apart: bids and asks in their own colours. Bids or Asks: that side alone"
               />
               <div class="heat-row" data-tip="The book now's bids and asks: the candles' colours, following the theme, unless chosen here">
-                <span class="dim">Book colours</span>
+                <span class="dim">{tl('Book colours')}</span>
                 <label class="heat-colour" data-tip="Bids' colour">
                   <input type="color" value={hex(sides()[0])} onInput={(e) => change({ bidColor: e.currentTarget.value })} />
-                  <span class="dim">Bids</span>
+                  <span class="dim">{tl('Bids')}</span>
                 </label>
                 <label class="heat-colour" data-tip="Asks' colour">
                   <input type="color" value={hex(sides()[1])} onInput={(e) => change({ askColor: e.currentTarget.value })} />
-                  <span class="dim">Asks</span>
+                  <span class="dim">{tl('Asks')}</span>
                 </label>
                 <Show when={settings().askColor || settings().bidColor}>
                   <button class="tb" data-tip="Back to the candles' colours" onClick={() => change({ askColor: '', bidColor: '' })}>
-                    Candles
+                    {tl('Candles')}
                   </button>
                 </Show>
               </div>
               <button class="tb heat-reset" onClick={resetRange}>
-                Reset intensity range
+                {tl('Reset intensity range')}
               </button>
             </Show>
             <Show when={tab() === 'interaction'}>
@@ -487,13 +488,13 @@ export function Heatmap(own: HeatmapProps) {
               <Choice label="Extend latest" value={settings().extend} options={[['off', 'Off'], ['viewport', 'Viewport'], ['bars', 'Fixed bars']] as const} set={(extend) => change({ extend })} tip="The latest column carried on to the right as it updates: to the chart's edge, or so many bars" />
               <Show when={settings().extend === 'bars'}>
                 <div class="heat-row">
-                  <span class="dim">Extension bars</span>
+                  <span class="dim">{tl('Extension bars')}</span>
                   <input class="heat-num" type="number" min="1" max="500" value={settings().extendBars} onChange={(e) => change({ extendBars: Math.min(500, Math.max(1, Math.round(Number(e.currentTarget.value) || 1))) })} />
                 </div>
               </Show>
             </Show>
             <Show when={tab() === 'aggregate'}>
-              <p class="dim heat-note">The same coin's book on other exchanges, summed into each row. Recorded from when it is chosen: the history kept is the chart's own market's.</p>
+              <p class="dim heat-note">{tl("The same coin's book on other exchanges, summed into each row. Recorded from when it is chosen: the history kept is the chart's own market's.")}</p>
               <For each={[['Futures', 'perp'], ['Spot', 'spot']] as const}>
                 {([title, kind]) => {
                   const venues = () => listed().filter((v) => v.venue.endsWith(kind));
@@ -502,9 +503,9 @@ export function Heatmap(own: HeatmapProps) {
                   return (
                     <Show when={venues().length > 0}>
                       <div class="heat-row heat-group">
-                        <b>{title}</b>
+                        <b>{tl(title)}</b>
                         <button class="tb" classList={{ on: all() }} disabled={others().length === 0} onClick={() => toggle(others(), !all())}>
-                          All
+                          {tl('All')}
                         </button>
                       </div>
                       <div class="heat-venues">
@@ -516,7 +517,7 @@ export function Heatmap(own: HeatmapProps) {
                                 <input type="checkbox" checked={own() || chosen().has(v.venue)} disabled={own()} onChange={(e) => toggle([v.venue], e.currentTarget.checked)} />
                                 <span>{venueLabel(v.market)}</span>
                                 <Show when={own()}>
-                                  <span class="dim">current</span>
+                                  <span class="dim">{tl('current')}</span>
                                 </Show>
                               </label>
                             );
@@ -548,7 +549,7 @@ export function Heatmap(own: HeatmapProps) {
               <div class="heat-lens-head">
                 <b>{formatClock(h().times[mid()]!).slice(0, 8)}</b>
                 <span class="dim">
-                  {formatPrice(h().prices[mid()]!, digits())} – {formatPrice(h().prices[mid()]! + h().step, digits())} · {h().span >= 60_000 ? `${Math.round(h().span / 60_000)} min` : `${h().span / 1000} s`} a column
+                  {formatPrice(h().prices[mid()]!, digits())} – {formatPrice(h().prices[mid()]! + h().step, digits())} · {tlf('{0} a column', h().span >= 60_000 ? `${Math.round(h().span / 60_000)} min` : `${h().span / 1000} s`)}
                 </span>
               </div>
               <div class="heat-grid" style={{ 'grid-template-columns': `auto repeat(${n()}, 1fr)` }}>
@@ -577,9 +578,9 @@ export function Heatmap(own: HeatmapProps) {
                 </For>
               </div>
               <div class="heat-lens-foot">
-                <span class="dim">Resting here</span>
-                <b>{h().cells[mid()]![mid()]! > 0 ? unit(h().cells[mid()]![mid()]!) : 'none'}</b>
-                <span class="dim">From the price</span>
+                <span class="dim">{tl('Resting here')}</span>
+                <b>{h().cells[mid()]![mid()]! > 0 ? unit(h().cells[mid()]![mid()]!) : tl('none')}</b>
+                <span class="dim">{tl('From the price')}</span>
                 <b classList={{ up: away() > 0, down: away() < 0 }}>
                   {away() > 0 ? '+' : ''}
                   {away().toFixed(2)}%

@@ -198,7 +198,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
   };
 
   const stop = async (name: string) => {
-    if (!confirm(`Stop following ${name}'s flow? What is recorded so far is kept for two days.`)) return;
+    if (!confirm(tlf("Stop following {0}'s flow? What is recorded so far is kept for two days.", name))) return;
     try {
       await api.flowUnfollow(name);
       if (coin() === name) choose('BTC');

@@ -10,6 +10,7 @@ import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import type { BacktestResult } from '../engine/protocol';
 import { coinOfMarket, flatten, order, placeOf, start, trade } from './client';
+import { tl, tlf } from '../lib/i18n';
 
 export interface LiveSettings {
   on: boolean;
@@ -53,14 +54,14 @@ export async function act(v: BacktestResult): Promise<void> {
   const a = await ready(s.account);
   if (!a || a.mode !== 'trade') return void toast({ tone: 'warn', title: 'Strategy not traded', body: 'Its account is gone, or only watched: pick another in the tester’s Live.' });
   const coin = coinOfMarket(v.market, trade.markets()[placeOf(a)]);
-  if (!coin) return void toast({ tone: 'warn', title: 'Strategy not traded', body: `${a.label} has no market for this chart.` });
+  if (!coin) return void toast({ tone: 'warn', title: 'Strategy not traded', body: tlf('{0} has no market for this chart.', a.label) });
   const position = trade.states()[a.id]?.positions.find((p) => p.coin === coin && p.size !== 0);
   let no: string | null;
   let what: string;
   if (v.next === 2) {
     if (!position) return;
     no = await flatten(a.id, coin);
-    what = `Closed ${coin}`;
+    what = tlf('Closed {0}', coin);
   } else {
     const buy = v.next === 1;
     // Already that way: nothing to add.
@@ -69,7 +70,7 @@ export async function act(v: BacktestResult): Promise<void> {
     const price = book ? (buy ? book.ask : book.bid) : v.close[v.close.length - 1]!;
     const size = s.usd / price + (position ? Math.abs(position.size) : 0);
     no = await order(a.id, { coin, buy, size, kind: 'market' });
-    what = `${buy ? 'Long' : 'Short'} ${coin}${position ? ', turned round' : ''}, $${s.usd.toLocaleString('en-US')}`;
+    what = `${tl(buy ? 'Long' : 'Short')} ${coin}${position ? tl(', turned round') : ''}, $${s.usd.toLocaleString('en-US')}`;
   }
   toast({ tone: no ? 'warn' : 'info', title: no ? 'Strategy order refused' : 'Strategy traded', body: no ?? `${what} · ${a.label}` });
 }

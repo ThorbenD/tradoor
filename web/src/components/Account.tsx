@@ -206,8 +206,8 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
   const keep = async (which: 'this' | 'other') => {
     const o = offer();
     if (!o) return;
-    const what = which === 'this' ? 'this account' : 'the other account';
-    if (!confirm(`Keep ${what}? Every way of signing in to both will open it. The other one's drawings, alerts and journal are not moved: they stay stored, unopened.`)) return;
+    const what = tl(which === 'this' ? 'this account' : 'the other account');
+    if (!confirm(tlf("Keep {0}? Every way of signing in to both will open it. The other one's drawings, alerts and journal are not moved: they stay stored, unopened.", what))) return;
     try {
       const done = await json<{ session: string | null }>(`/api/account/merge/${encodeURIComponent(o.token)}`, { method: 'POST', body: { keep: which, via: o.other.keys[0]?.provider } });
       setOffer(null);
@@ -225,11 +225,11 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
   const unlink = async (provider: string) => {
     const name = provider === 'discord' ? 'Discord' : 'Telegram';
     const here = status()?.account?.via === provider;
-    if (!confirm(`Unlink ${name}? It will no longer open this account; everything stays.${here ? ` This browser signed in with ${name}, so it will be signed out.` : ''} Browsers signed in with ${name} are signed out.`)) return;
-    const stop = confirm(`Also stop alerts to this ${name}? Press Cancel to keep receiving them there.`);
+    if (!confirm(`${tlf('Unlink {0}? It will no longer open this account; everything stays.', name)}${here ? ` ${tlf('This browser signed in with {0}, so it will be signed out.', name)}` : ''} ${tlf('Browsers signed in with {0} are signed out.', name)}`)) return;
+    const stop = confirm(tlf('Also stop alerts to this {0}? Press Cancel to keep receiving them there.', name));
     try {
       await json(`/api/account/key/${provider}${stop ? '?alerts=stop' : ''}`, { method: 'DELETE' });
-      if (here) startOver(`${name} was unlinked. Sign in again with another way you linked.`);
+      if (here) startOver(tlf('{0} was unlinked. Sign in again with another way you linked.', name));
       else {
         setNote(`${name} unlinked.`);
         void load();

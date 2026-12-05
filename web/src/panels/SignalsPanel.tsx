@@ -24,7 +24,7 @@ import { formatDateTime, formatHm } from '../lib/timezone';
 import { toast } from '../lib/toasts';
 import type { SignalsPanelState } from '../workspace/model';
 import { patchPanel, targetChart } from '../workspace/store';
-import { tl, tlf } from '../lib/i18n';
+import { tl, tlf, tlx } from '../lib/i18n';
 import { Segmented } from '../components/controls';
 
 /** How often the list is asked for again; the scan itself runs every four hours. */
@@ -91,10 +91,10 @@ const ENDED: Record<string, string> = {
 const when = (ms: number) => formatDateTime(ms).slice(5, 16);
 /** A limit entry in a line: where it waits, or what became of it. */
 const limitText = (l: SignalLimit) => {
-  if (l.outcome === 'missed') return `${price(l.price)} · missed`;
-  if (l.filledAt === null) return `${price(l.price)} · until ${l.until ? when(l.until) : '—'}`;
-  const filled = `${price(l.entry ?? l.price)} · filled ${when(l.filledAt)}`;
-  return l.outcome ? `${filled} · ${OUTCOME[l.outcome][1]} ${pct(l.ret)}` : `${filled} · open`;
+  if (l.outcome === 'missed') return tlf('{0} · missed', price(l.price));
+  if (l.filledAt === null) return tlf('{0} · until {1}', price(l.price), l.until ? when(l.until) : '—');
+  const filled = tlf('{0} · filled {1}', price(l.entry ?? l.price), when(l.filledAt));
+  return l.outcome ? `${filled} · ${tlx('outcome', OUTCOME[l.outcome][1])} ${pct(l.ret)}` : tlf('{0} · open', filled);
 };
 /** The trade's prices, for a tooltip. */
 const levelsText = (lv: { tp: number[]; sl: number } | null | undefined) =>
@@ -103,7 +103,7 @@ const levelsText = (lv: { tp: number[]; sl: number } | null | undefined) =>
 const usd = (v: number) => `${v < 0 ? '−' : '+'}$${formatTurnover(Math.abs(v))}`;
 /** The pushes for a tooltip: each in dollars, and how much of what traded takers bought. */
 const pushesText = (deltas: SignalPush[] | null) =>
-  deltas ? `Delta on the push into each drive: ${deltas.map((p) => `${usd(p.usd)} (${Math.round((1 + p.share) * 50)}% bought)`).join(', ')}` : 'No delta: Bybit does not say who took each trade';
+  deltas ? tlf('Delta on the push into each drive: {0}', deltas.map((p) => tlf('{0} ({1}% bought)', usd(p.usd), Math.round((1 + p.share) * 50))).join(', ')) : tl('No delta: Bybit does not say who took each trade');
 /** The trade the record counts, said once. */
 const TRADE = 'Plan C: TP at 38.2 / 61.8 / 100% back down the third drive\'s leg, SL 1.5 ATR past the third drive · half off at TP1 and the stop to the entry, a quarter at each of the others · four days · a take-profit counts only when price reaches it after the entry; Win is closed in profit';
 /** The limit entry, said once. */
@@ -135,12 +135,12 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
   useDismiss(telegramMenu, () => setTelegramMenu(false));
   /** Why a pattern left the list: how it played out, or that it had been news for two days. */
   const why = (s: Signal): string => {
-    if (s.outcome === 'stop') return 'hit the stop';
-    if (s.outcome === 'tp3' || s.outcome === 'tp2' || s.outcome === 'tp1') return `reached ${s.outcome.toUpperCase()}`;
-    if (s.outcome === 'expired') return 'neither take-profit nor stop';
+    if (s.outcome === 'stop') return tl('hit the stop');
+    if (s.outcome === 'tp3' || s.outcome === 'tp2' || s.outcome === 'tp1') return tlf('reached {0}', s.outcome.toUpperCase());
+    if (s.outcome === 'expired') return tl('neither take-profit nor stop');
     const ended = s.endedWhy ? ENDED[s.endedWhy] : undefined;
-    if (ended) return ended;
-    return s.turnedAt !== null && s.lastSeen - s.turnedAt >= 44 * 3_600_000 ? 'two days since it turned' : 'no longer three drives';
+    if (ended) return tl(ended);
+    return s.turnedAt !== null && s.lastSeen - s.turnedAt >= 44 * 3_600_000 ? tl('two days since it turned') : tl('no longer three drives');
   };
   const sides = (): ('bear' | 'bull')[] => (props.panel.side === 'all' ? ['bear', 'bull'] : [props.panel.side]);
 
@@ -228,11 +228,11 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
         <div class="menu sig-tg" onPointerDown={(e) => e.stopPropagation()}>
           <button classList={{ cur: state()?.notify }} data-tip="Once per scan, the patterns scoring 70 or more whose Stochastic RSI turned" onClick={() => void setNotify({ notify: !state()?.notify })}>
             <span>{tl('When a pattern scoring 70+ turns')}</span>
-            <span class="num">{state()?.notify ? 'on' : tl('off')}</span>
+            <span class="num">{tl(state()?.notify ? 'on' : 'off')}</span>
           </button>
           <button classList={{ cur: state()?.notifyTouch }} data-tip="At once, when live price reaches the line of two drives — before the bars confirm a third" onClick={() => void setNotify({ touch: !state()?.notifyTouch })}>
             <span>{tl('When price reaches the line')}</span>
-            <span class="num">{state()?.notifyTouch ? 'on' : tl('off')}</span>
+            <span class="num">{tl(state()?.notifyTouch ? 'on' : 'off')}</span>
           </button>
           <button
             classList={{ cur: state()?.notifyLimits }}
@@ -240,7 +240,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
             onClick={() => void setNotify({ limits: !state()?.notifyLimits })}
           >
             <span>{tl('Limit entry for a bearish 55+ with Δ div')}</span>
-            <span class="num">{state()?.notifyLimits ? 'on' : tl('off')}</span>
+            <span class="num">{tl(state()?.notifyLimits ? 'on' : 'off')}</span>
           </button>
         </div>
       </Show>
@@ -271,7 +271,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               >
                 <span class={`sig-state ${t.side} line`}>
                   {t.side === 'bear' ? '▼' : '▲'}
-                  <span class="word"> AT LINE</span>
+                  <span class="word"> {tl('AT LINE')}</span>
                 </span>
                 <span class="sig-coin">
                   <b>{symbolOf(t.market)}</b>
@@ -287,7 +287,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
                 </span>
                 <span class="sig-age num dim">{since(t.touchedAt, now())}</span>
                 <span class="sig-limit num" data-tip="Entered where price reached the line: the trade the record counts, its take-profits back down the leg into the line and its stop 1.5 ATR past the touch">
-                  <span class="tag entry">ENTRY</span> {price(t.touchPrice)} · {levelsText(t.levels)}
+                  <span class="tag entry">{tl('ENTRY')}</span> {price(t.touchPrice)} · {levelsText(t.levels)}
                 </span>
               </button>
             );
@@ -327,7 +327,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
                 </span>
                 <Pushes deltas={s.deltas} />
                 <span class="sig-score num">
-                  <Show when={s.outcome}>{(o) => <span class={`sig-out ${o()}`} data-tip={`${OUTCOME[o()][2]} · ${pct(s.ret)}`}>{OUTCOME[o()][0]}</span>}</Show>
+                  <Show when={s.outcome}>{(o) => <span class={`sig-out ${o()}`} data-tip={`${tl(OUTCOME[o()][2])} · ${pct(s.ret)}`}>{OUTCOME[o()][0]}</span>}</Show>
                   <Show when={s.deltaDivergence}>
                     <span class="div delta" data-tip={tlf('Delta divergence: takers bought less of the volume on the push into the third drive than into the second{0}', s.deltaAgainst ? tl(', and the third drive\'s own bar was sold more than bought') : '')}>
                       ΔDIV
@@ -342,12 +342,12 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
                 <Show when={s.entry !== null || s.limit}>
                   <span
                     class="sig-limit num"
-                    data-tip={`${s.entry !== null ? `Entry: the close the scan read when Stochastic RSI turned, the trade the record counts${s.levels ? ` · ${levelsText(s.levels)}` : ''}. ` : ''}${s.limit ? `Limit: ${LIMIT}` : ''}`}
+                    data-tip={`${s.entry !== null ? `${tlf('Entry: the close the scan read when Stochastic RSI turned, the trade the record counts{0}.', s.levels ? ` · ${levelsText(s.levels)}` : '')} ` : ''}${s.limit ? tlf('Limit: {0}', tl(LIMIT)) : ''}`}
                   >
                     <Show when={s.entry}>
                       {(entry) => (
                         <>
-                          <span class="tag entry">ENTRY</span> {price(entry())}
+                          <span class="tag entry">{tl('ENTRY')}</span> {price(entry())}
                         </>
                       )}
                     </Show>
@@ -355,7 +355,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
                       {(l) => (
                         <span classList={{ gone: l().outcome === 'missed' }}>
                           {s.entry !== null ? ' · ' : ''}
-                          <span class="tag">LIMIT</span> {limitText(l())}
+                          <span class="tag">{tl('LIMIT')}</span> {limitText(l())}
                         </span>
                       )}
                     </Show>
@@ -375,12 +375,12 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               <button
                 class="sig-row ended"
                 classList={{ shown: isShown(touchPattern(t)) }}
-                data-tip={tlf('Price reached the line at {0}; the trade from there {1} · {2} — open it on the chart', price(t.touchPrice), t.outcome ? OUTCOME[t.outcome][2].toLowerCase() : tl('ended'), pct(t.ret))}
+                data-tip={tlf('Price reached the line at {0}; the trade from there {1} · {2} — open it on the chart', price(t.touchPrice), t.outcome ? tl(OUTCOME[t.outcome][2]).toLowerCase() : tl('ended'), pct(t.ret))}
                 onClick={() => open(touchPattern(t))}
               >
                 <span class={`sig-out ${t.outcome}`}>
                   {t.outcome ? OUTCOME[t.outcome][0] : '·'}
-                  <span class="word"> {t.outcome ? OUTCOME[t.outcome][1].toUpperCase() : tl('ENDED')}</span>
+                  <span class="word"> {t.outcome ? tlx('outcome', OUTCOME[t.outcome][1]).toUpperCase() : tl('ENDED')}</span>
                 </span>
                 <span class="sig-coin">
                   <span class={t.side}>{t.side === 'bear' ? '▼' : '▲'}</span>
@@ -400,7 +400,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               <button class="sig-row ended" classList={{ shown: isShown(s) }} data-tip={tlf('{0}{1} — open it on the chart', why(s), s.ret !== null && s.outcome ? ` · ${pct(s.ret)}` : '')} onClick={() => open({ ...s, enteredAt: s.turnedAt ?? undefined })}>
                 <span class={`sig-out ${s.outcome ?? 'gone'}`}>
                   {s.outcome ? OUTCOME[s.outcome][0] : '·'}
-                  <span class="word"> {s.outcome ? OUTCOME[s.outcome][1].toUpperCase() : tl('ENDED')}</span>
+                  <span class="word"> {s.outcome ? tlx('outcome', OUTCOME[s.outcome][1]).toUpperCase() : tl('ENDED')}</span>
                 </span>
                 <span class="sig-coin">
                   <span class={s.side}>{s.side === 'bear' ? '▼' : '▲'}</span>
@@ -487,9 +487,9 @@ function Compare(props: { rows: SignalPlanRow[]; sides: ('bear' | 'bull')[] }) {
         <For each={props.rows.filter((r) => r.kind === kind && r.group === cutOf(kind) && props.sides.includes(r.side))}>
           {(r) => (
             <tr classList={{ head: r.side === props.sides[0] }}>
-              <td data-tip={`${PLANS[r.plan][1]} · ${PLANS[r.plan][2]}`}>
+              <td data-tip={`${tl(PLANS[r.plan][1])} · ${tl(PLANS[r.plan][2])}`}>
                 <Show when={r.side === props.sides[0]}>
-                  <b>{PLANS[r.plan][0]}</b> <span class="dim">{PLANS[r.plan][1]} · {PLANS[r.plan][2]}</span>
+                  <b>{PLANS[r.plan][0]}</b> <span class="dim">{tl(PLANS[r.plan][1])} · {tl(PLANS[r.plan][2])}</span>
                   {r.plan === 'fib-atr' ? <span class="badge">{tl('live')}</span> : null}
                 </Show>
               </td>
@@ -552,7 +552,7 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
                 )}
               </Show>
             </div>
-            <div class="sig-note dim">{TRADE}</div>
+            <div class="sig-note dim">{tl(TRADE)}</div>
             <Show when={st().backtest}>{(b) => <Table groups={b().groups} sides={props.sides} />}</Show>
             <Show when={st().backtest?.variants}>{(rows) => <Compare rows={rows()} sides={props.sides} />}</Show>
             <div class="sig-cap">
@@ -566,7 +566,7 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
               <Table groups={st().live.groups} sides={props.sides} />
             </Show>
             <div class="sig-cap">
-              <b>Live · 1D & 1W</b>
+              <b>{tl('Live · 1D & 1W')}</b>
               <span class="dim">
                 {tl('the strong kind, each weighed over')} {st().windowBars} {tl('of its own bars')}
                 {st().higher.since ? tlf(' · since {0}', day(st().higher.since!)) : ''}
@@ -580,7 +580,7 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
               <b>{tl('Limit entry · replayed')}</b>
               <span class="dim">{tl('the same patterns, entered at a limit instead of at the turn')}</span>
             </div>
-            <div class="sig-note dim">{LIMIT}</div>
+            <div class="sig-note dim">{tl(LIMIT)}</div>
             <Show when={st().backtest?.limits.some((g) => g.seen > 0)} fallback={<div class="sig-note dim">{tl('Replayed with the patterns a few minutes after the server starts.')}</div>}>
               <Table groups={st().backtest!.limits} sides={props.sides} limits />
             </Show>
@@ -613,16 +613,16 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
             </Show>
             <For each={st().touches.recent.filter((t) => props.sides.includes(t.side))}>
               {(t) => (
-                <button class="sig-row played" classList={{ shown: isShown(touchPattern(t)) }} data-tip={tlf('{0} — open it on the chart', t.became ? BECAME[t.became] : tl('not yet known'))} onClick={() => props.onOpen(touchPattern(t))}>
+                <button class="sig-row played" classList={{ shown: isShown(touchPattern(t)) }} data-tip={tlf('{0} — open it on the chart', t.became ? tl(BECAME[t.became]) : tl('not yet known'))} onClick={() => props.onOpen(touchPattern(t))}>
                   <span class={`sig-out ${t.outcome ?? 'open'}`} data-tip={t.outcome ? TOUCH_OUTCOME[t.outcome] : 'Still open'}>
-                    {t.outcome ? `${OUTCOME[t.outcome][0]} ${OUTCOME[t.outcome][1]}` : tl('… Open')}
+                    {t.outcome ? `${OUTCOME[t.outcome][0]} ${tlx('outcome', OUTCOME[t.outcome][1])}` : tl('… Open')}
                   </span>
                   <span class="sig-coin">
                     <span class={t.side}>{t.side === 'bear' ? '▼' : '▲'}</span>
                     <b>{symbolOf(t.market)}</b>
                     <VenueTag market={t.market} />
                   </span>
-                  <span class="sig-drives dim">{t.became ? BECAME[t.became] : '—'}</span>
+                  <span class="sig-drives dim">{t.became ? tl(BECAME[t.became]) : '—'}</span>
                   <span class="sig-score num" classList={{ bull: (t.ret ?? 0) > 0, bear: (t.ret ?? 0) < 0 }}>
                     {t.outcome ? pct(t.ret) : '—'}
                   </span>
@@ -638,7 +638,7 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
               {(s) => (
                 <button class="sig-row played" classList={{ shown: isShown(s) }} data-tip="Open it on the chart" onClick={() => props.onOpen(s)}>
                   <span class={`sig-out ${s.outcome ?? 'open'}`} data-tip={s.outcome ? OUTCOME[s.outcome][2] : 'Still open'}>
-                    {s.outcome ? `${OUTCOME[s.outcome][0]} ${OUTCOME[s.outcome][1]}` : tl('… Open')}
+                    {s.outcome ? `${OUTCOME[s.outcome][0]} ${tlx('outcome', OUTCOME[s.outcome][1])}` : tl('… Open')}
                   </span>
                   <span class="sig-coin">
                     <span class={s.side}>{s.side === 'bear' ? '▼' : '▲'}</span>
@@ -734,13 +734,13 @@ function Table(props: { groups: SignalGroup[]; sides: ('bear' | 'bull')[]; limit
           {(g) => (
             <tr classList={{ head: g.group === 'all' }}>
               <td>
-                <Show when={g.group === 'all'} fallback={<span class="dim">{GROUP_LABEL[g.group]}</span>}>
+                <Show when={g.group === 'all'} fallback={<span class="dim">{tl(GROUP_LABEL[g.group])}</span>}>
                   <span class={g.side}>{g.side === 'bear' ? tl('▼ Bearish') : tl('▲ Bullish')}</span>
                 </Show>
               </td>
               <Show when={props.limits} fallback={<td class="num">{g.n}</td>}>
                 <td class="num">{g.seen}</td>
-                <td class="num" data-tip={`${g.n} of ${g.seen}`}>{share(g.n, g.seen)}</td>
+                <td class="num" data-tip={tlf('{0} of {1}', g.n, g.seen)}>{share(g.n, g.seen)}</td>
               </Show>
               <td class="num">{share(g.win, g.n)}</td>
               <td class="num bull">{share(g.tp1, g.n)}</td>

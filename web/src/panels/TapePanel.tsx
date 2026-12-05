@@ -23,7 +23,7 @@ import type { TapePanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
 import { compact, MIN_USD, minLabel, palette, stepDecimals, useCanvas, type Palette } from './flow-canvas';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 
 const ROW = 16;
 const HEAD = 18;
@@ -196,7 +196,7 @@ export function TapePanel(props: { panel: TapePanelState }) {
     if (f.state.prints === 'none') return message(ctx, c, w, h, 'An index has no trades of its own.');
     if (groups.length === 0) {
       const venue = f.venue ? exchangeOfVenue(f.venue).name : 'the exchange';
-      return message(ctx, c, w, h, f.state.prints === 'live' ? (min > 0 ? `No order of ${minLabel(min).slice(2)} or more yet.` : 'Waiting for the next trade.') : `Connecting to ${venue}…`);
+      return message(ctx, c, w, h, f.state.prints === 'live' ? (min > 0 ? tlf('No order of {0} or more yet.', minLabel(min).slice(2)) : tl('Waiting for the next trade.')) : tlf('Connecting to {0}…', venue));
     }
 
     groups.forEach((g, i) => {
@@ -254,7 +254,7 @@ export function TapePanel(props: { panel: TapePanelState }) {
           {others().length > 0 ? `+${others().length}` : tl('Exchanges')}
         </button>
         <span class="spacer" />
-        <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{label()}</span>}</Show>
+        <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{tl(label())}</span>}</Show>
         <Show when={paused()}>
           <span class="conn" data-tip="The pointer is over the tape: it holds still to be read">{tl('Paused')}</span>
         </Show>

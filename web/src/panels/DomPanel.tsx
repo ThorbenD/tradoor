@@ -26,7 +26,7 @@ import { MarketButton } from './common';
 import { compact, MIN_USD, minLabel, palette, sized, stepDecimals, useCanvas, type Palette } from './flow-canvas';
 import type { DomTrade } from './DomTrade';
 import { message } from './TapePanel';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
 
 const ROW = 16;
@@ -268,7 +268,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const tick = f.tick();
     if (!f.book.synced || tick === 0) {
       const venue = f.venue ? exchangeOfVenue(f.venue).name : 'the exchange';
-      return message(ctx, c, w, h, f.state.book === 'live' ? 'Loading the book…' : `Connecting to ${venue}…`);
+      return message(ctx, c, w, h, f.state.book === 'live' ? tl('Loading the book…') : tlf('Connecting to {0}…', venue));
     }
     setTickNow(tick);
     t.read(f.prints);
@@ -566,7 +566,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
           </span>
         </Show>
         <span class="spacer" />
-        <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{label()}</span>}</Show>
+        <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{tl(label())}</span>}</Show>
         <select data-tip="Price a row spans" onChange={(e) => patch({ ticks: Number(e.currentTarget.value) })}>
           <option value={0} selected={props.panel.ticks === 0}>
             {tl('Auto')}
@@ -614,7 +614,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
             {(o) => (
               <button data-tip={o.tip} classList={{ cur: !hidden().has(o.key) }} onClick={() => toggleColumn(o.key)}>
                 <span>{tl(o.label)}</span>
-                <span>{hidden().has(o.key) ? tl('Off') : 'On'}</span>
+                <span>{tl(hidden().has(o.key) ? 'Off' : 'On')}</span>
               </button>
             )}
           </For>
@@ -699,7 +699,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
                 {(o) => (
                   <button onClick={() => toggleColumn(o.key)}>
                     <span>{tl(o.label)} {tl('column')}</span>
-                    <span class="dim">{hidden().has(o.key) ? tl('Off') : 'On'}</span>
+                    <span class="dim">{tl(hidden().has(o.key) ? 'Off' : 'On')}</span>
                   </button>
                 )}
               </For>

@@ -8,6 +8,7 @@ import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
 import { closePrefs, DEFAULT_PARTS, setClosePrefs, start, trade } from './client';
 import { VENUE_NAME, type Venue } from './protocol';
+import { tl } from '../lib/i18n';
 import './trade.css';
 
 const TABS = [
@@ -33,7 +34,7 @@ export default function TradingSettings() {
         <For each={TABS}>
           {(t) => (
             <button role="tab" classList={{ on: tab() === t.id }} aria-selected={tab() === t.id} onClick={() => (setTab(t.id), setAdding(null))}>
-              {t.label}
+              {tl(t.label)}
             </button>
           )}
         </For>
@@ -46,12 +47,12 @@ export default function TradingSettings() {
           fallback={
             <>
               <button class="om-addbtn" onClick={() => setAdding('pick')}>
-                + Add account
+                + {tl('Add account')}
               </button>
-              <Show when={trade.accounts().length} fallback={<p class="om-none">No trading account yet. Add one to trade from a Trade panel.</p>}>
+              <Show when={trade.accounts().length} fallback={<p class="om-none">{tl('No trading account yet. Add one to trade from a Trade panel.')}</p>}>
                 <div class="om-acc-head">
-                  <span>Account</span>
-                  <span>Value</span>
+                  <span>{tl('Account')}</span>
+                  <span>{tl('Value')}</span>
                 </div>
                 <div class="om-accounts">
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
@@ -65,20 +66,20 @@ export default function TradingSettings() {
               when={step() !== 'pick' && (step() as Venue)}
               fallback={
                 <div class="om-step">
-                  <h3>Which exchange?</h3>
+                  <h3>{tl('Which exchange?')}</h3>
                   <div class="om-venues">
                     <For each={['hyperliquid', 'lighter'] as Venue[]}>
                       {(v) => (
                         <button class="om-venue" onClick={() => setAdding(v)}>
                           <ExchangeLogo exchange={EXCHANGES[v]} size={30} />
                           <span class="om-venue-name">{VENUE_NAME[v]}</span>
-                          <span class="dim">{ABOUT[v]}</span>
+                          <span class="dim">{tl(ABOUT[v])}</span>
                         </button>
                       )}
                     </For>
                   </div>
                   <button class="tb" onClick={() => setAdding(null)}>
-                    ← Back
+                    ← {tl('Back')}
                   </button>
                 </div>
               }
@@ -90,12 +91,12 @@ export default function TradingSettings() {
                     <h3>{VENUE_NAME[v()]}</h3>
                     <span class="spacer" />
                     <button class="tb" onClick={() => setAdding('pick')}>
-                      Change
+                      {tl('Change')}
                     </button>
                   </div>
                   <AddAccount venue={v()} />
                   <button class="tb" onClick={() => setAdding(null)}>
-                    ← Back to the accounts
+                    ← {tl('Back to the accounts')}
                   </button>
                 </div>
               )}
@@ -127,12 +128,12 @@ function Closing() {
     <div class="om-closing">
       <label class="om-check">
         <input type="checkbox" checked={closePrefs().confirm} onChange={(e) => setClosePrefs({ confirm: e.currentTarget.checked })} />
-        Ask before a position closes
+        {tl('Ask before a position closes')}
       </label>
-      <p class="dim">Off, Close and each part close at the market on the first click.</p>
+      <p class="dim">{tl('Off, Close and each part close at the market on the first click.')}</p>
       <div>
-        <h3>Parts to close</h3>
-        <p class="dim">The percentages Close % offers, of what the position holds; 100% is the Close button.</p>
+        <h3>{tl('Parts to close')}</h3>
+        <p class="dim">{tl('The percentages Close % offers, of what the position holds; 100% is the Close button.')}</p>
         <div class="om-pcts">
           <For each={closePrefs().parts}>
             {(x, i) => <input class="box num" inputmode="numeric" value={x} onChange={(e) => set(i(), e.currentTarget.value)} />}
@@ -141,7 +142,7 @@ function Closing() {
         </div>
       </div>
       <button class="tb" onClick={() => setClosePrefs({ parts: DEFAULT_PARTS, confirm: true })}>
-        Back to 10, 25, 50, 75, 100% and asking
+        {tl('Back to 10, 25, 50, 75, 100% and asking')}
       </button>
     </div>
   );

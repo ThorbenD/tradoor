@@ -272,7 +272,7 @@ function Optimizer(props: TesterProps) {
                     <div class="bt-pick num">
                       <span>
                         {grid().ys ? `${label(grid().xi)} ${c()!.inputs[grid().xi]} · ${label(grid().yi!)} ${c()!.inputs[grid().yi!]}` : `${label(grid().xi)} ${c()!.inputs[grid().xi]}`}
-                        {k() === best() ? ' · the best' : ''}
+                        {k() === best() ? tl(' · the best') : ''}
                       </span>
                       <Show when={c()!.train} fallback={<PickLine name="All bars" s={c()!.all!} />}>
                         <PickLine name="Tuned part" s={c()!.train!} />

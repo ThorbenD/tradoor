@@ -313,7 +313,7 @@ function RuleSetEditor(props: { verb: string; buying: boolean; set: RuleSet; opt
           <>
             <Show when={i > 0}>
               <button class="bt-join" data-tip={props.set.all ? 'Every condition must be true on the same bar · click for any one' : 'Any one condition is enough · click to need every one'} onClick={() => props.onChange({ ...props.set, all: !props.set.all })}>
-                {props.set.all ? tl('and') : 'or'}
+                {props.set.all ? tl('and') : tl('or')}
               </button>
             </Show>
             <div class="bt-rule">

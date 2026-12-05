@@ -71,10 +71,10 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
       const kind = kindOf(f);
       // One the moderator removed is listed, to open and delete, and not added.
       const about = f.removed
-        ? `Removed by the moderator${f.why ? `: ${f.why}` : ''}.`
+        ? `${tl('Removed by the moderator')}${f.why ? `: ${f.why}` : ''}.`
         : f.about
           ? `${f.public ? 'Public' : 'Private'}: ${f.about.replace(/\s+/g, ' ')}`
-          : `Your Frost Script, ${f.public ? 'public: in the Community under your username' : 'private: yours alone'}. Edit opens it.`;
+          : tl(f.public ? 'Your Frost Script, public: in the Community under your username. Edit opens it.' : 'Your Frost Script, private: yours alone. Edit opens it.');
       return {
         id: kind,
         name: f.name,
@@ -448,7 +448,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
           </Show>
         </div>
         <footer class="ind-about">
-          <span>{current()?.about ?? blurb()}</span>
+          <span>{tl(current()?.about) ?? blurb()}</span>
           <button class="dbtn fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
             <Icon name="ice" size={12} /> {tl('New Frost Script')}
           </button>

@@ -97,7 +97,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
     setBusy(true);
     try {
       if (shared() && !username()) throw new Error('choose your username first: public scripts are shared under it');
-      if (shared() && short() > 0) throw new Error(`describe it first, in ${SHARED_ABOUT} characters at least: what it shows, and how to read it`);
+      if (shared() && short() > 0) throw new Error(tlf('describe it first, in {0} characters at least: what it shows, and how to read it', SHARED_ABOUT));
       const kept = await saveFormula({ id: id(), name: name(), source: source(), public: shared(), about: about(), preview: shared() ? preview() : undefined });
       setId(kept.id);
       setName(kept.name);
@@ -176,7 +176,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
 
   // Read ahead, so a click copies at once: some browsers allow the clipboard only while the click is fresh.
   let aiText: Promise<string> | null = null;
-  const readAiText = () => (aiText ??= fetch(AI_TEXT).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`the instructions did not load (${r.status})`)))));
+  const readAiText = () => (aiText ??= fetch(AI_TEXT).then((r) => (r.ok ? r.text() : Promise.reject(new Error(tlf('the instructions did not load ({0})', r.status))))));
   let aiReady = '';
   onMount(() => void readAiText().then((t) => (aiReady = t), () => (aiText = null)));
   const copyAi = async () => {
@@ -239,7 +239,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
               </div>
             </Show>
             <Show when={removed()}>
-              <div class="fx-banner warn">{tl('Removed by the moderator')}{current()?.why ? `: ${current()!.why}` : ''}. It runs for no one, and cannot be changed; you can still delete it.</div>
+              <div class="fx-banner warn">{tl('Removed by the moderator')}{current()?.why ? `: ${current()!.why}` : ''}{tl('. It runs for no one, and cannot be changed; you can still delete it.')}</div>
             </Show>
             <div class="fx-row">
               <input class="dinput fx-name" value={name()} maxLength={40} aria-label={tl('Name')} onInput={(e) => setName(e.currentTarget.value)} />
@@ -357,7 +357,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
                     <span class="ok">
                       {tl('✓ Checks ·')} {r.ownPane ? tl('its own pane') : tl('on price')} · {r.inputs.length} {r.inputs.length === 1 ? tl('setting') : tl('settings')} · {r.plots.length} {r.plots.length === 1 ? tl('line') : tl('lines')}
                       {r.marks.length > 0 ? ` · ${r.marks.length} ${r.marks.length === 1 ? 'mark' : 'marks'}` : ''}
-                      {r.draws ? ' · shapes' : ''}
+                      {r.draws ? tl(' · shapes') : ''}
                     </span>
                   ) : (
                     <button class="warn fx-error" onClick={() => jump(r.line, r.col)}>
