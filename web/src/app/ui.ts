@@ -50,6 +50,9 @@ export interface ChartController {
   restyleDrawing(id: number, patch: Record<string, string | number | boolean>): void;
   cloneDrawing(id: number): void;
   removeDrawing(id: number): void;
+  /** Ctrl+C on the selected drawing, Ctrl+V of the one copied: false when there was none. */
+  copySelected(): boolean;
+  paste(): boolean;
 }
 
 /**

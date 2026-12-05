@@ -16,6 +16,7 @@ const PATHS = {
   gannfan: 'M3 21L21 3M3 21L21 12M3 21L12 3M3 21L21 17M3 21L7 3',
   signpost: 'M12 21V9M6 3h12v6H6z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  clipboard: 'M9 3h6v3H9zM9 4.5H5V21h14V4.5h-4',
   folder: 'M3 6h6l2 2h10v11H3z',
   layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5',
   avwap: 'M3 18c4-1 6-8 9-8s5 4 9 2M6 15v6',

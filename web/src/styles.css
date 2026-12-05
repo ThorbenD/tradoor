@@ -222,6 +222,7 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .draw-menu button { justify-content: flex-start; gap: 8px; min-width: 150px; }
 .draw-menu button svg { color: var(--muted); }
 .draw-menu button .dim { margin-left: auto; }
+.draw-menu button.sub { padding-left: 30px; }
 .menu .group { display: flex; flex-wrap: wrap; gap: 1px; padding: 3px 6px; border-top: 1px solid var(--border); }
 .menu .group:first-child { border-top: 0; }
 /* The layout menu under the workspace's name: a row of templates per chart count. */

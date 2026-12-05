@@ -232,6 +232,14 @@ function onKeyDown(e: KeyboardEvent): void {
     }
     return;
   }
+  // Ctrl+C / Ctrl+V: the selected drawing copied, and put on the chart in use.
+  // Text selected on the page is copied as ever.
+  if (mod && !e.altKey && !e.shiftKey && (k === 'c' || k === 'v') && !overlay() && !isTypingTarget(e.target) && !getSelection()?.toString()) {
+    const focus = focusedPanel();
+    const control = inUse(focus?.type === 'chart' ? focus : targetChart());
+    if (control && (k === 'c' ? control.copySelected() : control.paste())) e.preventDefault();
+    return;
+  }
   // Ctrl+S is the browser's "save this page", which is never what is meant
   // here and drops a half-page of HTML in the downloads. The workspace saves
   // itself; the key brings that forward, and the footer says it happened.

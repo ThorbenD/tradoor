@@ -14,6 +14,7 @@ import type { BacktestState } from '../lib/backtest-state';
 import { api, catalog, errorText, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
 import type { DrawingPatch } from '../components/DrawingSettings';
 import { defaultStyle, engineKind, rememberLook, visibleOn, type Style } from '../lib/drawing-style';
+import { orderOf, painted, reorder, type OrderMove } from '../lib/drawing-order';
 import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step } from '../lib/drawing-history';
 import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
@@ -67,6 +68,14 @@ const DrawingSettings = lazy(() => import('../components/DrawingSettings').then(
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
 const AlertStyleSettings = lazy(() => import('../components/AlertStyleSettings').then((m) => ({ default: m.AlertStyleSettings })));
 const ChartMark = lazy(() => import('../components/ChartMark').then((m) => ({ default: m.ChartMark })));
+const ORDER_MOVES: [OrderMove, string][] = [
+  ['front', 'Bring to front'],
+  ['forward', 'Bring forward'],
+  ['backward', 'Send backward'],
+  ['back', 'Send to back'],
+];
+/** A drawing copied, on any chart: Ctrl+V or the chart's menu puts it on the chart in use. */
+const [copied, setCopied] = createSignal<Pick<Drawing, 'kind' | 'points' | 'label' | 'style'> | null>(null);
 const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.DrawingToolbar })));
 const LayersPanel = lazy(() => import('../components/LayersPanel').then((m) => ({ default: m.LayersPanel })));
 const DrawingSheet = lazy(() => import('../components/DrawingSheet').then((m) => ({ default: m.DrawingSheet })));
@@ -303,6 +312,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   useDismiss(alertMenu, () => setAlertMenu(null));
   /** The drawing a right-click landed on, and where its menu opens. */
   const [drawMenu, setDrawMenu] = createSignal<{ id: number; x: number; y: number } | null>(null);
+  /** Its visual order's four moves, folded out. */
+  const [orderOpen, setOrderOpen] = createSignal(false);
   useDismiss(drawMenu, () => setDrawMenu(null));
   useDismiss(tfMenu, () => setTfMenu(null));
 
@@ -785,6 +796,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         if (d) void saveDrawing({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe });
       },
       removeDrawing: (drawingId) => void deleteDrawing(drawingId),
+      copySelected: () => {
+        const d = selectedDrawing();
+        if (d) copyDrawing(d);
+        return d !== null;
+      },
+      paste: () => {
+        if (!copied() || offline() !== null) return false;
+        pasteDrawing();
+        return true;
+      },
     });
     setControllersChanged((n) => n + 1);
     onCleanup(() => {
@@ -904,7 +925,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       t: 'drawings',
       id: sid,
       list: [
-        ...(view.hideDrawings ? [] : drawings())
+        ...painted(view.hideDrawings ? [] : drawings())
           .filter((d) => visibleOn(d.style, tf) && !d.style.hidden)
           .map((d) => ({ id: d.id, kind: d.kind, points: d.points, label: d.label, style: view.lockDrawings ? { ...d.style, locked: true } : d.style, timeframe: d.timeframe })),
         ...(p ? patternParts(p).map((d, i) => ({ id: -1_000_000 - i, ...d, style: { ...d.style, locked: true } })) : []),
@@ -1256,6 +1277,22 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const d = s === null ? undefined : drawings().find((x) => x.id === s);
     return d ?? null;
   };
+  const copyDrawing = (d: Drawing) => setCopied({ kind: d.kind, points: d.points, label: d.label, style: d.style });
+  /** The copy goes on top of what is there, on the timeframe in view. */
+  function pasteDrawing(): void {
+    const c = copied();
+    if (!c) return;
+    const top = drawings().reduce((m, d) => Math.max(m, orderOf(d)), -Infinity);
+    const { order: _, ...style } = c.style;
+    void saveDrawing({ kind: c.kind, points: c.points, label: c.label, style: Number.isFinite(top) && top !== 0 ? { ...style, order: top } : style });
+  }
+  /** A drawing to the front or back, or a step either way; only the moved one is an undo step. */
+  function moveDrawing(drawingId: number, move: OrderMove): void {
+    for (const [other, order] of reorder(drawings(), drawingId, move)) {
+      const d = drawings().find((x) => x.id === other);
+      if (d) void changeDrawing(other, { style: { ...d.style, order } }, other === drawingId);
+    }
+  }
   /** Restyled, a drawing sets how the next of its kind looks. */
   const restyle = (d: Drawing, patch: Style) => {
     const style = { ...d.style, ...patch };
@@ -1965,7 +2002,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             void call('drawingAt', { id: sid, x: p.x, y: p.y }).then((hit) => {
               if (hit !== null && drawings().some((d) => d.id === hit)) {
                 setMenu(null);
-                setDrawMenu({ id: hit, x: Math.max(0, Math.min(p.x, box.clientWidth - 200)), y: Math.max(0, Math.min(p.y, box.clientHeight - 190)) });
+                setOrderOpen(false);
+                setDrawMenu({ id: hit, x: Math.max(0, Math.min(p.x, box.clientWidth - 200)), y: Math.max(0, Math.min(p.y, box.clientHeight - 290)) });
                 return;
               }
               // On a TPO profile: that profile's own menu, over the chart's.
@@ -2289,6 +2327,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     <Icon name="copy" size={14} />
                     {tl('Clone')}
                   </button>
+                  <button onClick={act(() => copyDrawing(d))}>
+                    <Icon name="clipboard" size={14} />
+                    {tl('Copy')}<span class="dim">Ctrl+C</span>
+                  </button>
+                  <button classList={{ cur: orderOpen() }} onClick={() => setOrderOpen((v) => !v)}>
+                    <Icon name="layers" size={14} />
+                    {tl('Visual order')}<span class="dim">{orderOpen() ? '▾' : '▸'}</span>
+                  </button>
+                  <Show when={orderOpen()}>
+                    <For each={ORDER_MOVES}>
+                      {([move, label]) => (
+                        <button class="sub" onClick={act(() => moveDrawing(d.id, move))}>
+                          {tl(label)}
+                        </button>
+                      )}
+                    </For>
+                  </Show>
                   <hr />
                   <button onClick={act(() => set({ locked: !d.style.locked }))}>
                     <Icon name={d.style.locked ? 'unlock' : 'lock'} size={14} />
@@ -2454,6 +2509,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 >
                   {tl('Draw a level')}<span class="dim">{tl('tool')}</span>
                 </button>
+                <Show when={copied()}>
+                  <button
+                    disabled={offline() !== null}
+                    onClick={() => {
+                      setMenu(null);
+                      pasteDrawing();
+                    }}
+                  >
+                    {tl('Paste drawing')}<span class="dim">Ctrl+V</span>
+                  </button>
+                </Show>
                 </Show>
               </div>
             )}
