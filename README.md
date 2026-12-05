@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>A trading terminal in the browser, built for speed.</b><br>
-  Charts, market profile, footprints, a DOM, your own indicators and backtests, drawn by a Rust engine in WebAssembly, live from fifteen exchanges.
+  Charts, market profile, footprints, an order book heatmap, a DOM, alerts, your own indicators and backtests, drawn by a Rust engine in WebAssembly, live from seventeen exchanges.
 </p>
 
 <p align="center">
@@ -47,15 +47,17 @@
 
 **⚡ Light and fast.** The chart engine is Rust in a Web Worker, drawing with WebGL2 on an OffscreenCanvas, so the page thread never touches a candle. A minute chart with months behind it costs what one opened today does.
 
-**📊 Order flow and market profile.** A DOM and a tape on fifteen exchanges, TPO profiles by session, footprints with bid and ask at every price, liquidations and net taker flow.
+**📊 Order flow and market profile.** A DOM and a tape on every exchange, an order book heatmap under the candles, TPO profiles by session, footprints with bid and ask at every price, liquidations and net taker flow.
 
-**🔥 Live from the source.** Fifteen exchanges streamed straight to the browser: trades fold into the forming bar and order books fill the DOM.
+**🔥 Live from the source.** Seventeen exchanges streamed straight to the browser: trades fold into the forming bar and order books fill the DOM, from one-second bars to a year.
 
 **❄️ Your own indicators.** Frost Script, a small language that can only draw on its chart, with a Community to share scripts in.
 
 **🔔 Alerts that keep watching.** RSI, Stoch RSI, crosses, MACD, Bollinger, VWAP, volume or your own Frost Script, on one market or a whole watchlist, weighed on the server and sent to Telegram, Discord or your phone with tradoor closed.
 
 **🧪 Backtests in your browser.** Rules picked from lists or a Frost Script strategy, filled with each exchange's fees, slippage and funding, beside the chart or under it.
+
+**✏️ 46 drawing tools.** Fibonacci, channels, pitchforks, Gann, anchored VWAP, volume profiles, long and short positions, kept with the market on every chart of it.
 
 **📓 Journal and training.** Every position you draw becomes a trade that price settles, and a paper account trades Binance's perpetuals at live prices.
 
@@ -68,24 +70,26 @@
 ### Charts and workspace
 
 <p align="center">
-  <img src="docs/screenshots/charts.webp" alt="Six charts on one screen: BTCUSDT as candles and as TPO profiles, ETHUSDT, SOLUSDT, BTCUSDT spot and BTCUSDT on Bybit, with the watchlist, liquidations and values beside them" width="100%">
+  <img src="docs/screenshots/charts.webp" alt="Six 4-hour charts on one screen: ETHUSDT as candles and as TPO profiles, BTCUSDT, SOLUSDT, BTCUSDT spot and BTCUSDT on Bybit, with a watchlist of coins and macro measures (S&amp;P 500, Nasdaq-100, VIX, IHSG, TOTAL, BTC.D) beside them" width="100%">
 </p>
 
 - Up to 20 charts at once; symbol, interval, crosshair and time kept in step
 - Panels split, tab and dock by drag; layouts saved by name
-- One minute to a year, linear or log, bar replay on any chart
+- One second to a year, and timeframes of your own (7m, 3h, 5D, 18M…); linear, log or inverted, bar replay on any chart
+- Panes that move, fold and maximize, the price scale on either side, a watermark, grid and candle colours of your own
 - Drawings belong to the market and show on every chart and timeframe of it
-- Watchlists, themes, a US economic calendar
+- Watchlists, 18 themes, a US economic calendar
 - Signed in with Telegram or Discord, the same workspace on every device
+- tradoor messenger: one public room for everyone on the site, with how many are online
 - Thirteen languages, chosen in Settings: English, Spanish, French, Portuguese, Russian, Turkish, Chinese, Japanese, Korean, Thai, Vietnamese, Indonesian and Malay
 
-### Fifteen exchanges
+### Seventeen exchanges
 
 <p align="center">
   <img src="docs/screenshots/exchanges.webp" alt="The symbol search for BTC: fifteen exchanges' marks across the top, and BTC's markets on each of them, spot and perpetual, with price, change and volume, the busiest first" width="100%">
 </p>
 
-Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bitfinex, Deribit, Coinbase, Bitstamp, BingX and BloFin: some 18,200 markets in one search. Also TOTAL, TOTAL2, TOTAL3, BTC.D and the other market measures, the VIX, and the S&amp;P 500 and Nasdaq-100 as trade.xyz perpetuals.
+Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bitfinex, Deribit, Coinbase, Bitstamp, BingX, BloFin and Bitunix: spot and perpetuals in one search, grouped as crypto, stocks, ETFs, indices, forex and commodities. Also TOTAL, TOTAL2, TOTAL3, BTC.D and the other market measures, the VIX, Indonesia's IHSG, and the S&amp;P 500 and Nasdaq-100 as trade.xyz perpetuals.
 
 ### Indicators
 
@@ -95,28 +99,51 @@ Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bit
 
 Built-in, Community and My scripts in one searchable picker, and New Frost Script to write your own. EMA ribbon, EMA 200, RSI, Stoch RSI, MACD, Bollinger Bands, Keltner, Ichimoku, VWAP and VWAP levels, anchored VWAP, volume delta, cumulative volume delta (CVD) and CVD aggregated across exchanges, on-balance volume (OBV), volume profile, key levels, swing structure map, sessions, moon phases and open interest, each with its own settings, and those saved as the default it starts with. VWAP takes its anchor, price source, offset, bands in deviations or percent, and a timeframe of its own.
 
+### Drawing tools
+
+<p align="center">
+  <img src="docs/screenshots/drawings.webp" alt="A Fibonacci retracement drawn over a 15-minute BTCUSDT fall, its levels shaded, with the drawing tools down the left side" width="100%">
+</p>
+
+- 46 kinds: lines, rays, channels, pitchforks, Fibonacci retracement, extension, fan and time zones, Gann box and fan, shapes, brushes, arrows, notes, price and date ranges, forecasts and bar patterns
+- Anchored VWAP with bands, a fixed range volume profile with delta and up to 1,000 rows, and an anchored volume profile
+- Long and short positions with targets and stops, each one a journal trade
+- An object tree to hide, clone, group and delete them; styles saved by name, and a favourites bar
+- Drawn in indicator panes too, on their own values; a drawing belongs to its market and shows on every chart and timeframe of it
+
 ### DOM and tape
 
 <p align="center">
   <img src="docs/screenshots/dom.webp" alt="The DOM for BTCUSDT on Binance" width="45%">
-  <img src="docs/screenshots/tape.webp" alt="The tape for BTCUSDT" width="53%">
+  <img src="docs/screenshots/tape.webp" alt="The tape for BTCUSDT, its big trades lit" width="53%">
 </p>
 
-The order book by price on all fifteen exchanges: bids, asks, what traded at each price, a volume profile and Pull/Stack. The tape prints every trade and lights the big ones.
+The order book by price on every exchange: bids, asks, what traded at each price, a volume profile and Pull/Stack. The tape prints every trade and lights the big ones, and can fold in the same coin's trades from other exchanges, spot, perpetual or both, each row with its exchange's mark.
+
+### Order book heatmap
+
+<p align="center">
+  <img src="docs/screenshots/heatmap.webp" alt="A 1-minute BTCUSDT chart over the order book heatmap: bright bands where large resting orders sat, minute by minute, with the candles moving between them" width="100%">
+</p>
+
+- The order book's resting size under the candles, minute by minute, so you see where the liquidity sat and when it was pulled
+- Aggregated across exchanges; the book's sides together, apart, bids only or asks only
+- History kept by the server for the BTC, ETH and SOL perpetuals, read back from Binance's archive; any other coin is kept in your own browser
+- A lens that shows the size at a price, under the cursor or a finger
 
 ### Market profile and footprint
 
 <p align="center">
-  <img src="docs/screenshots/tpo.webp" alt="BTCUSDT 30-minute bars as TPO profiles by day, each with its value area, point of control and single prints" width="100%">
+  <img src="docs/screenshots/tpo.webp" alt="BTCUSDT TPO profiles by day, each with its value area high and low, point of control and prior highs" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/footprint.webp" alt="A 15-minute BTCUSDT footprint chart with the delta at every price and a table of each bar's volume and delta" width="100%">
+  <img src="docs/screenshots/footprint.webp" alt="A 15-minute BTCUSDT footprint chart, sold and bought at every price side by side, with a table of each bar's volume, delta and delta percent" width="100%">
 </p>
 
 - TPO profiles by day, week, month or session, with value area, POC, single prints and poor highs and lows
 - Footprints as delta, bid and ask, volume, cluster or ladder, with a per-bar table
-- Footprint history kept on the server for BTC and ETH; any other coin is recorded in your own browser
+- Footprint history kept on the server for BTC and ETH; any other coin is recorded in your own browser, and a right-click fills an empty bar from Binance's trade history
 
 ### Alerts
 
@@ -138,8 +165,8 @@ The order book by price on all fifteen exchanges: bids, asks, what traded at eac
   <img src="docs/screenshots/liquidations.webp" alt="The liquidations panel for BTCUSDT: totals and a tape of each liquidation" width="440">
 </p>
 
-- Liquidations from eleven exchanges, as a tape, totals and a feed on the chart
-- Net taker flow per exchange, spot and perpetual
+- Liquidations from every perpetual exchange that publishes them, as a tape, totals and a feed on the chart
+- Net taker flow per exchange, spot and perpetual: BTC and ETH on 24 markets from the server, any other coin counted in your browser
 - A screener for three-drive patterns across 200 coins, with Telegram alerts
 
 ### Journal and training
@@ -151,11 +178,12 @@ The order book by price on all fifteen exchanges: bids, asks, what traded at eac
 - Every long or short position you draw is a journal trade, settled by price
 - A dashboard: P&amp;L, win rate, equity curve, calendar in money or R, by pair, side or strategy
 - Paper trading: 100,000 USDT on Binance's BTC, ETH and SOL perpetuals at live prices, from the chart or the DOM
+- Training mode: trade on 1m and read the trend on a timeframe you choose, 5m to 1D
 
 ### Strategy tester
 
 <p align="center">
-  <img src="docs/screenshots/strategy.webp" alt="The strategy tester under a 4-hour ETHUSDT chart: MACD with the trend over two years, its longs and shorts drawn on the chart, and the summary: net profit, buy and hold, drawdown, profit factor, win rate, costs" width="100%">
+  <img src="docs/screenshots/strategy.webp" alt="The strategy tester under a 4-hour ETHUSDT chart: a rule strategy over two years, its trades drawn on the chart, and the summary: net profit +90.81% against buy and hold -60%, drawdown, profit factor, win rate, expectancy, Sharpe, costs" width="100%">
 </p>
 
 <p align="center">
@@ -187,6 +215,10 @@ mark(crossover(close, average), "Up", below, green)
 ```
 
 tradoor's own language for indicators.
+
+<p align="center">
+  <img src="docs/screenshots/frost.webp" alt="EMA Cross's settings on the Source tab: what it does in a sentence, and its whole Frost Script source, with an alert on each cross" width="440">
+</p>
 
 - **Draws:** lines, histograms, levels, fills, marks, labels, boxes, a table, background shading and candle colours.
 - **Language:** texts, lists, your own functions, loops, and colours as `#hex` or `rgb()`.
@@ -227,12 +259,12 @@ Keys: `a–z` symbol · `← →` timeframe · `/` or `Ctrl K` commands · `?` h
 
 ## How it's built
 
-- **Engine:** Rust to WebAssembly (about 142 kB gzip) in a Web Worker, WebGL2 on an OffscreenCanvas.
+- **Engine:** Rust to WebAssembly (about 165 kB gzip) in a Web Worker, WebGL2 on an OffscreenCanvas.
 - **History:** columnar partition files, about 16 bytes a minute: five years of BTCUSDT minutes in 42 MB, cached by the browser for a year.
 - **Live:** exchange WebSockets straight to the browser; the server relays only when a browser can't reach an exchange.
 - **Frost Script:** `crates/frost-script`, its own WebAssembly module; the server checks every saved script with the same crate.
 - **Server:** Rust (Axum, Tokio) and PostgreSQL 18 for metadata only. Candles never enter the database.
-- **UI:** SolidJS, about 67 kB brotli at start; the rest loads when it is first used.
+- **UI:** SolidJS, about 70 kB brotli at start; the rest loads when it is first used.
 
 ```text
 crates/core          candles, timeframes, indicators and studies
