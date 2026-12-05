@@ -575,7 +575,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 
 /* ------------------------------------------------------------ panels */
 .panelcol { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.toolbar { display: flex; align-items: center; gap: 1px; flex: 0 0 26px; height: 26px; padding: 0 4px; border-bottom: 1px solid var(--border); background: var(--surface-2); overflow: hidden; white-space: nowrap; }
+.toolbar { display: flex; align-items: center; gap: 1px; flex: 0 0 26px; height: 26px; padding: 0 4px; border-bottom: 1px solid var(--border); background: var(--surface-2); overflow: hidden; white-space: nowrap; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* A chart's toolbar folds as far as it has to (ChartPanel, `fitToolbar`): the
    exchange to its mark; the timeframes into the one shown, which opens them all;
    a footprint's options into a menu; the words to their icons. Past that it
@@ -975,7 +975,7 @@ table.venues tr.off td { color: var(--dim); }
 .mempty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--dim); font-size: .75rem; }
 .mempty .tb { padding: 8px 14px; border: 1px solid var(--border); color: var(--text); }
 .msheet { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); }
-.mhead { display: flex; align-items: center; gap: 8px; flex: 0 0 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: .75rem; color: var(--text); }
+.mhead { display: flex; align-items: center; gap: 8px; flex: 0 0 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: .75rem; color: var(--text); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .mhead .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mhead .iconbtn { min-width: 34px; height: 34px; color: var(--muted); }
 .mscrim { position: fixed; inset: 0; z-index: 40; background: #000a; }
@@ -1040,11 +1040,12 @@ table.venues tr.off td { color: var(--dim); }
      tools under the thumb (the rail and the zoom ranges have no room here), and
      the panel's name in the status bar under it only repeats it. */
   .statusbar > .caps { display: none; }
-  .rangebar.mbar { flex: 0 0 40px; height: 40px; gap: 2px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
+  /* Buttons all, held as often as tapped: a press held on one selected its word and brought up the phone's copy menu. */
+  .rangebar.mbar { flex: 0 0 40px; height: 40px; gap: 2px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .rangebar.mbar::-webkit-scrollbar { display: none; }
   .rangebar.mbar > * { flex-shrink: 0; }
   .rangebar.mbar .symbol { min-height: 32px; font-size: .875rem; }
-  .rangebar.mbar .sym-btn { gap: 5px; height: 32px; padding: 0 8px 0 6px; background: var(--surface-2); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .rangebar.mbar .sym-btn { gap: 5px; height: 32px; padding: 0 8px 0 6px; background: var(--surface-2); }
   .rangebar.mbar .sym-btn:active { background: var(--surface-3); }
   .rangebar.mbar .sym-btn > svg { color: var(--muted); }
   .rangebar.mbar .venue .kind, .rangebar.mbar .venue-name { display: none; }
