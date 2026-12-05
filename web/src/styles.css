@@ -27,6 +27,11 @@
   --font: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
   color-scheme: var(--scheme, dark);
 }
+/* On white the shades between are mixed nearer the text: a third of it was a grey too faint to read. */
+:root[data-light] {
+  --muted: color-mix(in oklab, var(--text) 75%, var(--surface));
+  --dim: color-mix(in oklab, var(--text) 58%, var(--surface));
+}
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -698,7 +703,10 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   --surface-2: color-mix(in oklab, var(--surface), var(--text) 4%); --surface-3: color-mix(in oklab, var(--surface), var(--text) 8%);
   --muted: color-mix(in oklab, var(--text) 55%, var(--surface)); --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
 }
-:root[data-chart-light] :is(.legend, .pane-tools) { --text: #131722; }
+:root[data-chart-light] :is(.legend, .pane-tools) {
+  --text: #131722;
+  --muted: color-mix(in oklab, var(--text) 75%, var(--surface)); --dim: color-mix(in oklab, var(--text) 58%, var(--surface));
+}
 :root[data-chart-dark] :is(.legend, .pane-tools) { --text: #e6e6e6; }
 :root:is([data-chart-light], [data-chart-dark]) :is(.legend, .pane-tools) button:hover { color: var(--text); }
 .layer .name { color: var(--muted); }

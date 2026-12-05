@@ -311,6 +311,8 @@ function applyTheme(): void {
     const scale = Number(doc.theme[TEXT_SCALE.name]);
     root.style.fontSize = scale >= 0.8 && scale <= 1.6 && scale !== 1 ? `${scale * 16}px` : '';
     root.toggleAttribute('data-bold', doc.theme[FONT_BOLD.name] === '1');
+    // A light page mixes its faint text darker (styles.css): grey on white read as nothing.
+    root.toggleAttribute('data-light', doc.theme[SCHEME.name] === 'light');
   });
   for (const t of [...UI_THEME, SCHEME]) {
     createEffect(() => {

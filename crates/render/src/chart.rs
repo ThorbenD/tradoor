@@ -3148,7 +3148,7 @@ impl Chart {
             let pane = self.panes[pi];
             f.crisp_rect(plot_w + 1.0, cy - badge_h / 2.0, self.axis_width - 1.0, badge_h, t.label_background);
             let value = snapped.filter(|_| pi == 0).unwrap_or_else(|| pane.scale.price(f64::from(cy)));
-            f.text(plot_w + 6.0, cy, self.format_value(pane.group, value), t.countdown_text, Align::Left, Baseline::Middle, font, None, None);
+            f.text(plot_w + 6.0, cy, self.format_value(pane.group, value), t.countdown_text.readable_on(t.label_background), Align::Left, Baseline::Middle, font, None, None);
         }
 
         // ---- time labels
@@ -3186,7 +3186,7 @@ impl Chart {
         if let Some((x, text, w)) = cross_label {
             let left = (x - w / 2.0).within(0.0, (plot_w - w).max(0.0));
             f.crisp_rect(left, avail + 1.0, w, TIME_AXIS_HEIGHT - 2.0, t.label_background);
-            f.text(left + w / 2.0, avail + TIME_AXIS_HEIGHT / 2.0, text, t.countdown_text, Align::Center, Baseline::Middle, font, None, None);
+            f.text(left + w / 2.0, avail + TIME_AXIS_HEIGHT / 2.0, text, t.countdown_text.readable_on(t.label_background), Align::Center, Baseline::Middle, font, None, None);
         }
     }
 
