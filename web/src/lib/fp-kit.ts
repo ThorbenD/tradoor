@@ -10,3 +10,4 @@ export { onRecorded, recordedFootprint, recordStatus, want } from './fp-recorder
 export { filledOver, handFills } from './fp-hand';
 export { fetchFootprint, flatten, foldMinutes, fromHours, SeenBars } from './footprint';
 export { replayFootprint } from './replay';
+export { feedFootprint } from './fp-feed';
