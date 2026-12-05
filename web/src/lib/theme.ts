@@ -39,7 +39,7 @@ export const CHART_THEME: readonly { name: string; value: string }[] = [
  * borders' and wicks' own colours, the body's where none is set. The page sends them
  * with the chart's styles (ChartPanel), as the engine's theme has no slots for them.
  */
-export const CANDLE_PARTS = { body: 'candleBody', border: 'candleBorder', wick: 'candleWick', previous: 'candlePrev' } as const;
+export const CANDLE_PARTS = { body: 'candleBody', border: 'candleBorder', wick: 'candleWick', previous: 'candlePrev', last: 'lastLine' } as const;
 
 /** The style entries the engine draws the candles' parts and the grid from (`price/…`, `chart/grid`): none where all are as they always were. */
 export function candleStyles(theme: Record<string, string | undefined>): string {
@@ -50,6 +50,9 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   else if (theme.wickUp || theme.wickDown) out.push(`price/wickUp=${theme.wickUp ?? ''},1`, `price/wickDown=${theme.wickDown ?? ''},1`);
   if (on(CANDLE_PARTS.border, '0')) out.push(`price/borderUp=${theme.borderUp ?? ''},1`, `price/borderDown=${theme.borderDown ?? ''},1`);
   if (on(CANDLE_PARTS.previous, '0')) out.push('price/prev=1');
+  // The last price: its line across the chart on or off, its colours the candles' until set.
+  if (!on(CANDLE_PARTS.last, '1')) out.push('price/lastLine=,1,1');
+  if (theme.lastUp || theme.lastDown) out.push(`price/lastUp=${theme.lastUp ?? ''},1`, `price/lastDown=${theme.lastDown ?? ''},1`);
   // The grid: off unless `grid` is 1, in `gridColor` or the grid and borders' own;
   // both ways, or (`gridAxes`) only the level lines (1) or only the upright ones (2).
   if (theme.grid === '1') out.push(`chart/grid=${theme.gridColor ?? ''},1`, `chart/gridAxes=${theme.gridAxes ?? 0}`);

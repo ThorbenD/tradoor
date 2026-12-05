@@ -20,6 +20,7 @@ export interface ThemePreset {
  */
 const EXTRAS: Record<string, string> = {
   candleBody: '1', candleBorder: '0', candleWick: '1', candlePrev: '0', borderUp: '', borderDown: '', wickUp: '', wickDown: '',
+  lastLine: '1', lastUp: '', lastDown: '',
   grid: '0', gridColor: '', gridAxes: '0', gradient: '0', gradientColor: '',
 };
 

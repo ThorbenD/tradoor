@@ -2957,9 +2957,14 @@ impl Chart {
             }
         }
         let last = self.bar(n - 1).expect("n > 0");
-        let last_color = if last.close >= last.open { t.bull } else { t.bear };
+        // The candle's colour, or the theme's own for the last price; readable on the chart
+        // either way: white candles on a white chart left both line and badge unseen.
+        let (last_up, last_down, last_line) = (self.styles.of("price", "lastUp"), self.styles.of("price", "lastDown"), self.styles.of("price", "lastLine"));
+        let last_color = if last.close >= last.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
         let last_y = price.scale.y(last.close) as f32;
-        f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
+        if !last_line.off {
+            f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
+        }
 
         // The drawing under the pointer, for what shows only on hover.
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));

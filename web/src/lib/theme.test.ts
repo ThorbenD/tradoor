@@ -11,6 +11,12 @@ Deno.test('the candles as they always were send nothing; each part changed sends
   assertEquals(candleStyles({ candleBorder: '1', borderUp: '#0000ff', candlePrev: '1' }), 'price/borderUp=#0000ff,1;price/borderDown=,1;price/prev=1');
 });
 
+Deno.test('the last price: its line off, and its colours the candles’ until set', () => {
+  assertEquals(candleStyles({ lastLine: '1', lastUp: '' }), '');
+  assertEquals(candleStyles({ lastLine: '0' }), 'price/lastLine=,1,1');
+  assertEquals(candleStyles({ lastDown: '#ff00ff' }), 'price/lastUp=,1;price/lastDown=#ff00ff,1');
+});
+
 Deno.test('the grid is off unless switched on, in the grid and borders’ colour unless given one', () => {
   assertEquals(candleStyles({ gridColor: '#ff0000' }), '');
   assertEquals(candleStyles({ grid: '1' }), 'chart/grid=,1;chart/gridAxes=0');
