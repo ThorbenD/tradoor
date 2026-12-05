@@ -533,6 +533,169 @@
     void announcement();
   });
 
+  // ---- the sponsors' cards: a list with counts, and one form to add or change one.
+  let sponsorsRead = 0;
+  let editing = null;
+  let cards = [];
+  const localTime = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+    return d.toISOString().slice(0, 16);
+  };
+  const fromLocal = (v) => (v ? new Date(v).getTime() : null);
+  const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  async function sponsors() {
+    sponsorsRead = Date.now();
+    const r = await admin('/api/admin/promos').catch(() => null);
+    if (!r?.ok) return set('pr-summary', 'Sponsor cards: not read', 'bad');
+    cards = (await r.json()).promos ?? [];
+    drawCards();
+  }
+  function drawCards() {
+    const list = $('pr-list');
+    list.replaceChildren();
+    const live = cards.filter((c) => c.running).length;
+    set('pr-summary', `Sponsor cards · ${cards.length} · ${live} showing`);
+    if (!cards.length) {
+      const e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = 'None yet.';
+      list.append(e);
+    }
+    for (const c of cards) {
+      const row = document.createElement('div');
+      row.className = 'pr-card';
+      if (c.image) {
+        const img = document.createElement('img');
+        img.src = c.image;
+        img.alt = '';
+        row.append(img);
+      } else {
+        const none = document.createElement('div');
+        none.className = 'noimg';
+        none.textContent = 'no picture';
+        row.append(none);
+      }
+      const what = document.createElement('div');
+      what.className = 'what';
+      const head = document.createElement('div');
+      head.className = 'head';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = c.title;
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      const dates = [c.starts ? `from ${day(c.starts)}` : '', c.ends ? `to ${day(c.ends)}` : ''].filter(Boolean).join(' ');
+      meta.textContent = [c.sponsor, dates, c.hideIn ? `hidden in ${c.hideIn}` : ''].filter(Boolean).join(' · ');
+      const state = document.createElement('span');
+      state.className = c.running ? 'pub' : 'gone';
+      state.textContent = c.running ? 'showing' : !c.onAir ? 'off' : c.ends && c.ends <= Date.now() ? 'ended' : 'not started';
+      const acts = document.createElement('span');
+      acts.className = 'acts';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = 'Edit';
+      edit.addEventListener('click', () => startEdit(c));
+      const flip = document.createElement('button');
+      flip.type = 'button';
+      flip.textContent = c.onAir ? 'Turn off' : 'Turn on';
+      flip.addEventListener('click', async () => {
+        if (await save(c.id, { ...draftOf(c), onAir: !c.onAir })) drawCards();
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'danger';
+      del.textContent = 'Delete';
+      del.addEventListener('click', async () => {
+        if (!confirm(`Delete "${c.title}" and its counts?`)) return;
+        const r = await admin(`/api/admin/promos/${c.id}`, { method: 'DELETE' }).catch(() => null);
+        if (r?.ok) {
+          cards = (await r.json()).promos ?? [];
+          if (editing === c.id) resetForm();
+          drawCards();
+        } else set('pr-note', 'Not deleted: no answer from the server.', 'bad');
+      });
+      acts.append(edit, flip, del);
+      head.append(name, state, acts);
+      const about = document.createElement('p');
+      about.className = 'about';
+      about.textContent = c.body;
+      const nums = document.createElement('div');
+      nums.className = 'nums';
+      const rate = c.views ? ` · ${((c.clicks / c.views) * 100).toFixed(1)}% clicked` : '';
+      nums.textContent = `${n(c.views)} views · ${n(c.clicks)} clicks${rate}`;
+      const meta2 = document.createElement('div');
+      meta2.append(meta);
+      what.append(head, meta2, about, nums);
+      row.append(what);
+      list.append(row);
+    }
+  }
+  const draftOf = (c) => ({ sponsor: c.sponsor, title: c.title, body: c.body, link: c.link, cta: c.cta, starts: c.starts, ends: c.ends, hideIn: c.hideIn, onAir: c.onAir });
+  function startEdit(c) {
+    editing = c.id;
+    $('pr-sponsor').value = c.sponsor;
+    $('pr-cta').value = c.cta;
+    $('pr-title').value = c.title;
+    $('pr-body').value = c.body;
+    $('pr-link').value = c.link;
+    $('pr-starts').value = localTime(c.starts);
+    $('pr-ends').value = localTime(c.ends);
+    $('pr-hide').value = c.hideIn;
+    $('pr-on').checked = c.onAir;
+    $('pr-file').value = '';
+    $('pr-preview').hidden = !c.image;
+    if (c.image) $('pr-preview').src = c.image;
+    $('pr-head').textContent = `Change: ${c.title}`;
+    $('pr-save').textContent = 'Save';
+    $('pr-cancel').hidden = false;
+    $('pr-form').scrollIntoView({ behavior: 'smooth' });
+  }
+  function resetForm() {
+    editing = null;
+    $('pr-form').reset();
+    $('pr-preview').hidden = true;
+    $('pr-head').textContent = 'New sponsor card';
+    $('pr-save').textContent = 'Add card';
+    $('pr-cancel').hidden = true;
+  }
+  const why = async (r) => (r ? (await r.json().catch(() => ({}))).error ?? `the server answered ${r.status}` : 'no answer from the server');
+  /** A card's words saved; a new one first made. True when saved. */
+  async function save(id, body) {
+    const r = await admin(id ? `/api/admin/promos/${id}` : '/api/admin/promos', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }).catch(() => null);
+    if (!r?.ok) {
+      set('pr-note', `Not saved: ${await why(r)}.`, 'bad');
+      return null;
+    }
+    const answer = await r.json();
+    if (answer.promos) cards = answer.promos;
+    return id ?? answer.id;
+  }
+  $('pr-file').addEventListener('change', () => {
+    const f = $('pr-file').files[0];
+    $('pr-preview').hidden = !f;
+    if (f) $('pr-preview').src = URL.createObjectURL(f);
+  });
+  $('pr-cancel').addEventListener('click', resetForm);
+  $('pr-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = $('pr-file').files[0];
+    if (file && file.size > 1 << 20) return set('pr-note', 'That picture is over a megabyte: shrink it first.', 'bad');
+    const body = { sponsor: $('pr-sponsor').value, title: $('pr-title').value, body: $('pr-body').value, link: $('pr-link').value, cta: $('pr-cta').value, starts: fromLocal($('pr-starts').value), ends: fromLocal($('pr-ends').value), hideIn: $('pr-hide').value, onAir: $('pr-on').checked };
+    const id = await save(editing, body);
+    if (!id) return;
+    if (file) {
+      const r = await fetch(`/api/admin/promos/${id}/image`, { method: 'PUT', cache: 'no-store', headers: { authorization: `Bearer ${key}`, 'content-type': file.type || 'application/octet-stream' }, body: file }).catch(() => null);
+      if (!r?.ok) {
+        set('pr-note', `Saved, but the picture was not: ${await why(r)}.`, 'bad');
+        return void sponsors();
+      }
+    }
+    set('pr-note', 'Saved: readers get it within five minutes.');
+    resetForm();
+    void sponsors();
+  });
+
   for (const b of document.querySelectorAll('[data-show]')) {
     b.addEventListener('click', () => {
       showing = b.dataset.show;
@@ -551,7 +714,7 @@
   $('fx-find').addEventListener('input', find);
 
   // ---- the sections, one shown at a time, kept in the address's #.
-  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger'];
+  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger', 'sponsors'];
   let tab = 'dashboard';
   function open(name) {
     tab = TABS.includes(name) ? name : 'dashboard';
@@ -563,6 +726,7 @@
     // A list is read only when its section is shown.
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
     if (key && tab === 'alerts' && Date.now() - alertsRead > 5_000) void alerts();
+    if (key && tab === 'sponsors' && Date.now() - sponsorsRead > 5_000) void sponsors();
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {

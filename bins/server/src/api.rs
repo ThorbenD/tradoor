@@ -25,6 +25,7 @@ pub struct AppState {
     pub presence: Arc<crate::presence::Presence>,
     /// What the owner tells every reader, from the status page.
     pub announcements: Arc<crate::announce::Board>,
+    pub promos: Arc<crate::promos::Promos>,
     /// tradoor messenger's room.
     pub messenger: Arc<crate::messenger::Messenger>,
     pub data: DataDir,
@@ -143,6 +144,13 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/admin/status", get(crate::presence::status))
         .route("/announcement", get(crate::announce::current))
         .route("/admin/announcement", get(crate::announce::read).put(crate::announce::publish).delete(crate::announce::take_down))
+        .route("/promos", get(crate::promos::list))
+        .route("/promos/{id}/image", get(crate::promos::image))
+        .route("/promos/{id}/seen", axum::routing::post(crate::promos::seen))
+        .route("/promos/{id}/click", axum::routing::post(crate::promos::click))
+        .route("/admin/promos", get(crate::promos::admin_list).post(crate::promos::create))
+        .route("/admin/promos/{id}", axum::routing::put(crate::promos::update).delete(crate::promos::delete))
+        .route("/admin/promos/{id}/image", axum::routing::put(crate::promos::upload).layer(axum::extract::DefaultBodyLimit::max(crate::promos::MAX_IMAGE + 1024)))
         .route("/admin/scripts", get(crate::scripts::moderate_list))
         .route("/admin/script-alerts", get(crate::alerts::admin_scripts))
         .route("/admin/rule-alerts", get(crate::alerts::admin_rules))

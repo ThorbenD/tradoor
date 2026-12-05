@@ -11,6 +11,7 @@ mod account;
 mod alert_watch;
 mod alerts;
 mod announce;
+mod promos;
 mod api;
 mod catalog;
 mod discord;
@@ -222,6 +223,7 @@ async fn main() -> anyhow::Result<()> {
             let token = cli.telegram_token.trim().to_string();
             let sessions = session::Sessions::load(pool.clone()).await?;
             let announcements = announce::Board::load(pool.clone()).await?;
+            let promos = promos::Promos::load(pool.clone()).await?;
             let messenger = messenger::Messenger::load(pool.clone()).await?;
             let telegram = if token.is_empty() { None } else { Some(telegram::Telegram::start(pool.clone(), token, &doh, sessions.clone())?) };
             let discord_keys = [&cli.discord_token, &cli.discord_client_id, &cli.discord_client_secret, &cli.discord_guild_id].map(|k| k.trim().to_string());
@@ -279,6 +281,7 @@ async fn main() -> anyhow::Result<()> {
                 training,
                 sessions,
                 announcements,
+                promos,
                 messenger,
             };
             let app = api::router(state, cli.data_dir.clone(), cli.web_dir.clone());

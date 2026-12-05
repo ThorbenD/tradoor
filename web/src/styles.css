@@ -1408,6 +1408,35 @@ table.venues tr.off td { color: var(--dim); }
 .ref-backers a { color: var(--text); text-decoration: none; }
 .ref-backers img { display: block; height: 18px; width: auto; }
 .ref-card { position: fixed; left: 12px; bottom: 34px; z-index: 79; width: min(330px, calc(100vw - 24px)); max-height: calc(100dvh - 80px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-top: 2px solid var(--primary); background: var(--surface); box-shadow: 0 14px 44px #000d; font-size: .75rem; animation: toast-in 0.25s ease-out; }
+.promo-card { position: fixed; right: 12px; bottom: 34px; z-index: 79; display: flex; flex-direction: column; --ar: 1; --h: min(280px, 34vh); width: clamp(240px, calc(var(--h) * var(--ar)), 340px); max-width: calc(100vw - 24px); max-height: calc(100dvh - 80px); border: 1px solid var(--border); background: var(--surface); box-shadow: 0 14px 44px #000d; font-size: .75rem; animation: toast-in 0.25s ease-out; }
+.promo-card > header { display: flex; align-items: center; padding: 6px 4px 6px 10px; }
+.promo-card .eyebrow { flex: 1; min-width: 0; overflow: hidden; color: var(--dim); font-size: .5625rem; letter-spacing: 0.12em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.promo-card .x { position: relative; display: grid; place-items: center; width: 22px; height: 22px; color: var(--muted); }
+.promo-card .x:hover:not(:disabled) { color: var(--text); }
+.promo-card .x.wait { color: var(--dim); cursor: default; }
+.promo-card .ring { position: absolute; inset: 0; width: 22px; height: 22px; transform: rotate(-90deg); fill: none; stroke: var(--primary); stroke-width: 1.6; stroke-dasharray: 53.4; animation: promo-ring 5s linear forwards; }
+@keyframes promo-ring { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 53.4; } }
+.promo-card .body { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* The whole picture, never cut: the card takes its shape, between a narrow and a wide limit. */
+.promo-card img { display: block; flex: none; width: 100%; aspect-ratio: var(--ar); max-height: var(--h); object-fit: contain; background: #000; }
+.promo-card .pic { display: block; flex: none; }
+.promo-card .words { padding: 8px 10px 0; }
+.promo-card .title { display: block; color: var(--text); font-size: .8125rem; font-weight: 600; line-height: 1.35; }
+.promo-card p { display: -webkit-box; margin: 5px 0 0; overflow: hidden; color: var(--muted); line-height: 1.5; white-space: pre-line; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.promo-card p.more { display: block; max-height: 40vh; overflow-y: auto; }
+.promo-card .toggle { padding: 2px 0; color: var(--dim); font-size: .6875rem; }
+.promo-card .toggle:hover { color: var(--text); }
+.promo-card .go { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 8px 10px 10px; padding: 7px 10px; background: var(--primary); color: var(--bg); font-weight: 600; text-decoration: none; }
+.promo-card .go:hover { filter: brightness(1.1); }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .promo-card:not(.open) { width: auto; left: 12px; }
+  .promo-card:not(.open) .body { flex-direction: row; align-items: center; gap: 10px; padding: 0 10px; cursor: pointer; }
+  .promo-card:not(.open) img { width: 52px; height: 52px; aspect-ratio: auto; }
+  .promo-card:not(.open) .words { padding: 0; min-width: 0; }
+  .promo-card:not(.open) .title { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .promo-card:not(.open) :is(p, .toggle) { display: none; }
+  .promo-card.open { --h: 46dvh; left: 12px; width: auto; max-width: 420px; margin: 0 auto; }
+}
 .ref-card > header { display: flex; align-items: center; padding: 8px 4px 0 12px; }
 .ref-card .eyebrow { display: flex; align-items: center; gap: 6px; flex: 1; color: var(--primary); font-size: .625rem; letter-spacing: 0.12em; text-transform: uppercase; }
 .ref-card .x { display: flex; padding: 5px; color: var(--dim); }

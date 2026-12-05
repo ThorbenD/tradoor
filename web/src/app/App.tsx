@@ -24,6 +24,7 @@ import { session, takeNotice } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
 import { referralCard, startReferral } from '../lib/referral';
+import { promo, promoVisible, startPromos } from '../lib/promo';
 import { editing, loadFormulas, setEditing } from '../lib/formulas';
 import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
@@ -67,6 +68,7 @@ const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => (
 const TpoSettings = lazy(() => import('../components/TpoSettings').then((m) => ({ default: m.TpoSettings })));
 const ReferralDialog = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralDialog })));
 const ReferralCard = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralCard })));
+const PromoCard = lazy(() => import('../components/PromoCard').then((m) => ({ default: m.PromoCard })));
 const Journal = lazy(() => import('../journal/Journal').then((m) => ({ default: m.Journal })));
 const Training = lazy(() => import('../training/Training').then((m) => ({ default: m.Training })));
 
@@ -559,6 +561,7 @@ export function App() {
       void loadFormulas();
       watchAnnouncements();
       startReferral();
+      startPromos();
       setTimeout(() => void import('../lib/signal-alerts').then((m) => m.watchSignals()), 4_000);
     }
     addEventListener('keydown', onKeyDown);
@@ -661,8 +664,12 @@ export function App() {
         {(e) => <FormulaEditor id={e.id} seed={e.seed} panelId={e.panelId} />}
       </Show>
       {/* Offered once, and never over a dialog, the phone's menu or the journal. */}
-      <Show when={referralCard() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen()}>
+      <Show when={referralCard() && !promoVisible() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen()}>
         <ReferralCard />
+      </Show>
+      {/* A sponsor's card: one at a time with the support card, whichever came first staying. */}
+      <Show when={(!referralCard() || promoVisible()) && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && promo()} keyed>
+        {(p) => <PromoCard promo={p} />}
       </Show>
       <Toasts />
     </div>
