@@ -152,6 +152,16 @@ The order book by price on every exchange: bids, asks, what traded at each price
 - Footprints as delta, bid and ask, volume, cluster or ladder, with a per-bar table
 - Footprint history kept on the server for BTC and ETH; any other coin is recorded in your own browser, and a right-click fills an empty bar from Binance's trade history
 
+### Bar replay
+
+<p align="center">
+  <img src="docs/screenshots/replay-footprint.webp" alt="A 15-minute BTCUSDT footprint in bar replay: the replay controls with play, one step forward, speed, step size and the date the chart stands at, the REPLAY badge, and every bar after it hidden, the per-bar table of volume and delta under the cells" width="100%">
+</p>
+
+- Pick a bar on any chart and everything after it is hidden; play the market forward from there, or a step at a time
+- Half a step to ten steps a second, each step a whole bar or, where the chart's base bars are shorter, part of one: a 4-hour bar can fill in an hour at a time
+- On candles and footprints alike, the indicators and the footprint's table moving with the bars; Jump to real-time brings the chart back to now
+
 ### Alerts
 
 <p align="center">
