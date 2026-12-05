@@ -14,6 +14,8 @@ import foldUrl from '../wasm/footprint/footprint.wasm?url';
 import { foldMinutes, type Minute } from './fp-fold';
 import type { Footprint, Levels, Settings } from './footprint';
 import { read } from './read';
+import { errorText } from './error-text';
+import { loadWasm } from './wasm-load';
 
 /** The server's minutes, by the requests that read them; or a browser's own recordings, as numbers
  *  (fp-recorder.ts): a minute's time, its count of levels, then price, bought and sold a level. */
@@ -32,9 +34,7 @@ interface Fold {
 
 let module: Promise<Fold | null> | null = null;
 const loaded = (): Promise<Fold | null> =>
-  (module ??= WebAssembly.instantiateStreaming(fetch(foldUrl), {})
-    .catch(async () => WebAssembly.instantiate(await (await fetch(foldUrl)).arrayBuffer(), {}))
-    .then((m) => m.instance.exports as unknown as Fold)
+  (module ??= loadWasm<Fold>(foldUrl)
     .catch(() => null));
 
 /** The answers folded by the module: null where it cannot. Run whole, with no wait inside, so two asks never mix. */
@@ -111,6 +111,6 @@ self.onmessage = async (e: MessageEvent<FoldAsk>) => {
     }
     self.postMessage({ id, fp });
   } catch (err) {
-    self.postMessage({ id, error: err instanceof Error ? err.message : String(err) });
+    self.postMessage({ id, error: errorText(err) });
   }
 };

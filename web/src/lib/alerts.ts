@@ -18,7 +18,7 @@ import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKin
 import { alertTitle, EVERY_TIME_GAP_MS, fires, onClose, rearms, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
-import { readJson, writePref } from './prefs';
+import { readJson, readPref, writePref } from './prefs';
 import { toast } from './toasts';
 import { activate, addPanel, newPanel, tabsOf } from '../workspace/model';
 import { doc, setPanelMarket, targetChart, update } from '../workspace/store';
@@ -54,15 +54,8 @@ export const pageOnlyAlerts = (): number => state.alerts.filter(leftToPage).leng
 /** How often a tab reads the list again, for what fired elsewhere. */
 const REFRESH_MS = 30_000;
 
-const SEEN_KEY = 'tradoor:alerts-seen';
-const readSeen = (): number => {
-  try {
-    return Number(localStorage.getItem(SEEN_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-};
-const [seen, setSeen] = createSignal(readSeen());
+const SEEN_KEY = 'alerts-seen';
+const [seen, setSeen] = createSignal(Number(readPref(SEEN_KEY)) || 0);
 
 /** Log lines not looked at yet, for the badge. */
 export const unread = (): number => state.log.filter((l) => l.time > seen()).length;
@@ -70,11 +63,7 @@ export const unread = (): number => state.log.filter((l) => l.time > seen()).len
 export function markLogSeen(): void {
   const newest = state.log.reduce((t, l) => Math.max(t, l.time), seen());
   setSeen(newest);
-  try {
-    localStorage.setItem(SEEN_KEY, String(newest));
-  } catch {
-    // A private window keeps it for the session only.
-  }
+  writePref(SEEN_KEY, String(newest));
 }
 
 const [products, setProducts] = createSignal<Catalog | null>(null);
@@ -168,12 +157,6 @@ export async function styleAlert(id: number, style: AlertStyle): Promise<void> {
 
 export async function restartAlert(id: number): Promise<void> {
   const { alert } = await api.updateAlert(id, { active: true });
-  upsert(alert);
-  changed();
-}
-
-export async function stopAlert(id: number): Promise<void> {
-  const { alert } = await api.updateAlert(id, { active: false });
   upsert(alert);
   changed();
 }

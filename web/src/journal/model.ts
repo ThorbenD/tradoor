@@ -411,8 +411,6 @@ export const QUESTIONS: { id: AnswerKey; badge: string; question: string; prompt
   { id: 'q9', badge: 'Fix', question: 'What is the one concrete thing I will do differently on Monday?', prompt: 'One thing only. Be specific — not "trade better", but a precise rule.' },
 ];
 
-export const STRATEGIES = ['Breakout', 'Trend Following', 'Mean Reversion', 'Support/Resistance', 'EMA Crossover', 'RSI Divergence', 'VWAP Bounce', 'News Play', 'Scalp', 'Swing', 'Three Drives'];
-
 // ---------------------------------------------------------------- words and numbers
 
 export const STATUS_LABEL: Record<Status, string> = {

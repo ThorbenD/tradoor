@@ -5,6 +5,7 @@
  */
 import { createSignal, For, Index, Match, Show, Switch } from 'solid-js';
 import { ColorField } from './ColorField';
+import { Dialog } from './Dialog';
 import { TPO_SECTIONS, type TpoField } from '../lib/tpo-schema';
 import { CHART_THEME } from '../lib/theme';
 import { parseSessions, serializeSessions, themedTpoColor, TPO_DEFAULTS, tpoValue, withTpoValue, type TpoSession } from '../lib/tpo-settings';
@@ -174,48 +175,29 @@ export function TpoSettings(props: { panel: ChartPanelState; onClose(): void }) 
   );
 
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
-      <div
-        class="dialog tpo-dialog"
-        tabIndex={-1}
-        ref={(el) => queueMicrotask(() => el.focus())}
-        onPointerDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
-          e.stopPropagation();
-          props.onClose();
-        }}
-      >
-        <header>
-          <span class="title caps">{tl('TPO settings')}</span>
-          <span class="spacer" />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <div class="set">
-          <nav class="set-nav">
-            <For each={TPO_SECTIONS}>
-              {(section, i) => (
-                <button classList={{ on: tab() === i() }} onClick={() => setTab(i())}>
-                  {tl(section.title)}
-                </button>
-              )}
-            </For>
-          </nav>
-          <div class="tpo-body">
-            <For each={TPO_SECTIONS[tab()]!.fields}>{(field) => <Control field={field} />}</For>
-          </div>
+    <Dialog class="tpo-dialog" title={tl('TPO settings')} onClose={() => props.onClose()}>
+      <div class="set">
+        <nav class="set-nav">
+          <For each={TPO_SECTIONS}>
+            {(section, i) => (
+              <button classList={{ on: tab() === i() }} onClick={() => setTab(i())}>
+                {tl(section.title)}
+              </button>
+            )}
+          </For>
+        </nav>
+        <div class="tpo-body">
+          <For each={TPO_SECTIONS[tab()]!.fields}>{(field) => <Control field={field} />}</For>
         </div>
-        <footer>
-          <button class="btn" data-tip="Every TPO option back to its default, colours to the theme's" onClick={() => patchPanel(props.panel.id, { tpoSettings: {} })}>
-            {tl('Reset')}
-          </button>
-          <button class="btn primary" onClick={() => props.onClose()}>
-            {tl('Close')}
-          </button>
-        </footer>
       </div>
-    </div>
+      <footer>
+        <button class="btn" data-tip="Every TPO option back to its default, colours to the theme's" onClick={() => patchPanel(props.panel.id, { tpoSettings: {} })}>
+          {tl('Reset')}
+        </button>
+        <button class="btn primary" onClick={() => props.onClose()}>
+          {tl('Close')}
+        </button>
+      </footer>
+    </Dialog>
   );
 }

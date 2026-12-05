@@ -9,9 +9,10 @@ import secondsUrl from './seconds.ts?worker&url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { same } from '../lib/same';
+import { errorText } from '../lib/error-text';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
-import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
+import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols } from './history';
 import type { RatioSeries } from './ratio';
 import type { TradeSeries } from './seconds';
 import { lacksUtcOf, marketInterval } from './intervals';
@@ -108,14 +109,13 @@ interface ProfileSpec {
 
 const scope = self as unknown as { postMessage(msg: FromWorker, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<ToWorker>) => void) | null };
 const post = (msg: FromWorker): void => scope.postMessage(msg);
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 /**
  * When a load that failed is tried again by itself: a throttled exchange once
  * it may be asked, one down or out of reach a little later. Before, the
  * chart stayed blank until the page was reloaded.
  */
 const againAt = (e: unknown): number =>
-  (e as { until?: number } | null)?.until || (/answered (429|5\d\d)|timed out|abort|fetch|network|load failed/i.test(message(e)) ? Date.now() + 15_000 : 0);
+  (e as { until?: number } | null)?.until || (/answered (429|5\d\d)|timed out|abort|fetch|network|load failed/i.test(errorText(e)) ? Date.now() + 15_000 : 0);
 const EMPTY = new Float64Array(0);
 /** The least time between formula runs within one forming bar. */
 const FORMULA_MS = 250;
@@ -362,7 +362,7 @@ class Slot {
       try {
         this.engine.restore_gpu();
       } catch (e) {
-        this.setStatus({ error: `graphics not restored: ${message(e)}` });
+        this.setStatus({ error: `graphics not restored: ${errorText(e)}` });
         return;
       }
       if (this.gpuGone) {
@@ -494,7 +494,7 @@ class Slot {
       this.refold();
       this.setStatus({ loading: false, exhausted: series.exhausted });
     } catch (e) {
-      if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${message(e)}` });
+      if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${errorText(e)}` });
     }
   }
 
@@ -777,7 +777,7 @@ class Slot {
       tf = info(timeframe);
       this.engine.set_timeframe(timeframe);
     } catch (e) {
-      this.fail(message(e));
+      this.fail(errorText(e));
       return;
     }
     this.liveDue = false;
@@ -802,7 +802,7 @@ class Slot {
       if (this.replayAt !== null) this.postReplay();
       if (!early) this.startLive(gen, tf);
     } catch (e) {
-      if (gen === this.gen) this.fail(message(e), againAt(e));
+      if (gen === this.gen) this.fail(errorText(e), againAt(e));
     }
   }
 
@@ -840,7 +840,7 @@ class Slot {
   }
 
   loadFailed(e: unknown): void {
-    this.setStatus({ loading: false, error: `not loaded: ${message(e)}` });
+    this.setStatus({ loading: false, error: `not loaded: ${errorText(e)}` });
   }
 
   /** `again`: when to load once more by itself, counted down on the chart; 0 for never. */
@@ -1333,7 +1333,7 @@ class Slot {
       await series.older();
       if (gen === this.gen) this.setStatus({ loading: false, exhausted: series.exhausted });
     } catch (e) {
-      if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${message(e)}` });
+      if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${errorText(e)}` });
     }
   }
 
@@ -1526,7 +1526,7 @@ async function answer(req: number, name: CallName, args: unknown): Promise<void>
     const value = await (calls[name] as (a: unknown) => unknown)(args);
     post({ t: 'reply', req, value });
   } catch (e) {
-    post({ t: 'reply', req, error: message(e) });
+    post({ t: 'reply', req, error: errorText(e) });
   }
 }
 
@@ -1625,7 +1625,7 @@ function handle(msg: ToWorker): void {
       slots.set(msg.id, slot);
       schedule();
     } catch (e) {
-      post({ t: 'status', id: msg.id, value: { loading: false, error: message(e), bars: 0, source: null, live: 'off', relayed: false, exhausted: false } });
+      post({ t: 'status', id: msg.id, value: { loading: false, error: errorText(e), bars: 0, source: null, live: 'off', relayed: false, exhausted: false } });
     }
     return;
   }
@@ -1800,4 +1800,4 @@ init({ module_or_path: wasmUrl })
     post({ t: 'ready' });
     for (const msg of queued.splice(0)) handle(msg);
   })
-  .catch((e: unknown) => post({ t: 'fatal', message: `the chart engine failed to load: ${message(e)}` }));
+  .catch((e: unknown) => post({ t: 'fatal', message: `the chart engine failed to load: ${errorText(e)}` }));

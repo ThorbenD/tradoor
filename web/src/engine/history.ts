@@ -10,6 +10,7 @@
 import { decode_partition } from '../wasm/pkg/tradoor_wasm.js';
 import { parseMarket, type MarketRef, type Venue } from '../lib/markets';
 import { nativeOf } from '../lib/native';
+import { emptyCols, KEYS } from './cols';
 import { INTERVALS, lacksUtc, marketInterval } from './intervals';
 import { block, isBlocked, reached } from './reach';
 import { isBinance, quietUntil, throttled, throttledError } from '../lib/binance-quiet';
@@ -25,12 +26,7 @@ export interface Cols {
   buy: Float64Array;
 }
 
-const KEYS = ['time', 'open', 'high', 'low', 'close', 'volume', 'buy'] as const;
-
-export function emptyCols(): Cols {
-  const e = () => new Float64Array(0);
-  return { time: e(), open: e(), high: e(), low: e(), close: e(), volume: e(), buy: e() };
-}
+export { emptyCols };
 
 /** Whether two runs of bars are the same bars, to the last figure. */
 export function sameCols(a: Cols, b: Cols): boolean {

@@ -22,9 +22,6 @@ function load(): Promise<Map<string, string>> {
   return table;
 }
 
-/** Whether the exchange spells the market as this app does. */
-export const sameName = (venue: Venue): boolean => SAME.has(venue);
-
 /** The name to ask the exchange for. Without the catalogue, the app's own. */
 export async function nativeOf(market: string): Promise<string> {
   const ref = parseMarket(market);

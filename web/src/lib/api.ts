@@ -5,6 +5,7 @@ import type { Style } from './drawing-style';
 import { listing, type Listing } from './catalog-wire';
 import { authHeaders, SIGNED_OUT, startOver } from './owner';
 import { read } from './read';
+import { errorText } from './error-text';
 
 export class ApiError extends Error {
   constructor(
@@ -16,7 +17,7 @@ export class ApiError extends Error {
   }
 }
 
-export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+export { errorText };
 
 async function request<T>(path: string, init: { method?: string; body?: unknown; once?: boolean } = {}): Promise<{ status: number; body: T | null }> {
   const method = init.method ?? 'GET';

@@ -13,11 +13,7 @@
  */
 import type { CandleSeries, Cols, Series } from './history';
 import type { SocketState } from './streams';
-
-const empty = (): Cols => {
-  const e = () => new Float64Array(0);
-  return { time: e(), open: e(), high: e(), low: e(), close: e(), volume: e(), buy: e() };
-};
+import { emptyCols } from './cols';
 
 export interface Ohlc {
   open: number;
@@ -95,7 +91,7 @@ export function ratioDecimals(c: Cols): number {
  * chart's own timeframe; each side is asked for what that is in its own bars.
  */
 export class RatioSeries implements CandleSeries {
-  cols: Cols = empty();
+  cols: Cols = emptyCols();
   readonly source = 'ratio' as const;
   /** Each side's latest forming bar, waiting on the other's. */
   private readonly forming: (LiveKline | null)[] = [null, null];

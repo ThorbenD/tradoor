@@ -7,6 +7,7 @@
  */
 import formulaUrl from '../wasm/frost-script/frost-script.wasm?url';
 import type { FormulaDescription, FormulaInput } from './protocol';
+import { loadWasm } from '../lib/wasm-load';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -63,9 +64,8 @@ let loading: Promise<Exports> | null = null;
 /** The module, once it is in: null until then, while it loads. */
 export function formulaModule(): Exports | null {
   if (!module && !loading) {
-    loading = WebAssembly.instantiateStreaming(fetch(formulaUrl), {})
-      .catch(async () => WebAssembly.instantiate(await (await fetch(formulaUrl)).arrayBuffer(), {}))
-      .then((r) => (module = r.instance.exports as unknown as Exports))
+    loading = loadWasm<Exports>(formulaUrl)
+      .then((x) => (module = x))
       .finally(() => (loading = null));
   }
   return module;

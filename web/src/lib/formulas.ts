@@ -16,6 +16,7 @@ import { createSignal } from 'solid-js';
 import { call } from '../engine/client';
 import type { FormulaDescription, FormulaRun, StudyDefinition } from '../engine/protocol';
 import { api, type CommunityScript, type Script, type ScriptPreview } from './api';
+import { errorText } from './error-text';
 import { identity, session } from './owner';
 import { readJson, writePref } from './prefs';
 import { noteUsername, username } from './username';
@@ -75,8 +76,6 @@ export async function deleteFormula(id: string): Promise<void> {
 
 export const kindOf = (f: Pick<Formula, 'id'>): string => `fx-${f.id}`;
 
-/** One of tradoor's own scripts (lib/formula-sources): an id with a dot is never one the server gives. */
-export const isBuiltIn = (id: string): boolean => id.startsWith('tradoor.');
 export const isFormulaKind = (kind: string): boolean => kind.startsWith('fx-');
 /** One of tradoor's own scripts (lib/formula-sources BUILT_IN): shown and starred as a built-in indicator, with no author's mark. */
 export const isOurs = (kind: string): boolean => isFormulaKind(kind) && kind.includes('.');
@@ -103,7 +102,7 @@ export function loadCommunity(): Promise<void> {
       listedAt = Date.now();
     })
     .catch((e: unknown) => {
-      setCommunityError(e instanceof Error ? e.message : String(e));
+      setCommunityError(errorText(e));
     })
     .finally(() => {
       listing = null;
@@ -174,7 +173,7 @@ export function describe(source: string): Promise<FormulaDescription> {
   let answer = checked.get(source);
   if (!answer) {
     if (checked.size > 40) checked.clear();
-    answer = call('formulaDescribe', { source }).catch((e): FormulaDescription => ({ ok: false, line: 0, col: 0, message: e instanceof Error ? e.message : String(e) }));
+    answer = call('formulaDescribe', { source }).catch((e): FormulaDescription => ({ ok: false, line: 0, col: 0, message: errorText(e) }));
     checked.set(source, answer);
   }
   return answer;

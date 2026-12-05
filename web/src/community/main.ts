@@ -13,6 +13,7 @@
  */
 import type { Calls, ChartStatus, FromWorker, StudyMeta, ToWorker } from '../engine/protocol';
 import './community.css';
+import { errorText } from '../lib/error-text';
 
 interface Preview {
   market: string;
@@ -266,7 +267,7 @@ function picture(card: HTMLElement, s: Listed): void {
         releaseChart(chart);
       }
     } catch (e) {
-      wait.textContent = `No chart: ${e instanceof Error ? e.message : String(e)}`;
+      wait.textContent = `No chart: ${errorText(e)}`;
       wait.classList.add('bad');
     }
   });
@@ -414,7 +415,7 @@ async function open(id: string): Promise<void> {
     s = await script(id);
   } catch (e) {
     $('o-name').textContent = 'Not found';
-    $('o-about').textContent = `${e instanceof Error ? e.message : String(e)}.`;
+    $('o-about').textContent = `${errorText(e)}.`;
     wait.textContent = '';
     return;
   }
@@ -434,7 +435,7 @@ async function open(id: string): Promise<void> {
   live = { chart, stop: steer(chart) };
   ready.then(
     () => (wait.hidden = true),
-    (e: unknown) => (wait.textContent = `No chart: ${e instanceof Error ? e.message : String(e)}`),
+    (e: unknown) => (wait.textContent = `No chart: ${errorText(e)}`),
   );
 }
 
@@ -480,6 +481,6 @@ read<{ scripts: Listed[] }>('/api/community').then(
   (r) => start(r.scripts),
   (e: unknown) => {
     start([]);
-    grid.prepend(el('p', 'empty bad', `The community's scripts did not load: ${e instanceof Error ? e.message : String(e)}.`));
+    grid.prepend(el('p', 'empty bad', `The community's scripts did not load: ${errorText(e)}.`));
   },
 );

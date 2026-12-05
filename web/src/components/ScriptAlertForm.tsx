@@ -9,6 +9,7 @@
  */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import type { AlertScript } from '../lib/api';
+import { errorText } from '../lib/error-text';
 import { chartStudies } from '../lib/chart-studies';
 import { formulaOf, isFormulaKind } from '../lib/formulas';
 import { tl } from '../lib/i18n';
@@ -82,7 +83,7 @@ export function ScriptAlertForm(props: {
           .then((m) => m.checkScript(s.source, s.inputs, market, tf.trim(), 1000))
           .then(
             (result) => n === asked && setLook({ result }),
-            (e: unknown) => n === asked && setLook({ error: e instanceof Error ? e.message : String(e) }),
+            (e: unknown) => n === asked && setLook({ error: errorText(e) }),
           );
       }, 350);
       onCleanup(() => clearTimeout(timer));

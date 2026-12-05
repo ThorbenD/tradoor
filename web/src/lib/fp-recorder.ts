@@ -364,11 +364,3 @@ export async function recordedFootprint(market: string, barMs: number, from: num
   return foldMinutes(folded, meta.level, barMs, settings, by);
 }
 
-/** How much of the days kept this browser recorded whole, for a market; null when nothing. */
-export async function recordedShare(market: string): Promise<{ ms: number; of: number } | null> {
-  const meta = await readMarket(market).catch(() => undefined);
-  if (!meta || meta.spans.length === 0) return null;
-  const now = Date.now();
-  const of = settings().days * DAY;
-  return { ms: meta.spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, now) - Math.max(a, now - of)), 0), of };
-}

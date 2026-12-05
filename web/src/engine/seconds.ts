@@ -13,8 +13,8 @@
 import type { CandleSeries, Cols } from './history';
 import type { SecondBar, SecondsIn, SecondsOut } from './seconds-worker';
 import type { SocketState, StreamListener } from './streams';
+import { KEYS } from './cols';
 
-const KEYS = ['time', 'open', 'high', 'low', 'close', 'volume', 'buy'] as const;
 /** Seconds held per market at most: about two days. Past it the oldest go. */
 const MAX_HELD = 172_800;
 /** One page of the server's seconds: the hour it answers at most. */

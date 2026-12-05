@@ -7,6 +7,7 @@
  */
 import rulesUrl from '../wasm/rules/rules.wasm?url';
 import { call } from '../engine/client';
+import { loadWasm } from './wasm-load';
 
 interface Rules {
   memory: WebAssembly.Memory;
@@ -20,9 +21,7 @@ interface Rules {
 
 let module: Promise<Rules> | null = null;
 const loaded = (): Promise<Rules> =>
-  (module ??= WebAssembly.instantiateStreaming(fetch(rulesUrl), {})
-    .catch(async () => WebAssembly.instantiate(await (await fetch(rulesUrl)).arrayBuffer(), {}))
-    .then((m) => m.instance.exports as unknown as Rules)
+  (module ??= loadWasm<Rules>(rulesUrl)
     .catch((e) => {
       module = null;
       throw e;
@@ -69,14 +68,6 @@ function weigh(x: Rules, rule: string, bars: Columns): RuleRead & { fired: numbe
   x.rl_free(b, size);
   if (count < 0) throw new Error(text(x, 2));
   return { text: text(x, 0), title: text(x, 1), fired: [...new Float64Array(x.memory.buffer, x.rl_fired(), count)] };
-}
-
-const none: Columns = { time: new Float64Array(), open: new Float64Array(), high: new Float64Array(), low: new Float64Array(), close: new Float64Array(), volume: new Float64Array() };
-
-/** Whether a rule reads, without bars: as it is keyed and its title. Thrown: why not. */
-export async function readRule(rule: string): Promise<RuleRead> {
-  const { text, title } = weigh(await loaded(), rule, none);
-  return { text, title };
 }
 
 /** A rule over a market's last `bars` closed bars at a timeframe. */

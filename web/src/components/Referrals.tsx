@@ -11,6 +11,7 @@ import { Icon } from '../lib/icons';
 import { dismissReferralCard } from '../lib/referral';
 import { SPONSORS } from '../lib/sponsors';
 import { tl, tlf } from '../lib/i18n';
+import { Dialog } from './Dialog';
 
 interface Partner {
   name: string;
@@ -236,49 +237,30 @@ function Partners(props: { card?: boolean }) {
 
 export function ReferralDialog(props: { onClose(): void }) {
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
-      <div
-        class="dialog narrow ref"
-        tabIndex={-1}
-        ref={(el) => queueMicrotask(() => el.focus())}
-        onPointerDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
-          e.stopPropagation();
-          props.onClose();
-        }}
-      >
-        <header>
-          <span class="title caps">{tl('Support Tradoor Terminal')}</span>
-          <span class="spacer" />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <div class="ref-body">
-          <Gifts />
-          <p class="ref-intro">
-            {tl('Sign up through these links and tradoor earns a share, at no extra cost to you — it keeps the charts free. Each exchange adds its new-user rewards.')}
-          </p>
-          <Partners />
-          <Show when={SPONSORS.length > 0}>
-            <div class="ref-backers">
-              <span>{tl('Supported by')}</span>
-              <For each={SPONSORS}>
-                {(s) => (
-                  <a href={s.url} target="_blank" rel="noopener">
-                    {s.logo ? <img src={s.logo} alt={s.name} loading="lazy" /> : s.name}
-                  </a>
-                )}
-              </For>
-            </div>
-          </Show>
-        </div>
-        <footer>
-          <span>{tl('Referral links · open in a new tab')}</span>
-        </footer>
+    <Dialog class="narrow ref" title={tl('Support Tradoor Terminal')} onClose={() => props.onClose()}>
+      <div class="ref-body">
+        <Gifts />
+        <p class="ref-intro">
+          {tl('Sign up through these links and tradoor earns a share, at no extra cost to you — it keeps the charts free. Each exchange adds its new-user rewards.')}
+        </p>
+        <Partners />
+        <Show when={SPONSORS.length > 0}>
+          <div class="ref-backers">
+            <span>{tl('Supported by')}</span>
+            <For each={SPONSORS}>
+              {(s) => (
+                <a href={s.url} target="_blank" rel="noopener">
+                  {s.logo ? <img src={s.logo} alt={s.name} loading="lazy" /> : s.name}
+                </a>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
-    </div>
+      <footer>
+        <span>{tl('Referral links · open in a new tab')}</span>
+      </footer>
+    </Dialog>
   );
 }
 

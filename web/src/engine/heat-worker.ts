@@ -14,6 +14,7 @@
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
 import { COLUMNS, ROWS, SAMPLE_MS, short, type HeatSettings } from '../lib/heatmap';
 import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour } from './heat-store';
+import { loadWasm } from '../lib/wasm-load';
 
 /** Rows of a chart's picture (HEIGHT in the Rust). */
 const HEIGHT = ROWS * 2;
@@ -89,9 +90,7 @@ interface Heat {
   chart_hover(id: number, x: number, y: number, size: number): number;
 }
 
-const loading = WebAssembly.instantiateStreaming(fetch(heatUrl), {})
-  .catch(async () => WebAssembly.instantiate(await (await fetch(heatUrl)).arrayBuffer(), {}))
-  .then((m) => m.instance.exports as unknown as Heat);
+const loading = loadWasm<Heat>(heatUrl);
 let x: Heat | null = null;
 /** Views of the module's memory, made afresh each time: one goes stale when the memory grows. */
 const f64 = (ptr: number, n: number) => new Float64Array(x!.memory.buffer, ptr, n);
