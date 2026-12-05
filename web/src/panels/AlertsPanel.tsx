@@ -285,8 +285,9 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
       </Show>
       <div class="toolbar">
         <Show when={tab() === 'alerts'}>
-          <button class="iconbtn" data-tip="Create an alert on the chart's market" onClick={newAlert}>
+          <button class="iconbtn al-add" data-tip="Create an alert on the chart's market" onClick={newAlert}>
             <Icon name="alarm" size={14} />
+            <span>{tl('Add')} +</span>
           </button>
         </Show>
         <Show when={searching()} fallback={<span class="spacer" />}>

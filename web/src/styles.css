@@ -204,6 +204,7 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .tabtools { margin-left: auto; display: flex; align-items: stretch; position: relative; }
 .iconbtn { display: flex; align-items: center; justify-content: center; min-width: 22px; padding: 0 3px; color: var(--dim); }
 .iconbtn:hover { color: var(--primary); background: var(--surface-3); }
+.iconbtn.al-add { gap: 4px; padding: 0 5px; font-size: .6875rem; }
 .linkbtn { display: flex; flex: none; color: var(--dim); opacity: 0.55; transition: opacity 0.1s, color 0.1s; }
 .linkbtn.linked { opacity: 1; }
 .linkbtn:hover { opacity: 1; color: var(--text); }
