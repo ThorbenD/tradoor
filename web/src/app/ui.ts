@@ -42,6 +42,9 @@ export interface ChartController {
   deleteSelected(): void;
   drawingCount(): number;
   clearDrawings(): void;
+  /** Drawings Clear took off this market in the last day, kept in this browser, and putting them back. */
+  clearedCount(): number;
+  restoreCleared(): void;
   /** The chart's id, and its drawings for the layers panel: each one shown,
    *  restyled (hidden, grouped), copied or deleted from there. */
   id: string;

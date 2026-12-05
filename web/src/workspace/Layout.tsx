@@ -3,10 +3,10 @@
  * by dragging a tab onto another group's centre or edge — or onto a tab
  * strip, between its tabs, which reorders them.
  */
-import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from 'solid-js';
 import { pointerDrag } from '../lib/drag';
 import { lazy } from '../lib/lazy';
-import { chartControllers, controllersChanged, covered, dragging, mobileMenu, setDragging, setJournalOpen, setMobile, setMobileMenu, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
+import { chartControllers, controllersChanged, covered, dragging, setDragging, setMobile, setSharedRail } from '../app/ui';
 import { DrawingRail } from '../panels/DrawingRail';
 import { useDismiss } from '../lib/dismiss';
 import { unread } from '../lib/alerts';
@@ -18,6 +18,8 @@ import { activate, addPanel, bareChart, LINK_COLORS, movePanel, newPanel, PANEL_
 import { doc, focusedPanelId, focusPanel, marketOf, maximized, setMaximized, setPanelLink, targetChart, timeframeOf, update } from './store';
 import { tl, tlf } from '../lib/i18n';
 
+// A phone's shell: only a phone needs it, so the wide screen's first download does not carry it.
+const MobileShell = lazy(() => import('./MobileShell').then((m) => ({ default: m.MobileShell })));
 // Side panels, fetched when a layout shows one: the chart and watchlist come first.
 const EconPanel = lazy(() => import('../panels/EconPanel').then((m) => ({ default: m.EconPanel })));
 const Trading = lazy(() => import('../panels/trading'));
@@ -94,159 +96,6 @@ export function Layout() {
         <MobileShell />
       </Show>
     </div>
-  );
-}
-
-/**
- * A phone shows one chart and nothing else. The panels a wide screen keeps
- * beside it wait behind the menu button in the chart's toolbar, and open over
- * the chart until they are closed — the shape every phone charting app has,
- * for the reason all of them have it: splits and tab strips want a mouse and
- * a wide screen, and on a phone they leave no chart to read.
- *
- * The saved layout is untouched: turn the phone or widen the window and the
- * splits are back as they were. A panel the layout never had is added as a tab
- * beside the chart the first time it is asked for, which is where it belongs
- * when that window is wide again.
- */
-function MobileShell() {
-  const [sheet, setSheet] = createSignal<string | null>(null);
-  const charts = (): Panel[] => Object.values(doc.panels).filter((p) => p.type === 'chart');
-  const chart = (): Panel | null => targetChart() ?? charts()[0] ?? null;
-  const open = () => {
-    const id = sheet();
-    return id ? doc.panels[id] : undefined;
-  };
-
-  // Choosing a market in the watchlist is what the sheet was opened for, so it
-  // closes itself rather than leaving the chart behind it unseen.
-  createEffect(on(() => { const c = chart(); return c && marketOf(c); }, () => setSheet(null), { defer: true }));
-
-  const show = (type: PanelType) => {
-    setMobileMenu(false);
-    const held = Object.values(doc.panels).find((p) => p.type === type);
-    if (held) {
-      setSheet(held.id);
-      return;
-    }
-    const from = chart();
-    const panel = newPanel(type, from ? { link: from.link, market: marketOf(from), timeframe: timeframeOf(from) } : undefined);
-    update((d) => addPanel(d, panel, from ? (tabsOf(d.root, from.id)?.id ?? null) : null, 'center'));
-    setSheet(panel.id);
-  };
-
-  // A workspace with no chart has nowhere to put the menu button, which the
-  // chart's toolbar carries: it gets a chart, and the phone its top row back.
-  const addChart = () => {
-    const panel = newPanel('chart');
-    update((d) => addPanel(d, panel, null, 'center'));
-    focusPanel(panel.id);
-  };
-
-  const overlay = (kind: 'palette' | 'settings' | 'help' | 'referrals') => () => {
-    setMobileMenu(false);
-    setOverlay({ kind });
-  };
-
-  return (
-    <>
-      {/* Keyed by id: a chart chosen from the menu is that chart, mounted afresh;
-          the one left keeps its bars and lets go of its pictures (engine/worker). */}
-      <Show
-        when={chart()?.id}
-        keyed
-        fallback={
-          <div class="mempty">
-            <p>{tl('This workspace has no chart.')}</p>
-            <button class="tb" onClick={addChart}>{tl('Open one')}</button>
-          </div>
-        }
-      >
-        {(id) => (
-          <div class="panelbody" onPointerDown={() => focusPanel(id)}>
-            <PanelView panel={doc.panels[id]!} />
-          </div>
-        )}
-      </Show>
-
-      <Show when={open()}>
-        {(panel) => (
-          <section class="msheet">
-            <header class="mhead">
-              <span class="grow">{panelTitle(panel())}</span>
-              <button class="iconbtn" aria-label={tl('Close')} onClick={() => setSheet(null)}>
-                <Icon name="close" size={15} />
-              </button>
-            </header>
-            <div class="panelbody">
-              <PanelView panel={panel()} />
-            </div>
-          </section>
-        )}
-      </Show>
-
-      <Show when={mobileMenu()}>
-        <div class="mscrim" onClick={() => setMobileMenu(false)} />
-        <nav class="mdrawer">
-          {/* Charts have their own section below: `tpo` is one of them, and
-              asking for it here would make a new one every time. */}
-          <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
-            {(type) => (
-              <button onClick={() => show(type)}>
-                <span class="grow">{tl(PANEL_TITLE[type])}</span>
-                <Show when={type === 'alerts' && unread() > 0}>
-                  <span class="al-badge">{unread()}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-          <Show when={charts().length > 1}>
-            <hr />
-            <div class="cap">{tl('Charts')}</div>
-            <For each={charts()}>
-              {(c) => (
-                <button
-                  classList={{ cur: c.id === chart()?.id }}
-                  onClick={() => {
-                    focusPanel(c.id);
-                    setMobileMenu(false);
-                  }}
-                >
-                  {panelTitle(c)}
-                </button>
-              )}
-            </For>
-          </Show>
-          <hr />
-          <button
-            onClick={() => {
-              setTrainingOpen(false);
-              setJournalOpen(true);
-              setMobileMenu(false);
-            }}
-          >
-            {tl('Journal')}
-          </button>
-          <button
-            onClick={() => {
-              setJournalOpen(false);
-              setTrainingOpen(true);
-              setMobileMenu(false);
-            }}
-          >
-            {tl('Training')}
-          </button>
-          <button onClick={overlay('palette')}>{tl('Commands')}</button>
-          <button onClick={overlay('settings')}>{tl('Settings')}</button>
-          <button onClick={overlay('help')}>{tl('Shortcuts')}</button>
-          <hr />
-          <button class="ref-item" onClick={overlay('referrals')}>
-            <Icon name="gift" size={15} />
-            <span class="grow">{tl('Support tradoor')}</span>
-          </button>
-        </nav>
-      </Show>
-    </>
   );
 }
 
@@ -511,7 +360,7 @@ function LinkButton(props: { panel: Panel }) {
   );
 }
 
-function PanelView(props: { panel: Panel }) {
+export function PanelView(props: { panel: Panel }) {
   const p = props.panel;
   switch (p.type) {
     case 'chart':

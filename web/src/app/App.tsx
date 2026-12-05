@@ -33,6 +33,7 @@ import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
 import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
+  desktopKey,
   detached,
   doc,
   focusedPanel,
@@ -64,6 +65,7 @@ const FormulaEditor = lazy(() => import('../components/FormulaEditor').then((m) 
 const Messenger = lazy(() => import('../components/Messenger').then((m) => ({ default: m.Messenger })));
 const Settings = lazy(() => import('../components/Settings').then((m) => ({ default: m.Settings })));
 const LayoutPicker = lazy(() => import('../components/LayoutPicker').then((m) => ({ default: m.LayoutPicker })));
+const Desktops = lazy(() => import('../components/Desktops').then((m) => ({ default: m.Desktops })));
 const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => ({ default: m.LayoutsMenu })));
 const TpoSettings = lazy(() => import('../components/TpoSettings').then((m) => ({ default: m.TpoSettings })));
 const ReferralDialog = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralDialog })));
@@ -171,6 +173,8 @@ function onKeyDown(e: KeyboardEvent): void {
     setOverlay(overlay()?.kind === 'palette' ? null : { kind: 'palette' });
     return;
   }
+  // Alt + a digit: that desktop.
+  if (!training && !overlay() && !isTypingTarget(e.target) && desktopKey(e)) return;
   // Alt + a letter: a drawing tool on the chart in use, or the magnet.
   if (e.altKey && !e.ctrlKey && !e.metaKey && !overlay() && !isTypingTarget(e.target)) {
     // The physical key; some input sources report only the letter.
@@ -612,6 +616,9 @@ export function App() {
             <LayoutsMenu onClose={() => setTopMenu(null)} />
           </Show>
         </span>
+        <Show when={!mobile()}>
+          <Desktops />
+        </Show>
         <span class="spacer" />
         <span class="layout-at end">
           <button class="item icon" classList={{ on: topMenu() === 'grid' }} data-tip="Charts on screen, and what they keep in step" aria-label={tl('Charts on screen')} onPointerDown={(e) => e.stopPropagation()} onClick={() => toggle('grid')}>

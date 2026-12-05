@@ -20,11 +20,19 @@ function setCustomTimeframe(timeframe: string, on: boolean): void {
  * Every timeframe, built in and the reader's own, a column each of seconds, minutes,
  * hours, days, weeks and months, with a star to keep one in the chart's bar
  * and a row to add one of their own. Loaded the first time it opens.
+ *
+ * A phone (`up`) opens on the starred ones alone, a row of big buttons, the
+ * rest folded under More. `pinned`: over a phone's single bottom bar, pinned
+ * above the status bar, whichever of two charts it acts on.
  */
-export function TimeframeMenu(props: { current: string; up: boolean; left: number; fit(el: HTMLElement): void; onPick(tf: string): void }) {
+export function TimeframeMenu(props: { current: string; up: boolean; pinned?: boolean; left: number; fit(el: HTMLElement): void; onPick(tf: string): void }) {
   const [count, setCount] = createSignal('');
   const [unit, setUnit] = createSignal('m');
   const [tried, setTried] = createSignal(false);
+  const [more, setMore] = createSignal(false);
+  /** The starred ones, and the one in use when it is not. */
+  const favs = () => (doc.timeframes.includes(props.current) ? doc.timeframes : [...doc.timeframes, props.current]);
+  const folded = () => props.up && !more() && doc.timeframes.length > 0;
   const own = () => doc.customTimeframes;
   const all = () => allTimeframes(own());
   const value = () => `${Number(count())}${unit()}`;
@@ -45,64 +53,83 @@ export function TimeframeMenu(props: { current: string; up: boolean; left: numbe
     props.onPick(tf);
   };
   return (
-    <div class="menu tf-menu" classList={{ up: props.up }} ref={props.fit} style={props.up ? { left: `${props.left}px`, bottom: '40px' } : { left: `${props.left}px`, top: '25px' }} onPointerDown={(e) => e.stopPropagation()}>
-      <For each={[0, 1, 2, 3, 4, 5]}>
-        {(group) => (
-          <div class="group">
-            <For each={all().filter((tf) => tfGroup(tf) === group)}>
-              {(tf) => {
-                const favorite = () => doc.timeframes.includes(tf);
-                const built = BUILT_IN.get(tf);
-                return (
-                  <span class="tf-pick" classList={{ own: !built }}>
-                    <button
-                      class="num"
-                      classList={{ cur: tf === props.current }}
-                      data-tip={!built ? tlf('{0} — custom', tfName(tf)) : tfGroup(tf) === 0 ? tlf('{0} — built from live trades', built.name) : built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name)}
-                      onClick={() => props.onPick(tf)}
-                    >
-                      {tl(tfLabel(tf))}
-                    </button>
-                    {/* A favourite is a button in the chart's bar; the menu stays open to star more. */}
-                    <button
-                      class="fav"
-                      classList={{ on: favorite() }}
-                      aria-pressed={favorite()}
-                      aria-label={tlf('Favourite: {0}', tfName(tf))}
-                      data-tip={favorite() ? 'In the bar — click to take it out' : 'Add to the bar'}
-                      onClick={() => toggleFavoriteTimeframe(tf)}
-                    >
-                      <Icon name="star" size={9} stroke={2} fill={favorite()} />
-                    </button>
-                    <Show when={!built}>
-                      <button class="fav drop" aria-label={tlf('Remove {0}', tfName(tf))} data-tip="Remove from the list" onClick={() => setCustomTimeframe(tf, false)}>
-                        <Icon name="close" size={8} stroke={2.4} />
-                      </button>
-                    </Show>
-                  </span>
-                );
-              }}
-            </For>
-          </div>
-        )}
-      </For>
-      <form
-        class="group tf-add"
-        onSubmit={(e) => {
-          e.preventDefault();
-          add();
-        }}
-      >
-        <input class="num" type="number" inputmode="numeric" min="1" step="1" placeholder={tl('Custom')} aria-label={tl('How many')} value={count()} onInput={(e) => setCount(e.currentTarget.value)} />
-        <select aria-label={tl('Unit')} value={unit()} onChange={(e) => setUnit(e.currentTarget.value)}>
-          <For each={UNITS}>{(u) => <option value={u.unit}>{tl(u.name)}</option>}</For>
-        </select>
-        <button type="submit" class="add" data-tip="Add a custom timeframe to every chart's list">
-          <Icon name="plus" size={10} stroke={2.4} />
-          {tl('Add')}
+    <div class="menu tf-menu" classList={{ up: props.up }} ref={props.fit} style={props.pinned ? { position: 'fixed', left: `${props.left}px`, bottom: '62px' } : props.up ? { left: `${props.left}px`, bottom: '40px' } : { left: `${props.left}px`, top: '25px' }} onPointerDown={(e) => e.stopPropagation()}>
+      <Show when={folded()}>
+        <div class="group tf-favs">
+          <For each={favs()}>
+            {(tf) => (
+              <button class="num" classList={{ cur: tf === props.current }} onClick={() => props.onPick(tf)}>
+                {tl(tfLabel(tf))}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={props.up && doc.timeframes.length > 0}>
+        <button class="tf-fold" classList={{ open: more() }} aria-expanded={more()} onClick={() => setMore(!more())}>
+          <span>{more() ? tl('Starred only') : tl('More timeframes')}</span>
+          <Icon name="chevron" size={10} />
         </button>
-        <Show when={error()}>{(why) => <span class="why">{why()}</span>}</Show>
-      </form>
+      </Show>
+      <Show when={!folded()}>
+        <For each={[0, 1, 2, 3, 4, 5]}>
+          {(group) => (
+            <div class="group">
+              <For each={all().filter((tf) => tfGroup(tf) === group)}>
+                {(tf) => {
+                  const favorite = () => doc.timeframes.includes(tf);
+                  const built = BUILT_IN.get(tf);
+                  return (
+                    <span class="tf-pick" classList={{ own: !built }}>
+                      <button
+                        class="num"
+                        classList={{ cur: tf === props.current }}
+                        data-tip={!built ? tlf('{0} — custom', tfName(tf)) : tfGroup(tf) === 0 ? tlf('{0} — built from live trades', built.name) : built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name)}
+                        onClick={() => props.onPick(tf)}
+                      >
+                        {tl(tfLabel(tf))}
+                      </button>
+                      {/* A favourite is a button in the chart's bar; the menu stays open to star more. */}
+                      <button
+                        class="fav"
+                        classList={{ on: favorite() }}
+                        aria-pressed={favorite()}
+                        aria-label={tlf('Favourite: {0}', tfName(tf))}
+                        data-tip={favorite() ? 'In the bar — click to take it out' : 'Add to the bar'}
+                        onClick={() => toggleFavoriteTimeframe(tf)}
+                      >
+                        <Icon name="star" size={9} stroke={2} fill={favorite()} />
+                      </button>
+                      <Show when={!built}>
+                        <button class="fav drop" aria-label={tlf('Remove {0}', tfName(tf))} data-tip="Remove from the list" onClick={() => setCustomTimeframe(tf, false)}>
+                          <Icon name="close" size={8} stroke={2.4} />
+                        </button>
+                      </Show>
+                    </span>
+                  );
+                }}
+              </For>
+            </div>
+          )}
+        </For>
+        <form
+          class="group tf-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <input class="num" type="number" inputmode="numeric" min="1" step="1" placeholder={tl('Custom')} aria-label={tl('How many')} value={count()} onInput={(e) => setCount(e.currentTarget.value)} />
+          <select aria-label={tl('Unit')} value={unit()} onChange={(e) => setUnit(e.currentTarget.value)}>
+            <For each={UNITS}>{(u) => <option value={u.unit}>{tl(u.name)}</option>}</For>
+          </select>
+          <button type="submit" class="add" data-tip="Add a custom timeframe to every chart's list">
+            <Icon name="plus" size={10} stroke={2.4} />
+            {tl('Add')}
+          </button>
+          <Show when={error()}>{(why) => <span class="why">{why()}</span>}</Show>
+        </form>
+      </Show>
     </div>
   );
 }

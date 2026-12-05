@@ -1,0 +1,254 @@
+/** A phone's workspace: one chart, or two one over the other, and the menu the rest waits behind. Loaded on a phone alone. */
+import { createEffect, createSignal, For, on, Show } from 'solid-js';
+import { setJournalOpen, setMobileMenu, setOverlay, setTrainingOpen, mobileMenu } from '../app/ui';
+import { unread } from '../lib/alerts';
+import { Icon } from '../lib/icons';
+import { tl } from '../lib/i18n';
+import { readPref, writePref } from '../lib/prefs';
+import { ChartPanel } from '../panels/ChartPanel';
+import { PanelView, panelTitle } from './Layout';
+import { addPanel, bareChart, newPanel, PANEL_TITLE, PANEL_TYPES, tabsOf, type ChartPanelState, type Panel, type PanelType } from './model';
+import { activeDesktop, doc, focusedPanelId, focusPanel, marketOf, setPanelLink, setSync, targetChart, timeframeOf, update } from './store';
+import { SYNCS } from '../components/LayoutPicker';
+
+/**
+ * A phone shows one chart and nothing else. The panels a wide screen keeps
+ * beside it wait behind the menu button in the chart's toolbar, and open over
+ * the chart until they are closed — the shape every phone charting app has,
+ * for the reason all of them have it: splits and tab strips want a mouse and
+ * a wide screen, and on a phone they leave no chart to read.
+ *
+ * The saved layout is untouched: turn the phone or widen the window and the
+ * splits are back as they were. A panel the layout never had is added as a tab
+ * beside the chart the first time it is asked for, which is where it belongs
+ * when that window is wide again.
+ */
+export function MobileShell() {
+  const [sheet, setSheet] = createSignal<string | null>(null);
+  const charts = (): Panel[] => Object.values(doc.panels).filter((p) => p.type === 'chart');
+  const chart = (): Panel | null => targetChart() ?? charts()[0] ?? null;
+
+  // Two charts, one over the other: each desktop's own choice on this phone,
+  // with which two, kept in this browser (a wide screen has its own layout).
+  const pairKey = () => `phonePair:${activeDesktop()}`;
+  const [pairPref, setPairPref] = createSignal<string | null>(null);
+  createEffect(() => setPairPref(readPref(pairKey())));
+  const savePair = (ids: string[] | null) => {
+    const v = ids ? ids.join(',') : '';
+    writePref(pairKey(), v);
+    setPairPref(v);
+  };
+  const isChart = (id: string | undefined): id is string => !!id && doc.panels[id]?.type === 'chart';
+  /** The two shown, top first; none when the phone shows one. */
+  const pair = (): string[] => {
+    const v = pairPref();
+    if (!v) return [];
+    const [top, bottom] = v.split(',');
+    const ids = charts().map((c) => c.id);
+    const t = isChart(top) ? top : ids[0];
+    const b = isChart(bottom) && bottom !== t ? bottom : ids.find((id) => id !== t);
+    return t && b ? [t, b] : [];
+  };
+  const setTwo = (on: boolean) => {
+    setMobileMenu(false);
+    if (!on) return savePair(null);
+    const top = chart();
+    if (!top) return;
+    let other = charts().find((c) => c.id !== top.id);
+    if (!other) {
+      // One chart only: a second beside it, on its market, to have something under it.
+      const fresh = bareChart({ market: marketOf(top), timeframe: timeframeOf(top) });
+      update((d) => addPanel(d, fresh, tabsOf(d.root, top.id)?.id ?? null, 'center'));
+      other = fresh;
+    }
+    savePair([top.id, other.id]);
+    focusPanel(top.id);
+  };
+  // Two in one link group would take each other's ticker: the lower leaves it, keeping its market.
+  createEffect(() => {
+    const [top, bottom] = pair();
+    const link = top && doc.panels[top]?.link;
+    if (bottom && link && doc.panels[bottom]?.link === link) setPanelLink(bottom, null);
+  });
+  /** Of the two, the one a tap last went to: it alone has the bottom bar. */
+  const inUse = () => {
+    const p = pair();
+    const f = focusedPanelId();
+    return f && p.includes(f) ? f : p[0];
+  };
+  /** Another chart, on the market in use, beside it in the layout and on screen at once. */
+  const newChart = () => {
+    const from = chart();
+    const fresh = newPanel('chart', from ? { market: marketOf(from), timeframe: timeframeOf(from) } : undefined);
+    update((d) => addPanel(d, fresh, from ? (tabsOf(d.root, from.id)?.id ?? null) : null, 'center'));
+    choose(fresh.id);
+  };
+  /** A chart chosen from the menu: with two on screen, into the half last touched. */
+  const choose = (id: string) => {
+    setMobileMenu(false);
+    const p = pair();
+    if (p.length === 2 && !p.includes(id)) {
+      const lower = focusedPanelId() === p[1];
+      savePair(lower ? [p[0]!, id] : [id, p[1]!]);
+    }
+    focusPanel(id);
+  };
+  const open = () => {
+    const id = sheet();
+    return id ? doc.panels[id] : undefined;
+  };
+
+  // Choosing a market in the watchlist is what the sheet was opened for, so it
+  // closes itself rather than leaving the chart behind it unseen.
+  createEffect(on(() => { const c = chart(); return c && marketOf(c); }, () => setSheet(null), { defer: true }));
+
+  const show = (type: PanelType) => {
+    setMobileMenu(false);
+    const held = Object.values(doc.panels).find((p) => p.type === type);
+    if (held) {
+      setSheet(held.id);
+      return;
+    }
+    const from = chart();
+    const panel = newPanel(type, from ? { link: from.link, market: marketOf(from), timeframe: timeframeOf(from) } : undefined);
+    update((d) => addPanel(d, panel, from ? (tabsOf(d.root, from.id)?.id ?? null) : null, 'center'));
+    setSheet(panel.id);
+  };
+
+  // A workspace with no chart has nowhere to put the menu button, which the
+  // chart's toolbar carries: it gets a chart, and the phone its top row back.
+  const addChart = () => {
+    const panel = newPanel('chart');
+    update((d) => addPanel(d, panel, null, 'center'));
+    focusPanel(panel.id);
+  };
+
+  const overlay = (kind: 'palette' | 'settings' | 'help' | 'referrals') => () => {
+    setMobileMenu(false);
+    setOverlay({ kind });
+  };
+
+  return (
+    <>
+      <Show when={pair().length === 2}>
+        <div class="mstack">
+          <For each={pair()}>
+            {(id, i) => (
+              <div class="panelbody" onPointerDown={() => focusPanel(id)}>
+                <ChartPanel panel={doc.panels[id] as ChartPanelState} lower={i() === 1} barless={id !== inUse()} paired />
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={pair().length < 2}>
+        {/* Keyed by id: a chart chosen from the menu is that chart, mounted afresh;
+            the one left keeps its bars and lets go of its pictures (engine/worker). */}
+        <Show
+          when={chart()?.id}
+          keyed
+          fallback={
+            <div class="mempty">
+              <p>{tl('This workspace has no chart.')}</p>
+              <button class="tb" onClick={addChart}>{tl('Open one')}</button>
+            </div>
+          }
+        >
+          {(id) => (
+            <div class="panelbody" onPointerDown={() => focusPanel(id)}>
+              <PanelView panel={doc.panels[id]!} />
+            </div>
+          )}
+        </Show>
+      </Show>
+
+      <Show when={open()}>
+        {(panel) => (
+          <section class="msheet">
+            <header class="mhead">
+              <span class="grow">{panelTitle(panel())}</span>
+              <button class="iconbtn" aria-label={tl('Close')} onClick={() => setSheet(null)}>
+                <Icon name="close" size={15} />
+              </button>
+            </header>
+            <div class="panelbody">
+              <PanelView panel={panel()} />
+            </div>
+          </section>
+        )}
+      </Show>
+
+      <Show when={mobileMenu()}>
+        <div class="mscrim" onClick={() => setMobileMenu(false)} />
+        <nav class="mdrawer">
+          {/* Charts have their own section below: `tpo` is one of them, and
+              asking for it here would make a new one every time. */}
+          <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
+            {(type) => (
+              <button onClick={() => show(type)}>
+                <span class="grow">{tl(PANEL_TITLE[type])}</span>
+                <Show when={type === 'alerts' && unread() > 0}>
+                  <span class="al-badge">{unread()}</span>
+                </Show>
+              </button>
+            )}
+          </For>
+          <hr />
+          <div class="cap">{tl('Charts')}</div>
+          <button onClick={newChart}>
+            <span class="grow">+ {tl('New chart')}</span>
+          </button>
+          <button onClick={() => setTwo(pair().length < 2)}>
+            <span class="grow">{pair().length === 2 ? tl('One chart on screen') : tl('Two charts, one over the other')}</span>
+          </button>
+          <Show when={charts().length > 1}>
+            <For each={charts()}>
+              {(c) => (
+                <button classList={{ cur: pair().length === 2 ? pair().includes(c.id) : c.id === chart()?.id }} onClick={() => choose(c.id)}>
+                  {panelTitle(c)}
+                </button>
+              )}
+            </For>
+            {/* The same switches as a wide screen's Charts on screen menu: all off, each chart is its own. */}
+            <div class="cap">{tl('Keep in step')}</div>
+            <For each={SYNCS}>
+              {(sync) => (
+                <button class="msync" role="switch" aria-checked={doc.sync[sync.key]} onClick={() => setSync(sync.key, !doc.sync[sync.key])}>
+                  <span class="grow">{tl(sync.label)}</span>
+                  <span class="mswitch" classList={{ on: doc.sync[sync.key] }} />
+                </button>
+              )}
+            </For>
+          </Show>
+          <hr />
+          <button
+            onClick={() => {
+              setTrainingOpen(false);
+              setJournalOpen(true);
+              setMobileMenu(false);
+            }}
+          >
+            {tl('Journal')}
+          </button>
+          <button
+            onClick={() => {
+              setJournalOpen(false);
+              setTrainingOpen(true);
+              setMobileMenu(false);
+            }}
+          >
+            {tl('Training')}
+          </button>
+          <button onClick={overlay('palette')}>{tl('Commands')}</button>
+          <button onClick={overlay('settings')}>{tl('Settings')}</button>
+          <button onClick={overlay('help')}>{tl('Shortcuts')}</button>
+          <hr />
+          <button class="ref-item" onClick={overlay('referrals')}>
+            <Icon name="gift" size={15} />
+            <span class="grow">{tl('Support tradoor')}</span>
+          </button>
+        </nav>
+      </Show>
+    </>
+  );
+}

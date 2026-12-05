@@ -62,6 +62,14 @@ function dispatch(msg: FromWorker): void {
       else p.resolve(msg.value);
       return;
     }
+    case 'evicted': {
+      // Let go for room while off screen: the panel builds a new chart when shown.
+      const panel = panelOf.get(msg.id);
+      slots.delete(msg.id);
+      panelOf.delete(msg.id);
+      if (panel && charts.get(panel)?.id === msg.id) charts.delete(panel);
+      return;
+    }
     case 'price': {
       const panel = panelOf.get(msg.id);
       if (panel) setPrices(panel, nextPrice(prices[panel], msg.market, msg.price, msg.precision));
@@ -157,7 +165,7 @@ export function releaseChart(panelId: string, stillOpen: boolean): void {
   chart.text.remove();
   chart.feed.remove();
   if (stillOpen) {
-    if (chart.created) send({ t: 'visible', id: chart.id, value: false });
+    if (chart.created) send({ t: 'visible', id: chart.id, value: false, parked: true });
     return;
   }
   charts.delete(panelId);

@@ -83,6 +83,18 @@
 - tradoor messenger: one public room for everyone on the site, with how many are online
 - Thirteen languages, chosen in Settings: English, Spanish, French, Portuguese, Russian, Turkish, Chinese, Japanese, Korean, Thai, Vietnamese, Indonesian and Malay
 
+### Desktops
+
+<p align="center">
+  <img src="docs/screenshots/desktops.webp" alt="Three desktops named Swing, MTF and Scalp in the top bar, MTF on screen: four BTCUSDT charts on 4h, 1h, 15m and 5m beside the watchlist and liquidations" width="100%">
+</p>
+
+- Up to ten desktops, each a whole layout of its own with its own colours, like the virtual desktops of Linux
+- Alt+1…9 (Alt+0 for the tenth) or a click on the strip in the top bar; double-click to rename one, right-click to close it
+- Only the desktop on screen draws: the last two left stay paused and come back at once, the rest cost a few kB of saved layout each
+- Each browser tab shows its own desktop, so two monitors can show two desktops, and the tabs' changes merge desktop by desktop
+- Streams are shared: one exchange socket per venue and one trade feed per market, however many charts and desktops use them
+
 ### Themes
 
 <p align="center">
@@ -221,6 +233,12 @@ The order book by price on every exchange: bids, asks, what traded at each price
 </p>
 
 The same terminal with touch gestures, on any browser with WebGL2, and a 2D canvas where there is none.
+
+<p align="center">
+  <img src="docs/screenshots/mobile-two.webp" alt="tradoor on a phone with two charts, one over the other: BTCUSDT 1h on top, its name lit as the chart in use, ETHUSDT 15m under it, and one bottom bar with the market, the timeframe and the desktop on a small monitor" width="260">
+</p>
+
+Two charts one over the other, each with its own market and timeframe, and one bottom bar for the chart last tapped. The desktops are there too: the monitor in the bottom bar shows which one, and a tap lists them all.
 
 ## Frost Script
 

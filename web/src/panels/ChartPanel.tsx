@@ -29,7 +29,7 @@ import { useDismiss } from '../lib/dismiss';
 import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from '../lib/format';
 import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
-import { readPref, writePref } from '../lib/prefs';
+import { readJson, readPref, writePref } from '../lib/prefs';
 import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 /** Loaded once a watermark is turned on: most charts never need it. */
 const Watermark = lazy(() => import('../components/Watermark'));
@@ -47,8 +47,13 @@ import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert,
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
+
+// A desktop no longer kept paused: its charts, held off screen, are freed.
+onStopped((ids) => {
+  for (const id of ids) releaseChart(id, false);
+});
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
 /** Steps a second a replay can play at. */
@@ -64,6 +69,7 @@ const REPLAY_STEPS = [
   { label: '1D', ms: 86_400_000 },
 ];
 const LiveEntry = lazy(() => import('../trade/LiveEntry'));
+const PhoneDesktops = lazy(() => import('../components/Desktops').then((m) => ({ default: m.PhoneDesktops })));
 const DrawingSettings = lazy(() => import('../components/DrawingSettings').then((m) => ({ default: m.DrawingSettings })));
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
 const AlertStyleSettings = lazy(() => import('../components/AlertStyleSettings').then((m) => ({ default: m.AlertStyleSettings })));
@@ -180,7 +186,7 @@ const RANGES: { label: string; days: number | 'ytd' | null }[] = [
 /** How long a finger stays put before it is a hold, and how far it may drift
  *  meanwhile — as far as the engine lets a press go before it pans. */
 const HOLD_MS = 400;
-const HOLD_SLOP = 5;
+const HOLD_SLOP = 12;
 
 const LIVE: Record<LiveStatus, { label: string; tone: string; title: string }> = {
   off: { label: 'CLOSED BARS', tone: 'dim', title: 'The exchange streams no candle of this length; it is folded from shorter bars and refreshed every few minutes.' },
@@ -245,7 +251,12 @@ export interface TrainingChart {
 let touchedAt = 0;
 for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(type, () => (touchedAt = Date.now()), { capture: true, passive: true });
 
-export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingChart }) {
+/**
+ * Of a phone's two charts (`paired`): `lower`, the second, under the first,
+ * which alone carries the menu; `barless`, the one not in use, the single
+ * bottom bar being the other's. The one in use has its ticker in the accent.
+ */
+export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingChart; lower?: boolean; barless?: boolean; paired?: boolean }) {
   const id = props.panel.id;
   const market = () => marketOf(props.panel);
   const timeframe = () => timeframeOf(props.panel);
@@ -784,6 +795,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       },
       drawingCount: () => drawings().length,
       clearDrawings: () => void clearDrawings(),
+      clearedCount: () => cleared().length,
+      restoreCleared: () => void restoreCleared(),
       id,
       drawings,
       selectDrawing: setSelected,
@@ -814,8 +827,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       cancelAnimationFrame(glide.frame);
       chartControllers.delete(id);
       setControllersChanged((n) => n + 1);
-      // A tab switched away keeps its chart; a closed panel frees it.
-      releaseChart(id, id in doc.panels);
+      // A tab switched away, or a desktop left lately, keeps its chart; a closed panel frees it.
+      releaseChart(id, id in doc.panels || keptPaused(id));
     });
   });
 
@@ -1238,8 +1251,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         void changeDrawing(step.ref.id, back ? step.before : step.after, false);
         break;
       case 'clear':
-        if (back) for (const item of step.items) void restore(item.ref, item.drawing);
-        else void clearDrawings(false);
+        if (back) {
+          for (const item of step.items) void restore(item.ref, item.drawing);
+          // Back by undo: the copy kept for after a reload would only put them in twice.
+          forgetCleared();
+        } else void clearDrawings(false);
         break;
     }
   }
@@ -1313,11 +1329,41 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     return changeDrawing(d.id, { style: patch.style, points: patch.points, label }, true, { style: d.style, points: d.points, label: d.label });
   }
 
+  // Cleared drawings, kept a day in this browser by market and chart kind: the
+  // undo history ends with the chart (a reload, a desktop left), this does not.
+  const CLEARED_MS = 24 * 3_600_000;
+  const clearedKey = () => `cleared:${market()}|${chartKind()}`;
+  const [clearedTick, setClearedTick] = createSignal(0);
+  type Kept = { kind: string; points: DrawingPoint[]; label: string | null; style: Style; timeframe: string };
+  const cleared = createMemo((): Kept[] => {
+    clearedTick();
+    const held = readJson(clearedKey()) as { at?: number; list?: Kept[] } | null;
+    return held && typeof held.at === 'number' && Date.now() - held.at < CLEARED_MS && Array.isArray(held.list) ? held.list : [];
+  });
+  function forgetCleared(): void {
+    writePref(clearedKey(), '');
+    setClearedTick((n) => n + 1);
+  }
+  async function restoreCleared(): Promise<void> {
+    const list = cleared();
+    if (list.length === 0) return;
+    forgetCleared();
+    for (const d of list) await saveDrawing({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe });
+    toast({ tone: 'info', title: tlf('{0} drawings back on {1}', list.length, symbolOf(market())) }, 4_000);
+  }
+
   async function clearDrawings(record = true): Promise<void> {
     const list = drawings();
     const n = list.length;
-    if (n === 0 || (record && !confirm(tlf('Remove all {0} drawings on {1}, on every timeframe? Ctrl+Z brings them back.', n, symbolOf(market()))))) return;
-    if (record) history.record({ kind: 'clear', items: list.map((d) => ({ ref: history.ref(d.id), drawing: d })) });
+    if (n === 0) return;
+    // No browser dialog to ask first (some windows answer those with "no" unseen):
+    // it is undone in one tap instead, from the notice or Undo.
+    if (record) {
+      history.record({ kind: 'clear', items: list.map((d) => ({ ref: history.ref(d.id), drawing: d })) });
+      writePref(clearedKey(), JSON.stringify({ at: Date.now(), list: list.map((d) => ({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe })) }));
+      setClearedTick((n) => n + 1);
+      toast({ tone: 'info', title: tlf('{0} drawings cleared on {1}', n, symbolOf(market())), body: tl('Every timeframe · tap here to bring them back'), action: () => void undo() }, 8_000);
+    }
     setDrawings([]);
     setSelected(null);
     const [m, kind] = [market(), chartKind()];
@@ -1647,7 +1693,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       >
         {/* On a phone this row is the whole top of the app, so it carries the
             menu the rest of the workspace waits behind. */}
-        <Show when={mobile()}>
+        <Show when={mobile() && !props.lower}>
           <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
             <Icon name="menu" size={17} />
           </button>
@@ -1866,6 +1912,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <TimeframeMenu
             current={timeframe()}
             up={mobile()}
+            pinned={props.paired}
             left={left}
             fit={fitMenu}
             onPick={(tf) => {
@@ -2210,7 +2257,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
           <div class="legend" style={{ left: plotLeft() ? `${plotLeft() + 6}px` : undefined, top: priceTop() ? `${priceTop() + 4}px` : undefined, display: paneShown('price') ? undefined : 'none' }}>
             <div class="line">
-              <span class="title">{symbolOf(market())}</span>
+              <span class="title" classList={{ inuse: props.paired && !props.barless }}>{symbolOf(market())}</span>
               <span class="dim where">
                 <Show when={shows(LEGEND.bar)}>
                   {tfLabel(timeframe())}
@@ -2587,7 +2634,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       <Show when={drawSheet()}>
         <DrawingSheet target={() => (controllersChanged(), chartControllers.get(id))} onClose={() => setDrawSheet(false)} />
       </Show>
-      <div class="rangebar" classList={{ mbar: mobile() }}>
+      <div class="rangebar" classList={{ mbar: mobile() }} hidden={props.barless}>
         <Show
           when={!mobile()}
           fallback={
@@ -2604,6 +2651,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   <span>{tfLabel(timeframe())}</span>
                   <Icon name="chevron" size={10} />
                 </button>
+                <PhoneDesktops />
               </Show>
               <button class="tb draw-btn" aria-label={tl('Drawing tools')} onClick={() => setDrawSheet(true)}>
                 <Icon name="tools" size={18} stroke={1.6} />

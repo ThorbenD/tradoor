@@ -10,6 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
+import { aheadOf, merge, moveTo, pack, unpack } from './desktops';
 import { allTimeframes } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
@@ -27,10 +28,36 @@ const SERVER_ID = 'default';
  */
 export const localIsOurs = (stamped: string | null, owner: string): boolean => stamped === null || stamped === owner;
 
-const [doc, setDoc] = createStore<WorkspaceDoc>(
+/** The desktop this tab shows: the tab's own across a reload, a new tab opening on the one last used in this browser. */
+const DESKTOP_KEY = 'tradoor:desktop';
+function readSession(): string | null {
+  try {
+    return sessionStorage.getItem(DESKTOP_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const opened = unpack(
   (localIsOurs(readPref(LOCAL_OWNER_KEY), identity()) ? validate(readJson(LOCAL_KEY)) : null) ?? defaultWorkspace(),
+  readSession() ?? readPref('desktop'),
 );
-export { doc };
+const [doc, setDoc] = createStore<WorkspaceDoc>(opened.doc);
+const [activeDesktop, setActiveDesktop] = createSignal(opened.active);
+export { activeDesktop, doc };
+
+function rememberDesktop(id: string): void {
+  setActiveDesktop(id);
+  writePref('desktop', id);
+  try {
+    sessionStorage.setItem(DESKTOP_KEY, id);
+  } catch {
+    // Blocked: this tab still shows it.
+  }
+}
+
+/** The document as stored: every desktop's layout in its entry. */
+const packed = (): WorkspaceDoc => pack(unwrap(doc), activeDesktop());
 
 /**
  * Charts outside the layout — the training view's — kept beside the workspace
@@ -101,12 +128,17 @@ let serverTimer: ReturnType<typeof setTimeout> | undefined;
 
 function saveLocal(): void {
   clearTimeout(localTimer);
-  writePref(LOCAL_KEY, JSON.stringify(unwrap(doc)));
+  writePref(LOCAL_KEY, JSON.stringify(packed()));
   writePref(LOCAL_OWNER_KEY, identity());
 }
 
 function touched(): void {
-  setDoc('savedAt', Date.now());
+  const now = Date.now();
+  batch(() => {
+    setDoc('savedAt', now);
+    const i = doc.desktops.findIndex((d) => d.id === activeDesktop());
+    if (i >= 0) setDoc('desktops', i, 'savedAt', now);
+  });
   clearTimeout(localTimer);
   localTimer = setTimeout(saveLocal, 300);
   clearTimeout(serverTimer);
@@ -127,8 +159,75 @@ export function saveNow(): void {
 export function update(mutate: (draft: WorkspaceDoc) => void): void {
   const draft = structuredClone(unwrap(doc));
   mutate(draft);
-  setDoc(reconcile(draft));
+  // A reset brings a list of its own, stored-form: open its first.
+  if (!draft.desktops.some((d) => d.id === activeDesktop() && !d.root)) {
+    const next = unpack(draft, activeDesktop());
+    rememberDesktop(next.active);
+    setDoc(reconcile(next.doc));
+  } else {
+    setDoc(reconcile(draft));
+  }
+  rewarm(unwrap(doc));
   touched();
+}
+
+// ---------------------------------------------------------------- desktops
+
+/**
+ * The desktops left lately, newest first: their charts stay parked, bars
+ * loaded and nothing drawn, so going back is instant. Older ones are stopped
+ * and built again when shown. The engine may still let a parked chart go when
+ * it needs the room (engine/worker MAX_PARKED, its graphics budget).
+ */
+const WARM = 2;
+let left: string[] = [];
+let warm = new Set<string>();
+let freeCold: (panelIds: string[]) => void = () => {};
+
+/** Whether a panel off screen belongs to a desktop kept paused, so its chart is kept. */
+export const keptPaused = (panelId: string): boolean => warm.has(panelId);
+/** Told the panels whose desktop stopped being kept: their charts are freed. */
+export const onStopped = (free: (panelIds: string[]) => void): void => void (freeCold = free);
+
+function rewarm(d: WorkspaceDoc): void {
+  left = left.filter((id) => id !== activeDesktop() && d.desktops.some((x) => x.id === id)).slice(0, WARM);
+  const next = new Set(left.flatMap((id) => Object.keys(d.desktops.find((x) => x.id === id)?.panels ?? {})));
+  const cold = [...warm].filter((p) => !next.has(p) && !(p in d.panels));
+  warm = next;
+  if (cold.length > 0) freeCold(cold);
+}
+
+/** Another desktop on screen: this one's charts close, that one's open. Nothing else moves. */
+export function switchDesktop(id: string): void {
+  const draft = structuredClone(unwrap(doc));
+  const from = activeDesktop();
+  if (!moveTo(draft, from, id)) return;
+  left.unshift(from);
+  batch(() => {
+    setMaximized(null);
+    setFocused(null);
+    rememberDesktop(id);
+    // Before the old charts unmount: they ask whether they are kept.
+    rewarm(draft);
+    setDoc(reconcile(draft));
+  });
+  const chart = targetChart();
+  if (chart) focusPanel(chart.id);
+}
+
+/**
+ * Alt and a digit, 0 for the tenth: that desktop. Read by the key's place, so
+ * Shift or a Mac's Option symbol does not matter. A trading key bound to the
+ * same keys is heard first (trade/hotkeys) and wins.
+ */
+export function desktopKey(e: KeyboardEvent): boolean {
+  const digit = /^Digit(\d)$/.exec(e.code)?.[1];
+  if (!digit || !e.altKey || e.ctrlKey || e.metaKey) return false;
+  const d = doc.desktops[digit === '0' ? 9 : Number(digit) - 1];
+  if (!d) return false;
+  e.preventDefault();
+  switchDesktop(d.id);
+  return true;
 }
 
 export function patchPanel(id: string, patch: Partial<Omit<ChartPanelState, 'id' | 'type'>> | Record<string, unknown>): void {
@@ -246,10 +345,25 @@ export function resetWorkspace(): void {
 let saving = false;
 let saveAgain = false;
 
-function adopt(server: WorkspaceDoc): void {
-  setDoc(reconcile(server));
+/** A stored copy into the page, on this tab's desktop if it still has it. */
+function open(next: WorkspaceDoc): void {
+  const opened = unpack(next, activeDesktop());
+  batch(() => {
+    if (opened.active !== activeDesktop()) {
+      setMaximized(null);
+      rememberDesktop(opened.active);
+    }
+    setDoc(reconcile(opened.doc));
+  });
+  rewarm(unwrap(doc));
+}
+
+/** The server's copy merged with ours; true when ours added to it, and so is still to save. */
+function adopt(server: WorkspaceDoc): boolean {
+  const merged = merge(packed(), server);
+  open(merged);
   saveLocal();
-  setSaveState('saved');
+  return aheadOf(merged, server);
 }
 
 async function saveServer(): Promise<void> {
@@ -261,16 +375,16 @@ async function saveServer(): Promise<void> {
   setSaveState('saving');
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const res = await api.saveWorkspace(SERVER_ID, { name: doc.name, doc: unwrap(doc), version: serverVersion });
+      const res = await api.saveWorkspace(SERVER_ID, { name: doc.name, doc: packed(), version: serverVersion });
       serverVersion = res.version;
       if (!res.conflict) {
         setSaveState('saved');
         break;
       }
-      // Another tab saved first. The newer copy wins; ours is retried on top of its version.
+      // Another tab saved first. The two merge, desktop by desktop, and what ours adds is retried on top of its version.
       const server = validate(res.doc);
-      if (server && server.savedAt > doc.savedAt) {
-        adopt(server);
+      if (server && !adopt(server)) {
+        setSaveState('saved');
         break;
       }
       if (attempt === 1) setSaveState('conflict');
@@ -291,8 +405,7 @@ export async function syncWithServer(): Promise<void> {
     const res = await api.workspace(SERVER_ID);
     serverVersion = res.version;
     const server = validate(res.doc);
-    if (server && server.savedAt > doc.savedAt) adopt(server);
-    else if (!server || server.savedAt < doc.savedAt) void saveServer();
+    if (!server || adopt(server)) void saveServer();
     else setSaveState('saved');
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
@@ -305,3 +418,18 @@ export async function syncWithServer(): Promise<void> {
 }
 
 addEventListener('pagehide', saveLocal);
+
+// Another tab of this browser saved: its desktops merge into ours as it goes,
+// so the strip stays the same in both and one never saves over the other.
+addEventListener('storage', (ev: Event) => {
+  // Typed loosely: the tests run where there is no StorageEvent.
+  const e = ev as Event & { key?: string | null; newValue?: string | null };
+  if (e.key !== `tradoor:${LOCAL_KEY}` || !e.newValue) return;
+  let theirs: WorkspaceDoc | null = null;
+  try {
+    theirs = validate(JSON.parse(e.newValue));
+  } catch {
+    return;
+  }
+  if (theirs && aheadOf(theirs, packed())) open(merge(packed(), theirs));
+});

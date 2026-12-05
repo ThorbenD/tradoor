@@ -720,6 +720,22 @@ export interface ScriptBody {
   preview?: ScriptPreview;
 }
 
+/**
+ * One request for every panel asking the same thing within `ms`: the Values
+ * and Liquidations panels on one ticker poll the same day of hits, once.
+ */
+const recent = new Map<string, { at: number; answer: Promise<unknown> }>();
+function sharedJson<T>(path: string, ms: number): Promise<T> {
+  const now = Date.now();
+  const held = recent.get(path);
+  if (held && now - held.at < ms) return held.answer as Promise<T>;
+  const answer = json<T>(path);
+  recent.set(path, { at: now, answer });
+  // A failure is not kept: the next asker tries again.
+  answer.catch(() => recent.get(path)?.answer === answer && recent.delete(path));
+  return answer;
+}
+
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
   here: () => json<{ online: number; dev?: number }>('/api/presence', { method: 'POST' }),
@@ -784,7 +800,8 @@ export const api = {
   discordTest: () => json<{ sent: number }>('/api/discord/test', { method: 'POST' }),
   discordMute: (userId: string, muted: boolean) => json<{ changed: boolean }>(`/api/discord/${userId}`, { method: 'PATCH', body: { muted } }),
   discordUnlink: (userId: string) => send(`/api/discord/${userId}`, { method: 'DELETE' }),
-  liquidations: (ticker: string) => json<LiquidationStats>(`/api/liquidations/${encodeURIComponent(ticker)}`),
+  // Under the Liquidations panel's 5 s poll, so it stays as fresh; others asking meanwhile share its answer.
+  liquidations: (ticker: string) => sharedJson<LiquidationStats>(`/api/liquidations/${encodeURIComponent(ticker)}`, 4_000),
   signals: () => json<SignalsState>('/api/signals'),
   signalStats: () => json<SignalStats>('/api/signals/stats'),
   signalsNotify: (patch: { notify?: boolean; touch?: boolean; limits?: boolean }) =>

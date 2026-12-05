@@ -29,6 +29,8 @@ export interface FeedHandlers {
 }
 
 const RETRY_MS = [1_000, 3_000, 5_000, 10_000, 30_000];
+/** How long a stream no one follows stays open: another desktop's charts on the same ticker pick it up instead of a new one. */
+const LINGER_MS = 10_000;
 
 /** One server-sent event block: its `event` and `data` lines. */
 export function parseEvent(block: string): { event: string; data: string } | null {
@@ -44,6 +46,7 @@ export function parseEvent(block: string): { event: string; data: string } | nul
 interface Shared {
   followers: Set<FeedHandlers>;
   stop: () => void;
+  linger?: ReturnType<typeof setTimeout>;
   venues: ServerVenue[] | null;
   unavailable: boolean;
 }
@@ -78,14 +81,18 @@ export function followLiquidations(ticker: string, on: FeedHandlers): () => void
     feed = f;
   }
   const f = feed;
+  clearTimeout(f.linger);
   f.followers.add(on);
   // One joining late hears what the rest already know.
   if (f.unavailable) queueMicrotask(() => f.followers.has(on) && on.unavailable());
   else if (f.venues) on.venues(f.venues);
   return () => {
     if (!f.followers.delete(on) || f.followers.size > 0) return;
-    f.stop();
-    if (shared.get(ticker) === f) shared.delete(ticker);
+    f.linger = setTimeout(() => {
+      if (f.followers.size > 0) return;
+      f.stop();
+      if (shared.get(ticker) === f) shared.delete(ticker);
+    }, LINGER_MS);
   };
 }
 

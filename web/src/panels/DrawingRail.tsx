@@ -191,9 +191,19 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
       >
         <Icon name="trash" />
       </button>
-      <button class="del" disabled={count() === 0} data-tip={tlf('Remove all {0} drawings on this market, on every timeframe', count())} onClick={() => props.target()?.clearDrawings()}>
-        <Icon name="eraser" />
-      </button>
+      {/* Nothing left to clear, and a set cleared within the day: the same place puts it back. */}
+      <Show
+        when={count() === 0 && (props.target()?.clearedCount() ?? 0) > 0}
+        fallback={
+          <button class="del" disabled={count() === 0} data-tip={tlf('Remove all {0} drawings on this market, on every timeframe', count())} onClick={() => props.target()?.clearDrawings()}>
+            <Icon name="eraser" />
+          </button>
+        }
+      >
+        <button data-tip={tlf('Bring back the {0} drawings cleared here today', props.target()?.clearedCount() ?? 0)} onClick={() => props.target()?.restoreCleared()}>
+          <Icon name="undo" />
+        </button>
+      </Show>
       <Show when={count() > 0}>
         <span class="count num">{count()}</span>
       </Show>

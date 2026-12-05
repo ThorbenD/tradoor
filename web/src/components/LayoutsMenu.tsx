@@ -62,7 +62,9 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
     try {
       update((d) => void (d.name = name));
       const id = same?.id ?? `l-${slug(name).slice(0, 40)}-${Math.random().toString(36).slice(2, 7)}`;
-      await api.saveWorkspace(id, { name, doc: JSON.parse(JSON.stringify(doc)), version: same?.version ?? 0 });
+      // A saved layout is the desktop on screen, not the others behind it.
+      const { desktops: _list, desktopsAt: _at, ...one } = JSON.parse(JSON.stringify(doc));
+      await api.saveWorkspace(id, { name, doc: one, version: same?.version ?? 0 });
       toast({ tone: 'info', title: tlf('Saved {0}', name), body: 'Open it again from Layouts, on any device you sign in on.' });
       void refetch();
     } catch (e) {

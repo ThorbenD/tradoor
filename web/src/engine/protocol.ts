@@ -318,7 +318,8 @@ export type ToWorker =
   | { t: 'create'; id: string; gl: OffscreenCanvas; text: OffscreenCanvas; feed: OffscreenCanvas; width: number; height: number; dpr: number; flat?: boolean }
   | { t: 'destroy'; id: string }
   /** Off screen (a tab not shown): not drawn, its bars and streams kept. */
-  | { t: 'visible'; id: string; value: boolean }
+  /** `parked`: its panel is off screen (a tab behind, a desktop left), the engine free to let it go when it needs the room. */
+  | { t: 'visible'; id: string; value: boolean; parked?: boolean }
   | { t: 'resize'; id: string; width: number; height: number; dpr: number }
   /** `bars`: how many bars of `timeframe` to open with, when not the usual screenful. */
   | { t: 'market'; id: string; market: string; timeframe: string; bars?: number }
@@ -397,6 +398,8 @@ export type FromWorker =
   | { t: 'studies'; id: string; value: StudyMeta[] }
   | { t: 'event'; id: string; event: ChartEvent }
   | { t: 'status'; id: string; value: ChartStatus }
+  /** A parked chart let go for room: its panel builds a new one when shown. */
+  | { t: 'evicted'; id: string }
   | { t: 'price'; id: string; market: string; price: number; precision: number }
   | { t: 'replay'; id: string; value: ReplayState }
   | { t: 'bars'; id: string; value: ChartBars }

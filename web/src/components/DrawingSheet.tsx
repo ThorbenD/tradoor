@@ -123,12 +123,25 @@ export function DrawingSheet(props: { target: () => ChartController | undefined;
             <Icon name="trash" size={18} />
             <span>{tl('Delete')}</span>
           </button>
-          <button class="del" disabled={count() === 0} onClick={() => props.target()?.clearDrawings()}>
-            <Icon name="eraser" size={18} />
-            <span>
-              {tl('Clear')} {count() > 0 ? count() : ''}
-            </span>
-          </button>
+          {/* Nothing left to clear, and a set cleared within the day: the same place puts it back. */}
+          <Show
+            when={count() === 0 && (props.target()?.clearedCount() ?? 0) > 0}
+            fallback={
+              <button class="del" disabled={count() === 0} onClick={() => props.target()?.clearDrawings()}>
+                <Icon name="eraser" size={18} />
+                <span>
+                  {tl('Clear')} {count() > 0 ? count() : ''}
+                </span>
+              </button>
+            }
+          >
+            <button onClick={() => props.target()?.restoreCleared()}>
+              <Icon name="undo" size={18} />
+              <span>
+                {tl('Restore')} {props.target()?.clearedCount()}
+              </span>
+            </button>
+          </Show>
         </div>
         <label class="ds-toggle">
           <Icon name="star" size={15} />

@@ -92,6 +92,9 @@ fn mark_at(plot: Rect, bottom: f32) -> Option<(f32, f32)> {
 /// How many bars past the last one a key level still in force runs, unless its settings say otherwise.
 const LEVEL_AHEAD_BARS: f64 = 8.0;
 const CLICK_SLOP: f32 = 5.0;
+/// A fingertip rolls further than a mouse moves in a click: past five pixels a
+/// tap read as a slide, and a tool's point was not placed.
+const TAP_SLOP: f32 = 12.0;
 /// How near an anchor handle counts as grabbing it.
 const HANDLE_HIT: f32 = 9.0;
 /// How far a drag must move vertically before it takes an autoscaled pane's
@@ -4094,10 +4097,15 @@ impl Chart {
         self.draft = Some(self.draft_of(kind, points));
     }
 
+    /// How far a press may move and still be a tap: further for a finger.
+    fn slop(&self) -> f32 {
+        if self.touch_input { TAP_SLOP } else { CLICK_SLOP }
+    }
+
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         // A pinned crosshair goes by the finger's motion, once it is more than a tap's.
         if let Drag::Nudge { start, last, moved } = self.drag {
-            if !moved && (x - start.0).hypot(y - start.1) <= CLICK_SLOP {
+            if !moved && (x - start.0).hypot(y - start.1) <= self.slop() {
                 return;
             }
             let (cx, cy) = self.crosshair.unwrap_or(start);
@@ -4113,7 +4121,7 @@ impl Chart {
         }
         match self.drag {
             Drag::Press { start, last_x, last_y, pane, panning, price_pan } => {
-                if self.tool.is_none() && (panning || (x - start.0).hypot(y - start.1) > CLICK_SLOP) {
+                if self.tool.is_none() && (panning || (x - start.0).hypot(y - start.1) > self.slop()) {
                     self.time.pan(f64::from(x - last_x));
                     // Price follows too: at once on a pane already scaled by hand,
                     // and on an autoscaled one when the drag is clearly vertical.
@@ -4168,7 +4176,7 @@ impl Chart {
                 self.drag = Drag::Shape { id, last: (x, y), moved: true };
             }
             Drag::Draw { kind, start, start_px, moved } => {
-                let moved = moved || (x - start_px.0).hypot(y - start_px.1) > CLICK_SLOP;
+                let moved = moved || (x - start_px.0).hypot(y - start_px.1) > self.slop();
                 if moved {
                     if let Some(end) = self.point_at(x, y) {
                         let mut points = self.placed.clone();
@@ -4302,7 +4310,7 @@ impl Chart {
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
         match std::mem::replace(&mut self.drag, Drag::None) {
-            Drag::Press { start, panning: false, .. } if (x - start.0).hypot(y - start.1) <= CLICK_SLOP => {
+            Drag::Press { start, panning: false, .. } if (x - start.0).hypot(y - start.1) <= self.slop() => {
                 if !self.pin(x, y) {
                     self.click(x, y);
                 }
@@ -4336,7 +4344,7 @@ impl Chart {
                 }
             }
             Drag::Draw { kind, start, start_px, moved } => {
-                if !moved || (x - start_px.0).hypot(y - start_px.1) <= CLICK_SLOP {
+                if !moved || (x - start_px.0).hypot(y - start_px.1) <= self.slop() {
                     if !self.pin(x, y) {
                         self.click(x, y);
                     }
@@ -6666,6 +6674,34 @@ mod tests {
             _ => None,
         });
         assert!(moved.is_some_and(|p| p > level), "{moved:?}");
+    }
+
+    #[test]
+    fn a_fingertip_that_rolls_a_little_still_taps_a_point_down() {
+        let mut c = chart();
+        c.render(1_800_000_000_000);
+        c.set_touch(true);
+        c.set_tool(Some(DrawingKind::Trendline));
+        // Each tap wobbles some nine pixels between touch and lift, as a thumb does.
+        let tap = |c: &mut Chart, x: f32, y: f32| {
+            c.pointer_down(x, y, 0);
+            c.pointer_move(x + 6.0, y + 7.0);
+            c.pointer_up(x + 6.0, y + 7.0);
+        };
+        tap(&mut c, 200.0, 200.0); // the crosshair
+        tap(&mut c, 200.0, 200.0); // the first point
+        c.pointer_down(100.0, 300.0, 0); // slid to aim the second
+        c.pointer_move(160.0, 260.0);
+        c.pointer_up(160.0, 260.0);
+        tap(&mut c, 160.0, 260.0); // the second point
+        // Read as a drag, the first tap alone drew a stub a few pixels long and put the tool down.
+        let lines: Vec<_> = c.take_events().into_iter().filter_map(|e| match e {
+            Event::DrawingCreated { kind: DrawingKind::Trendline, points, .. } => Some(points),
+            _ => None,
+        }).collect();
+        assert_eq!(lines.len(), 1, "one line");
+        let y = |p: &Anchor| c.panes[0].scale.y(p.price) as f32;
+        assert!((y(&lines[0][1]) - y(&lines[0][0])).abs() > 30.0, "from the first point to the aimed second, not a stub");
     }
 
     #[test]

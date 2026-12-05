@@ -289,7 +289,29 @@ export interface WorkspaceDoc {
   ownTimeframes: true;
   /** By indicator kind, the inputs and styles one starts with when added; read through lib/study-defaults. */
   studyDefaults: Record<string, unknown>;
+  /**
+   * The reader's desktops, each a layout of its own, the first's mirrored in
+   * `root` and `panels` as stored. In the page the one on screen lives in
+   * `root` and `panels` and its entry here holds neither; see desktops.ts.
+   */
+  desktops: Desktop[];
+  /** When the list itself (which desktops, their order and names) last changed. */
+  desktopsAt: number;
 }
+
+/** A desktop: a whole layout behind a number, only the one on screen running. */
+export interface Desktop {
+  id: string;
+  name: string;
+  /** When its layout last changed: two tabs' copies merge desktop by desktop. */
+  savedAt: number;
+  root?: LayoutNode;
+  panels?: Record<string, Panel>;
+  /** Its colours: each desktop has its own, a new one starting from the one it was made on. */
+  theme?: Record<string, string>;
+}
+
+export const MAX_DESKTOPS = 10;
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
@@ -379,7 +401,7 @@ export function defaultWorkspace(): WorkspaceDoc {
   const liquidations = newPanel('liquidations', group);
   const links = {} as Record<LinkColor, LinkState>;
   for (const c of LINK_COLORS) links[c] = { market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME };
-  return {
+  const doc: WorkspaceDoc = {
     v: 1,
     name: 'Default',
     savedAt: 0,
@@ -407,7 +429,11 @@ export function defaultWorkspace(): WorkspaceDoc {
     sync: { symbol: false, interval: false, crosshair: false, time: false },
     ownTimeframes: true,
     studyDefaults: {},
+    desktops: [],
+    desktopsAt: 0,
   };
+  doc.desktops = [{ id: uid('desk'), name: '', savedAt: 0, root: doc.root, panels: doc.panels, theme: doc.theme }];
+  return doc;
 }
 
 /**
@@ -534,18 +560,64 @@ function readNode(raw: unknown, panels: Record<string, Panel>, placed: Set<strin
   return normalize({ kind: 'split', id: raw.id, dir: raw.dir === 'column' ? 'column' : 'row', sizes, children });
 }
 
-/** A stored document made safe to render, or null when it cannot be. */
-export function validate(raw: unknown): WorkspaceDoc | null {
-  if (!isObj(raw) || raw.v !== 1 || !isObj(raw.panels)) return null;
+/** One layout: its panels, and the tree placing them; a panel no tree places, or another layout already took, is dropped. */
+function readLayout(rawRoot: unknown, rawPanels: unknown, taken: Set<string>): { root: LayoutNode; panels: Record<string, Panel> } | null {
+  if (!isObj(rawPanels)) return null;
   const panels: Record<string, Panel> = {};
-  for (const [id, p] of Object.entries(raw.panels)) {
-    const panel = readPanel(id, p);
+  for (const [id, p] of Object.entries(rawPanels)) {
+    const panel = taken.has(id) ? null : readPanel(id, p);
     if (panel) panels[id] = panel;
   }
   const placed = new Set<string>();
-  const root = readNode(raw.root, panels, placed);
+  const root = readNode(rawRoot, panels, placed);
   if (!root) return null;
-  for (const id of Object.keys(panels)) if (!placed.has(id)) delete panels[id];
+  for (const id of Object.keys(panels)) {
+    if (placed.has(id)) taken.add(id);
+    else delete panels[id];
+  }
+  return { root, panels };
+}
+
+function readTheme(raw: unknown): Record<string, string> {
+  const theme: Record<string, string> = {};
+  if (isObj(raw)) for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && v.length <= 40) theme[k] = v;
+  return theme;
+}
+
+/**
+ * The desktops stored, each read as a layout; a document from before them is
+ * one desktop. The first's layout is the top-level one, whatever its entry holds.
+ */
+function readDesktops(raw: unknown, first: { root: LayoutNode; panels: Record<string, Panel>; theme: Record<string, string> }, savedAt: number): Desktop[] {
+  const out: Desktop[] = [];
+  const taken = new Set(Object.keys(first.panels));
+  const ids = new Set<string>();
+  if (Array.isArray(raw)) {
+    for (const d of raw.slice(0, MAX_DESKTOPS)) {
+      if (!isObj(d) || typeof d.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(d.id) || ids.has(d.id)) continue;
+      const read = out.length === 0 ? first : readLayout(d.root, d.panels, taken);
+      // A desktop saved before each had colours takes the workspace's.
+      const layout = read && { ...read, theme: out.length === 0 ? first.theme : isObj(d.theme) ? readTheme(d.theme) : { ...first.theme } };
+      if (!layout) continue;
+      const at = Number(d.savedAt);
+      ids.add(d.id);
+      out.push({ id: d.id, name: str(d.name, '').slice(0, 24), savedAt: Number.isFinite(at) ? at : 0, ...layout });
+    }
+  }
+  if (out.length === 0) out.push({ id: 'desk-1', name: '', savedAt, ...first });
+  return out;
+}
+
+/** A stored document made safe to render, or null when it cannot be. */
+export function validate(raw: unknown): WorkspaceDoc | null {
+  if (!isObj(raw) || raw.v !== 1) return null;
+  const top = readLayout(raw.root, raw.panels, new Set());
+  if (!top) return null;
+  const savedAt = Number(raw.savedAt);
+  const theme = readTheme(raw.theme);
+  const desktops = readDesktops(raw.desktops, { ...top, theme }, Number.isFinite(savedAt) ? savedAt : 0);
+  // Stored, the first desktop is the top-level layout, which a page from before desktops reads.
+  const { root, panels } = top;
   const links = {} as Record<LinkColor, LinkState>;
   for (const c of LINK_COLORS) {
     const l = isObj(raw.links) ? raw.links[c] : null;
@@ -556,15 +628,12 @@ export function validate(raw: unknown): WorkspaceDoc | null {
   }
   // A linked chart showed its group's timeframe then: it stays on it, as its own from here on.
   if (raw.ownTimeframes !== true) for (const p of Object.values(panels)) if (p.type === 'chart' && p.link) p.timeframe = links[p.link].timeframe;
-  const theme: Record<string, string> = {};
-  if (isObj(raw.theme)) for (const [k, v] of Object.entries(raw.theme)) if (typeof v === 'string' && v.length <= 40) theme[k] = v;
-  const savedAt = Number(raw.savedAt);
   // Kept in the list's own order; a layout from before favourites has the usual ones.
   const customTimeframes = Array.isArray(raw.customTimeframes) ? customTimeframesOf(raw.customTimeframes) : [];
   const timeframes = Array.isArray(raw.timeframes) ? allTimeframes(customTimeframes).filter((tf) => (raw.timeframes as unknown[]).includes(tf)) : [...FAVORITE_TIMEFRAMES];
   const on = (key: keyof SyncState): boolean => isObj(raw.sync) && raw.sync[key] === true;
   const sync = { symbol: on('symbol'), interval: on('interval'), crosshair: on('crosshair'), time: on('time') };
-  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {} };
+  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {}, desktops, desktopsAt: Number.isFinite(Number(raw.desktopsAt)) ? Number(raw.desktopsAt) : 0 };
 }
 
 // ---------------------------------------------------------------- the tree

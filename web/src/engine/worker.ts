@@ -70,6 +70,23 @@ const GPU_WAIT_MS = 3_000;
  * up at the size many charts on a screen are.
  */
 const GPU_CHARTS = 4;
+/**
+ * Charts kept parked: tabs behind and desktops left, held so showing one again
+ * is instant. Past this the oldest is let go and built again when shown, so
+ * ten desktops never hold ten desktops of bars and sockets.
+ */
+const MAX_PARKED = 12;
+
+/** A parked chart let go: its page side told, so it builds a new one when shown. */
+function evict(slot: Slot): void {
+  slot.destroy();
+  slots.delete(slot.id);
+  post({ t: 'evicted', id: slot.id });
+}
+
+/** The parked chart left longest, of those `which` allows. */
+const oldestParked = (which: (s: Slot) => boolean = () => true): Slot | undefined =>
+  [...slots.values()].filter((s) => s.parkedAt > 0 && which(s)).sort((a, b) => a.parkedAt - b.parkedAt)[0];
 const GPU_GONE = 'graphics lost — reload to redraw';
 /** A closed bar REST has not vouched for yet is asked for again after these,
  *  the last repeating until it answers. */
@@ -286,6 +303,8 @@ class Slot {
   private demo: ReturnType<typeof setInterval> | undefined;
   /** Its tab is not shown: nothing is drawn, everything else carries on. */
   hidden = false;
+  /** When its panel left the screen (0: on it, or only behind a maximized chart): the oldest parked goes first. */
+  parkedAt = 0;
   /** The order book heatmap's worker, drawing under this chart: told where the price pane stands after every frame. */
   heat: MessagePort | null = null;
   /** The footprint as last handed in: a later one may keep the start of it (`keep`) and send the rest. */
@@ -1622,8 +1641,15 @@ function handle(msg: ToWorker): void {
   }
   if (msg.t === 'create') {
     try {
-      // Past the graphics budget a chart draws its shapes on its 2D canvas.
-      const gpu = [...slots.values()].filter((s) => s.engine.renderer() === 'webgl2').length;
+      // Past the graphics budget a chart draws its shapes on its 2D canvas; one
+      // parked off screen gives its graphics up first to a chart being shown.
+      const onGpu = (s: Slot) => s.engine.renderer() === 'webgl2';
+      let gpu = [...slots.values()].filter(onGpu).length;
+      const spare = msg.flat !== true && gpu >= GPU_CHARTS ? oldestParked(onGpu) : undefined;
+      if (spare) {
+        evict(spare);
+        gpu -= 1;
+      }
       const slot = new Slot(msg.id, msg.gl, msg.text, msg.feed, msg.flat === true || gpu >= GPU_CHARTS);
       slot.resize(msg.width, msg.height, msg.dpr);
       slots.set(msg.id, slot);
@@ -1650,10 +1676,16 @@ function handle(msg: ToWorker): void {
       slot.engine.set_theme_value('background', msg.bg);
       slot.markMeta();
       break;
-    case 'visible':
+    case 'visible': {
       slot.show(msg.value);
+      slot.parkedAt = !msg.value && msg.parked ? Date.now() : 0;
+      if (slot.parkedAt && [...slots.values()].filter((s) => s.parkedAt > 0).length > MAX_PARKED) {
+        const old = oldestParked();
+        if (old) evict(old);
+      }
       schedule();
       break;
+    }
     case 'loseGpu':
       // Development only: the GPU context taken as iOS takes it, and given back after `ms` (never when negative).
       if (import.meta.env.DEV) {
