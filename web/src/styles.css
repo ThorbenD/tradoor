@@ -46,6 +46,10 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
+/* A button's words are never selected: a press held on one, on a phone above all, picked its text and brought up the copy menu. */
+button, [role^='menuitem'], [role='tab'], [role='option'] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* What is typed in stays selectable, inside a bar that is not. */
+input, textarea, [contenteditable='true'] { user-select: text; -webkit-user-select: text; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.35; }
 input, select { font: inherit; color: inherit; }
