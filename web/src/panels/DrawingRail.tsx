@@ -9,7 +9,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import { pointerDrag } from '../lib/drag';
 import { useDismiss } from '../lib/dismiss';
-import { armedTool, cycleMagnet, layersOpen, magnet, setArmedTool, setLayersOpen, TOOL_KEYS, type ChartController, type MagnetMode } from '../app/ui';
+import { armedTool, chartView, cycleMagnet, layersOpen, magnet, setArmedTool, setChartView, setLayersOpen, TOOL_KEYS, type ChartController, type ChartView, type MagnetMode } from '../app/ui';
 import { Icon, type IconName } from '../lib/icons';
 import { tl, tlf } from '../lib/i18n';
 import { readJson, readPref, writePref } from '../lib/prefs';
@@ -173,6 +173,8 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
       <button class="magnet" classList={{ on: magnet() !== 'off', strong: magnet() === 'strong' }} data-tip={MAGNET_TIP[magnet()]} onClick={cycleMagnet}>
         <Icon name="magnet" />
       </button>
+      <ViewButton rail={rail} menu={LOCK_MENU} />
+      <ViewButton rail={rail} menu={HIDE_MENU} />
       <hr />
       <button disabled={!props.target()?.canUndo()} data-tip="Undo (Ctrl Z)" onClick={() => props.target()?.undo()}>
         <Icon name="undo" />
@@ -194,6 +196,96 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
       </button>
       <Show when={count() > 0}>
         <span class="count num">{count()}</span>
+      </Show>
+    </div>
+  );
+}
+
+/** A lock or an eye: its click holds or hides the drawings; on its corner, or
+ *  a right click, the drawings, the indicators, the positions or the lot. */
+interface ViewMenu {
+  name: string;
+  /** What its own click turns, and what it reads as on. */
+  main: keyof ChartView;
+  icon: (on: boolean) => IconName;
+  tip: (on: boolean) => string;
+  rows: { keys: (keyof ChartView)[]; on: string; off: string }[];
+}
+const LOCK_MENU: ViewMenu = {
+  name: 'lock',
+  main: 'lockDrawings',
+  icon: (on) => (on ? 'lock' : 'unlock'),
+  tip: (on) => (on ? 'Drawings locked — click to unlock; right-click for indicators too' : 'Lock drawings — the pointer passes through them; right-click for indicators too'),
+  rows: [
+    { keys: ['lockDrawings'], on: 'Unlock drawings', off: 'Lock drawings' },
+    { keys: ['lockIndicators'], on: 'Unlock indicators', off: 'Lock indicators' },
+    { keys: ['lockDrawings', 'lockIndicators'], on: 'Unlock all', off: 'Lock all' },
+  ],
+};
+const HIDE_MENU: ViewMenu = {
+  name: 'hide',
+  main: 'hideDrawings',
+  icon: (on) => (on ? 'eyeOff' : 'eye'),
+  tip: (on) => (on ? 'Drawings hidden — click to show them; right-click for indicators, positions and orders' : 'Hide drawings — right-click for indicators, positions and orders'),
+  rows: [
+    { keys: ['hideDrawings'], on: 'Show drawings', off: 'Hide drawings' },
+    { keys: ['hideIndicators'], on: 'Show indicators', off: 'Hide indicators' },
+    { keys: ['hidePositions'], on: 'Show positions and orders', off: 'Hide positions and orders' },
+    { keys: ['hideDrawings', 'hideIndicators', 'hidePositions'], on: 'Show all', off: 'Hide all' },
+  ],
+};
+
+function ViewButton(props: { rail: object; menu: ViewMenu }) {
+  const open = () => (flyout()?.group === props.menu.name && flyout()?.rail === props.rail ? flyout() : null);
+  const main = () => chartView()[props.menu.main];
+  /** Anything of its menu on, which the button shows too. */
+  const any = () => props.menu.rows.some((r) => r.keys.some((k) => chartView()[k]));
+  const all = (keys: (keyof ChartView)[]) => keys.every((k) => chartView()[k]);
+  const turn = (keys: (keyof ChartView)[]) => {
+    const to = !all(keys);
+    setChartView(Object.fromEntries(keys.map((k) => [k, to])));
+    setFlyout(null);
+  };
+  const show = () => {
+    if (open()) return setFlyout(null);
+    const r = box.getBoundingClientRect();
+    setFlyout({ rail: props.rail, group: props.menu.name, x: r.right + 4, y: Math.max(8, Math.min(r.top, innerHeight - props.menu.rows.length * 31 - 24)) });
+  };
+  let box!: HTMLDivElement;
+  return (
+    <div class="rgroup" ref={box}>
+      <button
+        classList={{ on: any() }}
+        aria-pressed={main()}
+        data-tip={props.menu.tip(main())}
+        onClick={() => turn([props.menu.main])}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          show();
+        }}
+      >
+        <Icon name={props.menu.icon(main())} />
+      </button>
+      <button
+        class="rmore"
+        classList={{ open: open() !== null }}
+        aria-label={tl(props.menu.name === 'lock' ? 'Lock options' : 'Hide options')}
+        aria-expanded={open() !== null}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={show}
+      />
+      <Show when={open()}>
+        {(at) => (
+          <div class="menu rflyout" style={{ left: `${at().x}px`, top: `${at().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+            <For each={props.menu.rows}>
+              {(row) => (
+                <button classList={{ cur: all(row.keys) }} onClick={() => turn(row.keys)}>
+                  <span class="grow">{tl(all(row.keys) ? row.on : row.off)}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        )}
       </Show>
     </div>
   );

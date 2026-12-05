@@ -3,7 +3,7 @@ import { createSignal } from 'solid-js';
 import type { DrawingPoint, MagnetMode } from '../engine/protocol';
 import type { ChartKind, Drawing } from '../lib/api';
 import type { Style } from '../lib/drawing-style';
-import { readPref, writePref } from '../lib/prefs';
+import { readJson, readPref, writePref } from '../lib/prefs';
 
 export type Overlay =
   | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string }
@@ -164,6 +164,34 @@ export function setSmoothZoom(on: boolean): void {
 
 /** Off, weak, strong, off again. */
 export const cycleMagnet = (): void => setMagnet(MAGNETS[(MAGNETS.indexOf(magnet()) + 1) % MAGNETS.length]!);
+
+/**
+ * What every chart leaves out or holds still, from the rail's eye and lock:
+ * drawings, indicators, and the positions and orders on it hidden; drawings
+ * the pointer passes through, indicators whose legend buttons are put away.
+ * Only a view: nothing on the drawings or the workspace changes. Remembered by this browser.
+ */
+export interface ChartView {
+  hideDrawings: boolean;
+  hideIndicators: boolean;
+  hidePositions: boolean;
+  lockDrawings: boolean;
+  lockIndicators: boolean;
+}
+const storedView = readJson('chartView');
+const viewKey = (k: keyof ChartView) => !!storedView && typeof storedView === 'object' && (storedView as Record<string, unknown>)[k] === true;
+export const [chartView, setChartViewSignal] = createSignal<ChartView>({
+  hideDrawings: viewKey('hideDrawings'),
+  hideIndicators: viewKey('hideIndicators'),
+  hidePositions: viewKey('hidePositions'),
+  lockDrawings: viewKey('lockDrawings'),
+  lockIndicators: viewKey('lockIndicators'),
+});
+export function setChartView(patch: Partial<ChartView>): void {
+  const next = { ...chartView(), ...patch };
+  setChartViewSignal(next);
+  writePref('chartView', JSON.stringify(next));
+}
 
 /** A pattern the Signal panel opened, drawn on the charts of its market until
  *  it is closed or kept (ChartPanel). Shown, not saved. */

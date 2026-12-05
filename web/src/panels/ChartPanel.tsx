@@ -5,7 +5,7 @@
  */
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import { pricePick, armedTool, chartControllers, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
+import { pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
@@ -858,7 +858,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // The reader's formulas on it, with their text: again when one is edited.
   createEffect(() => send({ t: 'formulas', id: sid, value: formulaRuns(props.panel.studies) }));
   // The long EMA is no longer a layer: an EMA study of 200 draws it where it is wanted, so the engine's own stays off.
-  createEffect(() => send({ t: 'hidden', id: sid, value: `${props.panel.hidden},ema200` }));
+  // The rail's eye can hide every indicator at once: only what is sent, the workspace keeps its own.
+  createEffect(() => send({ t: 'hidden', id: sid, value: [props.panel.hidden, 'ema200', ...(chartView().hideIndicators ? [props.panel.studies, ...LAYERS.map((l) => l.id), 'bt', 'bt-trades'] : [])].filter(Boolean).join(',') }));
   // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
   createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
   // 1: logarithmic, 2: upside down, 4: on the left.
@@ -891,23 +892,29 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => send({ t: 'selected', id: sid, value: selected() }));
   // Every timeframe shows the market's drawings, bar those hidden on this one,
   // and a pattern the Signal panel opened here, locked so the pointer passes through.
+  // The rail's eye and lock leave them out or let the pointer through, on every chart.
   createEffect(() => {
     const tf = timeframe();
     const p = pattern();
+    const view = chartView();
     send({
       t: 'drawings',
       id: sid,
       list: [
-        ...drawings()
+        ...(view.hideDrawings ? [] : drawings())
           .filter((d) => visibleOn(d.style, tf) && !d.style.hidden)
-          .map((d) => ({ id: d.id, kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe })),
+          .map((d) => ({ id: d.id, kind: d.kind, points: d.points, label: d.label, style: view.lockDrawings ? { ...d.style, locked: true } : d.style, timeframe: d.timeframe })),
         ...(p ? patternParts(p).map((d, i) => ({ id: -1_000_000 - i, ...d, style: { ...d.style, locked: true } })) : []),
-        ...(traded()?.parts ?? []).map((d, i) => ({ id: -3_000_000 - i, ...d, style: { ...d.style, locked: true } })),
+        ...(view.hidePositions ? [] : (traded()?.parts ?? [])).map((d, i) => ({ id: -3_000_000 - i, ...d, style: { ...d.style, locked: true } })),
         // The order system's lines that a drag acts on stay unlocked (`live`); the rest the pointer passes through.
-        ...(props.training?.overlay() ?? liveShapes()[market()] ?? []).map((d, i) => ({ id: -2_000_000 - i, ...d, style: { ...d.style, locked: !d.style.live } })),
+        ...(props.training?.overlay() ?? (view.hidePositions ? [] : liveShapes()[market()]) ?? []).map((d, i) => ({ id: -2_000_000 - i, ...d, style: { ...d.style, locked: !d.style.live } })),
       ],
     });
   });
+  // A drawing hidden or locked is no longer the one selected.
+  createEffect(() => (chartView().hideDrawings || chartView().lockDrawings) && selected() !== null && selected()! >= 0 && setSelected(null));
+  // A tool armed while the drawings are hidden shows them again, or the new one would vanish as it is made.
+  createEffect(() => armedTool() && chartView().hideDrawings && setChartView({ hideDrawings: false }));
 
   // ---------------------------------------------------------------- a pattern shown
 
@@ -1482,6 +1489,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     <LayerRow
       label={named(tl(s.label))}
       off={s.hidden}
+      locked={chartView().lockIndicators}
       onToggle={() => toggleLayer(s.id)}
       // The strategy tester's rows: taken off by the tester, set in it.
       onRemove={() => (s.id === 'bt' ? patchTester({ open: false, alerts: false }) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
@@ -2189,7 +2197,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </Show>
             </div>
             <Show when={!props.panel.legendShut}>
-              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id)} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
+              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
             </Show>
             <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
             {/* The list's own handle, under it: folded, the count is all that
@@ -2549,6 +2557,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
 function LayerRow(props: {
   label: string;
   off: boolean;
+  /** The rail's lock: the buttons put away and a double click opens nothing. */
+  locked?: boolean;
   onToggle(): void;
   onRemove?: () => void;
   onSettings?: () => void;
@@ -2562,7 +2572,7 @@ function LayerRow(props: {
         onDblClick={(e) => {
           // Not the chart's own double click as well.
           e.stopPropagation();
-          props.onSettings?.();
+          if (!props.locked) props.onSettings?.();
         }}
       >
         {tl(props.label)}
@@ -2584,25 +2594,27 @@ function LayerRow(props: {
       </For>
       {/* Only the buttons keep the press: a drag that starts on the legend text still pans. */}
       {/* Hide first, then settings. */}
-      <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
-        <button data-tip={props.off ? 'Show' : 'Hide'} aria-label={props.off ? tl('Show') : tl('Hide')} onClick={() => props.onToggle()}>
-          <Icon name={props.off ? 'eyeOff' : 'eye'} size={15} />
-        </button>
-        <Show when={props.onSettings}>
-          {(open) => (
-            <button data-tip="Settings" aria-label={tl('Settings')} onClick={() => open()()}>
-              <Icon name="settings" size={15} />
-            </button>
-          )}
-        </Show>
-        <Show when={props.onRemove}>
-          {(remove) => (
-            <button data-tip="Remove" aria-label={tl('Remove')} onClick={() => remove()()}>
-              <Icon name="trash" size={15} />
-            </button>
-          )}
-        </Show>
-      </span>
+      <Show when={!props.locked}>
+        <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
+          <button data-tip={props.off ? 'Show' : 'Hide'} aria-label={props.off ? tl('Show') : tl('Hide')} onClick={() => props.onToggle()}>
+            <Icon name={props.off ? 'eyeOff' : 'eye'} size={15} />
+          </button>
+          <Show when={props.onSettings}>
+            {(open) => (
+              <button data-tip="Settings" aria-label={tl('Settings')} onClick={() => open()()}>
+                <Icon name="settings" size={15} />
+              </button>
+            )}
+          </Show>
+          <Show when={props.onRemove}>
+            {(remove) => (
+              <button data-tip="Remove" aria-label={tl('Remove')} onClick={() => remove()()}>
+                <Icon name="trash" size={15} />
+              </button>
+            )}
+          </Show>
+        </span>
+      </Show>
     </div>
   );
 }
