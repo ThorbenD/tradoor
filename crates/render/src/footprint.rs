@@ -99,8 +99,8 @@ const MIN_ROW: f32 = 1.0;
 /// A slot narrower than this is all cells: no room for a candle beside them.
 const CANDLE_FROM: f32 = 24.0;
 /// How many times the other side a side must take, one level down, to be an
-/// imbalance. Exocharts asks two and a half, ATAS one and a half; this is
-/// theirs, and the diagonal is everyone's.
+/// imbalance. Common settings run from one and a half to two and a half; this
+/// takes the stricter, compared on the diagonal as usual.
 const IMBALANCE: f64 = 2.5;
 /// A level this quiet against the bar's loudest is noise, whatever its ratio.
 const IMBALANCE_FLOOR: f64 = 0.04;

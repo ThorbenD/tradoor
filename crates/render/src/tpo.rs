@@ -1,4 +1,4 @@
-//! TPO profiles drawn in place of candles, laid out and named as MMT has them.
+//! TPO profiles drawn in place of candles, laid out and named the usual way.
 //!
 //! The chart's own candles are the brackets, and a session — a UTC day, week or
 //! month, Asia, London or New York, or sessions of one's own — is how long a
@@ -22,7 +22,7 @@ use crate::paint::{Align, Baseline, Frame, Rect};
 use crate::theme::Theme;
 use crate::ticks::nice_step;
 
-/// Rows a median day is cut into on auto row size: about MMT's 500 ticks on BTC.
+/// Rows a median day is cut into on auto row size: about 500 ticks on BTC.
 const AUTO_DAY_ROWS: f64 = 40.0;
 /// Air between neighbouring blocks, as a share of a block's slot: a sliver, so
 /// a row reads as a run of brackets rather than a dotted line.
@@ -238,7 +238,7 @@ fn pieces(windows: Vec<Window>, edits: &Edits) -> Vec<Piece> {
     out
 }
 
-/// The options, as MMT's TPO settings name them. The page sends only what it
+/// The options, as the TPO settings name them. The page sends only what it
 /// changed, as `key=value;key=value`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -1090,7 +1090,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
         }
 
         // ---- lines from the profile on to the next one, or until traded back to
-        // Named just under the line, at its far end, as MMT has them.
+        // Named just under the line, at its far end.
         let label = |f: &mut Frame, right: f32, y: f32, name: &str, color: Color| {
             if text && right - x0 >= name.len() as f32 * glyph + 6.0 {
                 f.text(right - 2.0, y + 2.0, name, color, Align::Right, Baseline::Top, label_size, None, Some(v.plot));
@@ -1320,7 +1320,7 @@ mod tests {
         assert_eq!(Settings::default().va_color, None, "the theme's, until set by hand");
         assert_eq!(s.sessions, vec![Session { start: 480, end: 990, color: Color::hex(0xff0000) }]);
         assert_eq!(Settings::parse(""), Settings::default());
-        assert_eq!(Settings::default().sessions.len(), 4, "MMT's four sessions to start from");
+        assert_eq!(Settings::default().sessions.len(), 4, "four sessions to start from");
     }
 
     /// A day of hourly brackets: a thin run up, a fat middle, a thin run down.
@@ -1435,7 +1435,7 @@ mod tests {
 
     #[test]
     fn auto_rows_cut_a_median_day_into_about_forty() {
-        // Days of 2,500 on a 0.1 tick: 50 a row, 500 ticks — MMT's BTC setting.
+        // Days of 2,500 on a 0.1 tick: 50 a row, 500 ticks — a common BTC setting.
         let bars: Vec<Candle> = (0..72).map(|i| bar(i, 60_000.0, 62_500.0, 1.0)).collect();
         assert!((row_size(&bars, 0.1, 0) - 50.0).abs() < 1e-9);
         assert!((row_size(&bars, 0.1, 250) - 25.0).abs() < 1e-9);

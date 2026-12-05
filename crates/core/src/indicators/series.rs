@@ -42,7 +42,7 @@ pub fn sma(src: &[Option<f64>], len: usize) -> Series {
 
 /// Exponential smoothing seeded with the SMA of the first `len` bars — the basis
 /// of both `ema` and `rma`. Seeding from the first value instead leaves EMA 200
-/// off TradingView's for hundreds of bars.
+/// off Pine's for hundreds of bars.
 pub fn exp_smooth(src: &[Option<f64>], len: usize, alpha: f64) -> Series {
     assert_len(len, "exp_smooth");
     let mut out = vec![None; src.len()];
@@ -80,7 +80,7 @@ pub fn ema(src: &[Option<f64>], len: usize) -> Series {
 }
 
 /// `ta.rma` — Wilder, alpha = 1/len. What RSI and ATR use; reaching for `ema`
-/// here is the classic reason an RSI disagrees with TradingView.
+/// here is the classic reason an RSI disagrees with Pine's.
 pub fn rma(src: &[Option<f64>], len: usize) -> Series {
     exp_smooth(src, len, 1.0 / len as f64)
 }

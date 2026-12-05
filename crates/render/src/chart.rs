@@ -109,7 +109,7 @@ const ALERT_HIT_PX: f32 = 7.0;
 /// And a finger held on one, broader than a pointer and covering what it aims at.
 const ALERT_HOLD_PX: f32 = 16.0;
 
-/// TradingView's magnet: anchors placed or dragged land on a bar's open, high,
+/// The magnet: anchors placed or dragged land on a bar's open, high,
 /// low or close — when near one (weak, elsewhere on a whole tick) or always
 /// (strong) — and on the bar's own time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,7 +510,7 @@ const TPO_OPENING_SESSIONS: usize = 14;
 const TPO_MARGINS: (f64, f64) = (0.1, 0.05);
 /// Profiles shown before the price pane is laid out to fit them square.
 const TPO_FALLBACK_SESSIONS: usize = 8;
-/// The fewest profiles a TPO chart opens on: a week, as MMT holds a daily chart.
+/// The fewest profiles a TPO chart opens on: a week of a daily chart.
 const TPO_FEWEST_SESSIONS: usize = 6;
 /// The fewest columns of room right of the last profile.
 const TPO_RIGHT_COLUMNS: f64 = 6.0;
@@ -1297,7 +1297,7 @@ impl Chart {
         self.tpo.filter(|p| p.fits(self.timeframe))
     }
 
-    /// TPO options as `key=value;key=value`, over MMT's defaults.
+    /// TPO options as `key=value;key=value`, over the defaults.
     pub fn set_tpo_settings(&mut self, raw: &str) {
         let settings = tpo::Settings::parse(raw);
         if settings != self.tpo_settings {
@@ -1531,7 +1531,7 @@ impl Chart {
     }
 
     /// The alert whose price badge on the axis is at (x, y): the label is a
-    /// handle too, as it is on TradingView.
+    /// handle too.
     fn alert_badge_at(&self, x: f32, y: f32) -> Option<i64> {
         let pane = self.panes.first()?;
         if x < pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
@@ -2104,7 +2104,7 @@ impl Chart {
             }
         }
 
-        // A TPO chart opens on square blocks, as MMT's do: the fewest of the newest
+        // A TPO chart opens on square blocks: the fewest of the newest
         // profiles — a week's worth or more — whose prices fit at a row as tall as
         // a column is wide.
         if let (true, Some(profiles)) = (opening && self.tpo().is_some(), self.tpo_profiles.as_ref()) {
@@ -2952,8 +2952,7 @@ impl Chart {
         f.clip(Some(price.plot));
 
         // Price alerts: a level in its own style (dashed unless set otherwise),
-        // solid while the pointer holds it, with a ring by the axis as
-        // TradingView marks them. The ring and the badge keep the colour whole,
+        // solid while the pointer holds it, with a ring by the axis. The ring and the badge keep the colour whole,
         // however faint the line, so the level can always be found and read.
         let held_alert = match self.drag {
             Drag::Alert { id, .. } => Some(id),
@@ -2978,8 +2977,8 @@ impl Chart {
 
         // ---- crosshair
         let hover = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && !matches!(self.drag, Drag::Separator { .. } | Drag::Table { .. }));
-        // With the magnet on, the crosshair stands where an anchor would land, as
-        // TradingView's does: on the bar's open, high, low or close — always when
+        // With the magnet on, the crosshair stands where an anchor would land:
+        // on the bar's open, high, low or close — always when
         // strong, when near one when weak (or Ctrl held), else on a whole tick.
         let snapped = hover.and_then(|(x, y)| self.point_in(0, x, y).filter(|_| self.magnet_now() != Magnet::Off && self.pane_at(y) == Some(0))).map(|a| a.price);
         let hover = hover.map(|(x, y)| (x, snapped.map_or(y, |p| price.scale.y(p) as f32)));
@@ -3459,8 +3458,7 @@ impl Chart {
     }
 
     /// Where a drawing's point stands on the bars. On a timeframe longer than
-    /// the one it was drawn at, on the middle of the bar holding its time, as
-    /// TradingView places it: an entry at 08:00 on the 4H stands on that day's
+    /// the one it was drawn at, on the middle of the bar holding its time: an entry at 08:00 on the 4H stands on that day's
     /// bar on the 1D, not a third of a bar past it. At its own timeframe and
     /// shorter ones, where it was put; and before the first bar and past the
     /// newest, between bar positions, so a box drawn out into the future keeps
@@ -4120,7 +4118,7 @@ impl Chart {
             }
             Drag::TimeAxis { last_x } => {
                 // Pulling the dates left stretches the bars, pushing them right
-                // squeezes them — the way TradingView's time scale moves.
+                // squeezes them.
                 let at = self.zoom_anchor(self.plot_width());
                 self.time.zoom_at(at, (f64::from(last_x - x) * 0.01).exp());
                 self.drag = Drag::TimeAxis { last_x: x };
@@ -4265,8 +4263,7 @@ impl Chart {
 
     /// A finger held still where it went down — the page times it, as only the
     /// page knows how long a press has lasted. On a phone a press is how the
-    /// chart is panned, so the crosshair waits for a hold, as it does in
-    /// TradingView's app; held on an alert's line or badge, the finger takes
+    /// chart is panned, so the crosshair waits for a hold; held on an alert's line or badge, the finger takes
     /// the alert instead, which a passing one no longer does. With a tool
     /// armed, the finger then aims and lifting it places the anchor.
     pub fn pointer_hold(&mut self, x: f32, y: f32) {
@@ -4408,8 +4405,8 @@ impl Chart {
         self.touch();
     }
 
-    /// A finger's tap where nothing takes it: the crosshair shown there and kept,
-    /// as on TradingView's app. A finger then moves it by its motion, so it never
+    /// A finger's tap where nothing takes it: the crosshair shown there and kept.
+    /// A finger then moves it by its motion, so it never
     /// covers the point, a tap with a tool places the next anchor where the
     /// crosshair stands, and a tap without one puts it away. A tap on a drawing
     /// or an alert picks it instead, and one with either picked puts it down —
@@ -4476,7 +4473,7 @@ impl Chart {
         }
     }
 
-    /// A position lands whole on one click, as on TradingView: the entry where
+    /// A position lands whole on one click: the entry where
     /// clicked, stop and target an equal distance either side, some bars wide.
     fn place_position(&mut self, tool: DrawingKind, x: f32, y: f32) {
         let reach = 60.0;
@@ -4733,8 +4730,7 @@ impl Chart {
 }
 
 /// A candle body in device pixels, odd once it is wide enough so the wick sits on
-/// its centre, and the wick in CSS pixels: one pixel at any zoom, as on
-/// TradingView — a wick that thickens with the body reads as a second body.
+/// its centre, and the wick in CSS pixels: one pixel at any zoom — a wick that thickens with the body reads as a second body.
 /// About how long a bar of `tf` lasts — a month as thirty days — to tell a longer timeframe from a shorter.
 fn mid_point(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
     ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
@@ -5204,7 +5200,7 @@ mod tests {
         assert_eq!(painted(frame, candle), 0, "no candle bodies under the profiles");
         assert!(painted(frame, t.tpo_poc) > 0, "the point of control's line carries on to the next profile, in the theme's colour");
         let labels: Vec<&str> = frame.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(["POC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as MMT names them: {labels:?}");
+        assert!(["POC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as traders name them: {labels:?}");
         assert!(labels.iter().any(|l| l.len() == 9 && l.contains('/')), "each profile's day under it, like Fri 13/02");
 
         let cache = c.tpo_profiles.as_ref().expect("profiles were built");

@@ -1,6 +1,6 @@
 //! Series this server works out itself, under the `index` venue: the crypto
-//! market's capitalisation and its parts, as TradingView's CRYPTOCAP names
-//! them, and the VIX.
+//! market's capitalisation and its parts, under the names traders know them
+//! by (TOTAL, TOTAL2, BTC.D…), and the VIX.
 //!
 //! CoinGecko's free `/global` gives what every coin it follows is worth
 //! together and the share each of the ten largest holds, but moves only about

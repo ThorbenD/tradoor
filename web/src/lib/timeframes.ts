@@ -1,4 +1,4 @@
-/** Chart timeframes, in TradingView's spelling. The engine validates every one
+/** Chart timeframes, in the usual spelling (1m, 4h, 1D, 1W, 1M). The engine validates every one
  *  it is handed; this table exists so the toolbar can render without waiting
  *  for the worker to start. */
 

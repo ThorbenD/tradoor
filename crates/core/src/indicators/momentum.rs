@@ -14,7 +14,7 @@ pub fn rsi(src: &[Option<f64>], len: usize) -> Series {
     (0..src.len())
         .map(|i| match (avg_gain[i], avg_loss[i]) {
             // Verbatim from Pine: down == 0 ? 100 : up == 0 ? 0 : 100 - 100/(1 + up/down).
-            // On perfectly flat price TradingView yields 100, not 50.
+            // On perfectly flat price Pine yields 100, not 50.
             (Some(_), Some(l)) if l == 0.0 => Some(100.0),
             (Some(g), Some(_)) if g == 0.0 => Some(0.0),
             (Some(g), Some(l)) => Some(100.0 - 100.0 / (1.0 + g / l)),
@@ -29,7 +29,7 @@ pub struct StochRsi {
     pub d: Series,
 }
 
-/// TradingView's "Stochastic RSI": the stochastic is taken over the RSI SERIES.
+/// Pine's "Stochastic RSI": the stochastic is taken over the RSI SERIES.
 pub fn stoch_rsi(src: &[Option<f64>], rsi_len: usize, stoch_len: usize, smooth_k: usize, smooth_d: usize) -> StochRsi {
     let r = rsi(src, rsi_len);
     let (hi, lo) = (highest(&r, stoch_len), lowest(&r, stoch_len));

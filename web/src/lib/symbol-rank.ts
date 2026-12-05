@@ -35,7 +35,7 @@ const STABLE = new Set([...DOLLARS, 'TUSD', 'DAI', 'USDE', 'USDS', 'USD1', 'PYUS
  */
 const ALIASES: Record<string, string> = { SPX: 'SP500', US500: 'SP500', SPX500: 'SP500', NASDAQ: 'XYZ100', NDX: 'XYZ100', NAS100: 'XYZ100', US100: 'XYZ100', NQ: 'XYZ100', ES: 'SP500', JKSE: 'IHSG', COMPOSITE: 'IHSG' };
 
-/** TradingView's prefixes that name no exchange of ours: `CRYPTOCAP:TOTAL2`, `TVC:VIX`. */
+/** Common symbol prefixes that name no exchange of ours: `CRYPTOCAP:TOTAL2`, `TVC:VIX`. */
 const PREFIXES = new Set(['CRYPTO', 'INDEX', 'CRYPTOCAP', 'TVC', 'CBOE', 'SP', 'NASDAQ', 'IDX']);
 
 /** A coin under every name it trades as: Binance's 1000SHIB is Bybit's SHIB1000. */
@@ -76,7 +76,7 @@ function perCoin(list: Product[]): Product[] {
  * typed, each coin shows once, the most traded first; or the day's movers.
  * Every match is returned: the picker draws them a page at a time.
  * Words like "bybit" or "perp" in the query filter instead of matching, and
- * TradingView's spelling works too: `BYBIT:XPLUSDT.P` is Bybit's perpetual.
+ * the common `EXCHANGE:SYMBOL` spelling works too: `BYBIT:XPLUSDT.P` is Bybit's perpetual.
  */
 export function rank(
   products: readonly Product[],
@@ -99,7 +99,7 @@ export function rank(
     }
     if (exchanges.includes(word.toLowerCase())) exchange = word.toLowerCase();
     else if (word === 'PERP' || word === 'SPOT') kind = word.toLowerCase() as Kind;
-    // TradingView's prefixes name no exchange of ours — unless it is the whole query.
+    // Those prefixes name no exchange of ours — unless it is the whole query.
     else if (!PREFIXES.has(word) || query.trim().toUpperCase() === word) terms.push(word.replace(/\./g, '_').replace(/[^A-Z0-9_]/g, ''));
   }
   const needle = terms.join('');

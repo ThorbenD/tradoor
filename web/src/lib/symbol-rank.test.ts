@@ -75,7 +75,7 @@ Deno.test("the day's movers: dollar markets of a million or more, one per coin",
   assertEquals(quiet, [], 'nothing here turns over a million');
 });
 
-Deno.test("indices and index perpetuals are found under TradingView's names", () => {
+Deno.test('indices and index perpetuals are found under their common names', () => {
   const list: Product[] = [
     ...LIST,
     { ...market('binance-perp', 'SPXUSDT', 'SPX', 'USDT', 80), name: undefined },
@@ -86,8 +86,8 @@ Deno.test("indices and index perpetuals are found under TradingView's names", ()
   ];
   const first = (q: string) => rank(list, q, 'all', null, 'popular', popularity(list), ['index'])[0]?.market;
   assertEquals(first('NASDAQ'), 'hyperliquid-perp:XYZ100USD');
-  assertEquals(first('BTC.D'), 'index:BTC_D', 'a dot spelled as TradingView does');
-  assertEquals(first('CRYPTOCAP:TOTAL2'), 'index:TOTAL2', "TradingView's prefix names no exchange");
+  assertEquals(first('BTC.D'), 'index:BTC_D', 'a dot spelled as traders write it');
+  assertEquals(first('CRYPTOCAP:TOTAL2'), 'index:TOTAL2', 'a common prefix names no exchange');
   const spx = rank(list, 'SPX', 'all', null, 'popular', popularity(list)).map((p) => p.market);
   assertEquals(spx.slice(0, 2), ['binance-perp:SPXUSDT', 'hyperliquid-perp:SP500USD'], 'the coin spelled so first, then the index');
   assertEquals(rank(list, '', 'all', 'index', 'popular', popularity(list)).length, 2, 'the Index exchange lists them all');

@@ -197,7 +197,7 @@ impl ChartEngine {
         self.chart.set_hidden(raw);
     }
 
-    /// TPO options as `key=value;key=value`, named as MMT names them.
+    /// TPO options as `key=value;key=value`, named as the TPO settings name them.
     pub fn set_tpo_settings(&mut self, raw: &str) {
         self.chart.set_tpo_settings(raw);
     }

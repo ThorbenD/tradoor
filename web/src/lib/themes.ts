@@ -1,8 +1,7 @@
 /**
  * Themes: every colour a workspace can override (lib/theme), picked whole in
  * Settings. tradoor dark is the defaults themselves; the rest follow themes
- * TradingView traders share (tradingviewthemes.com), whose chart colours they
- * keep — background, grid, axis text, crosshair, candles — with a page around
+ * traders share, whose chart colours they keep — background, grid, axis text, crosshair, candles — with a page around
  * the chart to match, light or dark.
  */
 import { CHART_THEME, SCHEME, UI_THEME } from './theme';
@@ -27,8 +26,8 @@ const EXTRAS: Record<string, string> = {
 /** Every key a theme sets: picking one clears what another set and it does not. */
 export const THEME_KEYS: readonly string[] = [...CHART_THEME.map((t) => t.name), ...UI_THEME.map((t) => t.name), SCHEME.name, ...Object.keys(EXTRAS)];
 
-/** TradingView's own study colours, for the themes that come from it. */
-const TV_STUDIES = { study0: '#2962FF', study1: '#9C27B0', study2: '#FF9800', study3: '#00BCD4', study4: '#E91E63', study5: '#4CAF50' };
+/** Classic study colours, for the themes that come with them. */
+const CLASSIC_STUDIES = { study0: '#2962FF', study1: '#9C27B0', study2: '#FF9800', study3: '#00BCD4', study4: '#E91E63', study5: '#4CAF50' };
 const PASTEL_STUDIES = { study0: '#5B7DB1', study1: '#A78BCB', study2: '#E0A458', study3: '#6CB4A8', study4: '#D98BA3', study5: '#8FBF7A' };
 
 export const THEMES: readonly ThemePreset[] = [
@@ -41,7 +40,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#131722', border: '#20242F', text: '#B2B5BE', crosshair: '#9598A1', labelBackground: '#2A2E39',
       bull: '#089981', bear: '#F23645', ribbonFast: '#089981', ribbonSlow: '#F23645', ema200: '#F7A21B',
       tpo: '#2962FF', tpoOutside: '#787B86', tpoPoc: '#D1D4DC',
-      drawing: '#2962FF', drawingSelected: '#7FA1FF', ...TV_STUDIES,
+      drawing: '#2962FF', drawingSelected: '#7FA1FF', ...CLASSIC_STUDIES,
       'ui.primary': '#2962FF', 'ui.bg': '#0F121A', 'ui.surface': '#131722', 'ui.border': '#2A2E39', 'ui.text': '#D1D4DC', 'ui.bull': '#089981', 'ui.bear': '#F23645',
     },
   },
@@ -65,7 +64,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#FFFFFF', border: '#E1E1E1', text: '#6F7089', crosshair: '#8B8BA7', labelBackground: '#E6E8EE',
       bull: '#079981', bear: '#F23645', ribbonFast: '#079981', ribbonSlow: '#F23645', ema200: '#F7A21B',
       tpo: '#079981', tpoOutside: '#B2B5BE', tpoPoc: '#131722',
-      drawing: '#2962FF', drawingSelected: '#7FA1FF', ...TV_STUDIES,
+      drawing: '#2962FF', drawingSelected: '#7FA1FF', ...CLASSIC_STUDIES,
       'ui.primary': '#079981', 'ui.bg': '#F1F2F5', 'ui.surface': '#FFFFFF', 'ui.border': '#E1E1E1', 'ui.text': '#131722', 'ui.bull': '#079981', 'ui.bear': '#F23645',
       'ui.scheme': 'light',
     },
@@ -91,7 +90,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#FFFFFF', border: '#E0FBF7', text: '#40514E', crosshair: '#9598A1', labelBackground: '#E8F6F3',
       bull: '#2FB417', bear: '#000000', ribbonFast: '#2FB417', ribbonSlow: '#000000', ema200: '#30C5B1',
       tpo: '#2FB417', tpoOutside: '#B9C4C2', tpoPoc: '#1C2826',
-      drawing: '#14A38F', drawingSelected: '#7FD9CB', ...TV_STUDIES,
+      drawing: '#14A38F', drawingSelected: '#7FD9CB', ...CLASSIC_STUDIES,
       'ui.primary': '#2FB417', 'ui.bg': '#F4F7F6', 'ui.surface': '#FFFFFF', 'ui.border': '#D9E8E5', 'ui.text': '#1C2826', 'ui.bull': '#2FB417', 'ui.bear': '#E53935',
       'ui.scheme': 'light',
     },
@@ -104,7 +103,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#4A4A4A', border: '#5A5A5A', text: '#ECF0F1', crosshair: '#1A1A1A', labelBackground: '#3A3A3A',
       bull: '#808080', bear: '#010101', ribbonFast: '#D9D9D9', ribbonSlow: '#1A1A1A', ema200: '#E05C1A',
       tpo: '#9A9A9A', tpoOutside: '#666666', tpoPoc: '#ECF0F1',
-      drawing: '#E05C1A', drawingSelected: '#F0A27A', ...TV_STUDIES,
+      drawing: '#E05C1A', drawingSelected: '#F0A27A', ...CLASSIC_STUDIES,
       candleBorder: '1', borderUp: '#000000', borderDown: '#000000', wickUp: '#000000', wickDown: '#000000',
       'ui.primary': '#E05C1A', 'ui.bg': '#3A3A3A', 'ui.surface': '#444444', 'ui.border': '#5A5A5A', 'ui.text': '#ECF0F1', 'ui.bull': '#B8E0C2', 'ui.bear': '#F2A08A',
     },
@@ -117,7 +116,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#0A0523', border: '#1E1A40', text: '#9598A1', crosshair: '#9598A1', labelBackground: '#1E1A40',
       bull: '#FFFFFF', bear: '#F57C00', ribbonFast: '#FFFFFF', ribbonSlow: '#F57C00', ema200: '#9C8CFF',
       tpo: '#5B4BC4', tpoOutside: '#423C6B', tpoPoc: '#FFFFFF',
-      drawing: '#FFB74D', drawingSelected: '#FFE0B2', ...TV_STUDIES,
+      drawing: '#FFB74D', drawingSelected: '#FFE0B2', ...CLASSIC_STUDIES,
       'ui.primary': '#F57C00', 'ui.bg': '#06031A', 'ui.surface': '#0A0523', 'ui.border': '#1E1A40', 'ui.text': '#D8D6E8', 'ui.bull': '#FFFFFF', 'ui.bear': '#F57C00',
     },
   },
@@ -129,7 +128,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#F2DFCE', border: '#E0C9B6', text: '#66605A', crosshair: '#8A8178', labelBackground: '#E6D1BF',
       bull: '#0D7680', bear: '#43444F', ribbonFast: '#0D7680', ribbonSlow: '#990F3D', ema200: '#990F3D',
       tpo: '#0D7680', tpoOutside: '#C2AD9B', tpoPoc: '#33302E',
-      drawing: '#0F5499', drawingSelected: '#6E9BD1', ...TV_STUDIES,
+      drawing: '#0F5499', drawingSelected: '#6E9BD1', ...CLASSIC_STUDIES,
       grid: '1', gridColor: '#D1BEAE',
       'ui.primary': '#0D7680', 'ui.bg': '#FFF1E5', 'ui.surface': '#F2DFCE', 'ui.border': '#D9C4B1', 'ui.text': '#33302E', 'ui.bull': '#0D7680', 'ui.bear': '#990F3D',
       'ui.scheme': 'light',
@@ -143,7 +142,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#E4F9F5', border: '#C9EDE6', text: '#40514E', crosshair: '#9598A1', labelBackground: '#D3F2EC',
       bull: '#11999E', bear: '#40514E', ribbonFast: '#11999E', ribbonSlow: '#40514E', ema200: '#E8833A',
       tpo: '#11999E', tpoOutside: '#A9C9C3', tpoPoc: '#1F2B29',
-      drawing: '#E8833A', drawingSelected: '#F2B98C', ...TV_STUDIES,
+      drawing: '#E8833A', drawingSelected: '#F2B98C', ...CLASSIC_STUDIES,
       grid: '1', gridColor: '#A6E9DE',
       'ui.primary': '#11999E', 'ui.bg': '#EEFBF8', 'ui.surface': '#E4F9F5', 'ui.border': '#C9E6E0', 'ui.text': '#1F2B29', 'ui.bull': '#11999E', 'ui.bear': '#D9534F',
       'ui.scheme': 'light',
@@ -157,7 +156,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#222831', border: '#393E46', text: '#00ADB5', crosshair: '#9598A1', labelBackground: '#393E46',
       bull: '#EEEEEE', bear: '#00ADB5', ribbonFast: '#EEEEEE', ribbonSlow: '#00ADB5', ema200: '#FFB84C',
       tpo: '#00ADB5', tpoOutside: '#4F5661', tpoPoc: '#EEEEEE',
-      drawing: '#FFB84C', drawingSelected: '#FFD99C', ...TV_STUDIES,
+      drawing: '#FFB84C', drawingSelected: '#FFD99C', ...CLASSIC_STUDIES,
       grid: '1', gridColor: '#393E46',
       'ui.primary': '#00ADB5', 'ui.bg': '#1B2027', 'ui.surface': '#222831', 'ui.border': '#393E46', 'ui.text': '#EEEEEE', 'ui.bull': '#EEEEEE', 'ui.bear': '#00ADB5',
     },
@@ -170,7 +169,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#070317', border: '#1A1530', text: '#B2B5BE', crosshair: '#9598A1', labelBackground: '#1E1838',
       bull: '#6C6C7A', bear: '#673AB7', ribbonFast: '#D1D4DC', ribbonSlow: '#673AB7', ema200: '#B39DDB',
       tpo: '#673AB7', tpoOutside: '#3B3552', tpoPoc: '#D1D4DC',
-      drawing: '#B39DDB', drawingSelected: '#D7C9F0', ...TV_STUDIES,
+      drawing: '#B39DDB', drawingSelected: '#D7C9F0', ...CLASSIC_STUDIES,
       'ui.primary': '#9575CD', 'ui.bg': '#04020F', 'ui.surface': '#070317', 'ui.border': '#1E1838', 'ui.text': '#D1D4DC', 'ui.bull': '#D1D4DC', 'ui.bear': '#9575CD',
     },
   },
@@ -208,7 +207,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#C2BAAE', border: '#B0A89C', text: '#000000', crosshair: '#6E7078', labelBackground: '#B3AB9F',
       bull: '#B2B5BE', bear: '#434651', ribbonFast: '#EDEFF3', ribbonSlow: '#434651', ema200: '#8C4A2F',
       tpo: '#5E6270', tpoOutside: '#A0988C', tpoPoc: '#111111',
-      drawing: '#8C4A2F', drawingSelected: '#B9785C', ...TV_STUDIES,
+      drawing: '#8C4A2F', drawingSelected: '#B9785C', ...CLASSIC_STUDIES,
       candleBorder: '1', borderUp: '#000000', borderDown: '#000000', wickUp: '#000000', wickDown: '#000000',
       grid: '1', gridColor: '#CEC8C1',
       'ui.primary': '#434651', 'ui.bg': '#D3CCC1', 'ui.surface': '#C2BAAE', 'ui.border': '#A9A093', 'ui.text': '#1A1A1A', 'ui.bull': '#2E6B57', 'ui.bear': '#8C2F2F',
@@ -223,7 +222,7 @@ export const THEMES: readonly ThemePreset[] = [
       background: '#161434', border: '#2A2660', text: '#8B8BA7', crosshair: '#8B8BA7', labelBackground: '#25224F',
       bull: '#FFFFFF', bear: '#5B9CF6', ribbonFast: '#FFFFFF', ribbonSlow: '#5B9CF6', ema200: '#FFB74D',
       tpo: '#5B9CF6', tpoOutside: '#3E3A78', tpoPoc: '#FFFFFF',
-      drawing: '#9C8CFF', drawingSelected: '#C9C0FF', ...TV_STUDIES,
+      drawing: '#9C8CFF', drawingSelected: '#C9C0FF', ...CLASSIC_STUDIES,
       grid: '1', gridColor: '#221F4A',
       'ui.primary': '#5B9CF6', 'ui.bg': '#100E28', 'ui.surface': '#161434', 'ui.border': '#2A2660', 'ui.text': '#E2E2F0', 'ui.bull': '#FFFFFF', 'ui.bear': '#5B9CF6',
     },

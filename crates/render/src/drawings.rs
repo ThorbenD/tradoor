@@ -544,7 +544,7 @@ impl DrawingStyle {
         if let Some(levels) = &self.levels {
             return levels.clone();
         }
-        // TradingView's defaults: a channel's quarter lines hidden and its middle
+        // The usual defaults: a channel's quarter lines hidden and its middle
         // dashed; a fib's levels each in their own colour.
         let blue = Some(Color::hex(0x2962ff));
         let lvl = |value: f64, on: bool, color: Option<Color>, dash: Dash| Level { value, on, color, dash };
@@ -701,7 +701,7 @@ impl Placed<'_> {
     /// price of level `f` at each end of the first line.
     /// The channel line `f` of the way from the main line to the third point's.
     /// Offset on screen, not in price, so the lines stay parallel as drawn on a
-    /// log scale too — as TradingView keeps them.
+    /// log scale too.
     fn channel_line(&self, f: f64) -> Option<((f32, f32), (f32, f32))> {
         let (a, b, c) = (self.points.first()?, self.points.get(1)?, self.points.get(2)?);
         let t = if (b.0 - a.0).abs() > f32::EPSILON { (c.0 - a.0) / (b.0 - a.0) } else { 0.0 };
@@ -1532,7 +1532,7 @@ fn position_coins(style: &DrawingStyle, entry: f64, stop: f64) -> f64 {
     }
 }
 
-/// TradingView's long and short position: a target box and a stop box either
+/// The long and short position: a target box and a stop box either
 /// side of the entry, with the quantity it holds and what that makes.
 fn paint_position(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, font: f32) {
     let Some((left, right, entry_y, stop_y, target_y)) = d.position_box() else { return };
@@ -1586,7 +1586,7 @@ fn paint_position(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, 
             frame.text(right - 4.0, y - 2.0, format!("{name} {}%", trim_level(percent)), color, Align::Right, Baseline::Bottom, font, None, Some(plot));
         }
     }
-    // As on TradingView: the figures come up under the pointer, or once selected.
+    // The figures come up under the pointer, or once selected.
     if !figures {
         return;
     }

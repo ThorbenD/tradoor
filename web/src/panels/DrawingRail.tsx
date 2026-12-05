@@ -3,7 +3,7 @@
  * tools, showing the one last used, with the whole group a click on its corner
  * away; the magnet, undo and redo, and the drawings' delete and clear. A workspace showing one
  * chart gives it its own; one showing several keeps a single rail at its left
- * for all of them, as TradingView does: the tool armed there draws on whichever
+ * for all of them: the tool armed there draws on whichever
  * chart is clicked next, and the rest act on the chart in use.
  */
 import { createSignal, For, Show } from 'solid-js';

@@ -1,6 +1,5 @@
 /**
- * Layouts of many charts at once, picked from a list as TradingView offers
- * them: two side by side, a big one over three, four by four. A template lays
+ * Layouts of many charts at once, picked from a list: two side by side, a big one over three, four by four. A template lays
  * out the charts; the panels that are not charts keep their groups, in a column
  * at the right.
  *

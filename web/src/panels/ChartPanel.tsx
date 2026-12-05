@@ -846,7 +846,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     send({ t: 'pointer', id: sid, kind, x: p.x, y: p.y, button: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, touch });
   };
 
-  // ---- hold: one finger kept still is the crosshair, as in TradingView's app.
+  // ---- hold: one finger kept still is the crosshair.
   // A press pans a phone's chart, so the crosshair cannot be what a press
   // gives; the engine is told when a finger has stayed put, and decides what
   // a hold means where it is (the crosshair, an alert taken, a tool aiming).
@@ -1683,7 +1683,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const paneStudies = (group: string) => studies().filter((s) => s.group === group);
   /** RSI and Stoch RSI both shown: only then do they share a pane, or part. */
   const kindShown = (kind: string) => studies().some((s) => !s.hidden && s.id.split(':')[0] === kind);
-  /** A pane's move, at its top right as TradingView has it: Stoch RSI down into a pane of its own, or up into RSI's. */
+  /** A pane's move, at its top right: Stoch RSI down into a pane of its own, or up into RSI's. */
   const paneMove = (group: string): { tip: string; icon: IconName; move(): void } | undefined => {
     if (!kindShown('rsi') || !kindShown('stochrsi')) return undefined;
     const apart = props.panel.pctApart === true;
@@ -2204,7 +2204,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - 170)), axis: true });
               return;
             }
-            // On a TPO profile: MMT's menu for that profile, over the chart's own.
+            // On a TPO profile: that profile's own menu, over the chart's.
             const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
             const fill = fillable();
             setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150))), tpo: profile, fill });
@@ -2424,7 +2424,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               <Show when={shows(LEGEND.bar) && legend()}>
                 {(l) => (
                   <>
-                    {/* Each figure apart from its letter, coloured as its bar, as TradingView reads them: run together, O3.2316H… was hard to read. */}
+                    {/* Each figure apart from its letter, coloured as its bar: run together, O3.2316H… was hard to read. */}
                     <span class="num ohlc" classList={{ bull: l().up, bear: !l().up }}>
                       <For each={l().ohlc.split(/\s+/)}>
                         {(part) => (
@@ -2838,7 +2838,7 @@ function LayerRow(props: {
         )}
       </For>
       {/* Only the buttons keep the press: a drag that starts on the legend text still pans. */}
-      {/* Hide first, then settings, as TradingView has them. */}
+      {/* Hide first, then settings. */}
       <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
         <button data-tip={props.off ? 'Show' : 'Hide'} aria-label={props.off ? tl('Show') : tl('Hide')} onClick={() => props.onToggle()}>
           <Icon name={props.off ? 'eyeOff' : 'eye'} size={15} />

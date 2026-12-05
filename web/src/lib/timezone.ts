@@ -84,7 +84,7 @@ export function formatDateTime(ms: number, zone = timeZone()): string {
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** `Fri 18 Sep '26 23:06`, as TradingView dates an alert. */
+/** `Fri 18 Sep '26 23:06`, as an alert is dated. */
 export function formatAlertTime(ms: number, zone = timeZone()): string {
   const p = parts(zone, ms);
   // The zone's own date, named by hand: `zone` may be `local`, which Intl does

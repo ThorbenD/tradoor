@@ -57,7 +57,7 @@ export const isMarket = (v: unknown): v is string => typeof v === 'string' && pa
 
 /**
  * One market priced in another — `bybit-perp:XPLUSDT/binance-spot:BTCUSDT`,
- * TradingView's `BYBIT:XPLUSDT.P/BINANCE:BTCUSDT` — drawn as the first's
+ * or written `BYBIT:XPLUSDT.P/BINANCE:BTCUSDT` — drawn as the first's
  * candles divided by the second's. Its two markets, or null for anything else.
  */
 export function ratioLegs(ref: string): [string, string] | null {
@@ -79,7 +79,7 @@ export function symbolOf(ref: string): string {
   if (legs) return `${symbolOf(legs[0])}/${symbolOf(legs[1])}`;
   const m = parseMarket(ref);
   if (!m) return ref;
-  // An index is named as TradingView names it: `BTC_D` is BTC.D.
+  // An index is named with its dot: `BTC_D` is BTC.D.
   return m.venue === 'index' ? m.symbol.replace(/_/g, '.') : m.symbol;
 }
 

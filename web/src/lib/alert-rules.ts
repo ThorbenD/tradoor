@@ -1,5 +1,5 @@
 /**
- * When a price alert fires, and how it is named — TradingView's conditions and
+ * When a price alert fires, and how it is named — the usual conditions and
  * wording: `ETHFIUSDT.P Crossing 0.6223`.
  */
 import type { AlertCondition, AlertKind, AlertRule } from './api';
@@ -22,7 +22,7 @@ export const onClose = (c: AlertKind): boolean => c === 'rule' || c === 'script'
 /**
  * Whether a move from `prev` to `cur` fires an alert at `level`. A cross needs
  * a price on each side, so the first price seen (`prev` null) only arms it;
- * reaching the level exactly counts, as TradingView counts it.
+ * reaching the level exactly counts.
  */
 export function fires(condition: AlertCondition, level: number, prev: number | null, cur: number): boolean {
   switch (condition) {
@@ -73,7 +73,7 @@ export function rose(condition: AlertKind, level: number, startPrice: number | n
   return null;
 }
 
-/** A market as TradingView names it: `BTCUSDT.P` for a perpetual. */
+/** A market as traders write it: `BTCUSDT.P` for a perpetual. */
 export const tvName = (market: string): string => (isPerp(market) ? `${symbolOf(market)}.P` : symbolOf(market));
 
 /** `BTCUSDT.P Crossing 75000`; a rule alert `BTCUSDT.P 4h · RSI 14 Crossing Down 30`, one on a watchlist `12 markets 4h · …`. */

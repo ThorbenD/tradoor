@@ -670,7 +670,7 @@ pub fn rule_batch_text(fired: &[RuleFired], at: i64, offset: i32) -> String {
     text
 }
 
-/// A market as TradingView names it: `BTCUSDT.P` for a perpetual.
+/// A market as traders write it: `BTCUSDT.P` for a perpetual.
 fn tv_name(market: &str) -> String {
     match MarketRef::parse(market) {
         Some(m) if m.venue.id().ends_with("perp") => format!("{}.P", m.symbol),

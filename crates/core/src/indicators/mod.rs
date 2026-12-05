@@ -1,7 +1,7 @@
 //! Technical indicators with Pine Script semantics.
 //!
 //! Hand-written rather than taken from a TA library because the numbers MUST be
-//! identical to TradingView's: many libraries use an EMA where Pine uses Wilder's
+//! identical to Pine Script's: many libraries use an EMA where Pine uses Wilder's
 //! RMA, sample stdev where Pine uses population, or seed an EMA from the first
 //! value instead of an SMA — and a chart that disagrees with the one being read
 //! by hand cannot be trusted.

@@ -1,6 +1,6 @@
 //! Chart timeframes, exchange intervals, and folding one into the other.
 //!
-//! Boundaries must match TradingView exactly: all arithmetic is UTC, weeks start
+//! Boundaries must match the usual charting conventions exactly: all arithmetic is UTC, weeks start
 //! on MONDAY, months on the 1st. Every chart timeframe maps to an exchange kline
 //! interval, folded `group` bars at a time where the exchange has no native one.
 //! Binance's native `3d` is deliberately NOT used: its buckets are anchored to the

@@ -21,7 +21,7 @@ Deno.test('times are written in the zone chosen', () => {
   assertEquals([offsetLabel(0), offsetLabel(420), offsetLabel(-210)], ['UTC', 'UTC+7', 'UTC-3:30']);
 });
 
-Deno.test('an alert is dated as TradingView dates it, in any zone setting', () => {
+Deno.test('an alert is dated the same way in any zone setting', () => {
   // Friday 18 September 2026, 16:06 UTC.
   const t = Date.UTC(2026, 8, 18, 16, 6);
   assertEquals(formatAlertTime(t, 'UTC'), "Fri 18 Sep '26 16:06");

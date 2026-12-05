@@ -1,6 +1,6 @@
 //! Hand-drawn markup, stored per browser and market. The timeframe it was drawn
 //! on is kept, but every timeframe of the market shows it: anchors are epoch ms
-//! and price, which mean the same thing on any bar length — as on TradingView.
+//! and price, which mean the same thing on any bar length.
 //! Every query is scoped to the owner the request names, so one browser can
 //! neither see nor change another's — and to the chart, candles or TPO, which
 //! keep separate drawings.

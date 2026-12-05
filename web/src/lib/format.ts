@@ -72,7 +72,7 @@ export function formatTurnover(v: number | null | undefined): string {
 
 const VOLUME: readonly Band[] = [[1e12, 1e12, 2, 'T'], [1e9, 1e9, 2, 'B'], [1e6, 1e6, 2, 'M'], [1e3, 1e3, 2, 'K'], [100, 1, 1, ''], [0, 1, 2, '']];
 
-/** A volume as TradingView's watchlist writes it: 112.35K, 1.20M, 845.3. */
+/** A volume as a watchlist writes it: 112.35K, 1.20M, 845.3. */
 export function formatVolume(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   return banded(v, VOLUME);

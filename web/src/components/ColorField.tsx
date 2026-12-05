@@ -5,7 +5,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { tl } from '../lib/i18n';
 
-/** A palette in the spirit of TradingView's: greys, then hues in three strengths. */
+/** A palette: greys, then hues in three strengths. */
 export const PALETTE = [
   '#ffffff', '#d1d4dc', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000',
   '#f23645', '#ff9800', '#ffeb3b', '#4caf50', '#089981', '#00bcd4', '#2962ff', '#673ab7', '#9c27b0', '#e91e63',
@@ -34,7 +34,7 @@ export function joinColor(hex: string, opacity: number): string {
 /** Only one palette is open at a time: opening one closes the last. */
 let closeOpenPalette: (() => void) | null = null;
 
-/** A colour swatch that opens TradingView's palette, a custom colour, and opacity. */
+/** A colour swatch that opens the palette, a custom colour, and opacity. */
 export function ColorField(props: { value: string; onChange(v: string): void; title?: string }) {
   // Placed on the page's body, not in the dialog or the chart: a scroll box
   // would clip it, and a panel's container query would make `fixed` mean the panel.

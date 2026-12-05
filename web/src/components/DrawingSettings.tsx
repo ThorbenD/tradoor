@@ -1,5 +1,5 @@
 /**
- * One drawing's settings, in the tabs TradingView puts them under. Every change
+ * One drawing's settings, in tabs: style, coordinates, visibility. Every change
  * shows on the chart at once; Ok saves it, Cancel puts the drawing back.
  */
 import { StyleMenu } from './StyleMenu';

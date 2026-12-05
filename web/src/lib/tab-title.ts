@@ -1,6 +1,6 @@
 /**
  * The browser tab's title: the chart in use, its last price and which way that
- * last moved, the way TradingView writes it — `BTCUSDT.P 76,551.8 ▲`, `.P`
+ * last moved — `BTCUSDT.P 76,551.8 ▲`, `.P`
  * marking a perpetual — so the price can be read from another tab.
  */
 import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from './format';

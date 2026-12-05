@@ -3,7 +3,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 import { TPO_SECTIONS } from './tpo-schema.ts';
 import { DEFAULT_SESSIONS, parseSessions, serializeSessions, serializeTpo, TPO_DEFAULTS, tpoValue, withTpoValue } from './tpo-settings.ts';
 
-Deno.test('the tabs are laid out as MMT lays them out', () => {
+Deno.test('the tabs are laid out in order', () => {
   assertEquals(
     TPO_SECTIONS.map((s) => s.title),
     ['General', 'Session', 'Point of Control', 'Value Area', 'Single Prints', 'Poor High Low', 'Initial Balance', 'Volume Profile'],
@@ -30,7 +30,7 @@ Deno.test('every field in the dialog has a default, and every default a field', 
 
 Deno.test('custom sessions read and write as the engine reads them', () => {
   const list = parseSessions(DEFAULT_SESSIONS);
-  assertEquals(list.length, 4, "MMT's four");
+  assertEquals(list.length, 4, 'four sessions');
   assertEquals(list[3], { start: 1200, end: 0, color: '#2aa12a' }, '20:00 to midnight');
   assertEquals(serializeSessions(list), DEFAULT_SESSIONS);
   assertEquals(parseSessions('0800-1630#FF0000,9999-0000#000000,junk'), [{ start: 480, end: 990, color: '#ff0000' }], 'what does not read is skipped');

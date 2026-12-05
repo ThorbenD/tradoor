@@ -1,5 +1,5 @@
 /**
- * The TPO settings dialog's layout: MMT's tabs, field names and hints.
+ * The TPO settings dialog's layout: its tabs, field names and hints.
  * Loaded with the dialog; the defaults themselves live in tpo-settings, which
  * the chart needs from the start.
  */
@@ -39,7 +39,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   {
     title: 'General',
     fields: [
-      { key: 'rowTicks', label: 'Ticks per row', kind: 'ticks', default: 0, hint: 'How much price a row holds. Auto cuts a median day into about fifty rows; MMT uses 500–750 on BTC' },
+      { key: 'rowTicks', label: 'Ticks per row', kind: 'ticks', default: 0, hint: 'How much price a row holds. Auto cuts a median day into about fifty rows' },
       color('profileColor', 'Profile Color', 'Blocks outside the value area'),
       choice(
         'blockMode',

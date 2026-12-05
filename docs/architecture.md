@@ -245,7 +245,7 @@ the order they like (kept with the panel).
 
 Beside the exchanges' markets the server works out a few series itself, under
 the `index` venue (`indices`; `index:TOTAL`): the crypto market's capitalisation
-as TradingView's CRYPTOCAP names it — TOTAL, TOTAL2 (less Bitcoin), TOTAL3 (less
+under its usual names — TOTAL, TOTAL2 (less Bitcoin), TOTAL3 (less
 Ether too), TOTALES (less stablecoins), OTHERS (less the ten largest) — in
 billions of dollars, so a scale reads `2,756.79` rather than thirteen digits;
 the shares BTC.D, ETH.D, USDT.D and OTHERS.D in percent; and the VIX. The caps
@@ -273,7 +273,7 @@ answer is kept in memory until the next read moves anything: the many charts
 and watchlists asking for the same latest bars cost the database one query a
 minute between them. An `end` at or past the forming bar asks for the latest,
 so a chart's `end=now` shares that answer too. A symbol is `[A-Z0-9_]`, so BTC.D is `BTC_D`,
-shown and searched with its dot; TradingView's `CRYPTOCAP:` and `TVC:` prefixes
+shown and searched with its dot; the common `CRYPTOCAP:` and `TVC:` prefixes
 are read past. Alerts on an index are watched by the page alone.
 
 IHSG, the IDX Composite (`ihsg`), is daily only, from Yahoo Finance's chart
@@ -313,7 +313,7 @@ moving a drawing weighs its trade again from the start. A position is sized by
 its margin (`sizeBy` in its style; a margin of 100 at 10× until set): its coins
 are the margin times the leverage over the entry, so moving its stop changes
 what it risks and not its size. Set to keep its risk instead (`sizeBy: risk`,
-as TradingView's tool does, and as positions drawn before margins were, which
+as positions drawn before margins were, which
 went over at the size they held), the stop moves its size. The chart's settings
 and the journal's forms show what the numbers come to as they are typed, the
 journal's keeping the margin too and writing it to the drawing. A position may carry
@@ -601,8 +601,7 @@ green or red circle for the way it came — a chat message carries no colour of
 its own, where the page draws the same thing as a green or red arrow. Messages are taken back
 after two days by default (Settings can change it, or keep them): Telegram
 allows that for 48 hours after sending and not a minute longer. The watchlist streams each
-market's daily candle, so its change and volume run from 00:00 UTC as
-TradingView's do, not over the rolling 24 hours an exchange ticker reports. It
+market's daily candle, so its change and volume run from 00:00 UTC, not over the rolling 24 hours an exchange ticker reports. It
 is one ordered list in which `#Name` entries head sections; a section folds
 shut and drags with its markets, and markets carry colour flags. Values reads
 one market at a glance: its day against the 14-day ATR, returns from 7 days to
@@ -612,7 +611,7 @@ price, and for a perpetual the server's open interest and liquidation totals. TP
 drawing a chart rather than a panel of its own: the chart's candles are the
 brackets and the period says how long a profile runs — a UTC day, week or
 month, Asia, London or New York (on their own summer time), Intraday (the three
-of them each day) or sessions of one's own. As MMT lays them out, profiles stand
+of them each day) or sessions of one's own. Profiles stand
 side by side, each as wide as its widest row and a few columns apart, not at
 their time: the time scale is warped, a run of bars squeezed into the columns
 its profile takes, so drawings, the crosshair and studies still sit on their
@@ -622,7 +621,7 @@ while it is auto-scaled the price range never closes in past that square.
 Rows are one grid across profiles, in ticks of the price step read off the
 prices themselves; on auto, about forty to a median day.
 
-TPO options follow MMT's tabs — General, Session, Point of Control, Value Area,
+TPO options come in tabs — General, Session, Point of Control, Value Area,
 Single Prints, Poor High Low, Initial Balance, Volume Profile — under its names.
 A chart stores only what differs from the defaults, and the engine is sent them
 as `key=value;…`; colours left at their default follow the theme, which gives a
@@ -707,7 +706,7 @@ stock's own turnover, billions a day; the catalogue keeps none for them.
 
 A chart's market may be a ratio, `venue:A/venue:B` — XPL on Bybit priced in BTC
 on Binance — offered by the symbol search when a query has a stroke between two
-markets (TradingView's `BYBIT:XPLUSDT.P/BINANCE:BTCUSDT` works too). The worker
+markets (`BYBIT:XPLUSDT.P/BINANCE:BTCUSDT` works too). The worker
 loads `engine/ratio.ts` only then: each side is its own market's series, folded
 to the chart's bars and divided bar by bar, and the forming bar is the two
 streams divided once both stand on the same bar. No exchange ticks a ratio, so

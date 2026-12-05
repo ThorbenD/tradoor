@@ -5,7 +5,7 @@
  * distance, and — for a perpetual — open interest and liquidations.
  *
  * Every indicator is computed on closed bars by the same Rust engine that draws
- * the chart, with TradingView's defaults (RSI 14, StochRSI 14/14/3/3, UTC days).
+ * the chart, with the usual defaults (RSI 14, StochRSI 14/14/3/3, UTC days).
  */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js';
 import { call } from '../engine/client';

@@ -3,7 +3,7 @@
  *
  * Each side is its own market's series, loaded, archived and refreshed as any
  * chart's would be; the ratio is those two folded to the chart's bars and
- * divided bar by bar, as TradingView draws `A/B`: open over open, close over
+ * divided bar by bar: open over open, close over
  * close, high over high and low over low, the extremes then widened to take in
  * the open and the close. Bars only one side has are left out, and there is no
  * volume: a ratio is not traded.

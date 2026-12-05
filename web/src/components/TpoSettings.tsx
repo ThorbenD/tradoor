@@ -1,5 +1,5 @@
 /**
- * A chart's TPO settings, in the tabs MMT puts them under: the tabs down the
+ * A chart's TPO settings, in tabs: the tabs down the
  * side, each one's fields beside them. Every change applies at once; a value
  * set back to its default is forgotten.
  */

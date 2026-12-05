@@ -1,6 +1,6 @@
 /**
  * TPO settings as a chart keeps them: only what differs from the defaults —
- * MMT's, with colours left to the theme — which are listed here and are the
+ * colours left to the theme — which are listed here and are the
  * engine's defaults too. The dialog's layout
  * — tabs, names, hints — is in tpo-schema, loaded with it.
  */
@@ -9,7 +9,7 @@ export type TpoSettings = Record<string, string>;
 
 const flag = (on: boolean) => (on ? '1' : '0');
 
-/** MMT's four sessions, in UTC: start–end and a colour each. */
+/** Four sessions to start from, in UTC: start–end and a colour each. */
 export const DEFAULT_SESSIONS = '0000-0600#e3cd2a,0600-1200#c8202e,1200-2000#2f5bd8,2000-0000#2aa12a';
 
 /** A colour left to the theme: worked out from its three TPO colours and its candles'. */

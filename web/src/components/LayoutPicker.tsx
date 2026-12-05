@@ -1,6 +1,6 @@
 /**
  * The workspace's layout menu, opened from its name in the top bar: templates
- * of one chart to twenty, as TradingView has them, and what every chart keeps
+ * of one chart to twenty, and what every chart keeps
  * in step. The side panels keep their place at the right; see
  * workspace/templates.
  */

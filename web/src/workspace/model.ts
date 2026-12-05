@@ -33,7 +33,7 @@ export const FOOTPRINT_EXTRAS: readonly { key: 'footprintValueArea' | 'footprint
 ];
 
 /**
- * How long a TPO profile runs, as MMT's Session Period names them: a UTC day,
+ * How long a TPO profile runs, its session period: a UTC day,
  * Monday-to-Sunday week or calendar month, or a session of each day. The
  * chart's own candles are the brackets, so the timeframe sets how fine a
  * profile is, not how long. A session is hours long: hourly bars at most.
@@ -110,7 +110,7 @@ export interface ChartPanelState extends PanelBase {
   footprintStatsRow?: number;
   /** Every visible bar summed by price, against the right edge. */
   footprintProfile: boolean;
-  /** TPO options changed from MMT's defaults; see lib/tpo-settings. */
+  /** TPO options changed from the defaults; see lib/tpo-settings. */
   tpoSettings: Record<string, string>;
   /** Profiles expanded, merged and split by hand, `e=t,t;m=t;s=t`; see lib/tpo-edits. */
   tpoEdits: string;
@@ -258,7 +258,7 @@ export interface LinkState {
   timeframe: string;
 }
 
-/** What every chart keeps in step, whatever its link — TradingView's sync in layout. */
+/** What every chart keeps in step, whatever its link. */
 export interface SyncState {
   /** One ticker on every chart: change one and they all change. */
   symbol: boolean;
@@ -328,7 +328,7 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
     case 'watchlist':
       return { ...base, type, markets: [...DEFAULT_WATCHLIST], collapsed: [], flags: {} };
     case 'tpo':
-      // Profiles read cleanest bare, as MMT draws them: no studies under them,
+      // Profiles read cleanest bare: no studies under them,
       // and daily profiles of 30-minute brackets, the usual daily TPO.
       return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
     case 'values':

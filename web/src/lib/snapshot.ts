@@ -41,7 +41,7 @@ export function performance(d: DailyBars, today: number, price: number): Period[
   ];
 }
 
-/** Average true range over `n` days, Wilder-smoothed as TradingView's `ta.atr`. */
+/** Average true range over `n` days, Wilder-smoothed as Pine's `ta.atr`. */
 export function atr(d: DailyBars, n = 14): number | null {
   const len = d.time.length;
   if (len < n + 1) return null;
