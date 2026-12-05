@@ -11,7 +11,7 @@
  * orders — the trades of one time and side — not single fills.
  * In Training it also trades, on paper (see DomTrade); elsewhere it only reads.
  */
-import { createEffect, createRoot, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
 import { formatPrice } from '../lib/format';
@@ -205,14 +205,15 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     return { trades: get(id, props.panel.resetTrades), profile: get(`${id}:profile`, props.panel.resetProfile) };
   };
 
-  const hidden = () => new Set(props.panel.hidden.split(',').filter(Boolean));
+  // Read on every frame: worked out once each time the setting changes, not each time it is read.
+  const hidden = createMemo(() => new Set(props.panel.hidden.split(',').filter(Boolean)));
   const toggleColumn = (key: Col) => {
-    const set = hidden();
+    const set = new Set(hidden());
     if (set.has(key)) set.delete(key);
     else set.add(key);
     patch({ hidden: [...set].join(',') });
   };
-  const shown = () => COLS.filter((c) => !hidden().has(c.key));
+  const shown = createMemo(() => COLS.filter((c) => !hidden().has(c.key)));
 
   let host!: HTMLDivElement;
   let canvas!: HTMLCanvasElement;
@@ -319,10 +320,15 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     }
     const now = Date.now();
     if (cols.some((col) => col.key === 'pulls')) for (const p of book.pulls.keys()) into(pulls, p <= bb ? down(p) : up(p), sized(t.pull(book, p, now), p, unit));
-    const most = (...arrs: Float64Array[]) => Math.max(1e-12, ...arrs.map((a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+    const most = (...arrs: Float64Array[]) => {
+      let m = 1e-12;
+      for (const a of arrs) for (const v of a) if (Math.abs(v) > m) m = Math.abs(v);
+      return m;
+    };
     const bookMax = most(bids, asks);
     const tradeMax = most(sold, bought);
-    const profileMax = Math.max(1e-12, ...profBought.map((v, i) => v + profSold[i]!));
+    let profileMax = 1e-12;
+    for (let i = 0; i < rows; i++) profileMax = Math.max(profileMax, profBought[i]! + profSold[i]!);
     const pullMax = most(pulls);
 
     const lastRow = Number.isFinite(last) ? top - down(last) : -1;

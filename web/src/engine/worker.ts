@@ -8,6 +8,7 @@ import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
 import secondsUrl from './seconds.ts?worker&url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
+import { same } from '../lib/same';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
 import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
@@ -216,18 +217,17 @@ function combiner(timeframe: string, history: Cols): (k: KlineMsg) => KlineMsg |
       }
     }
     parts.set(k.openTime, k);
-    const list = [...parts.values()].sort((a, b) => a.openTime - b.openTime);
-    return {
-      kind: 'kline',
-      openTime: open,
-      open: list[0]!.open,
-      high: Math.max(...list.map((p) => p.high)),
-      low: Math.min(...list.map((p) => p.low)),
-      close: list[list.length - 1]!.close,
-      volume: list.reduce((sum, p) => sum + p.volume, 0),
-      lastTradeId: 0,
-      closed: false,
-    };
+    // One pass, no copy: the first part's open, the last's close, the extremes and the sum of all.
+    let [first, last] = [k, k];
+    let [high, low, volume] = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, 0];
+    for (const p of parts.values()) {
+      if (p.openTime < first.openTime) first = p;
+      if (p.openTime > last.openTime) last = p;
+      if (p.high > high) high = p.high;
+      if (p.low < low) low = p.low;
+      volume += p.volume;
+    }
+    return { kind: 'kline', openTime: open, open: first.open, high, low, close: last.close, volume, lastTradeId: 0, closed: false };
   };
 }
 
@@ -267,7 +267,7 @@ class Slot {
   private gen = 0;
   private cleanup: (() => void)[] = [];
   private status: ChartStatus = { loading: false, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false };
-  private legendKey = '';
+  private legendSent: unknown = null;
   private cursor = '';
   /** The time at its right edge when last seen or given, so only a scroll of its own goes to the others. */
   edge: number | undefined;
@@ -397,7 +397,7 @@ class Slot {
     }
     const { width, height, dpr } = this.shown;
     this.engine.resize(width, height, dpr);
-    this.legendKey = '';
+    this.legendSent = null;
     this.studiesKey = '';
     this.cursor = '';
     this.metaDirty = true;
@@ -1354,9 +1354,8 @@ class Slot {
     this.narrow();
     if (this.engine.draw(now)) {
       const legend = this.engine.legend();
-      const key = JSON.stringify(legend);
-      if (key !== this.legendKey) {
-        this.legendKey = key;
+      if (!same(legend, this.legendSent)) {
+        this.legendSent = legend;
         post({ t: 'legend', id: this.id, value: legend });
       }
       const e = this.engine;
@@ -1539,7 +1538,14 @@ let scheduled = false;
 
 /** Frames run while a chart is seen: with every one hidden the loop stops, and showing one starts it. */
 function schedule(): void {
-  if (scheduled || ![...slots.values()].some((s) => !s.hidden)) return;
+  if (scheduled) return;
+  let seen = false;
+  for (const s of slots.values()) {
+    if (s.hidden) continue;
+    seen = true;
+    break;
+  }
+  if (!seen) return;
   scheduled = true;
   raf(tick);
 }
