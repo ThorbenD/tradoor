@@ -10,6 +10,7 @@ import { OrderFlowHub, bookFromRest, depthUrl, wholeBook, type FlowKind } from '
 import { block, isBlocked, reached } from '../engine/reach';
 import type { BookMsg, PrintMsg, SocketState } from '../engine/streams';
 import { parseMarket, type Venue } from './markets';
+import { Side } from './book-side';
 import { nativeOf } from './native';
 
 const hub = new OrderFlowHub();
@@ -98,20 +99,10 @@ export class Prints {
   }
 }
 
-/** One side of a book: size by price. */
-export type Side = Map<number, number>;
+export { Side };
 
-export const bestBid = (bids: Side): number => {
-  let best = Number.NEGATIVE_INFINITY;
-  for (const p of bids.keys()) if (p > best) best = p;
-  return best;
-};
-
-export const bestAsk = (asks: Side): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (const p of asks.keys()) if (p < best) best = p;
-  return best;
-};
+export const bestBid = (bids: Side): number => bids.best();
+export const bestAsk = (asks: Side): number => asks.best();
 
 /**
  * The step between price levels: the least gap among the best levels,
@@ -119,22 +110,15 @@ export const bestAsk = (asks: Side): number => {
  * worked out from the book rather than looked up.
  */
 export function tickOf(bids: Side, asks: Side): number {
-  const near = (side: Side, desc: boolean) => [...side.keys()].sort((a, b) => (desc ? b - a : a - b)).slice(0, 200);
   let tick = Number.POSITIVE_INFINITY;
-  for (const list of [near(bids, true), near(asks, false)]) {
-    for (let i = 1; i < list.length; i++) {
-      const gap = Math.abs(list[i]! - list[i - 1]!);
+  for (const side of [bids, asks]) {
+    const near = Math.min(side.size, 200);
+    for (let i = 1; i < near; i++) {
+      const gap = Math.abs(side.nth(i) - side.nth(i - 1));
       if (gap > 0 && gap < tick) tick = gap;
     }
   }
   return Number.isFinite(tick) ? Number(tick.toPrecision(6)) : 0;
-}
-
-/** The levels past the best `keep` of a side, dropped: the exchange stops telling of them. */
-export function trim(side: Side, keep: number, bids: boolean): void {
-  if (side.size <= keep) return;
-  const sorted = [...side.keys()].sort((a, b) => (bids ? b - a : a - b));
-  for (let i = keep; i < sorted.length; i++) side.delete(sorted[i]!);
 }
 
 /**
@@ -142,8 +126,8 @@ export function trim(side: Side, keep: number, bids: boolean): void {
  * pulled from a level or stacked onto it — summed by price since it opened.
  */
 export class Book {
-  readonly bids: Side = new Map();
-  readonly asks: Side = new Map();
+  readonly bids = new Side(true);
+  readonly asks = new Side(false);
   /** Whole: a snapshot came, and no change since was missed. */
   synced = false;
   /** The last change's number, where the exchange numbers them. */
@@ -158,25 +142,15 @@ export class Book {
   private cachedTick = 0;
   /** Between the best bid and ask, as of the last change: where pulls are kept around. */
   private mid = 0;
-  /**
-   * The best bid and ask, kept as levels change rather than looked for over a
-   * whole side after every message: a feed sending a level a frame (Kraken's)
-   * made that a scan of thousands of levels for each one. Looked for again only
-   * once the best itself is gone (`stale`).
-   */
-  private top = { bid: Number.NEGATIVE_INFINITY, ask: Number.POSITIVE_INFINITY, staleBid: true, staleAsk: true };
 
   constructor(readonly keep = Number.POSITIVE_INFINITY) {}
 
   reset(msg: Pick<BookMsg, 'bids' | 'asks' | 'last'>): void {
-    this.bids.clear();
-    this.asks.clear();
-    for (const [p, q] of msg.bids) if (q > 0) this.bids.set(p, q);
-    for (const [p, q] of msg.asks) if (q > 0) this.asks.set(p, q);
+    this.bids.load(msg.bids);
+    this.asks.load(msg.asks);
     this.seq = msg.last;
     this.synced = true;
     this.cachedTick = 0;
-    this.top.staleBid = this.top.staleAsk = true;
     this.uncross(true);
   }
 
@@ -199,7 +173,6 @@ export class Book {
       return out;
     };
     this.apply({ bids: [...msg.bids, ...gone(this.bids, msg.bids, true)], asks: [...msg.asks, ...gone(this.asks, msg.asks, false)], last: undefined }, now);
-    this.top.staleBid = this.top.staleAsk = true;
   }
 
   /** Changes on top of what is held. */
@@ -208,8 +181,8 @@ export class Book {
     this.side(this.asks, msg.asks, 'asks', now);
     if (msg.last !== undefined) this.seq = msg.last;
     if (Number.isFinite(this.keep)) {
-      if (this.bids.size > this.keep * 1.25) trim(this.bids, this.keep, true);
-      if (this.asks.size > this.keep * 1.25) trim(this.asks, this.keep, false);
+      if (this.bids.size > this.keep * 1.25) this.bids.keepBest(this.keep);
+      if (this.asks.size > this.keep * 1.25) this.asks.keepBest(this.keep);
     }
     this.uncross(msg.bids.length >= msg.asks.length);
   }
@@ -221,7 +194,6 @@ export class Book {
       const before = side.get(p) ?? 0;
       if (q > 0) side.set(p, q);
       else side.delete(p);
-      this.noteTop(name, p, q > 0);
       let change = q - before;
       if (change < 0) {
         // Traded away, not pulled: as much of it as trades there account for.
@@ -275,38 +247,15 @@ export class Book {
    * A bid at or above the best ask cannot stand: one side is stale — a level
    * the exchange stopped telling of. The side just changed is taken as right.
    */
-  /** A level set (`held`) or gone, as it moves the best of its side. */
-  private noteTop(name: 'bids' | 'asks', price: number, held: boolean): void {
-    const t = this.top;
-    if (name === 'bids') {
-      if (held && price > t.bid) t.bid = price;
-      else if (!held && price === t.bid) t.staleBid = true;
-    } else if (held && price < t.ask) t.ask = price;
-    else if (!held && price === t.ask) t.staleAsk = true;
-  }
-
-  /** The best bid and ask held, looked for over a side only where the last best went. */
-  private best(): [number, number] {
-    const t = this.top;
-    if (t.staleBid) [t.bid, t.staleBid] = [bestBid(this.bids), false];
-    if (t.staleAsk) [t.ask, t.staleAsk] = [bestAsk(this.asks), false];
-    return [t.bid, t.ask];
-  }
-
   private uncross(bidsRight: boolean): void {
     for (let guard = 0; guard < 10_000; guard++) {
-      const [bid, ask] = this.best();
+      const [bid, ask] = [this.bids.best(), this.asks.best()];
       if (!(bid >= ask)) {
         if (Number.isFinite(bid) && Number.isFinite(ask)) this.mid = (bid + ask) / 2;
         return;
       }
-      if (bidsRight) {
-        this.asks.delete(ask);
-        this.top.staleAsk = true;
-      } else {
-        this.bids.delete(bid);
-        this.top.staleBid = true;
-      }
+      if (bidsRight) this.asks.delete(ask);
+      else this.bids.delete(bid);
     }
   }
 
@@ -320,7 +269,6 @@ export class Book {
     this.asks.clear();
     this.synced = false;
     this.seq = undefined;
-    this.top.staleBid = this.top.staleAsk = true;
     this.cachedTick = 0;
   }
 }

@@ -307,8 +307,10 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       const r = top! - bucket;
       if (r >= 0 && r < rows) arr[r] = arr[r]! + v;
     };
-    for (const [p, q] of book.bids) into(bids, down(p), sized(q, p, unit));
-    for (const [p, q] of book.asks) into(asks, up(p), sized(q, p, unit));
+    // Only the levels on screen, a row's width spare each end: the book runs thousands of levels past them.
+    const [low, high] = [(top - rows) * step, (top + 1) * step];
+    book.bids.within(low, high, (p, q) => into(bids, down(p), sized(q, p, unit)));
+    book.asks.within(low, high, (p, q) => into(asks, up(p), sized(q, p, unit)));
     for (const [p, q] of t.sold) into(sold, down(p), sized(q, p, unit));
     for (const [p, q] of t.bought) into(bought, up(p), sized(q, p, unit));
     if (cols.some((col) => col.key === 'profile')) {

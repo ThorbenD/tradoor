@@ -2,7 +2,7 @@
 /** The order book kept from snapshots and changes, and trades read for the DOM and tape. */
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
 import type { BookMsg } from '../engine/streams.ts';
-import { bestAsk, bestBid, Book, BookSync, coinsPerContract, Prints, recentGroups, Tally, tickOf } from './orderflow.ts';
+import { bestAsk, bestBid, Book, BookSync, coinsPerContract, Prints, recentGroups, Side, Tally, tickOf } from './orderflow.ts';
 
 const change = (bids: [number, number][], asks: [number, number][], seq: Partial<BookMsg> = {}): BookMsg => ({ kind: 'book', reset: false, bids, asks, ...seq });
 
@@ -84,10 +84,14 @@ Deno.test('only the best levels are kept where the exchange tells of no more', (
 });
 
 Deno.test('the tick is the least gap among the best levels', () => {
-  const side = (...p: number[]) => new Map(p.map((x) => [x, 1]));
-  assertEquals(tickOf(side(80426.5, 80426.4, 80426.1), side(80426.6, 80427)), 0.1);
-  assertEquals(tickOf(side(80519, 80518, 80516), side(80520)), 1);
-  assertEquals(tickOf(new Map(), new Map()), 0);
+  const side = (bids: boolean, ...p: number[]) => {
+    const s = new Side(bids);
+    for (const x of p) s.set(x, 1);
+    return s;
+  };
+  assertEquals(tickOf(side(true, 80426.5, 80426.4, 80426.1), side(false, 80426.6, 80427)), 0.1);
+  assertEquals(tickOf(side(true, 80519, 80518, 80516), side(false, 80520)), 1);
+  assertEquals(tickOf(side(true), side(false)), 0);
 });
 
 Deno.test('trades sharing a time and side are one order; the filter judges the order', () => {
