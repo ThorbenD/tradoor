@@ -309,7 +309,15 @@ class Chart {
       const o = f64(x!.heat_out(), n * 8);
       for (let i = 0; i < n * 8; i += 8) {
         const live = o[i]! < 0;
-        ctx.drawImage(live ? this.live : this.pic, live ? 0 : o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!, o[i + 4]!, o[i + 5]!, o[i + 6]!, o[i + 7]!);
+        const [sx, sy, sw, sh, dx, dy, dw, dh] = [live ? 0 : o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!, o[i + 4]!, o[i + 5]!, o[i + 6]!, o[i + 7]!];
+        // An inverted scale gives a copy upward: a canvas only squares a negative height away, so it is mirrored here.
+        if (dh < 0) {
+          ctx.save();
+          ctx.translate(0, dy);
+          ctx.scale(1, -1);
+          ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, 0, dw, -dh);
+          ctx.restore();
+        } else ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, dy, dw, dh);
       }
       ctx.globalAlpha = 1;
       if (s.cellValues) this.values(s.compact);
@@ -333,6 +341,8 @@ class Chart {
     // The depth summed out from the price: a curve through each cell's middle, from the right edge at the
     // price outward, shaded under — asks upward from the lowest, bids downward from the highest.
     const w = this.view?.[7] ?? 0;
+    // On an inverted scale (the top price below the foot's) asks lie under the price: each curve starts at the edge nearest it.
+    const inverted = (this.view?.[4] ?? 0) < (this.view?.[6] ?? 0);
     ctx.lineWidth = 1.25;
     ctx.lineJoin = 'round';
     for (const side of [1, 0]) {
@@ -341,7 +351,7 @@ class Chart {
       if (side === 0) at.reverse();
       if (at.length === 0) continue;
       const first = at[0]!;
-      const start = side === 1 ? o[first + 1]! + o[first + 3]! : o[first + 1]!;
+      const start = (side === 1) !== inverted ? o[first + 1]! + o[first + 3]! : o[first + 1]!;
       const curve = new Path2D();
       curve.moveTo(w, start);
       for (const i of at) curve.lineTo(o[i + 5]!, o[i + 1]! + o[i + 3]! / 2);

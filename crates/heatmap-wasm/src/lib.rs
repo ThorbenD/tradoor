@@ -617,7 +617,9 @@ impl Chart {
         let (lo, hi) = self.range();
         let k0 = (tape.newest - COLS + 1).max(tape.column_of(v.time(0.0))).div_euclid(span) * span;
         let k1 = tape.newest.min(tape.column_of(v.time(v.w)));
-        let (g_lo, g_hi) = ((v.price(v.foot) / step).floor() as i64, (v.price(0.0) / step).ceil() as i64);
+        // On an inverted scale the foot is the top price: the rows on screen either way.
+        let (p_top, p_foot) = (v.price(0.0), v.price(v.foot));
+        let (g_lo, g_hi) = ((p_top.min(p_foot) / step).floor() as i64, (p_top.max(p_foot) / step).ceil() as i64);
         let mut col = Vec::with_capacity(ROWS);
         let mut n = 0;
         let mut k = k0;
@@ -630,7 +632,7 @@ impl Chart {
                 if (n + 1) * 6 > out.len() {
                     return n;
                 }
-                let (x0, y0) = (v.x(start as f64 * ms), v.y((g0 + self.group) as f64 * step));
+                let (x0, y0) = (v.x(start as f64 * ms), v.y((g0 + self.group) as f64 * step).min(v.y(g0 as f64 * step)));
                 out[n * 6..(n + 1) * 6].copy_from_slice(&[x0, y0, cw, ch, s, f64::from(shade(s, lo, hi, self.gamma))]);
                 n += 1;
             }
@@ -649,8 +651,13 @@ impl Chart {
         // Both sides of the book, whichever the heatmap shows: each cell on the side it leans to.
         self.cells_of(tape, tape.newest, Sides::Summed, &mut col);
         // Only what is on screen counts toward the longest bar and the deepest sum.
+        // A cell's top and bottom on screen, whichever way up the scale is.
+        let edges = |g0: i64| {
+            let (a, b) = (v.y((g0 + self.group) as f64 * step), v.y(g0 as f64 * step));
+            (a.min(b), a.max(b))
+        };
         let shown = |g0: i64| {
-            let (y0, y1) = (v.y((g0 + self.group) as f64 * step), v.y(g0 as f64 * step));
+            let (y0, y1) = edges(g0);
             y1 >= 0.0 && y0 <= v.foot
         };
         let most = col.iter().filter(|c| shown(c.0)).map(|c| c.1).fold(0.0, f64::max);
@@ -678,7 +685,7 @@ impl Chart {
             if !shown(g0) || (n + 1) * 7 > out.len() {
                 continue;
             }
-            let (y0, y1) = (v.y((g0 + self.group) as f64 * step), v.y(g0 as f64 * step));
+            let (y0, y1) = edges(g0);
             let len = (bar_px * s / most).max(1.0);
             let h = (y1 - y0 - if y1 - y0 > 3.0 { 1.0 } else { 0.0 }).max(1.0);
             let shade = f64::from(shade(s, lo, hi, self.gamma).max(0));
@@ -1162,6 +1169,39 @@ mod tests {
         assert_eq!(out[12 + 12], 10.0);
         assert_eq!(out[12 + 25 + 12], 255.0);
         assert_eq!(out[11], 25.0);
+    }
+
+    #[test]
+    fn an_inverted_view_draws_the_same_cells_and_book_mirrored() {
+        let mut t = Tape::new(SAMPLE_MS);
+        for k in 0..30 {
+            t.put(10_000 + k, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
+        }
+        let mut c = Chart::new(0);
+        c.colormap(&lut());
+        c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        let (mut cells, mut px) = (Vec::new(), vec![0; STRIP * HEIGHT]);
+        while c.sync(&t, &mut cells, &mut px).is_some() {}
+        let tn = 10_029.0 * SAMPLE_MS;
+        let (top, mid, foot) = (2410.0 * 25.0, 2400.0 * 25.0, 2390.0 * 25.0);
+        let mut out = vec![0.0; OUT];
+        let mut ops = |c: &mut Chart, p0: f64, p1000: f64| {
+            c.set_view(View::new(0.0, 5.0, 10_000.0 * SAMPLE_MS, tn, p0, mid, p1000, 355.0, 1000.0, SAMPLE_MS, 0.0));
+            let n = c.profile_ops(&t, &mut out);
+            let book: Vec<Vec<f64>> = out[..n * 7].chunks(7).map(<[f64]>::to_vec).collect();
+            let n = c.cell_ops(&t, 5.0, 20.0, &mut out);
+            let figures: Vec<Vec<f64>> = out[..n * 6].chunks(6).map(<[f64]>::to_vec).collect();
+            (book, figures)
+        };
+        let (book, figures) = ops(&mut c, top, foot);
+        let (book_inv, figures_inv) = ops(&mut c, foot, top);
+        assert!(!book.is_empty() && !figures.is_empty());
+        assert_eq!((book.len(), figures.len()), (book_inv.len(), figures_inv.len()), "nothing lost upside down");
+        assert!(book_inv.iter().all(|b| b[3] >= 1.0) && figures_inv.iter().all(|f| f[3] > 0.0));
+        // The wall at $60,000 lies as far from the foot as it lay from the top, give or take the pixel kept between bars.
+        let wall = |b: &[Vec<f64>]| b.iter().max_by(|a, b| a[2].total_cmp(&b[2])).unwrap().clone();
+        let (up, down) = (wall(&book), wall(&book_inv));
+        assert!((up[1] - (1000.0 - down[1] - down[3])).abs() <= 1.0 + 1e-9, "{} against {}", up[1], down[1]);
     }
 
     #[test]
