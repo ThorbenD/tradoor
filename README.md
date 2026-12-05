@@ -70,7 +70,7 @@
 ### Charts and workspace
 
 <p align="center">
-  <img src="docs/screenshots/charts.webp" alt="Six 4-hour charts on one screen: ETHUSDT as candles and as TPO profiles, BTCUSDT, SOLUSDT, BTCUSDT spot and BTCUSDT on Bybit, with a watchlist of coins and macro measures (S&amp;P 500, Nasdaq-100, VIX, IHSG, TOTAL, BTC.D) beside them" width="100%">
+  <img src="docs/screenshots/charts.webp" alt="Six charts on one screen: BTCUSDT 4h with RSI and Stoch RSI, BTCUSDT 1h as TPO profiles, ETHUSDT, SOLUSDT, BTCUSDT spot and BTCUSDT on Bybit, with the watchlist, liquidations and values beside them" width="100%">
 </p>
 
 - Up to 20 charts at once; symbol, interval, crosshair and time kept in step
@@ -86,10 +86,10 @@
 ### Seventeen exchanges
 
 <p align="center">
-  <img src="docs/screenshots/exchanges.webp" alt="The symbol search for BTC: fifteen exchanges' marks across the top, and BTC's markets on each of them, spot and perpetual, with price, change and volume, the busiest first" width="100%">
+  <img src="docs/screenshots/exchanges.webp" alt="The symbol search for BTC: its spot and perpetual markets on every exchange, Binance, OKX, Bybit, Hyperliquid, Bitget, Gate, Bitunix, Coinbase and on, with price, change and volume, the busiest first, and tabs for crypto, stocks, ETFs, indices, forex and commodities" width="100%">
 </p>
 
-Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bitfinex, Deribit, Coinbase, Bitstamp, BingX, BloFin and Bitunix: spot and perpetuals in one search, grouped as crypto, stocks, ETFs, indices, forex and commodities. Also TOTAL, TOTAL2, TOTAL3, BTC.D and the other market measures, the VIX, Indonesia's IHSG, and the S&amp;P 500 and Nasdaq-100 as trade.xyz perpetuals.
+Binance, Bybit, OKX, Bitget, Kraken, Hyperliquid, Lighter, Gate, Aster, HTX, Bitfinex, Deribit, Coinbase, Bitstamp, BingX, BloFin and Bitunix: some 19,500 spot and perpetual markets in one search, grouped as crypto, stocks, ETFs, indices, forex and commodities. Also TOTAL, TOTAL2, TOTAL3, BTC.D and the other market measures, the VIX, Indonesia's IHSG, and the S&amp;P 500 and Nasdaq-100 as trade.xyz perpetuals.
 
 ### Indicators
 
@@ -102,7 +102,7 @@ Built-in, Community and My scripts in one searchable picker, and New Frost Scrip
 ### Drawing tools
 
 <p align="center">
-  <img src="docs/screenshots/drawings.webp" alt="A Fibonacci retracement drawn over a 15-minute BTCUSDT fall, its levels shaded, with the drawing tools down the left side" width="100%">
+  <img src="docs/screenshots/drawings.webp" alt="A Fibonacci retracement drawn over BTCUSDT's fall on the hourly chart, each level shaded and priced, with the drawing tools down the left side" width="100%">
 </p>
 
 - 46 kinds: lines, rays, channels, pitchforks, Fibonacci retracement, extension, fan and time zones, Gann box and fan, shapes, brushes, arrows, notes, price and date ranges, forecasts and bar patterns
@@ -114,8 +114,7 @@ Built-in, Community and My scripts in one searchable picker, and New Frost Scrip
 ### DOM and tape
 
 <p align="center">
-  <img src="docs/screenshots/dom.webp" alt="The DOM for BTCUSDT on Binance" width="45%">
-  <img src="docs/screenshots/tape.webp" alt="The tape for BTCUSDT, its big trades lit" width="53%">
+  <img src="docs/screenshots/dom-tape.webp" alt="The DOM for BTCUSDT on Binance, centred on the last price: volume, bids, sold, bought, asks and pull/stack at each price, beside the tape with its big trades lit" width="100%">
 </p>
 
 The order book by price on every exchange: bids, asks, what traded at each price, a volume profile and Pull/Stack. The tape prints every trade and lights the big ones, and can fold in the same coin's trades from other exchanges, spot, perpetual or both, each row with its exchange's mark.
@@ -123,7 +122,7 @@ The order book by price on every exchange: bids, asks, what traded at each price
 ### Order book heatmap
 
 <p align="center">
-  <img src="docs/screenshots/heatmap.webp" alt="A 1-minute BTCUSDT chart over the order book heatmap: bright bands where large resting orders sat, minute by minute, with the candles moving between them" width="100%">
+  <img src="docs/screenshots/heatmap.webp" alt="A 1-minute BTCUSDT chart over the order book heatmap: bright bands where large resting orders sat, minute by minute, and the book's depth on the right edge" width="100%">
 </p>
 
 - The order book's resting size under the candles, minute by minute, so you see where the liquidity sat and when it was pulled
@@ -134,11 +133,11 @@ The order book by price on every exchange: bids, asks, what traded at each price
 ### Market profile and footprint
 
 <p align="center">
-  <img src="docs/screenshots/tpo.webp" alt="BTCUSDT TPO profiles by day, each with its value area high and low, point of control and prior highs" width="100%">
+  <img src="docs/screenshots/tpo.webp" alt="Two weeks of BTCUSDT TPO profiles by day, each with its value area high and low, point of control and prior highs, through a fall from 60,000 to 44,000" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/footprint.webp" alt="A 15-minute BTCUSDT footprint chart, sold and bought at every price side by side, with a table of each bar's volume, delta and delta percent" width="100%">
+  <img src="docs/screenshots/footprint.webp" alt="A 15-minute BTCUSDT footprint chart: sold and bought at every price side by side, a volume profile at the right, and a table of each bar's volume, delta and delta percent" width="100%">
 </p>
 
 - TPO profiles by day, week, month or session, with value area, POC, single prints and poor highs and lows
@@ -183,11 +182,11 @@ The order book by price on every exchange: bids, asks, what traded at each price
 ### Strategy tester
 
 <p align="center">
-  <img src="docs/screenshots/strategy.webp" alt="The strategy tester under a 4-hour ETHUSDT chart: a rule strategy over two years, its trades drawn on the chart, and the summary: net profit +90.81% against buy and hold -60%, drawdown, profit factor, win rate, expectancy, Sharpe, costs" width="100%">
+  <img src="docs/screenshots/strategy.webp" alt="The strategy tester under a 4-hour ETHUSDT chart: MACD with the trend over two years, its shorts and closes drawn on the chart, and the summary: net profit +90.81% against buy and hold -64.73%, drawdown, profit factor, win rate, expectancy, Sharpe, CAGR and costs" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/strategy-beside.webp" alt="The strategy tester beside the chart, on its Strategy tab: templates, which way it trades, and the buy and sell rules written out as sentences" width="100%">
+  <img src="docs/screenshots/strategy-beside.webp" alt="The strategy tester's Strategy tab: templates, which way it trades, the MACD buy rule picked from lists, the money and leverage, and how far back it tests" width="100%">
 </p>
 
 - Backtest any chart in your browser: start from a template, pick rules from lists, or write a Frost Script strategy
@@ -200,7 +199,7 @@ The order book by price on every exchange: bids, asks, what traded at each price
 ### On a phone
 
 <p align="center">
-  <img src="docs/screenshots/mobile.webp" alt="tradoor on a phone: a 15-minute BTCUSDT chart with its tools down the side" width="260">
+  <img src="docs/screenshots/mobile.webp" alt="tradoor on a phone: a 15-minute BTCUSDT chart with RSI and Stoch RSI, and the market, timeframe and drawing tools in the bottom bar" width="260">
 </p>
 
 The same terminal with touch gestures, on any browser with WebGL2, and a 2D canvas where there is none.
@@ -217,7 +216,7 @@ mark(crossover(close, average), "Up", below, green)
 tradoor's own language for indicators.
 
 <p align="center">
-  <img src="docs/screenshots/frost.webp" alt="EMA Cross's settings on the Source tab: what it does in a sentence, and its whole Frost Script source, with an alert on each cross" width="440">
+  <img src="docs/screenshots/frost.webp" alt="EMA Cross's settings on the Source tab: what it does in a sentence, its whole Frost Script source with an alert on each cross, and Open a copy in Frost Script" width="440">
 </p>
 
 - **Draws:** lines, histograms, levels, fills, marks, labels, boxes, a table, background shading and candle colours.
