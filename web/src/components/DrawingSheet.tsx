@@ -2,14 +2,14 @@
  * A phone's drawing tools: a sheet from the bottom in place of the rail down
  * the chart's edge, which took a finger's width of a narrow chart for tools
  * used now and then. Big tiles with their names, grouped, a star on each to
- * keep it in the chart's bottom bar, and the magnet, undo and the drawings'
- * delete along its foot.
+ * keep it in the chart's bottom bar, and the magnet, the lock and the eye,
+ * undo and the drawings' delete along its foot.
  */
-import { For, Show } from 'solid-js';
-import { armedTool, cycleMagnet, magnet, setArmedTool, setLayersOpen, type ChartController } from '../app/ui';
+import { createSignal, For, Show } from 'solid-js';
+import { armedTool, chartView, cycleMagnet, magnet, setArmedTool, setChartView, setLayersOpen, type ChartController, type ChartView } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
 import { Icon } from '../lib/icons';
-import { drawFavs, favsOnChart, GROUPS, showFavsOnChart, toggleDrawFav, toolName, TOOLS } from '../panels/DrawingRail';
+import { drawFavs, favsOnChart, GROUPS, HIDE_MENU, LOCK_MENU, showFavsOnChart, toggleDrawFav, toolName, TOOLS, type ViewMenu } from '../panels/DrawingRail';
 import './drawing-sheet.css';
 
 
@@ -18,6 +18,16 @@ const MAGNET_WORD = { off: 'Magnet off', weak: 'Weak magnet', strong: 'Strong ma
 export function DrawingSheet(props: { target: () => ChartController | undefined; onClose(): void }) {
   const offline = () => props.target()?.offline() ?? null;
   const count = () => props.target()?.drawingCount() ?? 0;
+  /** The lock's or the eye's rows, open over the foot: no right click on glass, so a tap opens them. */
+  const [viewOpen, setViewOpen] = createSignal<ViewMenu | null>(null);
+  const all = (keys: (keyof ChartView)[]) => keys.every((k) => chartView()[k]);
+  const anyOf = (m: ViewMenu) => m.rows.some((r) => r.keys.some((k) => chartView()[k]));
+  const viewButton = (m: ViewMenu, word: string) => (
+    <button classList={{ on: anyOf(m), open: viewOpen() === m }} aria-expanded={viewOpen() === m} onClick={() => setViewOpen(viewOpen() === m ? null : m)}>
+      <Icon name={m.icon(chartView()[m.main])} size={18} />
+      <span>{tl(word)}</span>
+    </button>
+  );
   const pick = (kind: string) => {
     setArmedTool(kind);
     props.onClose();
@@ -71,6 +81,20 @@ export function DrawingSheet(props: { target: () => ChartController | undefined;
             )}
           </For>
         </div>
+        <Show when={viewOpen()}>
+          {(m) => (
+            <div class="ds-view">
+              <For each={m().rows}>
+                {(row) => (
+                  <label>
+                    <span>{tl(row.off)}</span>
+                    <input type="checkbox" checked={all(row.keys)} onChange={(e) => setChartView(Object.fromEntries(row.keys.map((k) => [k, e.currentTarget.checked])))} />
+                  </label>
+                )}
+              </For>
+            </div>
+          )}
+        </Show>
         <div class="ds-actions">
           <button
             onClick={() => {
@@ -85,6 +109,8 @@ export function DrawingSheet(props: { target: () => ChartController | undefined;
             <Icon name="magnet" size={18} />
             <span>{tl(MAGNET_WORD[magnet()])}</span>
           </button>
+          {viewButton(LOCK_MENU, 'Lock')}
+          {viewButton(HIDE_MENU, 'Hide')}
           <button disabled={!props.target()?.canUndo()} onClick={() => props.target()?.undo()}>
             <Icon name="undo" size={18} />
             <span>{tl('Undo')}</span>

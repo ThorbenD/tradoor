@@ -203,7 +203,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
 
 /** A lock or an eye: its click holds or hides the drawings; on its corner, or
  *  a right click, the drawings, the indicators, the positions or the lot. */
-interface ViewMenu {
+export interface ViewMenu {
   name: string;
   /** What its own click turns, and what it reads as on. */
   main: keyof ChartView;
@@ -211,7 +211,7 @@ interface ViewMenu {
   tip: (on: boolean) => string;
   rows: { keys: (keyof ChartView)[]; on: string; off: string }[];
 }
-const LOCK_MENU: ViewMenu = {
+export const LOCK_MENU: ViewMenu = {
   name: 'lock',
   main: 'lockDrawings',
   icon: (on) => (on ? 'lock' : 'unlock'),
@@ -222,7 +222,7 @@ const LOCK_MENU: ViewMenu = {
     { keys: ['lockDrawings', 'lockIndicators'], on: 'Unlock all', off: 'Lock all' },
   ],
 };
-const HIDE_MENU: ViewMenu = {
+export const HIDE_MENU: ViewMenu = {
   name: 'hide',
   main: 'hideDrawings',
   icon: (on) => (on ? 'eyeOff' : 'eye'),
