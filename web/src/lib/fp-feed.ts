@@ -58,6 +58,8 @@ export interface FeedChart {
   /** What it was when parked, if it was. */
   resume: Resume | null;
   keep(resume: Resume): void;
+  /** Hands the chart what loads the bars before the oldest held, for when it is scrolled there. */
+  onOlder(load: (before: number) => void): void;
 }
 
 /** Gives back what the worker's footprint is now of. */
@@ -216,7 +218,13 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
         if (flow) {
           held = new Map([...held, ...bars.map((b) => [b.time, b] as const)]);
           bars = [...held.values()].sort((a, b) => a.time - b.time);
+        } else if (fp.grid === grid && bars.length > 0) {
+          // Bars scrolled back to, before this load's span, stay while they share its grid;
+          // on a grid fitted afresh they go, and the chart asks for them again.
+          const first = bars[0]!.time;
+          bars = [...shown.filter((b) => b.time < first), ...bars];
         }
+        if (fp.grid !== grid) olderDone = false;
         shown = bars;
         grid = fp.grid;
         fitted = fp.fitted;
@@ -266,6 +274,35 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
       check = setTimeout(() => void load(days), STITCH_CHECK_MS);
     }
   } else void load(days);
+  // Scrolled back past the oldest bar held: the span before it, folded onto the
+  // same rows, put in front. The server keeps minutes a month and hours where
+  // they were archived; an answer with nothing in it ends the asking.
+  let olderBusy = false;
+  let olderDone = false;
+  c.onOlder((before) => {
+    if (olderBusy || olderDone || !landed || c.replaying() || (!flow && !hours && by === 0)) return;
+    olderBusy = true;
+    const span = hours ? 400 * barMs : Math.min(days, 7) * 86_400_000;
+    // Hours come fitted by the server: asked on the rows shown, in ticks of the market.
+    const rows = hours && settings.ticks === 0 && tick > 0 ? { ...settings, ticks: Math.round(grid / tick) } : settings;
+    const onGrid = grid;
+    k.fetchFootprint(market_, barMs, before - span, before - 1, rows, Math.ceil(span / 86_400_000) + 1, by || undefined).then(
+      (fp) => {
+        olderBusy = false;
+        if (dropped || grid !== onGrid) return;
+        // Rows of another size cannot stand beside these: none are put in, and none asked for again.
+        if (Math.abs(fp.grid - grid) > grid * 1e-9) return void (olderDone = true);
+        const older = fp.bars.filter((b) => b.time < before && b.levels.length > 0);
+        if (older.length === 0) return void (olderDone = true);
+        if (flow) {
+          for (const b of older) held.set(b.time, b);
+          shown = [...held.values()].sort((a, b) => a.time - b.time);
+        } else shown = [...older, ...shown.filter((b) => b.time >= before)].sort((a, b) => a.time - b.time);
+        draw();
+      },
+      () => (olderBusy = false),
+    );
+  });
   const timer = setInterval(() => {
     refreshes += 1;
     if (!flow && !hours && by > 0 && refreshes % 30 !== 0) void recent();

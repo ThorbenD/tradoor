@@ -309,6 +309,8 @@ class Slot {
   heat: MessagePort | null = null;
   /** The footprint as last handed in: a later one may keep the start of it (`keep`) and send the rest. */
   fp = new Float64Array();
+  /** The oldest footprint bar older ones were last asked for before: asked once an edge. */
+  private fpAsked = Number.NaN;
   /** The ticker's perpetual on each exchange, whose liquidations the feed shows. */
   private liquidationMarkets: string[] = [];
   private liquidationKey = '';
@@ -1312,6 +1314,17 @@ class Slot {
     this.afterInput();
   }
 
+  /** Within half a screen of the oldest footprint bar held: the page is asked for older ones, once for each edge. */
+  private askOlderFootprint(): void {
+    const oldest = this.fp[0];
+    if (oldest === undefined || oldest === this.fpAsked) return;
+    const left = this.engine.bar_time_at(0);
+    const right = this.engine.bar_time_at(1e9);
+    if (left === undefined || right === undefined || left - (right - left) / 2 >= oldest) return;
+    this.fpAsked = oldest;
+    post({ t: 'event', id: this.id, event: { type: 'footprintOlder', before: oldest } });
+  }
+
   afterInput(): void {
     if (syncCrosshair || syncTime) keepInStep(this);
     const cursor = this.engine.cursor();
@@ -1379,6 +1392,7 @@ class Slot {
       }
       const e = this.engine;
       this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0) ?? NaN, e.bar_time_at(1e9) ?? NaN, e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, legend.panes[legend.panes.findIndex((p: { group: string }) => p.group === 'price') + 1]?.top]);
+      this.askOlderFootprint();
       this.flushEvents();
     }
     if (this.metaDirty) {

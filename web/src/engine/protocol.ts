@@ -114,6 +114,8 @@ export type ChartEvent =
   | { type: 'needHistory'; before: number }
   | { type: 'paneWeights'; value: string }
   | { type: 'footprintTable'; value: number }
+  /** Scrolled near the oldest footprint bar held, which opens at `before`: older ones are wanted. */
+  | { type: 'footprintOlder'; before: number }
   | { type: 'autoScale'; value: boolean }
   | { type: 'alertMoved'; id: number; price: number }
   /** Liquidations the page is to read and pass back: exchanges besides Binance and Bybit, for a coin the server does not follow. */

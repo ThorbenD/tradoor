@@ -516,6 +516,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   let fpDrawn = fpKept.drawn;
   /** The footprint's bars on the chart now, oldest first: a right-click looks its bar up in them. */
   let fpBars = fpKept.bars as readonly Levels[];
+  /** The footprint feed's loader of bars before the oldest held, while one is running that can. */
+  let fpOlder: ((before: number) => void) | null = null;
   /** Bars filled by hand from a right-click on one with no cells (lib/fp-hand). */
   const hand = createMemo(() => kit()?.handFills());
   /** The bar a right-click may offer to fill: under the pointer, with nothing of its footprint, or only part. */
@@ -554,6 +556,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       setSince: (at) => setFpSince((fpKept.since = at)),
       resume: (fpKept.resume as Resume | undefined) ?? null,
       keep: (r) => (fpKept.resume = r),
+      onOlder: (load) => {
+        fpOlder = load;
+        onCleanup(() => {
+          if (fpOlder === load) fpOlder = null;
+        });
+      },
       setNone: setFpNone,
     });
   });
@@ -1431,6 +1439,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         break;
       case 'footprintTable':
         patchPanel(id, { footprintStatsRow: e.value });
+        break;
+      case 'footprintOlder':
+        fpOlder?.(e.before);
         break;
       case 'autoScale':
         setAutoScale(e.value);

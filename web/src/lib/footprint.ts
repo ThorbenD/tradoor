@@ -59,7 +59,7 @@ const MAX_PAGES = 7;
  * The server hands out a day of minutes at a time, so a longer range is asked
  * for in pages: a chart of fifteen-minute bars covers a day in a screenful.
  */
-export async function fetchFootprint(market: string, barMs: number, from: number, to: number, settings: Settings = { ticks: 0, unit: 'coins' }, maxPages = MAX_PAGES): Promise<Footprint> {
+export async function fetchFootprint(market: string, barMs: number, from: number, to: number, settings: Settings = { ticks: 0, unit: 'coins' }, maxPages = MAX_PAGES, by?: number): Promise<Footprint> {
   // The server's answer is the footprint as the chart takes it.
   if (fromHours(barMs)) return api.footprintHistory(market, from, to, barMs, settings.unit, settings.ticks);
   const spans: [number, number][] = [];
@@ -67,7 +67,8 @@ export async function fetchFootprint(market: string, barMs: number, from: number
   for (let start = Math.max(from, to - maxPages * page); start < to; start += page) spans.push([start, Math.min(start + page - 1, to)]);
   // Read and folded in a worker of its own, so the page does not stop for it; here only where none can start.
   const paths = spans.map(([a, b]) => `/api/footprint?market=${encodeURIComponent(market)}&from=${Math.round(a)}&to=${Math.round(b)}`);
-  const off = foldAway({ paths }, barMs, settings);
+  // `by`: onto the rows of bars already shown, rather than a grid fitted afresh.
+  const off = foldAway({ paths, by }, barMs, settings);
   if (off) {
     try {
       return await off;
@@ -77,7 +78,7 @@ export async function fetchFootprint(market: string, barMs: number, from: number
   }
   const answers = await Promise.all(spans.map(([a, b]) => api.footprint(market, a, b)));
   const tick = answers.find((a) => a.tick > 0)?.tick ?? 1;
-  return foldMinutes(answers.flatMap((a) => a.bars), tick, barMs, settings);
+  return foldMinutes(answers.flatMap((a) => a.bars), tick, barMs, settings, by);
 }
 
 /** The folding worker, started with the first chart of minutes; null where it cannot run. */
@@ -94,7 +95,7 @@ export function foldRecorded(minutes: Float64Array<ArrayBuffer>, tick: number, b
   return foldAway({ minutes, tick, by }, barMs, settings, [minutes.buffer]) as Promise<Footprint & { by: number }> | null;
 }
 
-function foldAway(what: { paths: string[]; headers?: never } | { minutes: Float64Array; tick: number; by?: number }, barMs: number, settings: Settings, transfer: Transferable[] = []): Promise<Footprint> | null {
+function foldAway(what: { paths: string[]; headers?: never; by?: number } | { minutes: Float64Array; tick: number; by?: number }, barMs: number, settings: Settings, transfer: Transferable[] = []): Promise<Footprint> | null {
   if (folder === undefined) {
     try {
       folder = new Worker(new URL('./fp-fold-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-footprint' });
