@@ -20,6 +20,7 @@ import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import type { Levels } from '../lib/footprint';
+import type { Resume } from '../lib/fp-feed';
 import { formulaRuns } from '../lib/formulas';
 import { recordable, recordedMarkets, recordedNow, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
@@ -551,6 +552,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       setBars: (bars) => (fpBars = fpKept.bars = bars),
       setLoading: setFpLoading,
       setSince: (at) => setFpSince((fpKept.since = at)),
+      resume: (fpKept.resume as Resume | undefined) ?? null,
+      keep: (r) => (fpKept.resume = r),
       setNone: setFpNone,
     });
   });

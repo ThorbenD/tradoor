@@ -131,7 +131,7 @@ export interface HeldChart {
   /** Whether the canvases have been handed to the engine yet. */
   created: boolean;
   /** What the panel last fed this chart's footprint, kept with it while it is parked. */
-  footprint?: { drawn: string; bars: readonly unknown[]; since: number | null };
+  footprint?: { drawn: string; bars: readonly unknown[]; since: number | null; resume?: unknown };
 }
 
 const charts = new Map<string, HeldChart>();

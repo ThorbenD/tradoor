@@ -14,6 +14,29 @@ import type { Levels, Minute, Settings } from './footprint';
 import type * as Kit from './fp-kit';
 import { recorderSettings } from './fp-settings';
 
+/** A server-fed footprint as it was when its chart was parked: shown again, it is stitched onto. */
+export interface Resume {
+  /** What it is of: the market, bar and settings, as `drawing`. */
+  key: string;
+  shown: Levels[];
+  grid: number;
+  fitted: boolean;
+  by: number;
+  /** When it was left. */
+  at: number;
+  /** What the worker was last sent, and where each bar starts in it: shown again, only what changed goes. */
+  sent: Levels[];
+  sentAt: number[];
+  sentGrid: number;
+  sentFitted: boolean;
+}
+
+/** Away longer, or more bars missed, and the rows' grid may no longer fit: it is loaded whole. */
+const STITCH_AWAY_MS = 2 * 3_600_000;
+const STITCH_BARS = 100;
+/** A stitched footprint is loaded whole this long after, which mends whatever the stitch got wrong. */
+const STITCH_CHECK_MS = 60_000;
+
 export interface FeedChart {
   sid: string;
   market: string;
@@ -32,6 +55,9 @@ export interface FeedChart {
   setLoading(on: boolean): void;
   setSince(at: number | null): void;
   setNone(none: boolean): void;
+  /** What it was when parked, if it was. */
+  resume: Resume | null;
+  keep(resume: Resume): void;
 }
 
 /** Gives back what the worker's footprint is now of. */
@@ -200,14 +226,12 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
       },
       () => c.setLoading(false),
     );
-  void load(days);
   // A chart of minutes is brought up to date by its last two bars alone: the
   // days of minutes refetched and refolded every twenty seconds held the page
   // up for a quarter to three quarters of a second each time. The whole is
   // read again now and then, which also fits its grid afresh.
   let refreshes = 0;
-  const recent = async (asked = Date.now()) => {
-    const since = Math.floor(asked / barMs) * barMs - barMs;
+  const recent = async (asked = Date.now(), since = Math.floor(asked / barMs) * barMs - barMs) => {
     const answer = await api.footprint(market_, since, asked).catch(() => null);
     if (!answer || dropped || by === 0) return;
     const fresh = k.foldMinutes(answer.bars.map((b) => ({ at: b.at, levels: b.levels })), answer.tick > 0 ? answer.tick : grid / by, barMs, settings, by).bars;
@@ -217,6 +241,31 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
     seen.answered(fresh, asked);
     draw();
   };
+  // Shown again soon after it was left: the bars missed meanwhile are asked for
+  // from the last one it holds, each replacing its own, and the whole is loaded
+  // a minute later all the same. Bars of hours are four hundred and cheap, and
+  // always loaded whole.
+  const was = c.resume;
+  const last = was?.shown.at(-1);
+  const resumed = !hours && !!was && !!last && was.key === drawing && (flow || was.by > 0) && to - was.at < STITCH_AWAY_MS && to - last.time <= STITCH_BARS * barMs;
+  let check: ReturnType<typeof setTimeout> | undefined;
+  if (resumed) {
+    ({ shown, grid, fitted, by } = was);
+    // The worker still holds what it was sent, unless it was cleared meanwhile.
+    if (c.drawn === drawing) {
+      ({ sent, sentGrid, sentFitted } = was);
+      sentAt.splice(0, sentAt.length, ...was.sentAt);
+    }
+    if (flow) held = new Map(shown.map((b) => [b.time, b] as const));
+    landed = true;
+    draw();
+    c.setLoading(false);
+    if (flow) void load(1);
+    else {
+      void recent(Date.now(), last.time);
+      check = setTimeout(() => void load(days), STITCH_CHECK_MS);
+    }
+  } else void load(days);
   const timer = setInterval(() => {
     refreshes += 1;
     if (!flow && !hours && by > 0 && refreshes % 30 !== 0) void recent();
@@ -248,6 +297,8 @@ export function feedFootprint(k: typeof Kit, c: FeedChart): string {
   }
   onCleanup(() => {
     dropped = true;
+    if (landed) c.keep({ key: drawing, shown, grid, fitted, by, at: Date.now(), sent, sentAt: [...sentAt], sentGrid, sentFitted });
+    clearTimeout(check);
     clearInterval(timer);
     clearInterval(tailTimer);
     offPrints();
