@@ -2735,7 +2735,10 @@ impl Chart {
             let (yh, yl) = (yh.min(yl), yh.max(yl));
             let (top, bottom) = (yo.min(yc), yo.max(yc));
             if body_dev < 2.0 {
-                f.vline(x, yh, yl, wick, fill);
+                // Too thin for a body: one line, in the outline's colour or the wick's where the
+                // candles have them, and readable on the chart: white candles on white vanished.
+                let thin = if bordered { tone(border_up, border_down) } else if !wick_up.off { wick_color } else { fill };
+                f.vline(x, yh, yl, wick, thin.readable_on(t.background));
                 continue;
             }
             if !wick_up.off {
