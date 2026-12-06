@@ -7,12 +7,12 @@
  */
 import { createSignal, Show } from 'solid-js';
 import { tl } from '../lib/i18n';
-import { ShareSlider } from './ShareSlider';
+import { Slider } from './Slider';
 
 /** Pixels of wheel movement a step. */
 const NOTCH = 40;
 
-export function WheelNum(props: { label: string; tip?: string; value: number; set: (v: number) => void; step: number; min?: number; max?: number; digits: number; unit?: string; disabled?: boolean; slide?: { min: number; max: number; log?: boolean } }) {
+export function WheelNum(props: { label: string; tip?: string; value: number; set: (v: number) => void; step: number; min?: number; max?: number; digits: number; unit?: string; disabled?: boolean; slide?: { min: number; max: number; log?: boolean; marks?: boolean } }) {
   const [typing, setTyping] = createSignal<string | null>(null);
   let acc = 0;
   const clamp = (v: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, v));
@@ -79,8 +79,9 @@ export function WheelNum(props: { label: string; tip?: string; value: number; se
       </span>
       <Show when={props.slide}>
         {(r) => (
-          <ShareSlider
+          <Slider
             value={toPos(props.value, r()) / 1000}
+            marks={r().marks}
             set={(f) => (setTyping(null), props.set(fromPos(f * 1000, r())))}
             disabled={props.disabled}
             text={props.unit === '$' ? `$${props.value.toLocaleString('en-US', { maximumFractionDigits: props.digits })}` : `${props.value.toFixed(props.digits)}${props.unit ?? ''}`}

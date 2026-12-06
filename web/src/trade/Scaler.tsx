@@ -27,17 +27,39 @@ import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type 
 import { isExit, VENUE_NAME, type AccountRef, type MarketInfo, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
-/** A ladder at a glance: a bar an order, its height its size, nearest the price first; the stop a mark past the last. */
+/**
+ * A ladder at a glance: a bar an order, its height its size, nearest the price first; the stop a mark past
+ * the last. Under it, in words: how many orders, from what price to what, the smallest and the largest.
+ */
 function Bars(props: { ladders: Ladder[] }) {
   const most = () => Math.max(1, ...props.ladders.flatMap((l) => l.rungs.map((r) => r.usd)));
   return (
-    <div class="om-sc-bars" aria-hidden="true">
+    <div class="om-sc-bars">
       <For each={props.ladders}>
         {(l) => (
           <div class="om-sc-side" classList={{ buy: l.buy, sell: !l.buy }}>
-            <For each={l.rungs}>{(r) => <i style={{ height: `${Math.max(10, (r.usd / most()) * 100)}%` }} />}</For>
-            <Show when={l.stop}>
-              <b />
+            <div class="om-sc-rungs" aria-hidden="true">
+              <For each={l.rungs}>{(r) => <i style={{ height: `${Math.max(10, (r.usd / most()) * 100)}%` }} />}</For>
+              <Show when={l.stop}>
+                <b />
+              </Show>
+            </div>
+            <Show when={l.rungs.length}>
+              <span class="om-sc-cap num">
+                <b>{tlf(l.buy ? '{0} buys' : '{0} sells', l.rungs.length)}</b> {price(l.rungs[0]!.price)} → {price(l.rungs[l.rungs.length - 1]!.price)}
+                <br />
+                {usd(l.rungs[0]!.usd)} → {usd(l.rungs[l.rungs.length - 1]!.usd)}
+                <Show when={l.stop}>
+                  {(st) => (
+                    <>
+                      {' · '}
+                      <span class="bear">
+                        {tl('stop')} {price(st())}
+                      </span>
+                    </>
+                  )}
+                </Show>
+              </span>
             </Show>
           </div>
         )}
@@ -486,15 +508,15 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
       </Show>
 
       <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown('both')}>
-        <WheelNum label="Orders" tip="How many orders in a ladder" value={count()} set={setCount} step={1} min={1} max={50} digits={0} slide={{ min: 1, max: 50 }} />
-        <WheelNum label="Growth" tip="Each order's size over the one before: 1.5 makes each half again bigger, 1 keeps them the same" value={mult()} set={setMult} step={0.05} min={1} max={5} digits={2} unit="×" slide={{ min: 1, max: 3 }} />
         <Show when={!byRisk()} fallback={<WheelNum label="Risk" tip="What the stop loses once every order has filled, as a share of the account" value={riskPct()} set={setRiskPct} step={0.1} min={0.05} max={20} digits={2} unit="%" slide={{ min: 0.1, max: 5 }} />}>
-          <WheelNum label="Size" tip="All the ladder's orders together" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), log: true }} />
+          <WheelNum label="Size" tip="All the ladder's orders together" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), log: true, marks: true }} />
         </Show>
         <div class="om-sc-stop" classList={{ off: !stopOn() }}>
           <input type="checkbox" data-pick="" checked={stopOn()} data-tip="A stop with every order" onChange={(e) => (setStopOn(e.currentTarget.checked), e.currentTarget.checked || setByRisk(false))} />
           <WheelNum label="Stop" tip="How far past the last order the stop is" value={stopPct()} set={setStopPct} step={0.05} min={0} max={50} digits={2} unit="%" disabled={!stopOn()} slide={{ min: 0, max: 5 }} />
         </div>
+        <WheelNum label="Orders" tip="How many orders in a ladder" value={count()} set={setCount} step={1} min={1} max={50} digits={0} slide={{ min: 1, max: 50 }} />
+        <WheelNum label="Growth" tip="Each order's size over the one before: 1.5 makes each half again bigger, 1 keeps them the same" value={mult()} set={setMult} step={0.05} min={1} max={5} digits={2} unit="×" slide={{ min: 1, max: 3 }} />
         <Show when={mode() === 'price' || oneClick()}>
           <WheelNum label={mode() === 'price' ? 'From' : 'Offset'} tip="The first order's distance from the price" value={offset()} set={setOffset} step={0.1} min={0} max={50} digits={2} unit="%" slide={{ min: 0, max: 10 }} />
         </Show>

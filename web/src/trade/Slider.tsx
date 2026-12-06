@@ -1,29 +1,30 @@
 import { createSignal, For } from 'solid-js';
+
 /**
- * The size as a share of the most it could be: a track with marks at each quarter, dragged or clicked,
- * a little sticky at a mark; the mouse wheel and the arrow keys move it 1% (Shift 5%). Its share in a
- * bubble over the handle.
+ * The order system's slider, one for every field that has one (the Limit size, the Scale and TWAP fields,
+ * through WheelNum and AlgoForm's Field): a thin track filled to a small handle, dragged or clicked, the
+ * mouse wheel and the arrow keys a step at a time.
  *
- * While dragged the handle stays under the pointer, gliding, and the size follows it a whole percent at a
- * time. Let go, it stays where it was put: the size worked back from the order (rounded, and priced again
- * on every tick) would set it shaking. It follows the size again once that moves away, typed or otherwise.
+ * - `value` and `set`: its place, 0 to 1; the caller maps that to its own numbers.
+ * - `step`: what a notch or an arrow key does (one way or the other, Shift held); a percent if left out.
+ * - `marks`: a dot at each quarter, and a little pull to it, where a quarter means something (a share).
+ * - `text`: the value in a bubble over the handle (its percent if left out), while it is hovered, held or
+ *   focused; `always` keeps it showing.
+ *
+ * While dragged the handle stays under the pointer, gliding, and the value follows a whole percent at a
+ * time. Let go, it stays where it was put: a value worked back from the order (rounded, and priced again on
+ * every tick) would set it shaking. It follows the value again once that moves away, typed or otherwise.
  */
-/**
- * Also any field's slider (WheelNum's `slide`): `text` the bubble's words in place of the share, `step` a
- * notch or arrow key's move (one way or the other, Shift held) in place of one percent.
- */
-export function ShareSlider(props: { value: number; set: (f: number) => void; disabled?: boolean; text?: string; step?: (dir: number, big: boolean) => void; tip?: string }) {
+export function Slider(props: { value: number; set: (f: number) => void; disabled?: boolean; text?: string; always?: boolean; step?: (dir: number, big: boolean) => void; tip?: string; marks?: boolean }) {
   let track!: HTMLDivElement;
   /** Where the pointer holds it, 0 to 1, while it is dragged. */
   const [held, setHeld] = createSignal<number | null>(null);
-  /** The share last chosen here, kept while the size stays near it. */
+  /** The place last chosen here, kept while the value stays near it. */
   const [chosen, setChosen] = createSignal<number | null>(null);
   const shown = () => held() ?? (chosen() !== null && Math.abs(props.value - chosen()!) < 0.015 ? chosen()! : props.value);
-  /** A share rounded to a whole percent, a little sticky at a mark: 24% and 26% are a nudge from 25%. */
-  const snap = (f: number) => {
-    const mark = Math.round(f * 4) / 4;
-    return Math.abs(f - mark) < 0.007 ? mark : Math.round(f * 100) / 100;
-  };
+  const quarter = (f: number) => Math.round(f * 4) / 4;
+  /** A whole percent, a little sticky at a mark where there are marks: 24% and 26% are a nudge from 25%. */
+  const snap = (f: number) => (props.marks && Math.abs(f - quarter(f)) < 0.007 ? quarter(f) : Math.round(f * 100) / 100);
   const choose = (f: number) => {
     const v = Math.min(1, Math.max(0, f));
     if (v === chosen() && held() === null) return;
@@ -35,26 +36,25 @@ export function ShareSlider(props: { value: number; set: (f: number) => void; di
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     const v = snap(f);
     // At a mark the handle rests on it; between, it glides with the pointer.
-    setHeld(v === Math.round(f * 4) / 4 ? v : f);
+    setHeld(v === quarter(f) ? v : f);
     if (v !== chosen()) setChosen(v), props.set(v);
   };
   const step = (dir: number, big: boolean) => (props.step ? props.step(dir, big) : choose(Math.round(shown() * 100 + dir * (big ? 5 : 1)) / 100));
   let wheel = 0;
   let wheelAt = 0;
   let wheelDir = 0;
-  const pct = () => `${Math.round(snap(shown()) * 100)}%`;
   const at = () => `${shown() * 100}%`;
   return (
     <div
       ref={track}
       class="om-slide"
-      classList={{ off: props.disabled, held: held() !== null }}
+      classList={{ off: props.disabled, held: held() !== null, always: props.always }}
       role="slider"
       tabindex="0"
       aria-valuemin="0"
       aria-valuemax="100"
       aria-valuenow={Math.round(shown() * 100)}
-      data-tip={props.tip ?? 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'}
+      data-tip={props.tip}
       // Inside a label, a click would go on to its text box.
       onClick={(e) => e.preventDefault()}
       onPointerDown={(e) => {
@@ -73,8 +73,8 @@ export function ShareSlider(props: { value: number; set: (f: number) => void; di
       onWheel={(e) => {
         if (props.disabled) return;
         e.preventDefault();
-        // One notch, one percent (Shift five), whatever the mouse sends for it: a notch's 100 or 120 pixels,
-        // three lines, or a smooth scroll's run of small movements, which add up. A pause starts afresh.
+        // One notch, one step (Shift a bigger one), whatever the mouse sends for it: a notch's 100 or 120
+        // pixels, three lines, or a smooth scroll's run of small movements, which add up. A pause starts afresh.
         const d = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1);
         if (!d) return;
         if (e.timeStamp - wheelAt > 200 || Math.sign(d) !== wheelDir) (wheel = 0), (wheelDir = Math.sign(d));
@@ -93,9 +93,9 @@ export function ShareSlider(props: { value: number; set: (f: number) => void; di
       }}
     >
       <div class="om-slide-fill" style={{ width: at() }} />
-      <For each={[0, 0.25, 0.5, 0.75, 1]}>{(m) => <i classList={{ on: shown() >= m - 1e-9 }} style={{ left: `${m * 100}%` }} />}</For>
+      <For each={props.marks ? [0, 0.25, 0.5, 0.75, 1] : []}>{(m) => <i classList={{ on: shown() >= m - 1e-9 }} style={{ left: `${m * 100}%` }} />}</For>
       <b style={{ left: at() }}>
-        <em class="num">{props.text ?? pct()}</em>
+        <em class="num">{props.text ?? `${Math.round(snap(shown()) * 100)}%`}</em>
       </b>
     </div>
   );

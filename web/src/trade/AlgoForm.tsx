@@ -10,7 +10,7 @@ import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
 import type { AlgoSpec, AlgoState, BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
-import { ShareSlider } from './ShareSlider';
+import { Slider } from './Slider';
 
 export type AlgoKind = 'chase' | 'twap' | 'scale' | 'swarm';
 export const ALGO_KINDS: { id: AlgoKind; label: string; tip: string }[] = [
@@ -57,7 +57,7 @@ function Field(props: { label: string; tip?: string; value: string; set: (v: str
       </Show>
       <Show when={props.slide}>
         {(r) => (
-          <ShareSlider
+          <Slider
             value={toPos(value(), r())}
             set={(f) => props.set(say(fromPos(f, r())))}
             text={`${props.value || '0'}${props.unit === '%' ? '%' : props.unit ? ` ${tl(props.unit)}` : ''}`}

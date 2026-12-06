@@ -697,7 +697,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
   /** An order's or a preview's line under the pointer: it moves when held, so the pointer is a hand. */
-  const overLiveLine = () => /^(order|draft)$/.test(String(liveShape(legend()?.live?.id ?? 0)?.style.live));
+  const overLiveLine = () => {
+    const l = liveShape(legend()?.live?.id ?? 0)?.style.live;
+    // The Scale tab's preview follows the pointer: over it is still a click for the ladder.
+    return l === 'order' || (l === 'draft' && !pricePick()?.sticky);
+  };
   const [grabbing, setGrabbing] = createSignal(false);
   /** The order system's entry line under the pointer, or under the TP / SL buttons the pointer is on. */
   const [overEntry, setOverEntry] = createSignal<{ id: number; y: number } | null>(null);
@@ -796,6 +800,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   let onLive = false;
   /** An order system line picked for its drag, to be let go with the button. */
   let picked: number | null = null;
+  /** Where a ladder's drag began (the Scale tab's chart clicks): its other end is where it is let go. */
+  let ladderFrom: { x: number; y: number } | null = null;
   createEffect(() => {
     const pick = pricePick();
     const at = legend()?.cursor?.price;
@@ -2126,7 +2132,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             // An order's line held: a hand closing on it, and the band saying where it would go.
             const lh = legend()?.live;
             // A press on an order system line is the line's: the click does not go on to a price field.
-            onLive = !!lh;
+            // A ladder picked on the chart (the Scale tab's, a sticky pick): the press is its first end and
+            // where the button is let go its other, so a drag lays the ladder out. The chart does not pan
+            // under it; a click is one end, as before. Its own preview follows the pointer, so a line is
+            // always under it: that one is not a line held, or no click would ever land.
+            const sticky = pricePick();
+            onLive = !!lh && !(sticky?.sticky && liveShape(lh.id)?.style.live === 'draft');
+            if (sticky?.sticky && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
+              ladderFrom = local(e);
+              box.setPointerCapture(e.pointerId);
+              void call('priceAt', { id: sid, y: ladderFrom.y }).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
+              return;
+            }
             const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
             // The engine drags only a line already picked, so an order's or a preview's is picked as it is
             // pressed (sent before the press itself) and let go again when the button is: no dot stays on it.
@@ -2197,6 +2214,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('move', e);
           }}
           onPointerUp={(e) => {
+            if (ladderFrom) {
+              const from = ladderFrom;
+              const to = local(e);
+              const pick = pricePick();
+              ladderFrom = null;
+              if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
+              if (pick?.sticky && Math.hypot(to.x - from.x, to.y - from.y) > REPLAY_CLICK_SLOP) void call('priceAt', { id: sid, y: to.y }).then((at) => at && at > 0 && pricePick() === pick && pick.set(at));
+              return;
+            }
             held = false;
             setGrabbing(false);
             if (picked !== null) queueMicrotask(() => ((picked = null), send({ t: 'selected', id: sid, value: selected() })));
@@ -2220,6 +2246,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
+            ladderFrom = null;
             held = false;
             setGrabbing(false);
             dropHold();

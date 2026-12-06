@@ -30,7 +30,7 @@ import { askAddAccount, coinOfMarket, follow, leverage, order, placeOf, runAlgo,
 import { coins, pct, price, short, usd } from '../trade/format';
 import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
-import { ShareSlider } from '../trade/ShareSlider';
+import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
 import { VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import '../trade/trade.css';
@@ -537,7 +537,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         </label>
         {/* Half the slider, half what the size comes to: always there, so nothing moves in as the size is set. */}
         <div class="om-sizing">
-          <ShareSlider value={shareNow()} set={share} disabled={!(state()?.withdrawable ?? 0)} />
+          <Slider value={shareNow()} set={share} disabled={!(state()?.withdrawable ?? 0)} marks always tip="Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)" />
           <dl class="om-sized num">
             <dt>{tl('Qty')}</dt>
             <dd>{size() > 0 ? `${coins(size(), dec())} ${coin()}` : '—'}</dd>
