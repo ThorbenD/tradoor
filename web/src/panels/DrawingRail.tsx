@@ -49,6 +49,20 @@ export const TOOLS: { kind: string; icon: IconName; title: string }[] = [
   { kind: 'gannbox', icon: 'gannbox', title: 'Gann box — click opposite corners; cut at the Gann ratios both ways' },
   { kind: 'gannfan', icon: 'gannfan', title: 'Gann fan — click the start, then the end of the 1×1 line' },
   { kind: 'fibtime', icon: 'fibtime', title: 'Fib time zone — click the start, then one span; lines 1, 2, 3, 5, 8… spans on' },
+  { kind: 'xabcd', icon: 'xabcd', title: "XABCD pattern — click X, A, B, C and D; each leg's ratio on its guide" },
+  { kind: 'cypher', icon: 'cypher', title: 'Cypher pattern — click X, A, B, C and D; C read off XA, D off XC' },
+  { kind: 'headshoulders', icon: 'headshoulders', title: 'Head and shoulders — click the start, left shoulder, trough, head, trough, right shoulder and end; the neckline through the troughs' },
+  { kind: 'abcd', icon: 'abcd', title: "ABCD pattern — click A, B, C and D; each leg's ratio on its guide" },
+  { kind: 'tripattern', icon: 'tripattern', title: 'Triangle pattern — click A, B, C and D; the two sides run on to where they meet' },
+  { kind: 'threedrives', icon: 'threedrives', title: "Three drives pattern — click the start, then each drive and the pullback after it; each drive's ratio to the last" },
+  { kind: 'elliott5', icon: 'elliott5', title: 'Elliott impulse wave (1·2·3·4·5) — click the start, then where each wave ends' },
+  { kind: 'elliott3', icon: 'elliott3', title: 'Elliott correction wave (A·B·C) — click the start, then where each wave ends' },
+  { kind: 'elliotttri', icon: 'elliotttri', title: 'Elliott triangle wave (A·B·C·D·E) — click the start, then where each wave ends' },
+  { kind: 'elliottwxy', icon: 'elliottwxy', title: 'Elliott double combo wave (W·X·Y) — click the start, then where each wave ends' },
+  { kind: 'elliottwxyxz', icon: 'elliottwxyxz', title: 'Elliott triple combo wave (W·X·Y·X·Z) — click the start, then where each wave ends' },
+  { kind: 'cyclic', icon: 'cyclic', title: 'Cyclic lines — click the start, then one span; a line every span on' },
+  { kind: 'timecycles', icon: 'timecycles', title: 'Time cycles — click where a cycle starts, then where it ends; arcs across the chart, as tall as the second point stands' },
+  { kind: 'sine', icon: 'sine', title: 'Sine line — click a crest, then the next trough; the wave runs across the chart' },
   { kind: 'text', icon: 'text', title: 'Note — click where it goes, then type it' },
   { kind: 'measure', icon: 'measure', title: 'Measure — click from and to; reports the move, percent and bars' },
   { kind: 'forecast', icon: 'forecast', title: 'Forecast — click where it starts, then the target; shows the move, percent and bars' },
@@ -84,10 +98,15 @@ const toolTip = (t: { kind: string; title: string }): string => {
 };
 
 /** The tools in groups, for the rail's buttons and a phone's sheet (DrawingSheet). */
-export const GROUPS: { name: string; kinds: string[] }[] = [
+export const GROUPS: { name: string; kinds: string[]; heads?: Record<string, string> }[] = [
   { name: 'Lines', kinds: ['trendline', 'trendray', 'infoline', 'extended', 'angle', 'horizontal', 'ray', 'vertical', 'cross', 'channel', 'regression', 'flat', 'disjoint'] },
   { name: 'Pitchforks', kinds: ['pitchfork', 'schiff', 'mschiff'] },
   { name: 'Gann and Fibonacci', kinds: ['fib', 'fibext', 'fibchannel', 'fibtime', 'fibfan', 'fibcircles', 'gannbox', 'gannfan'] },
+  {
+    name: 'Patterns',
+    kinds: ['xabcd', 'cypher', 'headshoulders', 'abcd', 'tripattern', 'threedrives', 'elliott5', 'elliott3', 'elliotttri', 'elliottwxy', 'elliottwxyxz', 'cyclic', 'timecycles', 'sine'],
+    heads: { xabcd: 'Chart patterns', elliott5: 'Elliott waves', cyclic: 'Cycles' },
+  },
   { name: 'Brushes', kinds: ['brush', 'highlighter'] },
   { name: 'Arrows', kinds: ['arrow', 'marker', 'markup', 'markdown'] },
   { name: 'Shapes', kinds: ['rect', 'rotrect', 'path', 'disk', 'ellipse', 'triangle', 'arc', 'curve', 'dcurve'] },
@@ -305,7 +324,7 @@ function ViewButton(props: { rail: object; menu: ViewMenu }) {
 const [flyout, setFlyout] = createSignal<{ rail: object; group: string; x: number; y: number } | null>(null);
 
 /** A group's button: its tool last used, and on its corner the whole group in a list. */
-function RailGroup(props: { rail: object; group: { name: string; kinds: string[] }; offline: () => string | null }) {
+function RailGroup(props: { rail: object; group: { name: string; kinds: string[]; heads?: Record<string, string> }; offline: () => string | null }) {
   const open = () => (flyout()?.group === props.group.name && flyout()?.rail === props.rail ? flyout() : null);
   const setOpen = (v: { x: number; y: number } | null) => setFlyout(v && { rail: props.rail, group: props.group.name, ...v });
   const kind = () => shownIn(props.group);
@@ -336,7 +355,7 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
           onClick={() => {
             const r = box.getBoundingClientRect();
             // Beside its button, lifted where a long list would run off the bottom.
-            const rows = props.group.kinds.length;
+            const rows = props.group.kinds.length + Object.keys(props.group.heads ?? {}).length;
             setOpen(open() ? null : { x: r.right + 4, y: Math.max(8, Math.min(r.top, innerHeight - (rows * 31 + 74) - 8)) });
           }}
         />
@@ -344,19 +363,24 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
       <Show when={open()}>
         {(at) => (
           <div class="menu rflyout" style={{ left: `${at().x}px`, top: `${at().y}px` }} onPointerDown={(e) => e.stopPropagation()}>
-            <div class="cap">{tl(props.group.name)}</div>
+            <Show when={!props.group.heads}>
+              <div class="cap">{tl(props.group.name)}</div>
+            </Show>
             <For each={props.group.kinds}>
               {(k) => (
-                <div class="rrow">
-                  <button classList={{ cur: armedTool() === k }} disabled={props.offline() !== null} onClick={() => pick(k)}>
-                    <Icon name={TOOLS.find((t) => t.kind === k)!.icon} />
-                    <span class="grow">{tl(toolName(k))}</span>
-                    <Show when={toolKey(k)}>{(key) => <kbd>{key()}</kbd>}</Show>
-                  </button>
-                  <button class="rstar" classList={{ on: drawFavs().includes(k) }} aria-pressed={drawFavs().includes(k)} aria-label={tlf('Favourite: {0}', tl(toolName(k)))} onClick={() => toggleDrawFav(k)}>
-                    <Icon name="star" size={12} stroke={2} fill={drawFavs().includes(k)} />
-                  </button>
-                </div>
+                <>
+                  <Show when={props.group.heads?.[k]}>{(head) => <div class="cap">{tl(head())}</div>}</Show>
+                  <div class="rrow">
+                    <button classList={{ cur: armedTool() === k }} disabled={props.offline() !== null} onClick={() => pick(k)}>
+                      <Icon name={TOOLS.find((t) => t.kind === k)!.icon} />
+                      <span class="grow">{tl(toolName(k))}</span>
+                      <Show when={toolKey(k)}>{(key) => <kbd>{key()}</kbd>}</Show>
+                    </button>
+                    <button class="rstar" classList={{ on: drawFavs().includes(k) }} aria-pressed={drawFavs().includes(k)} aria-label={tlf('Favourite: {0}', tl(toolName(k)))} onClick={() => toggleDrawFav(k)}>
+                      <Icon name="star" size={12} stroke={2} fill={drawFavs().includes(k)} />
+                    </button>
+                  </div>
+                </>
               )}
             </For>
             <label class="rfavs">

@@ -670,7 +670,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .rflyout button .grow { flex: 1; }
 .rflyout kbd { color: var(--dim); font-size: .625rem; }
 .rflyout .rrow { display: flex; align-items: center; }
-.rflyout .rrow > button:first-child { flex: 1; min-width: 0; }
+.rflyout .rrow > button:first-child { flex: 1; width: auto; min-width: 0; }
 .rflyout .rrow .rstar { flex: none; width: 30px; justify-content: center; padding: 6px 0; color: var(--dim); }
 .rflyout .rrow .rstar.on, .rflyout .rrow .rstar.on:hover { color: #f5b301; background: none; }
 .rflyout .rrow .rstar:hover { background: none; color: #f5b301; }

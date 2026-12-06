@@ -61,6 +61,20 @@ export const KIND_NAMES: Record<string, string> = {
   pitchfork: 'Pitchfork',
   schiff: 'Schiff pitchfork',
   mschiff: 'Modified Schiff pitchfork',
+  xabcd: 'XABCD pattern',
+  cypher: 'Cypher pattern',
+  headshoulders: 'Head and shoulders',
+  abcd: 'ABCD pattern',
+  tripattern: 'Triangle pattern',
+  threedrives: 'Three drives pattern',
+  elliott5: 'Elliott impulse wave (1·2·3·4·5)',
+  elliott3: 'Elliott correction wave (A·B·C)',
+  elliotttri: 'Elliott triangle wave (A·B·C·D·E)',
+  elliottwxy: 'Elliott double combo wave (W·X·Y)',
+  elliottwxyxz: 'Elliott triple combo wave (W·X·Y·X·Z)',
+  cyclic: 'Cyclic lines',
+  timecycles: 'Time cycles',
+  sine: 'Sine line',
 };
 
 export const isPosition = (kind: string): boolean => kind === 'long' || kind === 'short';

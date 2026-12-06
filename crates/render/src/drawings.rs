@@ -96,10 +96,38 @@ pub enum DrawingKind {
     AnchoredProfile,
     /// The bars between two times, copied faintly to a third point: a past move laid where it might repeat.
     BarsPattern,
+    /// A harmonic pattern's five turns, X to D, its two legs' triangles filled and their ratios on dotted guides.
+    Xabcd,
+    /// A harmonic pattern measured from X: C as an extension of XA, D as a retracement of XC.
+    Cypher,
+    /// Seven turns: the shoulders and head with the troughs between, and a neckline through the troughs.
+    HeadShoulders,
+    /// Four turns, A to D, the two retracements' ratios on dotted guides.
+    Abcd,
+    /// Four turns narrowing, with a line through each side's two run on to where they meet.
+    TrianglePattern,
+    /// Seven turns: three drives with two retracements between, each drive's ratio to the last.
+    ThreeDrives,
+    /// An Elliott impulse: the start, then waves (1) to (5).
+    Elliott5,
+    /// An Elliott correction: the start, then (A), (B), (C).
+    Elliott3,
+    /// An Elliott triangle: the start, then (A) to (E).
+    ElliottTri,
+    /// An Elliott double combination: the start, then (W), (X), (Y).
+    ElliottWxy,
+    /// An Elliott triple combination: the start, then (W), (X), (Y), (X), (Z).
+    ElliottWxyxz,
+    /// Vertical lines one span apart, from the first point on.
+    CyclicLines,
+    /// Arcs a span wide, end to end along the first point's price, across the chart.
+    TimeCycles,
+    /// A sine wave: a crest at the first point, a trough at the second, across the chart.
+    SineLine,
 }
 
 impl DrawingKind {
-    pub const ALL: [DrawingKind; 48] = [
+    pub const ALL: [DrawingKind; 62] = [
         Self::Path,
         Self::Brush,
         Self::Trendline,
@@ -148,6 +176,20 @@ impl DrawingKind {
         Self::VolumeProfile,
         Self::AnchoredProfile,
         Self::BarsPattern,
+        Self::Xabcd,
+        Self::Cypher,
+        Self::HeadShoulders,
+        Self::Abcd,
+        Self::TrianglePattern,
+        Self::ThreeDrives,
+        Self::Elliott5,
+        Self::Elliott3,
+        Self::ElliottTri,
+        Self::ElliottWxy,
+        Self::ElliottWxyxz,
+        Self::CyclicLines,
+        Self::TimeCycles,
+        Self::SineLine,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -200,6 +242,20 @@ impl DrawingKind {
             Self::VolumeProfile => "vprofile",
             Self::AnchoredProfile => "avprofile",
             Self::BarsPattern => "barspattern",
+            Self::Xabcd => "xabcd",
+            Self::Cypher => "cypher",
+            Self::HeadShoulders => "headshoulders",
+            Self::Abcd => "abcd",
+            Self::TrianglePattern => "tripattern",
+            Self::ThreeDrives => "threedrives",
+            Self::Elliott5 => "elliott5",
+            Self::Elliott3 => "elliott3",
+            Self::ElliottTri => "elliotttri",
+            Self::ElliottWxy => "elliottwxy",
+            Self::ElliottWxyxz => "elliottwxyxz",
+            Self::CyclicLines => "cyclic",
+            Self::TimeCycles => "timecycles",
+            Self::SineLine => "sine",
         }
     }
 
@@ -213,7 +269,33 @@ impl DrawingKind {
             Self::Horizontal | Self::Vertical | Self::Cross | Self::Ray | Self::Text | Self::Circle | Self::MarkUp | Self::MarkDown | Self::PriceLabel | Self::Flag | Self::Pin | Self::Signpost | Self::Comment | Self::AnchoredVwap | Self::AnchoredProfile => 1,
             Self::Long | Self::Short | Self::Channel | Self::Triangle | Self::RotRect | Self::Arc | Self::Curve | Self::Flat | Self::Disjoint | Self::Pitchfork | Self::Schiff | Self::ModSchiff | Self::FibExt | Self::BarsPattern => 3,
             Self::DCurve => 4,
+            k if k.is_pattern() => k.turn_labels().len(),
             _ => 2,
+        }
+    }
+
+    /// A chart pattern or an Elliott wave: turns joined in order, each named.
+    pub fn is_pattern(self) -> bool {
+        matches!(self, Self::Xabcd | Self::Cypher | Self::HeadShoulders | Self::Abcd | Self::TrianglePattern | Self::ThreeDrives) || self.is_wave()
+    }
+
+    pub fn is_wave(self) -> bool {
+        matches!(self, Self::Elliott5 | Self::Elliott3 | Self::ElliottTri | Self::ElliottWxy | Self::ElliottWxyxz)
+    }
+
+    /// A pattern's name for each of its turns, one a click; blank for those not named.
+    pub fn turn_labels(self) -> &'static [&'static str] {
+        match self {
+            Self::Xabcd | Self::Cypher => &["X", "A", "B", "C", "D"],
+            Self::HeadShoulders => &["", "Left Shoulder", "", "Head", "", "Right Shoulder", ""],
+            Self::Abcd | Self::TrianglePattern => &["A", "B", "C", "D"],
+            Self::ThreeDrives => &["", "", "", "", "", "", ""],
+            Self::Elliott5 => &["", "(1)", "(2)", "(3)", "(4)", "(5)"],
+            Self::Elliott3 => &["", "(A)", "(B)", "(C)"],
+            Self::ElliottTri => &["", "(A)", "(B)", "(C)", "(D)", "(E)"],
+            Self::ElliottWxy => &["", "(W)", "(X)", "(Y)"],
+            Self::ElliottWxyxz => &["", "(W)", "(X)", "(Y)", "(X)", "(Z)"],
+            _ => &[],
         }
     }
 
@@ -884,6 +966,204 @@ const FAN_RATIOS: [f32; 4] = [0.382, 0.5, 0.618, 0.786];
 /// A fib circle's rings, as parts of the distance to its second point.
 const RING_RATIOS: [f32; 6] = [0.382, 0.5, 0.618, 1.0, 1.618, 2.618];
 
+/// A dotted guide across a pattern, and the ratio it reads: price moves `i`→`j` over `k`→`l`.
+type Guide = ((f32, f32), (f32, f32), Option<[usize; 4]>);
+
+/// A pattern's ratio guides, by its turns: from, to, then the ratio's `i`, `j`, `k`, `l`.
+fn ratio_guides(kind: DrawingKind) -> &'static [[u8; 6]] {
+    match kind {
+        DrawingKind::Xabcd => &[[0, 2, 1, 2, 0, 1], [1, 3, 2, 3, 1, 2], [2, 4, 3, 4, 2, 3], [0, 4, 1, 4, 0, 1]],
+        DrawingKind::Cypher => &[[0, 2, 1, 2, 0, 1], [1, 3, 3, 0, 1, 0], [0, 4, 3, 4, 3, 0]],
+        DrawingKind::Abcd => &[[0, 2, 1, 2, 0, 1], [1, 3, 2, 3, 1, 2]],
+        DrawingKind::ThreeDrives => &[[1, 3, 3, 2, 1, 2], [3, 5, 5, 4, 3, 4]],
+        _ => &[],
+    }
+}
+
+/// A pattern's guides on screen, those whose turns are placed: the harmonic
+/// ratios, a head and shoulders' neckline, a triangle's two sides.
+fn guides(kind: DrawingKind, p: &[(f32, f32)], plot: Rect) -> Vec<Guide> {
+    let n = p.len();
+    let mut out: Vec<Guide> = Vec::new();
+    for g in ratio_guides(kind) {
+        let [i, j, k, l, m, o] = g.map(usize::from);
+        if i.max(j) < n {
+            out.push((p[i], p[j], Some([k, l, m, o])));
+        }
+    }
+    // The line through turns `i` and `j`, at `x`.
+    let at = |i: usize, j: usize, x: f32| (x, p[i].1 + slope(p[i], p[j]) * (x - p[i].0));
+    if kind == DrawingKind::HeadShoulders && n >= 5 {
+        let (x0, x1) = (p[0].0.min(p[n - 1].0), p[0].0.max(p[n - 1].0));
+        out.push((at(2, 4, x0), at(2, 4, x1), None));
+    } else if kind == DrawingKind::TrianglePattern && n >= 4 {
+        // On to where the sides meet if they close ahead, but no further than the plot.
+        let far = p.iter().map(|q| q.0).fold(f32::MIN, f32::max);
+        let (s0, s1) = (slope(p[0], p[2]), slope(p[1], p[3]));
+        let meet = if (s0 - s1).abs() > 1e-6 { ((p[1].1 - s1 * p[1].0) - (p[0].1 - s0 * p[0].0)) / (s0 - s1) } else { far };
+        let x = if meet > far { meet.min(plot.right()) } else { far };
+        out.push((p[0], at(0, 2, x), None));
+        out.push((p[1], at(1, 3, x), None));
+    }
+    out
+}
+
+fn slope(a: (f32, f32), b: (f32, f32)) -> f32 {
+    if (b.0 - a.0).abs() < f32::EPSILON { 0.0 } else { (b.1 - a.1) / (b.0 - a.0) }
+}
+
+/// The triangles a pattern fills, by its turns: a harmonic's two legs, a head and shoulders' head.
+fn pattern_fills(kind: DrawingKind) -> &'static [[usize; 3]] {
+    match kind {
+        DrawingKind::Xabcd | DrawingKind::Cypher => &[[0, 1, 2], [2, 3, 4]],
+        DrawingKind::HeadShoulders => &[[2, 3, 4]],
+        _ => &[],
+    }
+}
+
+/// A turn stands above its neighbours: its name goes over it, else under.
+fn is_peak(p: &[(f32, f32)], i: usize) -> bool {
+    let before = i.checked_sub(1).and_then(|j| p.get(j));
+    let after = p.get(i + 1);
+    match (before, after) {
+        (Some(b), Some(a)) => p[i].1 <= (a.1 + b.1) / 2.0,
+        (Some(q), None) | (None, Some(q)) => p[i].1 <= q.1,
+        _ => true,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_pattern(frame: &mut Frame, d: &Placed<'_>, plot: Rect, color: Color, width: f32, dash: Dash, fill: Option<Color>, font: f32) {
+    let kind = d.shape.kind;
+    let p = &d.points;
+    let style = &d.shape.style;
+    if let Some(fill) = fill.filter(|_| !kind.is_wave()) {
+        for t in pattern_fills(kind).iter().filter(|t| t[2] < p.len()) {
+            frame.triangle(p[t[0]], p[t[1]], p[t[2]], fill);
+        }
+    }
+    let ink = color.contrast_text();
+    let price = |i: usize| d.shape.points.get(i).map_or(f64::NAN, |a| a.price);
+    for (a, b, ratio) in guides(kind, p, plot) {
+        // A ratio's guide in fine dots; a neckline or a triangle's side, which is read, dashed.
+        match ratio {
+            Some(_) => stroke(frame, a, b, 1.0, color.with_alpha(200), Dash::Dotted),
+            None => stroke(frame, a, b, width.min(1.5), color, Dash::Dashed),
+        }
+        if let Some([i, j, k, l]) = ratio {
+            let r = (price(i) - price(j)).abs() / (price(k) - price(l)).abs();
+            if r.is_finite() {
+                let m = mid(a, b);
+                frame.text(m.0, m.1, fixed(r, 3), style.text_color.unwrap_or(ink), Align::Center, Baseline::Middle, font, Some(color), Some(plot));
+            }
+        }
+    }
+    if d.draft || dash != Dash::Solid {
+        for w in p.windows(2) {
+            stroke(frame, w[0], w[1], width, color, dash);
+        }
+    } else {
+        frame.polyline(p, width, color);
+    }
+    let wave = kind.is_wave();
+    for (i, name) in kind.turn_labels().iter().enumerate().filter(|(i, n)| *i < p.len() && !n.is_empty()) {
+        let up = is_peak(p, i);
+        let (x, y) = p[i];
+        let y = y + if up { -6.0 } else { 6.0 };
+        let baseline = if up { Baseline::Bottom } else { Baseline::Top };
+        if wave {
+            frame.text(x, y, *name, style.text_color.unwrap_or(color), Align::Center, baseline, font, None, Some(plot));
+        } else {
+            frame.text(x, y, *name, style.text_color.unwrap_or(ink), Align::Center, baseline, font, Some(color), Some(plot));
+        }
+    }
+}
+
+fn pattern_distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
+    let p = &d.points;
+    let kind = d.shape.kind;
+    let lines = p.windows(2).map(|w| distance_to_segment(cursor, w[0], w[1]));
+    let guide = guides(kind, p, plot).into_iter().map(|(a, b, _)| distance_to_segment(cursor, a, b));
+    let near = lines.chain(guide).fold(f32::INFINITY, f32::min);
+    let inside = d.shape.style.fill_on.unwrap_or(true) && !kind.is_wave() && pattern_fills(kind).iter().any(|t| t[2] < p.len() && inside_convex(&[p[t[0]], p[t[1]], p[t[2]]], cursor));
+    if inside { 0.0 } else { near }
+}
+
+/// The steps `n` for which `x0 + n·step` falls on the plot, from `min` on, at most `cap` of them.
+fn steps_on(x0: f32, step: f32, plot: Rect, min: Option<f32>, cap: usize) -> impl Iterator<Item = f32> {
+    let (t0, t1) = ((plot.x - x0) / step, (plot.right() - x0) / step);
+    let (lo, hi) = (t0.min(t1).ceil(), t0.max(t1).floor());
+    let lo = min.map_or(lo, |m| lo.max(m));
+    let count = if step.abs() < 0.5 || !(hi >= lo) { 0 } else { ((hi - lo) as usize + 1).min(cap) };
+    (0..count).map(move |i| lo + i as f32)
+}
+
+/// Cyclic lines' times on screen: one span apart from the first point, the way the second lies.
+fn cycle_xs(a: (f32, f32), b: (f32, f32), plot: Rect) -> Vec<f32> {
+    let step = b.0 - a.0;
+    if step.abs() < 2.0 {
+        return vec![a.0, b.0];
+    }
+    steps_on(a.0, step, plot, Some(0.0), 2000).map(|n| a.0 + n * step).collect()
+}
+
+/// Time cycles' arcs on screen, end to end across the plot: each a span wide
+/// on the first point's price, as tall as the second stands from it (half a
+/// span if level with it), bulging its way.
+fn time_arcs(a: (f32, f32), b: (f32, f32), plot: Rect) -> Vec<Vec<(f32, f32)>> {
+    let span = (b.0 - a.0).abs();
+    if span < 4.0 {
+        return Vec::new();
+    }
+    let rx = span / 2.0;
+    let rise = b.1 - a.1;
+    let ry = if rise.abs() > 4.0 { rise } else { -rx };
+    // Arcs whose middles lie within half a span of the plot.
+    let wide = Rect { x: plot.x - span, w: plot.w + 2.0 * span, ..plot };
+    steps_on(a.0 + rx, span, wide, None, 1000)
+        .map(|n| {
+            let cx = a.0 + rx + n * span;
+            let (mut x, mut y) = (1.0f32, 0.0f32);
+            let mut arc = Vec::with_capacity(ROUND_STEPS / 2 + 1);
+            for _ in 0..=ROUND_STEPS / 2 {
+                arc.push((cx + x * rx, a.1 + y * ry));
+                (x, y) = (x * STEP_COS - y * STEP_SIN, x * STEP_SIN + y * STEP_COS);
+            }
+            arc
+        })
+        .collect()
+}
+
+/// A sine line's points on screen across the plot: a crest at the first
+/// point, a trough at the second, sixteen samples to each half wave, turned by
+/// rotation rather than the library's cosine.
+fn sine_points(a: (f32, f32), b: (f32, f32), plot: Rect) -> Vec<(f32, f32)> {
+    let half = (b.0 - a.0).abs();
+    let dx = half / 16.0;
+    let period = 2.0 * half;
+    let k = ((plot.x - a.0) / period).floor();
+    let x0 = a.0 + k * period;
+    let steps = ((plot.right() - x0) / dx).ceil();
+    if half < 2.0 || !(steps < 8192.0) {
+        return vec![a, b];
+    }
+    let (mid_y, amp) = ((a.1 + b.1) / 2.0, (a.1 - b.1) / 2.0);
+    const C: f32 = 0.980_785_28;
+    const S: f32 = 0.195_090_32;
+    let (mut c, mut s) = (1.0f32, 0.0f32);
+    (0..=steps as usize)
+        .map(|i| {
+            let pt = (x0 + i as f32 * dx, mid_y + amp * c);
+            (c, s) = (c * C - s * S, c * S + s * C);
+            pt
+        })
+        .collect()
+}
+
+fn polyline_distance(pts: &[(f32, f32)], cursor: (f32, f32)) -> f32 {
+    pts.windows(2).map(|w| distance_to_segment(cursor, w[0], w[1])).fold(f32::INFINITY, f32::min)
+}
+
 /// A fib time zone's lines: the Fibonacci numbers of its first span on from
 /// its start, as far as the plot reaches.
 fn fib_times(x0: f32, span: f32, plot: Rect) -> impl Iterator<Item = (u32, f32)> {
@@ -1277,6 +1557,28 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 frame.text(x + 3.0, plot.y + 3.0, fixed(f64::from(n), 0), text_color, Align::Left, Baseline::Top, font, None, Some(plot));
             }
         }
+        (k, Some(_), _) if k.is_pattern() => paint_pattern(frame, d, plot, color, width, dash, fill, font),
+        (DrawingKind::CyclicLines, Some(b), _) => {
+            for (i, x) in cycle_xs(a, b, plot).into_iter().enumerate() {
+                stroke(frame, (x, plot.y), (x, plot.bottom()), width, color, if i == 0 { Dash::Solid } else { dash });
+            }
+        }
+        (DrawingKind::TimeCycles, Some(b), _) => {
+            let arcs = time_arcs(a, b, plot);
+            for arc in &arcs {
+                if let Some(fill) = fill {
+                    let m = ((arc[0].0 + arc[arc.len() - 1].0) / 2.0, a.1);
+                    for w in arc.windows(2) {
+                        frame.triangle(m, w[0], w[1], fill);
+                    }
+                }
+                trace(frame, arc, width, color, dash);
+            }
+            if arcs.is_empty() {
+                stroke(frame, a, b, width, color, Dash::Dashed);
+            }
+        }
+        (DrawingKind::SineLine, Some(b), _) => trace(frame, &sine_points(a, b, plot), width, color, dash),
         (DrawingKind::Measure, Some(b), _) => {
             let up = prices[1] >= prices[0];
             let tone = style.color.unwrap_or(if up { theme.reward } else { theme.risk });
@@ -1708,6 +2010,10 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             }
             best
         }
+        k if k.is_pattern() => pattern_distance(d, cursor, plot),
+        DrawingKind::CyclicLines if d.points.len() >= 2 => cycle_xs(d.points[0], d.points[1], plot).into_iter().map(|x| (cursor.0 - x).abs()).fold(f32::INFINITY, f32::min),
+        DrawingKind::TimeCycles if d.points.len() >= 2 => time_arcs(d.points[0], d.points[1], plot).iter().map(|arc| polyline_distance(arc, cursor)).fold(distance_to_segment(cursor, d.points[0], d.points[1]), f32::min),
+        DrawingKind::SineLine if d.points.len() >= 2 => polyline_distance(&sine_points(d.points[0], d.points[1], plot), cursor),
         DrawingKind::FibTime if d.points.len() >= 2 => {
             let (a, b) = (d.points[0], d.points[1]);
             fib_times(a.0, b.0 - a.0, plot).map(|(_, x)| (cursor.0 - x).abs()).fold(f32::INFINITY, f32::min)
@@ -1825,6 +2131,30 @@ mod tests {
         assert!(!closed && (pts[16].0 - 50.0).abs() < 0.01 && (pts[16].1 - 40.0).abs() < 0.01, "through its third point: {:?}", pts[16]);
         assert!(inside_convex(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], (5.0, 5.0)));
         assert!(!inside_convex(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], (15.0, 5.0)));
+    }
+
+    #[test]
+    fn patterns_and_cycles_are_laid_out() {
+        assert_eq!(DrawingKind::Xabcd.arity(), 5);
+        assert_eq!(DrawingKind::HeadShoulders.arity(), 7);
+        assert_eq!(DrawingKind::Elliott5.arity(), 6);
+        assert_eq!(DrawingKind::ElliottWxy.arity(), 4);
+        assert_eq!(DrawingKind::SineLine.arity(), 2);
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let zig = [(10.0, 200.0), (60.0, 100.0), (110.0, 150.0), (160.0, 80.0), (210.0, 130.0)];
+        assert!(is_peak(&zig, 1) && !is_peak(&zig, 2) && !is_peak(&zig, 0));
+        assert_eq!(guides(DrawingKind::Xabcd, &zig, plot).len(), 4);
+        assert_eq!(guides(DrawingKind::Xabcd, &zig[..3], plot).len(), 1, "only the guides whose turns are placed");
+        let tri = [(0.0, 100.0), (50.0, 200.0), (100.0, 120.0), (150.0, 180.0)];
+        let sides = guides(DrawingKind::TrianglePattern, &tri, plot);
+        assert!((sides[0].1.0 - sides[1].1.0).abs() < 0.01 && (sides[0].1.1 - sides[1].1.1).abs() < 0.5, "the sides meet: {sides:?}");
+        assert_eq!(cycle_xs((100.0, 0.0), (150.0, 0.0), plot), vec![100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0]);
+        let arcs = time_arcs((100.0, 200.0), (140.0, 200.0), plot);
+        assert!(arcs.len() >= 10 && arcs.iter().any(|a| (a[0].0 - 140.0).abs() < 0.01 && (a[12].1 - 180.0).abs() < 0.1), "a semicircle 20 up");
+        let wave = sine_points((100.0, 50.0), (140.0, 150.0), plot);
+        let near = |x: f32| wave.iter().min_by(|p, q| (p.0 - x).abs().total_cmp(&(q.0 - x).abs())).unwrap().1;
+        assert!((near(100.0) - 50.0).abs() < 0.5 && (near(140.0) - 150.0).abs() < 0.5 && (near(340.0) - 50.0).abs() < 1.0, "crest, trough, crest again");
+        assert!(wave.first().unwrap().0 <= 0.0 && wave.last().unwrap().0 >= 400.0);
     }
 
     #[test]

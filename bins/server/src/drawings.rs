@@ -20,9 +20,10 @@ use tradoor_venues::MarketRef;
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 
-pub const KINDS: [&str; 48] = [
+pub const KINDS: [&str; 62] = [
     "path", "trendline", "horizontal", "vertical", "cross", "ray", "rect", "fib", "text", "measure", "long", "short", "brush", "channel", "circle", "disk", "ellipse", "triangle", "rotrect", "arc", "curve", "dcurve", "regression", "flat", "disjoint", "pitchfork", "schiff", "mschiff", "marker", "markup", "markdown", "pricelabel",
     "pricenote", "callout", "flag", "pin", "fibext", "fibtime", "fibcircles", "fibfan", "gannbox", "gannfan", "signpost", "comment", "avwap", "vprofile", "avprofile", "barspattern",
+    "xabcd", "cypher", "headshoulders", "abcd", "tripattern", "threedrives", "elliott5", "elliott3", "elliotttri", "elliottwxy", "elliottwxyxz", "cyclic", "timecycles", "sine",
 ];
 /// A style is a flat object of short settings; this bounds what one row may carry.
 pub const MAX_STYLE_BYTES: usize = 8 * 1024;
@@ -35,9 +36,12 @@ pub const MAX_PER_OWNER: i64 = 20_000;
 pub fn arity(kind: &str) -> Option<(usize, bool)> {
     Some(match kind {
         "horizontal" | "vertical" | "cross" | "ray" | "text" | "circle" | "markup" | "markdown" | "pricelabel" | "flag" | "pin" | "signpost" | "comment" | "avwap" | "avprofile" => (1, false),
-        "trendline" | "rect" | "fib" | "measure" | "disk" | "ellipse" | "regression" | "marker" | "pricenote" | "callout" | "fibtime" | "fibcircles" | "fibfan" | "gannbox" | "gannfan" | "vprofile" => (2, false),
+        "trendline" | "rect" | "fib" | "measure" | "disk" | "ellipse" | "regression" | "marker" | "pricenote" | "callout" | "fibtime" | "fibcircles" | "fibfan" | "gannbox" | "gannfan" | "vprofile" | "cyclic" | "timecycles" | "sine" => (2, false),
         "long" | "short" | "channel" | "triangle" | "rotrect" | "arc" | "curve" | "flat" | "disjoint" | "pitchfork" | "schiff" | "mschiff" | "fibext" | "barspattern" => (3, false),
-        "dcurve" => (4, false),
+        "dcurve" | "abcd" | "tripattern" | "elliott3" | "elliottwxy" => (4, false),
+        "xabcd" | "cypher" => (5, false),
+        "elliott5" | "elliotttri" | "elliottwxyxz" => (6, false),
+        "headshoulders" | "threedrives" => (7, false),
         "path" | "brush" => (2, true),
         _ => return None,
     })

@@ -55,6 +55,24 @@ export function factoryStyle(kind: string): Style {
       return { color: '#2962ff', width: 1 };
     case 'barspattern':
       return { color: '#2962ff', width: 1 };
+    case 'xabcd':
+    case 'cypher':
+    case 'headshoulders':
+    case 'abcd':
+    case 'tripattern':
+    case 'threedrives':
+      return { color: '#2962ff', width: 1.5, fillOn: true, fill: '#2962ff33', textSize: 12 };
+    case 'elliott5':
+    case 'elliott3':
+    case 'elliotttri':
+    case 'elliottwxy':
+    case 'elliottwxyxz':
+      return { color: '#2962ff', width: 1.5, textSize: 13 };
+    case 'cyclic':
+    case 'sine':
+      return { color: '#089981', width: 1.5 };
+    case 'timecycles':
+      return { color: '#089981', width: 1.5, fillOn: true, fill: '#4caf5066' };
     case 'avwap':
       return { color: '#ff9800', width: 1.5, fillOn: true, fill: '#4caf500f' };
     case 'vprofile':
