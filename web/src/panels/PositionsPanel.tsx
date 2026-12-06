@@ -312,12 +312,17 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <td class="om-tpsl-cell">
         {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
         <button class="om-tpsl" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={(e) => openEditor(e.currentTarget)}>
-          <span>
-            <b class="bull">TP</b> <span class="num">{tpNow() ? price(tpNow()) : '—'}</span> <Show when={tpNow()}>{(x) => <Est at={x()} />}</Show>
-          </span>
-          <span>
-            <b class="bear">SL</b> <span class="num">{slNow() ? price(slNow()) : '—'}</span> <Show when={slNow()}>{(x) => <Est at={x()} />}</Show>
-          </span>
+          {/* A grid of three columns (name, price, estimate): TP and SL line up even when one is not set. */}
+          <b class="bull">TP</b>
+          <span class="num">{tpNow() ? price(tpNow()) : '—'}</span>
+          <Show when={tpNow()} fallback={<span />}>
+            {(x) => <Est at={x()} />}
+          </Show>
+          <b class="bear">SL</b>
+          <span class="num">{slNow() ? price(slNow()) : '—'}</span>
+          <Show when={slNow()} fallback={<span />}>
+            {(x) => <Est at={x()} />}
+          </Show>
         </button>
         <Show when={editing()}>
           {(at) => (

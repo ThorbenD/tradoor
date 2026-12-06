@@ -402,7 +402,9 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-breaker-menu .om-breaker-go:disabled { opacity: .45; }
 
 /* A position's TP and SL: what is set, each with what it makes or loses; a card to set them, under it. */
-.om-tpsl { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; padding: 2px 4px; text-align: right; white-space: nowrap; }
+.om-tpsl-cell { text-align: right; }
+.om-tpsl { display: inline-grid; grid-template-columns: auto auto auto; align-items: baseline; gap: 3px 6px; padding: 2px 4px; text-align: right; white-space: nowrap; }
+.om-tpsl b { justify-self: start; }
 .om-tpsl:not(:disabled):hover { background: var(--surface-3); }
 .om-tpsl b { font-size: .59375rem; letter-spacing: .06em; }
 .om-tpsl-card { position: fixed; z-index: 60; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 8px 24px #0008; font-size: .6875rem; }
