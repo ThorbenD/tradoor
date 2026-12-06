@@ -22,6 +22,7 @@
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
+import { isTestnetMarket } from '../lib/markets';
 import { liqOf, placeOf, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { isExit, type AccountRef, type AlgoState, type Fill } from './protocol';
@@ -70,7 +71,10 @@ export function startChartLive(): void {
       const m = new Map<string, string[]>();
       for (const p of c.products) {
         if (p.venue !== 'hyperliquid-perp' && p.venue !== 'lighter-perp') continue;
-        for (const coin of new Set([p.base, `k${p.base}`])) m.set(`${p.venue}|${coin}`, [...(m.get(`${p.venue}|${coin}`) ?? []), p.market]);
+        // A testnet account's shapes go on its coin's testnet chart (the mainnet one where there is
+        // none), a mainnet account's never on a testnet chart.
+        const net = isTestnetMarket(p.market) ? 'testnet' : 'mainnet';
+        for (const coin of new Set([p.base, `k${p.base}`])) m.set(`${p.venue}|${coin}|${net}`, [...(m.get(`${p.venue}|${coin}|${net}`) ?? []), p.market]);
       }
       setIndex(m);
     });
@@ -153,7 +157,7 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
     const recent = s.fills.filter((f) => now - f.time < DAY);
     const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
-      const markets = index.get(`${venue}|${coin}`);
+      const markets = index.get(`${venue}|${coin}|${a.network}`) ?? index.get(`${venue}|${coin}|mainnet`);
       if (!markets) continue;
       const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net });
       for (const m of markets) (out[m] ??= []).push(...list);
@@ -162,7 +166,7 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   // The previews, dashed and named so: nothing of them is on the exchange yet.
   const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
   for (const [key, d] of Object.entries(drafts())) {
-    const markets = index.get(`${d.account.venue}-perp|${d.coin}`);
+    const markets = index.get(`${d.account.venue}-perp|${d.coin}|${d.account.network}`) ?? index.get(`${d.account.venue}-perp|${d.coin}|mainnet`);
     if (!markets) continue;
     const list = d.lines.filter((l) => l.price > 0).map((l) => handle(level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1), { live: 'draft', draft: key, field: l.field ?? '' }));
     for (const m of markets) (out[m] ??= []).push(...list);

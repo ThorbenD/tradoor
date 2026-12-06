@@ -18,7 +18,7 @@ import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice } from '../app/ui';
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { catalog } from '../lib/api';
-import { symbolOf } from '../lib/markets';
+import { isTestnetMarket, symbolOf } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { AccountsView } from '../trade/AccountsView';
@@ -619,7 +619,12 @@ function domOf(account: string): Panel | undefined {
 export async function venueMarket(a: AccountRef, coin: string): Promise<string | null> {
   const venue = `${a.venue}-perp`;
   const plain = coin.replace(/^k(?=[A-Z])/, '');
-  const list = (await catalog()).products.filter((p) => p.venue === venue);
+  const all = (await catalog()).products.filter((p) => p.venue === venue);
+  // A testnet account opens the testnet market where there is one (BTC), so testnet orders are
+  // never read against mainnet prices; a mainnet account never opens it.
+  const test = all.filter((p) => isTestnetMarket(p.market));
+  const live = all.filter((p) => !isTestnetMarket(p.market));
+  const list = a.network === 'testnet' && test.some((p) => p.base === plain.toUpperCase()) ? test : live;
   return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
 }
 

@@ -59,7 +59,8 @@ function bitget(urls: string[]): Protocol {
 function hyperliquid(urls: string[]): Protocol {
   return {
     urls,
-    topic: (spec, venue) => (spec.kind === 'kline' ? `candle|${spec.symbol}|${intervalName(venue, spec.interval)}` : ''),
+    // A testnet socket's markets come named `testnet:BTC`; the exchange knows them as `BTC`.
+    topic: (spec, venue) => (spec.kind === 'kline' ? `candle|${spec.symbol.replace(/^testnet:/, '')}|${intervalName(venue, spec.interval)}` : ''),
     frames: (method, topics) =>
       topics.map((t) => {
         const [type, coin, interval] = t.split('|');
@@ -120,6 +121,7 @@ export const PROTOCOLS: Record<string, () => Protocol> = {
   'okx-business': () => okx(['wss://ws.okx.com/ws/v5/business', ...relay('okx-business')]),
   bitget: () => bitget(['wss://ws.bitget.com/v2/ws/public', ...relay('bitget')]),
   hyperliquid: () => hyperliquid(['wss://api.hyperliquid.xyz/ws', ...relay('hyperliquid')]),
+  'hyperliquid-testnet': () => hyperliquid(['wss://api.hyperliquid-testnet.xyz/ws']),
   'kraken-spot': () => krakenSpot(['wss://ws.kraken.com/v2', ...relay('kraken-spot')]),
   'kraken-perp': () => krakenFutures(['wss://futures.kraken.com/ws/v1', ...relay('kraken-perp')]),
   // Its bars are polled (see `Poller`), and nothing else is asked of it here.
@@ -167,8 +169,9 @@ const lighterRead: Read = async (keys) => {
   const now = Date.now();
   const got = await Promise.allSettled(
     keys.map(async (key): Promise<[string, Bar[]]> => {
-      const [id, resolution] = key.split('|');
-      const res = await fetch(`https://mainnet.zklighter.elliot.ai/api/v1/candles?market_id=${id}&resolution=${resolution}&start_timestamp=${now - 3 * 86_400_000}&end_timestamp=${now}&count_back=2`);
+      const [id = '', resolution] = key.split('|');
+      const test = id.startsWith('testnet:');
+      const res = await fetch(`https://${test ? 'testnet' : 'mainnet'}.zklighter.elliot.ai/api/v1/candles?market_id=${test ? id.slice(8) : id}&resolution=${resolution}&start_timestamp=${now - 3 * 86_400_000}&end_timestamp=${now}&count_back=2`);
       const body = (await res.json()) as { c?: { t: number; o: number; h: number; l: number; c: number; v: number }[] };
       return [key, (body.c ?? []).slice(-2).map((k) => [k.t, k.o, k.h, k.l, k.c, k.v])];
     }),

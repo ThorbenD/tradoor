@@ -3,7 +3,7 @@
  * first market on one of them. Each returns `[time, open, high, low, close,
  * volume]` rows inside the range, oldest first.
  */
-import type { MarketRef } from '../lib/markets';
+import { testnetName, type MarketRef } from '../lib/markets';
 import { intervalMs, type Range, type Row } from './history';
 import { INTERVALS } from './intervals';
 
@@ -48,7 +48,8 @@ export async function venueRows(ref: MarketRef, native: string, interval: string
     }
     case 'hyperliquid-perp': {
       const startTime = range.start ?? end - limit * ms;
-      const body = (await postJson('https://api.hyperliquid.xyz/info', { type: 'candleSnapshot', req: { coin: native, interval: name, startTime, endTime: end } })) as { t: number; o: string; h: string; l: string; c: string; v: string }[];
+      const test = testnetName(native);
+      const body = (await postJson(test ? 'https://api.hyperliquid-testnet.xyz/info' : 'https://api.hyperliquid.xyz/info', { type: 'candleSnapshot', req: { coin: test ?? native, interval: name, startTime, endTime: end } })) as { t: number; o: string; h: string; l: string; c: string; v: string }[];
       if (!Array.isArray(body)) throw new Error('Hyperliquid sent an unexpected candle response');
       return inRange(body.map((k) => [k.t, num(k.o), num(k.h), num(k.l), num(k.c), num(k.v)]), range);
     }
@@ -69,7 +70,8 @@ export async function venueRows(ref: MarketRef, native: string, interval: string
     }
     case 'lighter-perp': {
       const from = range.start ?? end - limit * ms;
-      const url = `https://mainnet.zklighter.elliot.ai/api/v1/candles?market_id=${native}&resolution=${name}&start_timestamp=${from}&end_timestamp=${end}&count_back=${limit}`;
+      const test = testnetName(native);
+      const url = `https://${test ? 'testnet' : 'mainnet'}.zklighter.elliot.ai/api/v1/candles?market_id=${test ?? native}&resolution=${name}&start_timestamp=${from}&end_timestamp=${end}&count_back=${limit}`;
       const body = (await getJson(url)) as { code?: number; message?: string; c?: { t: number; o: number; h: number; l: number; c: number; v: number }[] };
       if (body.code !== 200) throw new Error(body.message || 'Lighter refused the candle request');
       return inRange((body.c ?? []).map((k) => [k.t, k.o, k.h, k.l, k.c, k.v]), range);

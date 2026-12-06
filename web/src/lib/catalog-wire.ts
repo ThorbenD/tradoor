@@ -39,8 +39,13 @@ export function readWire(wire: Wire): Listing {
       products.push(p);
     }
   }
-  return { updatedAt: wire.updatedAt, venues: wire.venues, products };
+  return { updatedAt: wire.updatedAt, venues: wire.venues, products: [...products, ...TESTNET] };
 }
+
+/** BTC on the testnets of the exchanges the order system trades, so testnet orders are seen on
+ *  testnet prices (they sit a few % off the mainnet's). Candles from the testnet itself. */
+const testnet = (venue: string, native: string, priceDecimals: number): Listed => ({ market: `${venue}:BTCUSD_TESTNET`, venue, symbol: 'BTCUSD_TESTNET', base: 'BTC', quote: 'USD', kind: 'perp', name: 'Bitcoin · testnet', priceDecimals, quoteVolume24h: null, lastPrice: null, changePct: null, native: `testnet:${native}` });
+const TESTNET: Listed[] = [testnet('hyperliquid-perp', 'BTC', 0), testnet('lighter-perp', '1', 1)];
 
 let held: { at: number; value: Promise<Listing> } | null = null;
 

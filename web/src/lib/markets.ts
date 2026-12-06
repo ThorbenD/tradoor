@@ -94,3 +94,10 @@ export function venueLabel(ref: string): string {
 export const isPerp = (ref: string): boolean => parseMarket(ref)?.venue.endsWith('perp') ?? false;
 
 export const DEFAULT_MARKET = 'binance-perp:BTCUSDT';
+
+/** A testnet market of an exchange the order system trades (`hyperliquid-perp:BTCUSD_TESTNET`):
+ *  its native name is `testnet:BTC`, so a loader that knows no testnet asks the mainnet for a
+ *  name it has not and shows nothing, never mainnet prices on a testnet chart. */
+export const isTestnetMarket = (ref: string): boolean => ref.endsWith('_TESTNET');
+/** The exchange's own name on its testnet, or null for a mainnet name. */
+export const testnetName = (native: string): string | null => (native.startsWith('testnet:') ? native.slice(8) : null);

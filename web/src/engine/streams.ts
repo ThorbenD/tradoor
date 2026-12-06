@@ -244,7 +244,7 @@ export const loadOtherStreams = (): void => void loadMore();
 export function socketOf(venue: Venue, spec: StreamSpec): string {
   if (venue.startsWith('okx')) return 'okx-business';
   if (venue.startsWith('bitget')) return 'bitget';
-  if (venue === 'hyperliquid-perp') return 'hyperliquid';
+  if (venue === 'hyperliquid-perp') return spec.symbol.startsWith('testnet:') ? 'hyperliquid-testnet' : 'hyperliquid';
   if (venue === 'lighter-perp') return 'lighter';
   return venue;
 }
