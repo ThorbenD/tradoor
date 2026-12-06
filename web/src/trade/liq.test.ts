@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { covers, distance, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
+import { covers, distance, exitPnl, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
 import type { OpenOrder } from './protocol.ts';
 
 const stop = (o: Partial<OpenOrder>): OpenOrder => ({ coin: 'BTC', oid: 1, cloid: null, buy: false, price: 0, size: 1, origSize: 1, kind: 'Stop Market', trigger: 40000, triggerCondition: '', reduceOnly: true, positionTpsl: false, tif: null, time: 0, ...o });
@@ -43,4 +43,14 @@ Deno.test('an order not yet sent is liquidated when its margin is gone, or the f
   // A long the free margin covers down to 0 has none; nothing to say without a size or leverage.
   assertEquals(orderLiq({ ...o, long: true, cross: true, free: 500 }), null);
   assertEquals(orderLiq({ ...o, long: true, size: 0 }), null);
+});
+
+Deno.test('a TP or SL says what the position makes or loses there, after the fee', () => {
+  // A short of 2 from 100 on 20 of margin, closed at 90: +20, less 0.1% of 180 closed.
+  const at90 = exitPnl({ entry: 100, size: -2, margin: 20, price: 90, fee: 0.001 });
+  assertAlmostEquals(at90.pnl, 19.82);
+  assertAlmostEquals(at90.roe!, 0.991);
+  // At 105 it loses 10 and the fee; without margin, no share.
+  assertAlmostEquals(exitPnl({ entry: 100, size: -2, margin: 0, price: 105, fee: 0 }).pnl, -10);
+  assertEquals(exitPnl({ entry: 100, size: -2, margin: 0, price: 105, fee: 0 }).roe, null);
 });

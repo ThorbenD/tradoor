@@ -12,7 +12,7 @@ import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
-import { distance, markOf } from '../trade/liq';
+import { distance, exitPnl, markOf } from '../trade/liq';
 import { coins, pct, price, usd } from '../trade/format';
 import { isExit, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
@@ -215,9 +215,39 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const exitOrders = () => (trade.states()[a().id]?.orders ?? []).filter((o) => o.coin === p().coin && isExit(o));
   const tpNow = () => exitOrders().find((o) => /take profit/i.test(o.kind))?.trigger ?? null;
   const slNow = () => exitOrders().find((o) => /stop/i.test(o.kind))?.trigger ?? null;
-  const [editing, setEditing] = createSignal(false);
+  /** The TP / SL card, open under its cell: where it goes on the screen. */
+  const [editing, setEditing] = createSignal<{ top: number; right: number } | null>(null);
   const [tp, setTp] = createSignal('');
   const [sl, setSl] = createSignal('');
+  /** The box a chart click fills. */
+  const [focused, setFocused] = createSignal<'tp' | 'sl' | null>(null);
+  const openEditor = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setTp(tpNow() ? String(tpNow()) : '');
+    setSl(slNow() ? String(slNow()) : '');
+    setFocused(null);
+    setEditing({ top: Math.min(r.bottom + 4, innerHeight - 250), right: Math.max(8, innerWidth - r.right) });
+  };
+  /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
+  const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
+  /** An estimate, in the colour of what it does. */
+  const Est = (q: { at: number }) => {
+    const e = () => at(q.at);
+    return (
+      <span class="num" classList={{ bull: e().pnl >= 0, bear: e().pnl < 0 }}>
+        {usd(e().pnl, true)}
+      </span>
+    );
+  };
+  /** A take profit must gain and a stop must lose: either the wrong way is said, and not sent. */
+  const wrong = (side: 'tp' | 'sl', px: number) => px > 0 && (side === 'tp' ? at(px).pnl < 0 : at(px).pnl > 0);
+  const wrongSide = () => wrong('tp', Number(tp())) || wrong('sl', Number(sl()));
+  const guess = (side: 'tp' | 'sl', px: number) => {
+    if (!(px > 0)) return side === 'tp' ? tl('No take profit') : tl('No stop');
+    if (wrong(side, px)) return tl(side === 'tp' ? 'Would lose: a take profit goes where the position gains' : 'Would gain: a stop goes where the position loses');
+    const e = at(px);
+    return `${tl(e.pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${usd(e.pnl, true)}${e.roe !== null ? ` (${pct(e.roe)})` : ''}`;
+  };
   const [busy, setBusy] = createSignal(false);
   const [card, setCard] = createSignal(false);
   /** The part of it a click asks to close, waiting on a yes; the menu of parts open. */
@@ -273,34 +303,74 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <td class="num">
         {usd(p().margin)} <span class="dim">{p().cross ? tl('cross') : tl('iso')}</span>
       </td>
-      <td class="num">
-        <Show
-          when={editing()}
-          fallback={
-            <button class="om-cell" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={() => (setTp(tpNow() ? String(tpNow()) : ''), setSl(slNow() ? String(slNow()) : ''), setEditing(true))}>
-              <span class="bull">{price(tpNow())}</span> / <span class="bear">{price(slNow())}</span>
-            </button>
-          }
-        >
-          <span class="om-inline">
-            <input class="box num" placeholder="TP" data-tip="Type it, or click the chart for a price" value={tp()} onInput={(e) => setTp(e.currentTarget.value)} {...pickPrice((v) => setTp(String(Number(v.toPrecision(6)))))} />
-            <input class="box num" placeholder="SL" data-tip="Type it, or click the chart for a price" value={sl()} onInput={(e) => setSl(e.currentTarget.value)} {...pickPrice((v) => setSl(String(Number(v.toPrecision(6)))))} />
-            <button
-              class="tb"
-              disabled={busy()}
-              onClick={async () => {
-                setBusy(true);
-                await exits(a().id, p().coin, Number(tp()) > 0 ? Number(tp()) : null, Number(sl()) > 0 ? Number(sl()) : null);
-                setBusy(false);
-                setEditing(false);
-              }}
-            >
-              {tlx('button', 'Set')}
-            </button>
-            <button class="tb" onClick={() => setEditing(false)}>
-              ✕
-            </button>
+      <td class="om-tpsl-cell">
+        {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
+        <button class="om-tpsl" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={(e) => openEditor(e.currentTarget)}>
+          <span>
+            <b class="bull">TP</b> <span class="num">{tpNow() ? price(tpNow()) : '—'}</span> <Show when={tpNow()}>{(x) => <Est at={x()} />}</Show>
           </span>
+          <span>
+            <b class="bear">SL</b> <span class="num">{slNow() ? price(slNow()) : '—'}</span> <Show when={slNow()}>{(x) => <Est at={x()} />}</Show>
+          </span>
+        </button>
+        <Show when={editing()}>
+          {(at) => (
+            <Portal>
+              <div class="om-tpsl-card" style={{ top: `${at().top}px`, right: `${at().right}px` }} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}>
+                <div class="om-tpsl-head">
+                  <b>
+                    {p().coin} {tl(p().size > 0 ? 'long' : 'short')}
+                  </b>
+                  <span class="dim num">
+                    {tl('entry')} {price(p().entry)} · {tl('now')} {price(mark(a(), p().coin))}
+                  </span>
+                </div>
+                <For each={[['tp', 'Take profit', tp, setTp], ['sl', 'Stop loss', sl, setSl]] as const}>
+                  {([side, name, value, set]) => (
+                    <label class="om-tpsl-field" classList={{ [side]: true, picking: focused() === side }}>
+                      <span>{tl(name)}</span>
+                      <span class="om-tpsl-in">
+                        <input
+                          class="box num"
+                          inputmode="decimal"
+                          placeholder={tl('Price')}
+                          value={value()}
+                          onInput={(e) => set(e.currentTarget.value)}
+                          {...pickPrice((v) => set(String(Number(v.toPrecision(6)))))}
+                          onFocus={() => (setFocused(side), pickPrice((v) => set(String(Number(v.toPrecision(6))))).onFocus())}
+                        />
+                        <Show when={value()}>
+                          <button class="tb" data-tip="Take it off" onClick={(e) => (e.preventDefault(), set(''))}>
+                            ✕
+                          </button>
+                        </Show>
+                      </span>
+                      <span class="om-tpsl-est num">{guess(side, Number(value()))}</span>
+                    </label>
+                  )}
+                </For>
+                <p class="dim om-tpsl-hint">{focused() ? tl(focused() === 'tp' ? 'Click the chart to set the take profit there' : 'Click the chart to set the stop there') : tl('Type a price, or click a box and then the chart')}</p>
+                <div class="om-tpsl-acts">
+                  <button class="tb" onClick={() => setEditing(null)}>
+                    {tl('Cancel')}
+                  </button>
+                  <button
+                    class="om-tpsl-save"
+                    disabled={busy() || wrongSide()}
+                    onClick={async () => {
+                      setBusy(true);
+                      const no = await exits(a().id, p().coin, Number(tp()) > 0 ? Number(tp()) : null, Number(sl()) > 0 ? Number(sl()) : null);
+                      setBusy(false);
+                      if (no) return void toast({ tone: 'warn', title: tlf('{0} not changed', p().coin), body: no }, 10_000);
+                      setEditing(null);
+                    }}
+                  >
+                    {tlx('button', 'Set')}
+                  </button>
+                </div>
+              </div>
+            </Portal>
+          )}
         </Show>
       </td>
       <td class="om-acts">

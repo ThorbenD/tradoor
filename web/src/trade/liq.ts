@@ -30,3 +30,12 @@ export function orderLiq(o: { entry: number; size: number; long: boolean; levera
   const liq = o.entry + ((o.long ? -1 : 1) * cushion) / o.size;
   return liq > 0 ? liq : null;
 }
+
+/**
+ * What a position makes or loses closed at `price`, after the closing fee (a fraction of what it closes),
+ * and that as a share of its margin (null without one): a TP's or an SL's estimate before it is set.
+ */
+export function exitPnl(o: { entry: number; size: number; margin: number; price: number; fee: number }): { pnl: number; roe: number | null } {
+  const pnl = (o.price - o.entry) * o.size - Math.abs(o.size) * o.price * o.fee;
+  return { pnl, roe: o.margin > 0 ? pnl / o.margin : null };
+}

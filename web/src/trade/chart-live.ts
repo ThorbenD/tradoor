@@ -108,12 +108,15 @@ export function startChartLive(): void {
     let frame = 0;
     // While a button is held on a chart (a line being dragged, the chart panned), the lines are not
     // sent again: the engine would put a dragged line back where the page last had it, under the
-    // pointer that holds it. They catch up the moment it is let go.
+    // pointer that holds it. Let go, they catch up a moment later: sent at once, they reached the
+    // engine before the release did, put the line back, and the drop was reported where it began, so
+    // a dragged TP or SL was "moved" to the price it had. The drop holds it (holdMove) in the meantime.
     let down = false;
+    let release: ReturnType<typeof setTimeout> | undefined;
     const draw = () => down || setLiveShapes(build(index()));
     redraw = () => setLiveShapes(build(index()));
-    addEventListener('pointerdown', (e) => (down = e.target instanceof Element && !!e.target.closest('.canvasbox')), true);
-    for (const up of ['pointerup', 'pointercancel'] as const) addEventListener(up, () => down && ((down = false), redraw?.()), true);
+    addEventListener('pointerdown', (e) => (clearTimeout(release), (down = e.target instanceof Element && !!e.target.closest('.canvasbox'))), true);
+    for (const up of ['pointerup', 'pointercancel'] as const) addEventListener(up, () => down && (release = setTimeout(() => ((down = false), redraw?.()), 400)), true);
     let lastDrafts = untrack(drafts);
     createEffect(() => {
       // Read here so the effect runs again on any of them.
