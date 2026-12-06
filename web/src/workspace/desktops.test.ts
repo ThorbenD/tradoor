@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { addDesktop, freshLayout, removeDesktop } from './desktop-edits.ts';
-import { aheadOf, merge, moveTo, pack, unpack } from './desktops.ts';
+import { aheadOf, keepMarkets, merge, moveTo, pack, unpack } from './desktops.ts';
 import { defaultWorkspace, MAX_DESKTOPS, validate, type WorkspaceDoc } from './model.ts';
 
 const stored = (doc: WorkspaceDoc): WorkspaceDoc => validate(JSON.parse(JSON.stringify(doc)))!;
@@ -69,4 +69,19 @@ Deno.test('each desktop keeps its own colours, a new one starting from the one i
   const back = unpack(stored(pack(doc, second)), active);
   assertEquals(back.doc.theme, { up: '#0f0' });
   assertEquals(unpack(stored(pack(doc, second)), second).doc.theme, { up: '#00f' });
+});
+
+Deno.test('two tabs on one desktop: the layout follows, each keeps its own markets', () => {
+  const base = stored(defaultWorkspace());
+  const a = unpack(structuredClone(base), null);
+  const b = unpack(structuredClone(base), null);
+  const [chart, gone] = Object.keys(b.doc.panels);
+  b.doc.panels[chart!]!.market = 'binance-perp:ETHUSDT';
+  b.doc.links.green.market = 'binance-perp:ETHUSDT';
+  delete b.doc.panels[gone!];
+  b.doc.savedAt = b.doc.desktops[0]!.savedAt = 30;
+  const seen = keepMarkets(unpack(merge(pack(a.doc, a.active), pack(b.doc, b.active)), a.active).doc, a.doc);
+  assertEquals(seen.panels[gone!], undefined, 'the dropped panel goes in both');
+  assertEquals(seen.panels[chart!]!.market, a.doc.panels[chart!]!.market);
+  assertEquals(seen.links.green.market, a.doc.links.green.market);
 });

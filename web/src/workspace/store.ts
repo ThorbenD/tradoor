@@ -10,7 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
-import { aheadOf, merge, moveTo, pack, unpack } from './desktops';
+import { aheadOf, keepMarkets, merge, moveTo, pack, unpack } from './desktops';
 import { allTimeframes } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
@@ -345,23 +345,23 @@ export function resetWorkspace(): void {
 let saving = false;
 let saveAgain = false;
 
-/** A stored copy into the page, on this tab's desktop if it still has it. */
-function open(next: WorkspaceDoc): void {
+/** A stored copy into the page, on this tab's desktop if it still has it; another open tab's keeps this tab's markets. */
+function open(next: WorkspaceDoc, keep = false): void {
   const opened = unpack(next, activeDesktop());
   batch(() => {
     if (opened.active !== activeDesktop()) {
       setMaximized(null);
       rememberDesktop(opened.active);
     }
-    setDoc(reconcile(opened.doc));
+    setDoc(reconcile(keep ? keepMarkets(opened.doc, unwrap(doc)) : opened.doc));
   });
   rewarm(unwrap(doc));
 }
 
 /** The server's copy merged with ours; true when ours added to it, and so is still to save. */
-function adopt(server: WorkspaceDoc): boolean {
+function adopt(server: WorkspaceDoc, keep = false): boolean {
   const merged = merge(packed(), server);
-  open(merged);
+  open(merged, keep);
   saveLocal();
   return aheadOf(merged, server);
 }
@@ -383,7 +383,7 @@ async function saveServer(): Promise<void> {
       }
       // Another tab saved first. The two merge, desktop by desktop, and what ours adds is retried on top of its version.
       const server = validate(res.doc);
-      if (server && !adopt(server)) {
+      if (server && !adopt(server, true)) {
         setSaveState('saved');
         break;
       }
@@ -421,6 +421,7 @@ addEventListener('pagehide', saveLocal);
 
 // Another tab of this browser saved: its desktops merge into ours as it goes,
 // so the strip stays the same in both and one never saves over the other.
+// Each tab keeps its own markets, so two tabs can watch two.
 addEventListener('storage', (ev: Event) => {
   // Typed loosely: the tests run where there is no StorageEvent.
   const e = ev as Event & { key?: string | null; newValue?: string | null };
@@ -431,5 +432,5 @@ addEventListener('storage', (ev: Event) => {
   } catch {
     return;
   }
-  if (theirs && aheadOf(theirs, packed())) open(merge(packed(), theirs));
+  if (theirs && aheadOf(theirs, packed())) open(merge(packed(), theirs), true);
 });

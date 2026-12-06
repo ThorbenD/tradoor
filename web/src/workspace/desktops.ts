@@ -13,7 +13,7 @@
  * first's are the top-level ones too. In the page ("unpacked"), the one on
  * screen's live in `root`, `panels` and `theme`, and its entry holds none.
  */
-import type { Desktop, WorkspaceDoc } from './model';
+import type { Desktop, LinkColor, WorkspaceDoc } from './model';
 
 /** What each desktop has of its own; the rest of the workspace they share. */
 type Own = Pick<WorkspaceDoc, 'root' | 'panels' | 'theme'>;
@@ -46,6 +46,21 @@ export function merge(a: WorkspaceDoc, b: WorkspaceDoc): WorkspaceDoc {
     return o && o.savedAt > d.savedAt && holds(o) ? { ...d, savedAt: o.savedAt, ...own(o) } : d;
   });
   return { ...newer, savedAt: Math.max(a.savedAt, b.savedAt), desktopsAt: Math.max(a.desktopsAt, b.desktopsAt), desktops, ...own(desktops[0] as Desktop & Own) };
+}
+
+/**
+ * Another tab's copy opened here with this tab's markets and timeframes kept,
+ * so two tabs can watch two markets while the layout and settings still follow.
+ */
+export function keepMarkets(next: WorkspaceDoc, ours: WorkspaceDoc): WorkspaceDoc {
+  const panels = { ...next.panels };
+  for (const [id, p] of Object.entries(panels)) {
+    const mine = ours.panels[id];
+    if (mine) panels[id] = { ...p, market: mine.market, timeframe: mine.timeframe };
+  }
+  const links = { ...next.links };
+  for (const c of Object.keys(links) as LinkColor[]) if (ours.links[c]) links[c] = { ...links[c], market: ours.links[c].market, timeframe: ours.links[c].timeframe };
+  return { ...next, panels, links };
 }
 
 /** Whether `a` holds anything `b` has not: so a merged copy still needs saving. */
