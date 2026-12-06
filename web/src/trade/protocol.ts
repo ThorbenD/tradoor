@@ -269,6 +269,9 @@ export interface AlgoState {
   lotsDone: number;
   lotsTotal: number;
   detail: string;
+  /** A TWAP's last slice and its next, while one is to come: the page counts down between them. */
+  sliceAt?: number;
+  nextAt?: number;
 }
 
 /** What a venue's book says now, by coin. */
@@ -292,6 +295,7 @@ export type ToWorker =
   | { t: 'move'; id: number; account: string; order: OpenOrder; price: number }
   | { t: 'leverage'; id: number; account: string; coin: string; leverage: number; cross: boolean }
   | { t: 'exits'; id: number; account: string; coin: string; tp: number | null; sl: number | null }
+  | { t: 'margin'; id: number; account: string; coin: string; usd: number }
   | { t: 'flatten'; id: number; account: string | null; coin: string | null; guards: Guards }
   | { t: 'history'; id: number; account: string }
   | { t: 'algo'; id: number; spec: AlgoSpec; guards: Guards }
@@ -301,6 +305,8 @@ export type FromWorker =
   | { t: 'accounts'; accounts: AccountRef[] }
   | { t: 'state'; account: string; state: AccountState }
   | { t: 'link'; venue: Venue; network: Network; link: Link }
+  /** How long the exchange's socket took to answer a ping, ms. */
+  | { t: 'rtt'; venue: Venue; network: Network; ms: number }
   | { t: 'books'; venue: Venue; network: Network; books: Books }
   | { t: 'depth'; venue: Venue; network: Network; coin: string; bids: [number, number][]; asks: [number, number][] }
   | { t: 'markets'; venue: Venue; network: Network; markets: MarketInfo[] }

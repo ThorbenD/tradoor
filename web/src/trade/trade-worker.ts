@@ -344,6 +344,8 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       return act(m.account, (c) => c.leverage(m.coin, m.leverage, m.cross));
     case 'exits':
       return act(m.account, (c) => c.exits(m.coin, m.tp, m.sl));
+    case 'margin':
+      return act(m.account, (c) => (c.margin ? c.margin(m.coin, m.usd) : Promise.resolve('Adding margin is not available on this exchange in tradoor yet')));
     case 'flatten': {
       // One account, or the kill switch: every account that trades. Its algos stop first.
       if (!m.coin) await runner.stopAccount(m.account);

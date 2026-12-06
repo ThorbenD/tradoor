@@ -41,6 +41,8 @@ export interface Conn {
   move(order: OpenOrder, price: number): Promise<string | null>;
   leverage(coin: string, leverage: number, cross: boolean): Promise<string | null>;
   exits(coin: string, tp: number | null, sl: number | null): Promise<string | null>;
+  /** USD added to an isolated position's margin; absent where tradoor cannot do it on that exchange. */
+  margin?(coin: string, usd: number): Promise<string | null>;
   flatten(coin: string | null, guards: Guards): Promise<string | null>;
   history(): Promise<PastOrder[]>;
   /** The smallest step a price may move at that price. */

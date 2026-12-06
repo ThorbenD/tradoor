@@ -23,7 +23,8 @@ import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
-import { liqOf, placeOf, trade } from './client';
+import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
+import { isGuard } from './protect';
 import { coins, pct, price, usd } from './format';
 import { isExit, type AccountRef, type AlgoState, type Fill } from './protocol';
 
@@ -40,9 +41,19 @@ const DAY = 86_400_000;
  * stop, a scale's orders, a basket's legs, drawn dashed as previews on the
  * coin's chart. A line dragged moves the field it came from (`move`).
  */
-export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | 'sl' | 'buy' | 'sell'; field?: string };
+/** `box`: its words in a box of its colour, as a position's are (a ladder's average). `tag: false`: no price on the axis. */
+export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | 'sl' | 'buy' | 'sell'; field?: string; box?: boolean; tag?: boolean };
 export type Draft = { account: AccountRef; coin: string; lines: DraftLine[]; move?: (field: string, price: number) => void };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
+
+/** Fills on one side within the same minute (a ladder swept at once) stand as one badge with their
+ *  count; a click opens them into a column of their own, another closes it. By group key. */
+const [openFills, setOpenFills] = createSignal<ReadonlySet<string>>(new Set());
+export function toggleFills(key: string): void {
+  const next = new Set(openFills());
+  if (!next.delete(key)) next.add(key);
+  setOpenFills(next);
+}
 
 /** A form's preview, by the form's own key; null takes it away. */
 export function setDraft(key: string, d: Draft | null): void {
@@ -52,6 +63,18 @@ export function setDraft(key: string, d: Draft | null): void {
   else if (key in all) delete all[key];
   else return;
   setDrafts(all);
+}
+
+/** Order lines let go at a new price, drawn there until the exchange shows the order moved (or 4 s
+ *  pass): no jump back to the old price while the move is on its way. */
+const moving = new Map<string, { price: number; until: number }>();
+let redraw: (() => void) | null = null;
+
+/** An order line held where it was dropped; null lets it go back (a refused move). */
+export function holdMove(oid: string, price: number | null): void {
+  if (price === null) moving.delete(oid);
+  else moving.set(oid, { price, until: Date.now() + 4_000 });
+  redraw?.();
 }
 
 /** A preview line let go somewhere: its form's field takes the price. */
@@ -82,15 +105,34 @@ export function startChartLive(): void {
     const [now, setNow] = createSignal(Date.now());
     setInterval(() => setNow(Date.now()), 10_000);
     let pending: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    // While a button is held on a chart (a line being dragged, the chart panned), the lines are not
+    // sent again: the engine would put a dragged line back where the page last had it, under the
+    // pointer that holds it. They catch up the moment it is let go.
+    let down = false;
+    const draw = () => down || setLiveShapes(build(index()));
+    redraw = () => setLiveShapes(build(index()));
+    addEventListener('pointerdown', (e) => (down = e.target instanceof Element && !!e.target.closest('.canvasbox')), true);
+    for (const up of ['pointerup', 'pointercancel'] as const) addEventListener(up, () => down && ((down = false), redraw?.()), true);
+    let lastDrafts = untrack(drafts);
     createEffect(() => {
       // Read here so the effect runs again on any of them.
-      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts()];
+      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), openFills()];
       void inputs;
+      // A preview being set up is drawn on the next frame: it follows the wheel and the mouse as a drawing does.
+      if (drafts() !== lastDrafts) {
+        lastDrafts = drafts();
+        clearTimeout(pending);
+        pending = undefined;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(draw);
+        return;
+      }
       // A position's mark moves many times a second: drawn again at most four times a second.
       if (pending) return;
       pending = setTimeout(() => {
         pending = undefined;
-        setLiveShapes(build(index()));
+        draw();
       }, 250);
     });
   });
@@ -120,13 +162,35 @@ const span = (from: number, to: number, at: number, label: string, color: string
   style: { color, width, dash, textColor: color, ...(back ? { textBg: back } : {}) },
 });
 
-/** A fill: an arrow under its bar for a buy, over it for a sell (the engine puts it at the bar's low or high, `atBar`). */
-const arrow = (time: number, at: number, buy: boolean, color: string): Shape => ({
+/** A fill at its bar, under it for a buy and over it for a sell (`atBar`): an arrow, a B or an S, or its
+ *  price in a box (`badge`). The engine stacks those on one bar in a column. */
+const arrow = (time: number, at: number, buy: boolean, color: string, marks: FillMarks): Shape => ({
   kind: buy ? 'markup' : 'markdown',
   points: [{ time, price: at }],
-  label: null,
-  style: { color, atBar: true },
+  label: marks === 'badges' ? (buy ? 'B' : 'S') : marks === 'quote' ? price(at) : null,
+  style: { color, atBar: true, ...(marks === 'arrows' ? {} : { badge: true }) },
 });
+
+/** A line's name in a box of the line's own colour, its words black or white: a limit order's, as a position's. */
+const solid = (s: Shape): Shape => ({ ...s, style: { ...s.style, textBg: String(s.style.color), textColor: ink(String(s.style.color)) } });
+
+/** Black or white, whichever reads on a colour (#rrggbb): the words in a position's box. */
+const ink = (color: string): string => {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return '#000000';
+  const [r, g, b] = [0, 1, 2].map((i) => parseInt(color.slice(1 + i * 2, 3 + i * 2), 16) / 255);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.4 ? '#000000' : '#ffffff';
+};
+
+/** A position's line: dotted, its side, size and P&L in a box of its colour at the left, its price a tag on the axis (`compact`). */
+const entryLine = (at: number, label: string, color: string): Shape => ({
+  kind: 'horizontal',
+  points: [{ time: Date.now(), price: at }],
+  label,
+  style: { color, width: 1, dash: 'dashed', textColor: ink(color), priceLabels: true, compact: true, textBg: color },
+});
+
+/** Amounts as they may be shown: hidden behind stars for a shared screen. */
+const HIDDEN = '★★★';
 
 /** A line a drag acts on: what it is, for whom, and what ChartPanel does when it is let go. */
 const handle = (s: Shape, live: Record<string, string | number>): Shape => ({ ...s, style: { ...s.style, ...live } });
@@ -134,7 +198,34 @@ const handle = (s: Shape, live: Record<string, string | number>): Shape => ({ ..
 const live = (a: AlgoState) => a.status === 'running' || a.status === 'paused';
 const KIND: Record<string, string> = { chase: 'Chase', twap: 'TWAP', scale: 'Scale', swarm: 'Swarm', when: 'When' };
 
+// The lines' ids, by what each is (its order, its position, its fills, its preview's field), not by where it
+// falls in the list: as a TWAP runs, fills and orders come and go, and by place the line under the pointer
+// changed id under it, so its hover box went off and on and a line let go was looked up as another.
+const ids = new Map<string, number>();
+let nextId = 0;
+const withIds = (list: Shape[]): Shape[] => {
+  const used = new Set<string>();
+  return list.map((shape, i) => {
+    const st = shape.style;
+    let key = st.live ? `${st.live}|${st.account ?? ''}|${st.coin ?? ''}|${st.oid ?? ''}|${st.fills ?? ''}|${st.draft ?? ''}|${st.field ?? ''}` : `#${i}`;
+    while (used.has(key)) key += '+';
+    used.add(key);
+    let id = ids.get(key);
+    if (id === undefined) {
+      if (nextId >= 999_999) ids.clear(), (nextId = 0);
+      ids.set(key, (id = -2_000_000 - nextId++));
+    }
+    return { ...shape, id };
+  });
+};
+
 function build(index: Map<string, string[]>): Record<string, Shape[]> {
+  const out = drawn(index);
+  for (const m of Object.keys(out)) out[m] = withIds(out[m]!);
+  return out;
+}
+
+function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   const out: Record<string, Shape[]> = {};
   if (!index.size) return out;
   const now = Date.now();
@@ -168,7 +259,11 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   for (const [key, d] of Object.entries(drafts())) {
     const markets = index.get(`${d.account.venue}-perp|${d.coin}|${d.account.network}`) ?? index.get(`${d.account.venue}-perp|${d.coin}|mainnet`);
     if (!markets) continue;
-    const list = d.lines.filter((l) => l.price > 0).map((l) => handle(level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1), { live: 'draft', draft: key, field: l.field ?? '' }));
+    const list = d.lines.filter((l) => l.price > 0).map((l) => {
+      const shape = level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1);
+      if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
+      return handle(l.box ? solid(shape) : shape, { live: 'draft', draft: key, field: l.field ?? '' });
+    });
     for (const m of markets) (out[m] ??= []).push(...list);
   }
   return out;
@@ -184,9 +279,30 @@ function shapesOf(
 ): Shape[] {
   const out: Shape[] = [];
   const dec = trade.markets()[placeOf(a)]?.get(coin)?.szDecimals ?? 4;
+  const { fills, hide, noFills } = chartPrefs();
+  const amt = (sz: number) => (hide ? HIDDEN : coins(sz, dec));
   const ahead = c.now + AHEAD;
-  // Fills first, so the lines are drawn over them.
-  for (const f of recent.filter((x) => x.coin === coin).slice(0, FILLS)) out.push(arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear));
+  // Fills first, so the lines are drawn over them: a minute's fills on one side one mark with its count until opened.
+  const groups = new Map<string, Fill[]>();
+  // Off from the chart's right-click menu: none at all.
+  for (const f of noFills ? [] : recent.filter((x) => x.coin === coin).slice(0, FILLS)) {
+    const key = `${a.id}|${coin}|${f.buy ? 'b' : 's'}|${Math.floor(f.time / 60_000)}`;
+    groups.set(key, [...(groups.get(key) ?? []), f]);
+  }
+  for (const [key, list] of groups) {
+    const f = list[0]!;
+    const color = f.buy ? c.bull : c.bear;
+    // One shape for fills on the chart, never an arrow beside a box: arrows are each a fill, a column on a
+    // busy bar; a box (B S, or the price) is a minute's fills with their count, at their average, until clicked open.
+    if (list.length === 1 || fills === 'arrows') for (const g of list) out.push(arrow(g.time, g.price, g.buy, color, fills));
+    else if (!openFills().has(key)) {
+      const size = list.reduce((sum, g) => sum + g.size, 0);
+      const avg = size > 0 ? list.reduce((sum, g) => sum + g.price * g.size, 0) / size : f.price;
+      const mark = arrow(f.time, avg, f.buy, color, fills);
+      out.push(handle({ ...mark, label: `${mark.label} ×${list.length}` }, { live: 'fills', fills: key }));
+    }
+    else for (const g of list) out.push(handle(arrow(g.time, g.price, g.buy, color, fills), { live: 'fills', fills: key }));
+  }
 
   const p = s.positions.find((x) => x.coin === coin && x.size !== 0);
   if (p) {
@@ -194,20 +310,36 @@ function shapesOf(
     // The mark, from what the position is up or down: the account's own exchange's price, not the chart's.
     const mark = p.entry + p.pnl / p.size;
     // Only what matters at a glance: the side, the size, how it stands. The price is on the axis.
-    out.push(handle(level(p.entry, `${p.size > 0 ? 'Long' : 'Short'} ${coins(p.size, dec)} · ${usd(p.pnl, true)} (${pct(p.roe)})${c.who}`, tone, 'dashed', 1.5), { live: 'entry', account: a.id, coin, mark, long: p.size > 0 ? 1 : 0, entry: p.entry, size: p.size, margin: p.margin }));
+    const how = hide ? HIDDEN : `${coins(p.size, dec)} · ${usd(p.pnl, true)} (${pct(p.roe)})`;
+    out.push(handle(entryLine(p.entry, `${p.size > 0 ? '▲ LONG' : '▼ SHORT'} ${how}${c.who}`, tone), { live: 'entry', account: a.id, coin, mark, long: p.size > 0 ? 1 : 0, entry: p.entry, size: p.size, margin: p.margin }));
     const liq = liqOf(a, p);
     // Where it is anywhere near: a line far off the chart only squeezes its scale.
     if (liq && liq > 0 && Math.abs(liq - p.entry) / p.entry < 0.5) out.push(level(liq, `Liq.${p.liquidation ? '' : ' est.'}${c.who}`, c.warn, 'dashed'));
   }
 
+  // Orders of one kind at one price (a ladder's stops, say) are one line: their total, how many, and a
+  // drag moves them all. Drawn one by one they lie on each other and only the last one's size shows.
+  const lines = new Map<string, { at: number; name: string; tone: string; exit: boolean; tp: boolean; size: number; oids: string[] }>();
   for (const o of s.orders.filter((x) => x.coin === coin)) {
-    const at = o.trigger ?? o.price;
+    const shown = o.trigger ?? o.price;
+    const held = moving.get(String(o.oid));
+    if (held && (Date.now() > held.until || Math.abs(shown - held.price) <= shown * 1e-6)) moving.delete(String(o.oid));
+    const at = moving.get(String(o.oid))?.price ?? shown;
     if (!(at > 0)) continue;
-    if (isExit(o) || o.trigger !== null) {
-      const tp = /take profit/i.test(o.kind);
-      const label = o.reduceOnly ? `${tp ? 'TP' : 'SL'} ${coins(o.size, dec)}` : `Stop ${o.buy ? 'buy' : 'sell'} ${coins(o.size, dec)}`;
-      out.push(handle(level(at, `${label}${c.who}`, o.reduceOnly ? (tp ? c.bull : c.bear) : o.buy ? c.bull : c.bear, 'dotted'), { live: 'order', account: a.id, coin, oid: String(o.oid) }));
-    } else out.push(handle(level(at, `${o.buy ? 'Buy' : 'Sell'} ${coins(o.size, dec)}${c.who}`, o.buy ? c.bull : c.bear, 'dashed'), { live: 'order', account: a.id, coin, oid: String(o.oid) }));
+    const exit = isExit(o) || o.trigger !== null;
+    const tp = /take profit/i.test(o.kind);
+    const name = !exit ? (o.buy ? 'Buy' : 'Sell') : isGuard(a.id, coin, o.trigger) ? 'Liq guard' : o.reduceOnly ? (tp ? 'TP' : 'SL') : `Stop ${o.buy ? 'buy' : 'sell'}`;
+    const tone = exit && o.reduceOnly ? (tp ? c.bull : c.bear) : o.buy ? c.bull : c.bear;
+    const key = `${name}|${o.buy}|${at}`;
+    const line = lines.get(key);
+    if (line) line.size += o.size, line.oids.push(String(o.oid));
+    else lines.set(key, { at, name, tone, exit, tp, size: o.size, oids: [String(o.oid)] });
+  }
+  for (const l of lines.values()) {
+    const shape = level(l.at, `${l.name} ${amt(l.size)}${l.oids.length > 1 ? ` ×${l.oids.length}` : ''}${c.who}`, l.tone, 'dashed');
+    // A closing order knows its position: dragged, it says what the position makes or loses where it is.
+    const of: Record<string, string | number> = l.exit && p ? { exit: l.tp ? 'tp' : 'sl', entry: p.entry, size: p.size, margin: p.margin, long: p.size > 0 ? 1 : 0 } : {};
+    out.push(handle(l.exit ? shape : solid(shape), { live: 'order', account: a.id, coin, oid: l.oids.join(','), name: l.name, at: l.at, ...of }));
   }
 
   const book = trade.books()[placeOf(a)]?.[coin];
@@ -215,10 +347,9 @@ function shapesOf(
   for (const x of algos.filter((y) => y.spec.coin === coin)) {
     const sp = x.spec;
     const side = sp.buy ? 'buy' : 'sell';
-    const done = `${coins(x.filled, dec)} / ${coins(sp.size, dec)}`;
     if (sp.kind === 'when') {
       // A price it waits for, on this coin: a line at the level.
-      for (const k of sp.conditions) if (k.kind === 'price' && k.coin === coin) out.push(level(k.value, `When ${k.above ? 'over' : 'under'}: ${side} ${coins(sp.size, dec)}${c.who}`, c.accent, 'dotted'));
+      for (const k of sp.conditions) if (k.kind === 'price' && k.coin === coin) out.push(level(k.value, `When ${k.above ? 'over' : 'under'}: ${side} ${amt(sp.size)}${c.who}`, c.accent, 'dashed'));
       continue;
     }
     // Where it has got: at what it filled at so far, or where it is working (a chase's price), or the book's middle.
@@ -226,9 +357,16 @@ function shapesOf(
     const at = x.avg > 0 ? x.avg : working > 0 ? working : mid;
     if (!(at > 0)) continue;
     const end = sp.kind === 'twap' ? x.started + sp.minutes * 60_000 : sp.kind === 'chase' && sp.minutes > 0 ? x.started + sp.minutes * 60_000 : ahead;
+    // Its time on the chart, from its start to its end, at what it has filled at: named in a box so it
+    // reads over the candles, short: how much is done, at what average, a TWAP's slices (the Trade
+    // panel counts down to the next); another's own words (where a chase follows).
+    const filled = `${sp.size > 0 ? Math.round((x.filled / sp.size) * 100) : 0}% filled`;
     const avg = x.avg > 0 ? ` · avg ${price(x.avg)}` : '';
-    // Its time on the chart, from its start to its end: how far through it is, where it filled.
-    out.push(span(x.started, Math.max(end, c.now), at, `${KIND[sp.kind] ?? sp.kind} ${side} ${done}${avg} · ${x.detail}${c.who}`, c.accent, 'solid', 2));
+    const more = sp.kind === 'twap' ? ` · ${x.lotsDone}/${x.lotsTotal} slices` : x.detail ? ` · ${x.detail}` : '';
+    // The thick line is its time; its words go on a level at the same price, in a box at the right edge as
+    // an order's are: a line's own label sits at its middle, under the price scale when its end is still to come.
+    out.push(span(x.started, Math.max(end, c.now), at, '', c.accent, 'solid', 2));
+    out.push(solid(level(at, `${KIND[sp.kind] ?? sp.kind} ${side} ${filled}${avg}${more}${c.who}`, c.accent, 'dashed')));
     if (sp.kind === 'twap' && sp.bounds) {
       out.push(span(x.started, end, sp.bounds.low, `TWAP low ${price(sp.bounds.low)}`, c.accent, 'dotted'));
       out.push(span(x.started, end, sp.bounds.high, `TWAP high ${price(sp.bounds.high)}`, c.accent, 'dotted'));

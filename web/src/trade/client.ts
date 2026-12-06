@@ -30,6 +30,8 @@ const [books, setBooks] = createSignal<Partial<Record<Place, Books>>>({});
 const [markets, setMarkets] = createSignal<Partial<Record<Place, Map<string, MarketInfo>>>>({});
 /** Why an exchange's markets have not come, by place, while it will not start. */
 const [down, setDown] = createSignal<Partial<Record<Place, string>>>({});
+/** The last ping to each exchange's socket, ms. */
+const [rtts, setRtts] = createSignal<Partial<Record<Place, number>>>({});
 const [activity, setActivity] = createSignal<Activity[]>([]);
 const [vault, setVault] = createSignal<VaultState>({ kind: 'device', locked: false, autoLock: 0 });
 const [guards, setGuardsSignal] = createSignal<Guards>(readGuards());
@@ -61,6 +63,7 @@ export function start(): Worker {
   if ((readJson('tradeBinds') as object | null) && Object.keys(readJson('tradeBinds') as object).length) void import('./hotkeys');
   // Its orders, positions and algorithms on the charts of their own exchange and coin.
   void import('./chart-live').then((m) => m.startChartLive());
+  void import('./protect').then((m) => m.startProtect());
   // Their trades in the journal, for a browser signed in with Telegram.
   void import('./journal-sync').then((m) => m.startJournalSync());
   const abs = (u: string) => new URL(u, location.href).href;
@@ -80,6 +83,9 @@ export function start(): Worker {
         return;
       case 'link':
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));
+        return;
+      case 'rtt':
+        setRtts((r) => ({ ...r, [`${m.venue}:${m.network}`]: m.ms }));
         return;
       case 'books':
         setBooks((b) => ({ ...b, [`${m.venue}:${m.network}`]: { ...m.books } }));
@@ -143,6 +149,9 @@ const err = async (p: Promise<{ error: string | null }>) => (await p).error;
 
 /** The networks one may trade on: testnet alone until the order system has been tried in full. */
 export const NETWORKS: readonly Network[] = ['testnet'];
+
+/** Settings asked to open on adding an account (a Trade panel's account menu), not on the list. */
+export const [addAccountAsked, askAddAccount] = createSignal(false);
 const allowed = (n: Network) => NETWORKS.includes(n);
 const TESTNET_ONLY = 'Testnet only for now';
 
@@ -213,6 +222,7 @@ export const cancel = (account: string, orders: { coin: string; oid: number }[])
 export const move = (account: string, o: OpenOrder, price: number) => err(ask((id) => ({ t: 'move', id, account, order: o, price })));
 export const leverage = (account: string, coin: string, lev: number, cross: boolean) => err(ask((id) => ({ t: 'leverage', id, account, coin, leverage: lev, cross })));
 export const exits = (account: string, coin: string, tp: number | null, sl: number | null) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl })));
+export const addMargin = (account: string, coin: string, usd: number) => err(ask((id) => ({ t: 'margin', id, account, coin, usd })));
 /** One account's coin, one account, or with `account` null the kill switch: every account. */
 export const flatten = (account: string | null, coin: string | null) => err(ask((id) => ({ t: 'flatten', id, account, coin, guards: guards() })));
 /** Starts an algorithm; the reason it may not, or null. */
@@ -272,7 +282,7 @@ export function coinOfMarket(market: string, known: Map<string, MarketInfo> | un
   return k && known.has(k) ? k : null;
 }
 
-export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths };
+export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths, rtts };
 
 // How a position closes from the positions list: the parts offered (as percentages of it) and
 // whether a close asks first. Kept in this browser.
@@ -282,6 +292,8 @@ export const DEFAULT_PARTS = [10, 25, 50, 75, 100];
 interface ClosePrefs {
   confirm: boolean;
   parts: number[];
+  /** The circuit breaker in the top bar. */
+  breaker: boolean;
 }
 
 /** Whole percentages from 1 to 100, each once, smallest first; the defaults if none are left. */
@@ -293,7 +305,7 @@ export function cleanParts(list: unknown): number[] {
 
 const readClose = (): ClosePrefs => {
   const j = readJson(CLOSE_KEY) as Partial<ClosePrefs> | null;
-  return { confirm: j?.confirm !== false, parts: cleanParts(j?.parts) };
+  return { confirm: j?.confirm !== false, parts: cleanParts(j?.parts), breaker: j?.breaker !== false };
 };
 
 const [closing, setClosing] = createSignal<ClosePrefs>(readClose());
@@ -305,6 +317,34 @@ export function setClosePrefs(p: Partial<ClosePrefs>): void {
   next.parts = cleanParts(next.parts);
   setClosing(next);
   writePref(CLOSE_KEY, JSON.stringify(next));
+}
+
+// How the order system draws on the chart: kept in app/ui, so the chart's menu can switch fills off
+// without loading the order system.
+export { chartPrefs, setChartPrefs, type ChartPrefs, type FillMarks } from '../app/ui';
+
+// Liquidation protection (trade/protect): on by default. Distances and the part closed in percent.
+const PROTECT_KEY = 'protect';
+export interface ProtectPrefs {
+  on: boolean;
+  /** The guard stop's distance before liquidation. */
+  buffer: number;
+  warn: number;
+  act: number;
+  action: 'reduce' | 'margin' | 'close' | 'none';
+  /** USD a margin step adds to an isolated position, from what is free. */
+  addUsd: number;
+  /** The share of the position a reduce closes, and how many times at most while it stays near. */
+  part: number;
+  times: number;
+}
+export const DEFAULT_PROTECT: ProtectPrefs = { on: true, buffer: 1, warn: 5, act: 2, action: 'reduce', part: 25, times: 3, addUsd: 50 };
+const [protecting, setProtecting] = createSignal<ProtectPrefs>({ ...DEFAULT_PROTECT, ...((readJson(PROTECT_KEY) as Partial<ProtectPrefs> | null) ?? {}) });
+export const protectPrefs = protecting;
+export function setProtectPrefs(p: Partial<ProtectPrefs>): void {
+  const next = { ...protecting(), ...p };
+  setProtecting(next);
+  writePref(PROTECT_KEY, JSON.stringify(next));
 }
 
 /**

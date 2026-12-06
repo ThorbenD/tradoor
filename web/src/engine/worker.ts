@@ -721,7 +721,8 @@ class Slot {
     for (const off of this.liquidationOff.splice(0)) off();
     this.liquidationMarkets = markets;
     this.engine.clear_liquidations();
-    if (!symbol) return;
+    // A testnet chart has no liquidation feed; the mainnet's would be another market's.
+    if (!symbol || symbol.endsWith('_TESTNET')) return;
     const ticker = serverTicker(symbol);
     // The server's feed carries every exchange it follows; without it, the chart's own sockets.
     let direct = false;

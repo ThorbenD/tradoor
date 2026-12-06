@@ -557,6 +557,8 @@ pub struct DrawingStyle {
     pub axis: Option<u8>,
     /// An arrow mark drawn at its bar rather than its price: under the low pointing up, over the high pointing down.
     pub at_bar: bool,
+    /// An arrow mark drawn as its label in a box of its colour (a fill's B or S, or its price) instead of an arrow.
+    pub badge: bool,
     // Positions.
     pub profit_fill: Option<Color>,
     pub stop_fill: Option<Color>,
@@ -643,6 +645,7 @@ impl DrawingStyle {
             "logLevels" => self.fib.log = flag(),
             "axis" => self.axis = value.bytes().next(),
             "atBar" => self.at_bar = flag(),
+            "badge" => self.badge = flag(),
             "profitFill" => self.profit_fill = color(),
             "stopFill" => self.stop_fill = color(),
             "profitLine" => self.profit_line = color(),
@@ -1511,9 +1514,27 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 // A fill's arrow at its bar: slim, a fine stem under a small head, out of the candles' way.
                 DrawingKind::MarkUp | DrawingKind::MarkDown if style.at_bar => {
                     let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
-                    let s = if kind == DrawingKind::MarkUp { 1.0 } else { -1.0 };
-                    frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
-                    stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
+                    let up = kind == DrawingKind::MarkUp;
+                    match (&d.shape.label, style.badge) {
+                        // A badge: its words in a box of its colour, a little softer, pointing at its bar: under the low for a buy, over the high for a sell.
+                        (Some(text), true) => {
+                            // A shield: a box, then a point the box's width toward the bar; its words in the box.
+                            let (s, h) = (if up { 1.0 } else { -1.0 }, font + 4.0);
+                            let w = text.chars().count() as f32 * font * 0.62 + 8.0;
+                            let (edge, top) = (y + 5.0 * s, if up { y + 5.0 } else { y - 5.0 - h });
+                            frame.rect(x - w / 2.0, top, w, h, c);
+                            frame.triangle((x - w / 2.0, edge), (x + w / 2.0, edge), (x, y), c);
+                            frame.text(x, top + h / 2.0, text.clone(), c.contrast_text(), Align::Center, Baseline::Middle, font, None, Some(plot));
+                            if let Some(t) = frame.texts.last_mut() {
+                                t.bold = true;
+                            }
+                        }
+                        _ => {
+                            let s = if up { 1.0 } else { -1.0 };
+                            frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
+                            stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
+                        }
+                    }
                 }
                 DrawingKind::MarkUp | DrawingKind::MarkDown => {
                     let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
@@ -1535,7 +1556,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                     frame.text(x, y - 9.0, fp(prices[0]), color.contrast_text(), Align::Center, Baseline::Bottom, font, Some(color), Some(plot));
                 }
             }
-            if let (Some(text), false) = (&d.shape.label, kind == DrawingKind::PriceLabel) {
+            if let (Some(text), false) = (&d.shape.label, kind == DrawingKind::PriceLabel || style.at_bar) {
                 label(frame, x + 12.0, y - 16.0, text.clone(), Align::Left, Baseline::Middle);
             }
         }
@@ -1548,21 +1569,20 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 stroke(frame, (a.0, plot.y), (a.0, plot.bottom()), width, color, dash);
             }
             if style.label_right && kind == DrawingKind::Horizontal {
-                // Name and price as one, at the right end, by the price axis.
-                let text = match (&d.shape.label, style.price_labels) {
-                    (Some(t), true) if !t.is_empty() => format!("{t}  {}", fp(prices[0])),
-                    (Some(t), false) => t.clone(),
-                    (_, true) => fp(prices[0]),
-                    _ => String::new(),
-                };
-                if !text.is_empty() {
-                    label(frame, plot.right() - 6.0, a.1 - 3.0, text, Align::Right, Baseline::Bottom);
+                // A trading line's name at its right end, by the price axis; its price is a tag on the axis.
+                if let Some(text) = d.shape.label.as_ref().filter(|t| !t.is_empty()) {
+                    label(frame, plot.right() - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
                 }
             } else {
                 if let Some(text) = &d.shape.label {
-                    label(frame, plot.x + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom);
+                    // A position's label (compact) sits in a box of its own.
+                    match (style.compact, kind == DrawingKind::Horizontal) {
+                        (true, true) => frame.boxed(plot.x + 12.0, a.1 - 4.0, text.clone(), text_color, Align::Left, Baseline::Bottom, font, style.text_bg.unwrap_or(color), Some(plot)),
+                        _ => label(frame, plot.x + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom),
+                    }
                 }
-                if style.price_labels {
+                // A compact level (a position's) has its price as a tag on the axis instead.
+                if style.price_labels && !style.compact {
                     frame.text(plot.right() - 4.0, a.1 - 2.0, fp(prices[0]), text_color, Align::Right, Baseline::Bottom, font, None, Some(plot));
                 }
             }
@@ -1932,7 +1952,8 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
         _ => {}
     }
 
-    if d.selected {
+    // The order system's lines (named at the right, by the price scale) are picked only while held: no handle dot.
+    if d.selected && !d.shape.style.label_right {
         for (i, p) in handles(d).into_iter().enumerate() {
             if square_handle(d.shape.kind, i) {
                 frame.rect(p.0 - 4.5, p.1 - 4.5, 9.0, 9.0, theme.drawing_selected);

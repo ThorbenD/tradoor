@@ -6,7 +6,7 @@
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import { watchPixels } from '../lib/pixel-size';
-import { pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
+import { chartPrefs, setChartPrefs, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
@@ -691,20 +691,28 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // Not over an alert's line: its own label is there, with its own delete.
   // A ratio is no market an alert can watch: no clock on its axis.
   const clock = () => (isRatio(market()) || replayPicking() ? null : (overClock() ?? (tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null)));
+  // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
+  // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
+  const liveList = () => (liveShapes()[market()] ?? []).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+  const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
+  const liveShape = (id: number) => liveById().get(id);
+  /** An order's or a preview's line under the pointer: it moves when held, so the pointer is a hand. */
+  const overLiveLine = () => /^(order|draft)$/.test(String(liveShape(legend()?.live?.id ?? 0)?.style.live));
+  const [grabbing, setGrabbing] = createSignal(false);
   /** The order system's entry line under the pointer, or under the TP / SL buttons the pointer is on. */
   const [overEntry, setOverEntry] = createSignal<{ id: number; y: number } | null>(null);
   const hoveredEntry = () => {
     const h = overEntry() ?? legend()?.live ?? null;
-    const s = h && (liveShapes()[market()] ?? [])[-2_000_000 - h.id]?.style;
+    const s = h && liveShape(h.id)?.style;
     return h && s?.live === 'entry' ? h : null;
   };
   /** A TP or SL dragged out of the entry line: where it is, and the price there. */
-  const [exitDrag, setExitDrag] = createSignal<{ side: 'tp' | 'sl'; y: number; text: string } | null>(null);
+  const [exitDrag, setExitDrag] = createSignal<{ side: 'tp' | 'sl'; y: number; from: number; text: string } | null>(null);
   const dragging = () => exitDrag() !== null;
   const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl', h: { id: number; y: number }) => {
     e.preventDefault();
     e.stopPropagation();
-    const style = (liveShapes()[market()] ?? [])[-2_000_000 - h.id]?.style;
+    const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
     if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null) }));
   };
@@ -779,6 +787,22 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // The training chart's card over a marked candle: made again when the pointer
   // reaches another candle, not with each frame's legend.
   const hoverTime = createMemo(() => (props.training && legend()?.cursor ? legend()!.time : null));
+  // A price picker that previews where it would go (the Scale tab's ladder) follows the pointer over this chart.
+  // The engine reports no cursor while the chart is dragged: the preview keeps where it was until the
+  // button is let go, or it would blink off and on as the chart moves. Off only when the pointer leaves.
+  let pickHover = false;
+  let held = false;
+  /** The press began on an order system line (an order, the position, a preview): it is not a price pick. */
+  let onLive = false;
+  /** An order system line picked for its drag, to be let go with the button. */
+  let picked: number | null = null;
+  createEffect(() => {
+    const pick = pricePick();
+    const at = legend()?.cursor?.price;
+    if (!pick?.hover) return;
+    if (at && at > 0) (pickHover = true), pick.hover(at);
+    else if (pickHover && !held) (pickHover = false), pick.hover(null);
+  });
   const trainingCard = createMemo(() => {
     const t = hoverTime();
     return t === null ? null : props.training!.hover(t);
@@ -971,7 +995,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // The rail's eye can hide every indicator at once: only what is sent, the workspace keeps its own.
   createEffect(() => send({ t: 'hidden', id: sid, value: [props.panel.hidden, 'ema200', ...(chartView().hideIndicators ? [props.panel.studies, ...LAYERS.map((l) => l.id), 'bt', 'bt-trades'] : [])].filter(Boolean).join(',') }));
   // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
-  createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
+  // An order preview on this chart stands where the crosshair's level line would: that line steps aside until it is gone.
+  const previewing = createMemo(() => !chartView().hidePositions && (liveShapes()[market()] ?? []).some((d) => d.style.live === 'draft'));
+  createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme), previewing() ? 'chart/hcross=1' : ''].filter(Boolean).join(';') }));
   // 1: logarithmic, 2: upside down, 4: on the left.
   createEffect(() => send({ t: 'log', id: sid, value: +props.panel.log | (props.panel.invert ? 2 : 0) | (props.panel.axisLeft ? 4 : 0) }));
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
@@ -1032,7 +1058,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         ...(p ? patternParts(p).map((d, i) => ({ id: -1_000_000 - i, ...d, style: { ...d.style, locked: true } })) : []),
         ...(view.hidePositions ? [] : (traded()?.parts ?? [])).map((d, i) => ({ id: -3_000_000 - i, ...d, style: { ...d.style, locked: true } })),
         // The order system's lines that a drag acts on stay unlocked (`live`); the rest the pointer passes through.
-        ...(props.training?.overlay() ?? (view.hidePositions ? [] : liveShapes()[market()]) ?? []).map((d, i) => ({ id: -2_000_000 - i, ...d, style: { ...d.style, locked: !d.style.live } })),
+        ...(props.training?.overlay()?.map((d, i) => ({ id: -2_000_000 - i, ...d, style: { ...d.style, locked: !d.style.live } })) ??
+          (view.hidePositions ? [] : liveList().map(({ id, shape: d }) => ({ id, ...d, style: { ...d.style, locked: !d.style.live } })))),
       ],
     });
   });
@@ -1474,7 +1501,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
    * refusal leaves them where they were.
    */
   async function liveDrag(drawingId: number, at: number | undefined): Promise<void> {
-    const style = (liveShapes()[market()] ?? [])[-2_000_000 - drawingId]?.style;
+    const style = liveShape(drawingId)?.style;
     await (await import('../trade/live-drag')).dropLine(style, at);
     setLiveShapes({ ...liveShapes() });
   }
@@ -1489,9 +1516,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         else void createDrawing(e.kind, points, undefined, pane, engineKind(tool()) === e.kind ? tool() : e.kind);
         break;
       }
-      case 'selection':
-        setSelected(e.id);
+      case 'selection': {
+        // A group of fills clicked opens or closes; it is not picked as a drawing is.
+        const s = e.id !== null && e.id <= -2_000_000 && e.id > -3_000_000 ? liveShape(e.id)?.style : undefined;
+        if (s?.live === 'fills') void import('../trade/chart-live').then((m) => (m.toggleFills(String(s.fills)), setSelected(null)));
+        // An order's line is held and moved, never picked as a drawing is: no anchor dot on it.
+        else if (s?.live) setSelected(null);
+        else setSelected(e.id);
         break;
+      }
       case 'drawingChanged':
         if (e.id <= -2_000_000 && e.id > -3_000_000 && !props.training) void liveDrag(e.id, e.points[0]?.price);
         else void changeDrawing(e.id, { points: e.points });
@@ -2086,9 +2119,23 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           ref={box}
           class="canvasbox"
           classList={{ 'replay-picking': replayPicking(), 'price-picking': !!pricePick() }}
-          style={{ cursor: pricePick() ? 'crosshair' : cursor() }}
+          style={{ cursor: grabbing() ? 'grabbing' : overLiveLine() ? 'grab' : pricePick() ? 'crosshair' : cursor() }}
           onPointerDown={(e) => {
             if (e.button === 2) return;
+            held = true;
+            // An order's line held: a hand closing on it, and the band saying where it would go.
+            const lh = legend()?.live;
+            // A press on an order system line is the line's: the click does not go on to a price field.
+            onLive = !!lh;
+            const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
+            // The engine drags only a line already picked, so an order's or a preview's is picked as it is
+            // pressed (sent before the press itself) and let go again when the button is: no dot stays on it.
+            if ((ls?.live === 'order' || ls?.live === 'draft') && lh) send({ t: 'selected', id: sid, value: (picked = lh.id) });
+            if (ls?.live === 'order' && lh) {
+              setGrabbing(true);
+              const top = box.getBoundingClientRect().top;
+              void import('../trade/live-drag').then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag })));
+            }
             replayPress = local(e);
             box.setPointerCapture(e.pointerId);
             fingerLast = e.pointerType === 'touch';
@@ -2150,6 +2197,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('move', e);
           }}
           onPointerUp={(e) => {
+            held = false;
+            setGrabbing(false);
+            if (picked !== null) queueMicrotask(() => ((picked = null), send({ t: 'selected', id: sid, value: selected() })));
             if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
             dropHold();
             setHolding(null);
@@ -2158,11 +2208,20 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             const p = local(e);
             // A price field waiting for one: a click (not a drag, which still pans) fills it.
             const pick = pricePick();
-            const at = legend()?.cursor?.price;
-            if (pick && e.button === 0 && at && at > 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP) pick.set(at);
+            // The price under the click itself, asked of the engine: the crosshair's read-out comes a
+            // move behind, and is not there yet for a click straight after the pointer arrives.
+            if (pick && !onLive && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP) {
+              const shown = legend()?.cursor?.price;
+              void call('priceAt', { id: sid, y: p.y }).then((at) => {
+                const px = at && at > 0 ? at : shown;
+                if (px && px > 0 && pricePick() === pick) pick.set(px);
+              }, () => shown && shown > 0 && pick.set(shown));
+            }
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
+            held = false;
+            setGrabbing(false);
             dropHold();
             setHolding(null);
             keepCrosshair = false;
@@ -2184,6 +2243,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               setTool('');
               return;
             }
+            // A price picked for the ticket (a limit, the Scale tab's clicks) is taken back first; with none, the menu.
+            if (pricePick()?.clear?.()) return;
             const p = local(e);
             setDrawMenu(null);
             // On an alert's line or badge: that alert's own menu, not the chart's.
@@ -2352,10 +2413,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           <Show when={!props.training && hoveredEntry()}>
             {(h) => (
               <LiveEntry
-                shape={(liveShapes()[market()] ?? [])[-2_000_000 - h().id]}
+                shape={liveShape(h().id)}
                 market={market()}
                 y={h().y}
-                axisRight={(box?.clientWidth ?? 0) - plotRight()}
+                plotLeft={plotLeft()}
                 onEnter={() => setOverEntry(h())}
                 onLeave={() => dragging() || setOverEntry(null)}
                 onDrag={(e, side) => startExitDrag(e, side, h())}
@@ -2364,7 +2425,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={exitDrag()}>
             {(d) => (
-              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl' }} style={{ top: `${d().y}px`, left: `${plotLeft()}px`, width: `${axisX()}px` }}>
+              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, left: `${plotLeft()}px`, width: `${axisX()}px` }}>
                 <span>{tl(d().text)}</span>
               </div>
             )}
@@ -2727,6 +2788,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   {tl('Add indicator…')}
                 </button>
+                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade')}>
+                  <hr />
+                  {/* With a Trade panel open: its fills (arrows, B S boxes) shown or not on the charts. */}
+                  <button
+                    onClick={() => {
+                      setChartPrefs({ noFills: !chartPrefs().noFills });
+                      setMenu(null);
+                    }}
+                  >
+                    {chartPrefs().noFills ? tl('Show fills') : tl('Hide fills')}<span class="dim">{tl('arrows and boxes')}</span>
+                  </button>
+                </Show>
                 <hr />
                 <button
                   disabled={offline() !== null}

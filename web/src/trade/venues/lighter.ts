@@ -47,6 +47,8 @@ export class LighterHub implements Hub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private ping = 0;
+  /** When the last ping went, to time its answer. */
+  private pingAt = 0;
   private conns = new Map<string, LighterConn>();
   private followed = new Set<string>();
   private ladders = new Set<string>();
@@ -156,8 +158,10 @@ export class LighterHub implements Hub {
       for (const c of this.ladders) this.send({ type: 'subscribe', channel: `order_book/${this.byCoin.get(c)!.id}` });
       for (const c of this.conns.values()) c.subscribe();
       clearInterval(this.ping);
-      // A frame at least every two minutes keeps the socket.
-      this.ping = setInterval(() => this.send({ type: 'ping' }), 50_000) as unknown as number;
+      // A frame at least every two minutes keeps the socket; a ping every few seconds also times the line to it.
+      const ping = () => this.open() && ((this.pingAt = performance.now()), this.send({ type: 'ping' }));
+      ping();
+      this.ping = setInterval(ping, 5_000) as unknown as number;
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
@@ -169,6 +173,11 @@ export class LighterHub implements Hub {
   }
 
   private onMessage(m: any) {
+    if (m.type === 'pong') {
+      if (this.pingAt) this.env.say({ t: 'rtt', venue: 'lighter', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+      this.pingAt = 0;
+      return;
+    }
     const channel = String(m.channel ?? '');
     const [name, a] = channel.split(':');
     if (name === 'ticker') {

@@ -4,31 +4,73 @@
  * one is, so the chart's start-up code carries none of it.
  */
 import { toast } from '../lib/toasts';
-import { moveDraft } from './chart-live';
+import { holdMove, moveDraft } from './chart-live';
 import { exits, move, trade } from './client';
 import { tl, tlf } from '../lib/i18n';
 
 type Style = Record<string, string | number | boolean>;
-type Ghost = { side: 'tp' | 'sl'; y: number; text: string } | null;
+type Ghost = { side: 'tp' | 'sl'; y: number; from: number; text: string } | null;
 
-/** The dragged line's words: its price, what the position makes or loses there, and that on its margin. */
+/** The taker fee a closing order pays, as a fraction of its worth: Hyperliquid's base tier; Lighter's standard accounts pay none. */
+const feeOf = (account: unknown): number => (trade.accounts().find((a) => a.id === String(account))?.venue === 'hyperliquid' ? 0.00045 : 0);
+
+/** The dragged line's words: its price, what the position makes or loses there after the fee, and that on its margin. */
 const words = (side: 'tp' | 'sl', px: number | null, s: Style): string => {
   if (!px) return side.toUpperCase();
-  const pnl = (px - Number(s.entry)) * Number(s.size);
+  const size = Number(s.size);
+  const pnl = (px - Number(s.entry)) * size - Math.abs(size) * px * feeOf(s.account);
   const sign = pnl >= 0 ? '+' : '−';
   const margin = Number(s.margin);
   const roe = margin > 0 ? ` (${sign}${Math.abs((pnl / margin) * 100).toFixed(2)}%)` : '';
-  return `${side.toUpperCase()} ${px.toPrecision(6)} · ${sign}$${Math.abs(pnl).toLocaleString('en-US', { maximumFractionDigits: 2 })}${roe}`;
+  return `${side.toUpperCase()} ${px.toPrecision(6)} · ${tl(pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${sign}$${Math.abs(pnl).toLocaleString('en-US', { maximumFractionDigits: 2 })}${roe}`;
 };
 
 const said = (coin: unknown, what: string, no: string | null, at: number) =>
   toast(no ? { tone: 'warn', title: tlf('{0} not changed', coin), body: no } : { tone: 'info', title: tlf('{0} {1} set', coin, tl(what)), body: tlf('at {0}', at.toPrecision(6)) });
 
+/**
+ * An order's line held and dragged (the engine moves the line, and the move is sent when it is let go):
+ * a band from the position's entry, or from where the line was, to the pointer, saying where it would go:
+ * for a TP or SL what the position makes or loses there, for another order how far it moves.
+ */
+export async function dragOrder(o: { style: Style; from: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
+  const s = o.style;
+  const side = s.exit === 'tp' ? 'tp' : 'sl';
+  // The entry's height, from two prices on the scale: a TP's or SL's band starts at the position's entry.
+  const [p0, p1] = await Promise.all([o.priceAt(0), o.priceAt(100)]);
+  const entry = Number(s.entry);
+  const start = s.exit && p0 && p1 && p0 !== p1 && entry > 0 ? ((entry - p0) / (p1 - p0)) * 100 : o.from;
+  const say = (px: number | null) => {
+    if (s.exit) return words(side, px, s);
+    const was = Number(s.at);
+    if (!px || !(was > 0)) return String(s.name);
+    const d = ((px - was) / was) * 100;
+    return `${String(s.name)} ${px.toPrecision(6)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from where it was')}`;
+  };
+  o.show({ side: s.exit ? side : 'tp', y: o.from, from: start, text: say(Number(s.at) || null) });
+  let asked = 0;
+  const move = (m: PointerEvent) => {
+    const y = m.clientY - o.top;
+    o.show((g) => g && { ...g, y });
+    const n = ++asked;
+    void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: say(p) }));
+  };
+  const up = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    o.show(null);
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+}
+
 /** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go. */
 export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void }): void {
   const s = o.style;
   const mark = Number(s.mark);
-  o.show({ side: o.side, y: o.from, text: words(o.side, null, s) });
+  o.show({ side: o.side, y: o.from, from: o.from, text: words(o.side, null, s) });
   let asked = 0;
   const move = (m: PointerEvent) => {
     const y = m.clientY - o.top;
@@ -60,7 +102,8 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
  * moved. The caller draws the lines afresh after, so a refusal leaves them be.
  */
 export async function dropLine(s: Style | undefined, at: number | undefined): Promise<void> {
-  if (!s || !s.live || !(at && at > 0)) return;
+  // A fill's badge is clicked to open or close its group, never moved.
+  if (!s || !s.live || s.live === 'fills' || !(at && at > 0)) return;
   // A preview: its form's field moves; nothing is sent.
   if (s.live === 'draft') return s.field ? moveDraft(String(s.draft), String(s.field), at) : undefined;
   const account = String(s.account);
@@ -68,7 +111,15 @@ export async function dropLine(s: Style | undefined, at: number | undefined): Pr
     const gain = s.long ? at > Number(s.mark) : at < Number(s.mark);
     return said(s.coin, gain ? 'take profit' : 'stop', await exits(account, String(s.coin), gain ? at : null, gain ? null : at), at);
   }
-  const order = trade.states()[account]?.orders.find((x) => String(x.oid) === String(s.oid));
-  const no = order ? await move(account, order, at) : 'That order is gone';
+  // A line can be several orders at one price (a ladder's stops): they all move.
+  const ids = String(s.oid).split(',');
+  const orders = trade.states()[account]?.orders.filter((x) => ids.includes(String(x.oid))) ?? [];
+  // Drawn where it was let go while the move is on its way; back where it was if refused.
+  for (const o of orders) holdMove(String(o.oid), at);
+  let no: string | null = orders.length ? null : 'That order is gone';
+  for (const o of orders) {
+    const why = await move(account, o, at);
+    if (why) holdMove(String(o.oid), null), (no ??= why);
+  }
   if (no) toast({ tone: 'warn', title: tlf('{0} not changed', s.coin), body: no }, 10_000);
 }

@@ -3147,6 +3147,11 @@ impl Chart {
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
             drawing_tags.extend(drawings::profile_tags(&placed, t));
+            // A trading line's price, on the axis.
+            let s = &placed.shape.style;
+            if placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
+                drawing_tags.extend(placed.shape.points.first().map(|p| (p.price, s.color.unwrap_or(t.drawing))));
+            }
         }
         f.clip(Some(price.plot));
 
@@ -3190,7 +3195,8 @@ impl Chart {
         if let Some(slot) = hover_slot {
             let x = f.snap(self.time.x(slot as f64) as f32);
             f.dashed_line(x, 0.0, x, avail, 1.0, t.crosshair, 4.0, 4.0);
-            if let Some((_, cy)) = hover.filter(|(_, cy)| self.pane_at(*cy).is_some()) {
+            // An order preview on the chart (`chart/hcross`) stands in for the level line.
+            if let Some((_, cy)) = hover.filter(|(_, cy)| self.pane_at(*cy).is_some() && self.styles.of("chart", "hcross").number.is_none()) {
                 f.dashed_line(0.0, cy, plot_w, cy, 1.0, t.crosshair, 4.0, 4.0);
             }
         }
@@ -3772,9 +3778,14 @@ impl Chart {
         let precision = if index == 0 { self.precision() } else { 2 };
         // A fill's arrow at its bar: a little under the low, or over the high, whatever its price.
         if shape.style.at_bar && matches!(shape.kind, DrawingKind::MarkUp | DrawingKind::MarkDown) {
-            let bar = shape.points.first().and_then(|a| self.drawing_logical(shape, a.time)).and_then(|l| self.bar(l.round().max(0.0) as usize));
+            let at = |d: &DrawingShape| d.points.first().and_then(|a| self.drawing_logical(d, a.time)).map(f64::round);
+            let logical = at(shape);
+            let bar = logical.and_then(|l| self.bar(l.max(0.0) as usize));
             if let (Some(b), Some(p)) = (bar, points.first_mut()) {
-                p.1 = if shape.kind == DrawingKind::MarkUp { pane.scale.y(b.low) as f32 + 4.0 } else { pane.scale.y(b.high) as f32 - 4.0 };
+                // Several on one bar stand in a column, each a mark's height further out than those before it.
+                let stack = self.drawings.iter().take_while(|d| !std::ptr::eq(*d, shape)).filter(|d| d.kind == shape.kind && d.style.at_bar && at(d) == logical).count();
+                let out = 4.0 + stack as f32 * if shape.style.badge { 22.0 } else { 17.0 };
+                p.1 = if shape.kind == DrawingKind::MarkUp { pane.scale.y(b.low) as f32 + out } else { pane.scale.y(b.high) as f32 - out };
             }
         }
         let fit = if shape.kind == DrawingKind::Regression && shape.points.len() >= 2 { self.regression(shape, &pane.scale) } else { None };
@@ -6310,7 +6321,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trading_line_is_named_and_priced_at_its_right_end() {
+    fn a_trading_line_is_named_at_its_right_end_and_priced_on_the_axis() {
         let mut c = chart();
         let price = c.panes[0].scale.price(180.0);
         let mut line = DrawingShape::new(Some(-2_000_000), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price }]);
@@ -6319,7 +6330,9 @@ mod tests {
         c.set_drawings(vec![line]);
         let frame = c.render(1_800_000_000_000).clone();
         let t = frame.texts.iter().find(|t| t.text.starts_with("Long 0.01")).expect("the line's label");
-        assert!(t.align == Align::Right && t.text.ends_with(&format_price(price, Some(c.precision()))), "named and priced as one, at the right: {:?}", t.text);
+        let priced = format_price(price, Some(c.precision()));
+        assert!(t.align == Align::Right && !t.text.contains(&priced), "named at the right, without its price: {:?}", t.text);
+        assert!(frame.texts.iter().any(|x| x.text == priced && x.x > c.panes[0].plot.right()), "its price a tag on the axis");
     }
 
     #[test]
@@ -6963,6 +6976,22 @@ mod tests {
         let placed = c.place(&c.drawings[0], false).unwrap();
         let bar = c.bar(c.drawing_logical(&c.drawings[0], at.time).unwrap().round() as usize).unwrap();
         assert!((placed.points[0].1 - (c.panes[0].scale.y(bar.low) as f32 + 4.0)).abs() < 0.5, "under the low: {:?}", placed.points[0]);
+    }
+
+    #[test]
+    fn fills_on_one_bar_stand_in_a_column() {
+        let mut c = chart();
+        let at = c.anchor_at(300.0, 100.0).unwrap();
+        let mark = |badge: &str| {
+            let mut s = DrawingShape::new(Some(-5), DrawingKind::MarkDown, vec![at]);
+            s.style = DrawingStyle::from_pairs([("atBar", "1"), ("badge", badge)]);
+            s
+        };
+        c.set_drawings(vec![mark("1"), mark("1"), mark("1")]);
+        let y = |c: &Chart, i: usize| c.place(&c.drawings[i], false).unwrap().points[0].1;
+        assert!(((y(&c, 0) - y(&c, 1)) - 22.0).abs() < 0.5 && ((y(&c, 1) - y(&c, 2)) - 22.0).abs() < 0.5, "each badge a badge's height further over the high");
+        c.set_drawings(vec![mark("0"), mark("0")]);
+        assert!(((y(&c, 0) - y(&c, 1)) - 17.0).abs() < 0.5, "each arrow an arrow's height further");
     }
 
     #[test]

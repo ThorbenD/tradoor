@@ -11,7 +11,8 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, start, trade } from '../trade/client';
+import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
+import { distance, markOf } from '../trade/liq';
 import { coins, pct, price, usd } from '../trade/format';
 import { isExit, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
@@ -255,6 +256,19 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <td class="num om-liq" data-tip={p().liquidation ? 'Liquidation, as the exchange gives it' : 'Liquidation, estimated from the leverage'}>
         {p().liquidation ? '' : '≈ '}
         {price(liqOf(a(), p()))}
+        <Show when={protectPrefs().on && a().mode === 'trade' && liqOf(a(), p())}>
+          {(liq) => {
+            const d = () => distance(markOf(p()), liq());
+            return (
+              <span class="om-shield" classList={{ warn: d() < protectPrefs().warn / 100, bad: d() < protectPrefs().act / 100 }} data-tip={tlf('Protected from liquidation: a guard stop {0}% before it, a warning at {1}%, action at {2}% (Settings › Trading › Protection)', protectPrefs().buffer, protectPrefs().warn, protectPrefs().act)}>
+                <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
+                  <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+                </svg>
+                {(d() * 100).toFixed(1)}%
+              </span>
+            );
+          }}
+        </Show>
       </td>
       <td class="num">
         {usd(p().margin)} <span class="dim">{p().cross ? tl('cross') : tl('iso')}</span>

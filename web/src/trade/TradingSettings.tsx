@@ -6,7 +6,8 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
-import { closePrefs, DEFAULT_PARTS, setClosePrefs, start, trade } from './client';
+import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setProtectPrefs, start, trade, type FillMarks, type ProtectPrefs } from './client';
+import { WheelNum } from './WheelNum';
 import { VENUE_NAME, type Venue } from './protocol';
 import { tl } from '../lib/i18n';
 import './trade.css';
@@ -16,6 +17,8 @@ const TABS = [
   { id: 'keys', label: 'Keys' },
   { id: 'guards', label: 'Guards' },
   { id: 'closing', label: 'Closing' },
+  { id: 'chart', label: 'Chart' },
+  { id: 'protect', label: 'Protection' },
 ] as const;
 
 const ABOUT: Record<Venue, string> = {
@@ -28,6 +31,8 @@ export default function TradingSettings() {
   const [tab, setTab] = createSignal<(typeof TABS)[number]['id']>('accounts');
   /** Adding one: null shows the list, 'pick' the exchanges, an exchange its details. */
   const [adding, setAdding] = createSignal<null | 'pick' | Venue>(null);
+  // Opened from a Trade panel's "Add account": straight to the exchanges.
+  onMount(() => addAccountAsked() && (setAdding('pick'), askAddAccount(false)));
   return (
     <div class="om-settings">
       <div class="om-tabs" role="tablist">
@@ -113,6 +118,89 @@ export default function TradingSettings() {
       <Show when={tab() === 'closing'}>
         <Closing />
       </Show>
+      <Show when={tab() === 'chart'}>
+        <ChartLook />
+      </Show>
+      <Show when={tab() === 'protect'}>
+        <Protection />
+      </Show>
+    </div>
+  );
+}
+
+/** Liquidation protection: on or off, how near it warns and acts, and what it does. */
+function Protection() {
+  const o = protectPrefs;
+  const ACTIONS: { id: ProtectPrefs['action']; label: string; tip: string }[] = [
+    { id: 'reduce', label: 'Reduce', tip: 'Close part of the position at the market, again each time it comes back near' },
+    { id: 'margin', label: 'Add margin', tip: 'Add margin from what is free to an isolated position (Hyperliquid); a reduce where it cannot' },
+    { id: 'close', label: 'Close all', tip: 'Close the whole position at the market' },
+    { id: 'none', label: 'Warn only', tip: 'Warn, and leave the rest to the guard stop' },
+  ];
+  return (
+    <div class="om-closing om-protect">
+      <label class="om-check">
+        <input type="checkbox" checked={o().on} onChange={(e) => setProtectPrefs({ on: e.currentTarget.checked })} />
+        {tl('Protect positions from liquidation')}
+      </label>
+      <p class="dim">{tl('A stop kept just before the liquidation price, on the exchange, so it works with tradoor closed; a warning when the price comes near; and, nearer still, part of the position closed at the market.')}</p>
+      <div class="om-protect-grid" classList={{ off: !o().on }}>
+        <WheelNum label="Guard stop" tip="How far before the liquidation price the guard stop sits" value={o().buffer} set={(v) => setProtectPrefs({ buffer: v })} step={0.1} min={0.2} max={10} digits={1} unit="%" disabled={!o().on} />
+        <WheelNum label="Warn at" tip="Warn when the price is this near liquidation" value={o().warn} set={(v) => setProtectPrefs({ warn: v })} step={0.5} min={1} max={30} digits={1} unit="%" disabled={!o().on} />
+        <WheelNum label="Act at" tip="Act when the price is this near liquidation" value={o().act} set={(v) => setProtectPrefs({ act: v })} step={0.1} min={0.5} max={20} digits={1} unit="%" disabled={!o().on} />
+      </div>
+      <div class="om-seg om-fillmarks" classList={{ off: !o().on }}>
+        <For each={ACTIONS}>
+          {(x) => (
+            <button classList={{ on: o().action === x.id }} disabled={!o().on} data-tip={tl(x.tip)} onClick={() => setProtectPrefs({ action: x.id })}>
+              {tl(x.label)}
+            </button>
+          )}
+        </For>
+      </div>
+      <Show when={o().action === 'reduce' || o().action === 'margin'}>
+        <div class="om-protect-grid" classList={{ off: !o().on }}>
+          <Show when={o().action === 'margin'}>
+            <WheelNum label="Add" tip="USD each step adds to the position's margin, from what is free" value={o().addUsd} set={(v) => setProtectPrefs({ addUsd: v })} step={10} min={1} max={100_000} digits={0} unit="$" disabled={!o().on} />
+          </Show>
+          <WheelNum label="Close" tip="The share of the position each reduce closes" value={o().part} set={(v) => setProtectPrefs({ part: v })} step={5} min={5} max={100} digits={0} unit="%" disabled={!o().on} />
+          <WheelNum label="At most" tip="How many times it reduces while the price stays near" value={o().times} set={(v) => setProtectPrefs({ times: v })} step={1} min={1} max={10} digits={0} unit="×" disabled={!o().on} />
+        </div>
+      </Show>
+      <button class="tb" onClick={() => setProtectPrefs(DEFAULT_PROTECT)}>
+        {tl('Back to the defaults')}
+      </button>
+    </div>
+  );
+}
+
+/** How the order system draws on the chart: its fills, and whether amounts show. */
+function ChartLook() {
+  const FILLS: { id: FillMarks; label: string; tip: string }[] = [
+    { id: 'arrows', label: '▲ ▼ Arrows', tip: 'A slim arrow under the bar for a buy, over it for a sell' },
+    { id: 'badges', label: 'B  S', tip: 'A B or an S in a box of its colour' },
+    { id: 'quote', label: 'Price', tip: 'The price it filled at, in a box of its colour' },
+  ];
+  return (
+    <div class="om-closing">
+      <div>
+        <h3>{tl('Fills on the chart')}</h3>
+        <p class="dim">{tl('Arrows: one for each fill, stacked on a busy bar. B S and Price: fills in the same minute share one box with their count; click it to open.')}</p>
+        <div class="om-seg om-fillmarks">
+          <For each={FILLS}>
+            {(f) => (
+              <button classList={{ on: chartPrefs().fills === f.id }} data-tip={tl(f.tip)} onClick={() => setChartPrefs({ fills: f.id })}>
+                {tl(f.label)}
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
+      <label class="om-check">
+        <input type="checkbox" checked={chartPrefs().hide} onChange={(e) => setChartPrefs({ hide: e.currentTarget.checked })} />
+        {tl('Hide amounts')}
+      </label>
+      <p class="dim">{tl('Balances, sizes and P&L show as ★★★ on the chart and in the Trade and Positions panels: for a stream or a screenshot. Prices stay. The eye in those panels turns it on and off.')}</p>
     </div>
   );
 }
@@ -131,6 +219,11 @@ function Closing() {
         {tl('Ask before a position closes')}
       </label>
       <p class="dim">{tl('Off, Close and each part close at the market on the first click.')}</p>
+      <label class="om-check">
+        <input type="checkbox" checked={closePrefs().breaker} onChange={(e) => setClosePrefs({ breaker: e.currentTarget.checked })} />
+        {tl('Circuit breaker in the top bar')}
+      </label>
+      <p class="dim">{tl("One click and a confirm cancel an account's orders and close all its positions at the market.")}</p>
       <div>
         <h3>{tl('Parts to close')}</h3>
         <p class="dim">{tl('The percentages Close % offers, of what the position holds; 100% is the Close button.')}</p>

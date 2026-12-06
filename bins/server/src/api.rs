@@ -207,6 +207,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/telegram", get(telegram::status).patch(telegram::set_clock))
         .route("/telegram/link", axum::routing::post(telegram::link))
         .route("/telegram/test", axum::routing::post(telegram::test))
+        .route("/notify/me", axum::routing::post(notify::me))
         .route("/telegram/{chat_id}", delete(telegram::unlink).patch(telegram::set_muted))
         .route("/discord", get(discord::status).patch(discord::set_clock))
         .route("/discord/link", axum::routing::post(discord::link))

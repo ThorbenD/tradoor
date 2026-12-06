@@ -18,6 +18,8 @@ export class HlHub implements Hub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private ping = 0;
+  /** When the last ping went, to time its answer. */
+  private pingAt = 0;
   private postId = 0;
   private posts = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>();
   private conns = new Map<string, HlConn>();
@@ -88,8 +90,10 @@ export class HlHub implements Hub {
       for (const c of this.conns.values()) c.subscribe();
       this.resubscribeTickets();
       clearInterval(this.ping);
-      // The exchange closes a socket quiet for a minute.
-      this.ping = setInterval(() => this.open() && sock.send('{"method":"ping"}'), 30_000) as unknown as number;
+      // The exchange closes a socket quiet for a minute; a ping every few seconds also times the line to it.
+      const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('{"method":"ping"}'));
+      ping();
+      this.ping = setInterval(ping, 5_000) as unknown as number;
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
@@ -126,6 +130,10 @@ export class HlHub implements Hub {
   private onMessage(m: { channel: string; data: any }) {
     const d = m.data;
     switch (m.channel) {
+      case 'pong':
+        if (this.pingAt) this.env.say({ t: 'rtt', venue: 'hyperliquid', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+        this.pingAt = 0;
+        return;
       case 'post': {
         const p = this.posts.get(d.id);
         if (!p) return;
@@ -545,6 +553,15 @@ export class HlConn implements Conn {
   }
 
   /** The position's own take profit and stop, replacing those it had. */
+  async margin(coin: string, usd: number): Promise<string | null> {
+    const asset = this.asset(coin);
+    const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
+    if (!asset) return `${coin} is not traded on Hyperliquid`;
+    if (!p) return `No ${coin} position`;
+    if (p.cross) return `${coin} is on cross margin: it already uses the whole account`;
+    return this.send(actions.margin(asset.asset, usd), `Margin ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)} ${coin}`);
+  }
+
   async exits(coin: string, tp: number | null, sl: number | null): Promise<string | null> {
     const asset = this.asset(coin);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);

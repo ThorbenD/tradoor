@@ -83,6 +83,8 @@ export const actions = {
   modify: (oid: number | string, order: OrderWire) => ({ type: 'modify', oid, order }),
   batchModify: (modifies: { oid: number | string; order: OrderWire }[]) => ({ type: 'batchModify', modifies: modifies.map((m) => ({ oid: m.oid, order: m.order })) }),
   leverage: (asset: number, cross: boolean, leverage: number) => ({ type: 'updateLeverage', asset, isCross: cross, leverage: Math.round(leverage) }),
+  /** USD moved into an isolated position's margin (below zero, out of it), in millionths as the exchange counts. */
+  margin: (asset: number, usd: number) => ({ type: 'updateIsolatedMargin', asset, isBuy: true, ntli: Math.round(usd * 1e6) }),
   /** Every open order cancelled at that time unless moved again; `undefined` takes it back. At least 5 s ahead, 10 a day. */
   scheduleCancel: (time?: number) => ({ type: 'scheduleCancel', ...(time !== undefined ? { time } : {}) }),
 };

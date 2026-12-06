@@ -57,6 +57,7 @@ import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTy
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
+const TradeTop = lazy(() => import('../trade/TradeTop'));
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
 const Help = lazy(() => import('../components/Help').then((m) => ({ default: m.Help })));
 const CommandPalette = lazy(() => import('../components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
@@ -670,6 +671,9 @@ export function App() {
             <LayoutPicker onClose={() => setTopMenu(null)} />
           </Show>
         </span>
+        <Show when={Object.values(doc.panels).some((p) => p.type === 'trade')}>
+          <TradeTop />
+        </Show>
         <Health />
         <Show when={pageOnlyAlerts()}>
           {(n) => (

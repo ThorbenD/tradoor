@@ -1,0 +1,46 @@
+/// <reference lib="deno.ns" />
+import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
+import { covers, distance, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
+import type { OpenOrder } from './protocol.ts';
+
+const stop = (o: Partial<OpenOrder>): OpenOrder => ({ coin: 'BTC', oid: 1, cloid: null, buy: false, price: 0, size: 1, origSize: 1, kind: 'Stop Market', trigger: 40000, triggerCondition: '', reduceOnly: true, positionTpsl: false, tif: null, time: 0, ...o });
+
+Deno.test('the guard sits the buffer before liquidation, on the position side', () => {
+  assertAlmostEquals(guardPrice(true, 40000, 0.01), 40400, 1e-6);
+  assertAlmostEquals(guardPrice(false, 50000, 0.01), 49500, 1e-6);
+});
+
+Deno.test('the distance to liquidation is a share of the mark', () => {
+  assertAlmostEquals(distance(42000, 40000), 2000 / 42000, 1e-12);
+  assertAlmostEquals(distance(48000, 50000), 2000 / 48000, 1e-12);
+});
+
+Deno.test('the mark from what the position is up or down', () => {
+  assertEquals(markOf({ entry: 100, pnl: 5, size: 1 }), 105);
+  assertEquals(markOf({ entry: 100, pnl: 5, size: -1 }), 95);
+});
+
+Deno.test('only reduce-only stops on the closing side count', () => {
+  const list = [stop({ oid: 1 }), stop({ oid: 2, buy: true }), stop({ oid: 3, reduceOnly: false }), stop({ oid: 4, trigger: null }), stop({ oid: 5, coin: 'ETH' })];
+  assertEquals(stopsOf(list, 'BTC', true).map((o) => o.oid), [1]);
+  assertEquals(stopsOf(list, 'BTC', false).map((o) => o.oid), [2]);
+});
+
+Deno.test('a stop between the guard and the mark already protects', () => {
+  assert(covers({ trigger: 41000 }, true, 40400), 'a long stopped above the guard');
+  assert(!covers({ trigger: 40100 }, true, 40400), 'a long stopped past the guard, nearer liquidation');
+  assert(covers({ trigger: 49000 }, false, 49500), 'a short stopped under the guard');
+});
+
+Deno.test('an order not yet sent is liquidated when its margin is gone, or the free margin for cross', () => {
+  const o = { entry: 100, size: 1, leverage: 10, maxLeverage: 40, cross: false, free: 50 };
+  // Isolated: 10 of margin, 1.25 kept for maintenance; as a position's own estimate (client liqOf).
+  assertAlmostEquals(orderLiq({ ...o, long: true })!, 91.25);
+  assertAlmostEquals(orderLiq({ ...o, long: false })!, 108.75);
+  // Cross: the 50 free stands behind it.
+  assertAlmostEquals(orderLiq({ ...o, long: true, cross: true })!, 51.25);
+  assertAlmostEquals(orderLiq({ ...o, long: false, cross: true })!, 148.75);
+  // A long the free margin covers down to 0 has none; nothing to say without a size or leverage.
+  assertEquals(orderLiq({ ...o, long: true, cross: true, free: 500 }), null);
+  assertEquals(orderLiq({ ...o, long: true, size: 0 }), null);
+});

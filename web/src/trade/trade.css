@@ -8,6 +8,9 @@
 .om-dot.open { background: var(--bull); }
 .om-dot.connecting { background: var(--warn); }
 .om-dot.closed { background: var(--bear); }
+.om-ping { color: var(--bull); }
+.om-ping.slow { color: var(--warn); }
+.om-ping.bad { color: var(--bear); }
 .om-menu { position: absolute; top: 22px; right: 0; z-index: 30; width: 260px; padding-bottom: 6px; }
 .om-menu .om-field { padding: 2px 10px; }
 .om-menu .om-field span:first-child { flex: 0 0 72px; }
@@ -34,17 +37,22 @@
 .om-primary:disabled { opacity: 0.5; }
 
 .om-seg { display: flex; border: 1px solid var(--border); }
-.om-seg button { flex: 1; padding: 4px 0; color: var(--muted); font-size: .6875rem; }
+.om-seg button { flex: 1; padding: 8px 0; color: var(--muted); font-size: .6875rem; text-box: trim-both cap alphabetic; }
 .om-seg button + button { border-left: 1px solid var(--border); }
 .om-seg button.on { background: var(--surface-3); color: var(--text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--primary); }
 
 .om-input { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--border); background: var(--surface-2); padding: 0 6px; color: var(--text); font-size: .75rem; }
 .om-input:focus { outline: none; border-color: var(--primary); }
 .om-field { display: flex; align-items: center; gap: 6px; }
-.om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; }
+.om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-field select { height: 24px; }
+/* Centred by eye, not by box: this font draws its letters about 2px high in their line, so a checkbox,
+   a badge's border or a button's middle looked low beside them. Labels and badges are trimmed to the
+   capitals (text-box), a checkbox lifted, a text button's padding moved up (it lays out with flex,
+   which trimming does not reach). */
+.om-ticket .tb:not(:has(> svg)) { padding-top: 4px; padding-bottom: 0; }
 .om-check { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.om-check input { margin: 0; accent-color: var(--primary); }
+.om-check input { position: relative; top: -2px; margin: 0; accent-color: var(--primary); }
 
 .om-ticket { display: flex; flex-direction: column; gap: 7px; min-height: 0; padding: 8px; overflow: auto; background: var(--surface); font-size: .6875rem; }
 .om-quote { display: flex; align-items: center; gap: 8px; }
@@ -59,6 +67,37 @@
 .om-lev input[type=range] { flex: 1; accent-color: var(--primary); }
 .om-shares { display: flex; align-items: center; gap: 2px; }
 .om-shares .tb { border: 1px solid var(--border); }
+/* A field with its slider (TWAP, Swarm), laid out as the Scale tab's: a small label over a box with its
+   unit inside, the slider under it. Two side by side keep a gap, so their sliders do not run together. */
+.om-two:has(.om-field.slid) { gap: 10px 16px; align-items: start; }
+.om-field.slid { flex-direction: column; align-items: stretch; gap: 3px; }
+label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-field.slid .om-in { position: relative; display: flex; }
+.om-field.slid .om-input { height: 27px; padding-right: 34px; font-size: .8125rem; }
+.om-field.slid .om-in i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--dim); pointer-events: none; text-box: trim-both cap alphabetic; }
+.om-field.slid .om-slide { flex: none; min-width: 0; margin: 19px 9px 0; }
+.om-sized dd.om-liq { color: var(--warn); }
+/* The size: the slider in one half, what it comes to in the other, label beside value. */
+.om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
+.om-sizing .om-slide { min-width: 0; margin-right: 10px; }
+.om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
+.om-sized dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
+/* The size's share: a line with a ring at each quarter, the theme's colour up to the handle, its share in a
+   bubble over it. Only the theme's own colours, so it follows every theme. The whole height takes the pointer. */
+.om-slide { position: relative; flex: 1; min-width: 120px; height: 26px; margin: 16px 10px 0; cursor: pointer; touch-action: none; outline: none; user-select: none; }
+.om-slide::before { content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 2px; background: var(--border); }
+.om-slide-fill { position: absolute; left: 0; top: 12px; height: 2px; background: var(--primary); }
+.om-slide i { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; box-sizing: border-box; border-radius: 50%; background: var(--bg); border: 2px solid var(--border); pointer-events: none; }
+.om-slide i.on { border-color: var(--primary); }
+.om-slide b { position: absolute; top: 3px; width: 20px; height: 20px; margin-left: -10px; box-sizing: border-box; border-radius: 50%; background: var(--bg); border: 2px solid var(--primary); box-shadow: inset 0 0 0 2px var(--bg), inset 0 0 0 5px var(--primary); pointer-events: none; transition: transform .08s; }
+.om-slide:hover b, .om-slide:active b { transform: scale(1.12); }
+.om-slide em { position: absolute; bottom: 25px; left: 50%; transform: translateX(-50%); padding: 1px 6px; border-radius: 4px; background: var(--primary); color: var(--bg); font-style: normal; font-size: .6875rem; font-weight: 600; white-space: nowrap; }
+.om-slide em::after { content: ''; position: absolute; top: 100%; left: 50%; margin-left: -4px; border: 4px solid transparent; border-top-color: var(--primary); }
+.om-slide:focus-visible b { outline: 2px solid var(--primary); outline-offset: 2px; }
+.om-slide.off { opacity: 0.45; pointer-events: none; }
+.om-funding { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; white-space: nowrap; }
+.om-funding .dim { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .om-opts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .om-exits { display: flex; flex-direction: column; gap: 5px; }
 .om-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -105,7 +144,7 @@
 .om-inline .box { width: 64px; }
 
 /* Testnet only for now: said on every trading panel. */
-.om-testnet { display: inline-flex; align-items: center; padding: 0 5px; border: 1px solid var(--warn); color: var(--warn); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.om-testnet { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--warn); color: var(--warn); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
 .om-connect h3 .om-testnet { margin-left: 6px; vertical-align: 2px; }
 .om-testnote { margin: 0; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); color: var(--muted); line-height: 1.45; }
 
@@ -127,17 +166,34 @@
 
 /* Algorithms. */
 .om-kinds { flex-wrap: wrap; }
-.om-kinds button { flex: 1 0 auto; padding: 4px 6px; }
+.om-kinds button { flex: 1 0 auto; padding: 8px 6px; }
 .om-kinds button.algo:not(.on) { color: var(--dim); }
 .om-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; }
 .om-two .om-field > span:first-child { flex-basis: 38px; }
 .om-field input[type=range] { flex: 1; accent-color: var(--primary); }
-.om-algos { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-algos { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .om-algo { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; }
 .om-algo:not(.live) { opacity: 0.65; }
 .om-bar { flex: 0 0 60px; height: 4px; background: var(--surface-3); }
 .om-bar > span { display: block; height: 100%; background: var(--primary); }
 .om-algo-detail { flex: 1 1 100%; font-size: .65625rem; }
+/* A running algorithm's card: what, which way, Stop; its progress; what it has done, label beside value. */
+.om-algo { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; padding: 8px 9px; border: 1px solid var(--border); background: var(--bg); }
+.om-algo-head { display: flex; align-items: center; gap: 6px; }
+.om-algo-head b { font-weight: 700; }
+.om-algo-progress { display: flex; align-items: center; gap: 8px; }
+.om-algo-progress .om-bar { flex: 1; height: 5px; }
+.om-algo-progress .num { width: 34px; text-align: right; color: var(--text); }
+.om-algo-facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 0; }
+.om-algo-facts dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-algo-facts dd { margin: 0; text-align: right; color: var(--text); text-box: trim-both cap alphabetic; }
+.om-algo-facts .om-next { display: flex; align-items: center; justify-content: flex-end; gap: 6px; text-box: none; }
+.om-algo .om-algo-detail { margin: 0; flex: none; }
+/* A TWAP's time to its next slice: a ring emptying round. */
+.om-slice-ring { width: 14px; height: 14px; transform: rotate(-90deg); fill: none; stroke-width: 2.4; }
+.om-slice-ring .track { stroke: var(--border); }
+.om-slice-ring .run { stroke: var(--primary); stroke-dasharray: 53.4; animation: om-slice-ring linear forwards; }
+@keyframes om-slice-ring { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 53.4; } }
 .om-algos-tab { padding: 6px 8px; }
 
 .om-form { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
@@ -254,3 +310,89 @@
 .om-est-side.warn, .om-est-side.warn .dim { color: var(--warn); }
 .om-closing > .tb { align-self: start; border: 1px solid var(--border); }
 .om-liq { color: var(--warn); }
+
+/* The Scaler: ladders set up with the wheel. */
+.om-scaler { display: flex; flex-direction: column; gap: 7px; }
+.om-sc-name { flex: 0 1 100px; }
+.om-sc-mode { flex: 0 0 auto; }
+.om-sc-mode button { padding: 4px 8px; }
+.om-sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 5px 8px; align-items: center; }
+.om-wheel { display: flex; align-items: center; gap: 5px; cursor: ns-resize; }
+.om-wheel > span { flex: 0 0 54px; color: var(--muted); white-space: nowrap; }
+.om-wheel .om-input { cursor: ns-resize; text-align: right; }
+.om-wheel .om-input:focus { cursor: text; }
+.om-wheel .om-in { position: relative; display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.om-wheel .om-in > i { font-style: normal; width: 10px; }
+.om-wheel.off { opacity: 0.45; }
+.om-sc-toggle { height: 24px; }
+.om-sc-sum { display: flex; flex-wrap: wrap; gap: 3px 12px; padding: 5px 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+.om-sc-sum b { color: var(--text); font-weight: 600; }
+.om-sc-sum b.bear { color: var(--bear); }
+.om-sc-sum.warn { border-color: var(--warn); }
+.om-sc-sum.bad { border-color: var(--bear); }
+.om-sc-sum .warn { color: var(--warn); }
+.om-sc-go { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.om-both { height: 32px; font-weight: 700; font-size: .75rem; --fill: var(--surface-3); background: var(--fill); color: var(--text); border: 1px solid var(--border); }
+.om-both:hover:not(:disabled) { border-color: var(--primary); }
+.om-both:disabled { opacity: 0.4; }
+.om-sc-pos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-sc-pos .om-wheel { flex: 0 1 150px; }
+.om-sc-pos .tb.bear { color: var(--bear); }
+.om-sc-pos .tb.bull { color: var(--bull); }
+.om-sc-pos + .om-sc-pos { border-top: 0; padding-top: 0; }
+.om-sc-mode button { white-space: nowrap; }
+.om-sc-gear { font-size: .8125rem; }
+.om-sc-gear.on { color: var(--primary); }
+.om-sc-more { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--border); background: var(--surface-2); }
+.om-sc-more select { height: 24px; max-width: 120px; }
+.om-sc-more .om-row { flex-wrap: wrap; row-gap: 4px; }
+.om-sc-stop { display: flex; align-items: center; gap: 4px; }
+.om-sc-stop input[type=checkbox] { margin: 0; accent-color: var(--primary); }
+.om-sc-stop .om-wheel { flex: 1; min-width: 0; }
+.om-sc-stop .om-wheel > span { flex-basis: 34px; }
+.om-sc-place { height: 34px; }
+.om-sc-pos .om-wheel > span { flex-basis: 30px; }
+
+/* The Scale tab, redrawn: labelled boxes, the ladder at a glance, three figures. */
+.om-scaler .om-sc-grid { grid-template-columns: 1fr 1fr; gap: 7px 8px; }
+.om-scaler .om-wheel { position: relative; flex-direction: column; align-items: stretch; gap: 3px; }
+.om-scaler .om-wheel > span { flex: none; font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-scaler .om-wheel .om-input { height: 27px; padding-right: 20px; font-size: .8125rem; }
+.om-scaler .om-wheel .om-in > i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); width: auto; color: var(--dim); pointer-events: none; text-box: trim-both cap alphabetic; }
+.om-scaler .om-wheel .om-slide { flex: none; min-width: 0; margin: 19px 8px 0; }
+.om-scaler .om-sc-stop { position: relative; display: block; }
+.om-scaler .om-sc-stop input[type=checkbox] { position: absolute; top: -2px; left: 0; z-index: 1; width: 12px; height: 12px; }
+.om-scaler .om-sc-stop .om-wheel > span { padding-left: 17px; }
+.om-scaler .om-sc-pos .om-wheel { flex-direction: row; align-items: center; }
+.om-scaler .om-sc-pos .om-wheel .om-input { height: 24px; }
+.om-sc-bars { display: flex; gap: 12px; height: 38px; padding: 5px 7px 0; border: 1px solid var(--border); border-bottom: 0; background: var(--surface-2); }
+.om-sc-side { flex: 1; display: flex; align-items: flex-end; gap: 2px; }
+.om-sc-side i { flex: 1; min-width: 2px; max-width: 14px; border-radius: 1px 1px 0 0; background: var(--side); opacity: .85; }
+.om-sc-side b { align-self: stretch; width: 0; margin-left: 4px; border-left: 2px dashed var(--bear); }
+.om-sc-side.buy { --side: var(--bull); }
+.om-sc-side.sell { --side: var(--bear); }
+.om-sc-tiles { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); }
+.om-sc-tiles > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 8px; }
+.om-sc-tiles > div + div { border-left: 1px solid var(--border); }
+.om-sc-tiles span { font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-sc-tiles b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; font-weight: 600; color: var(--text); }
+.om-sc-tiles b.bull { color: var(--bull); }
+.om-sc-tiles b.bear { color: var(--bear); }
+.om-sc-tiles i { font-style: normal; font-size: .65625rem; color: var(--muted); }
+.om-sc-tiles .warn { box-shadow: inset 0 -2px 0 var(--warn); }
+.om-sc-block { padding: 7px 9px; border: 1px solid var(--bear); color: var(--bear); background: color-mix(in srgb, var(--bear) 8%, transparent); }
+.om-protect-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 150px)); gap: 6px 10px; }
+.om-protect-grid.off, .om-protect .om-seg.off { opacity: .45; }
+.om-protect .om-seg { max-width: 360px; }
+.om-shield { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; color: var(--bull); font-size: .625rem; }
+.om-shield.warn { color: var(--warn); }
+.om-shield.bad { color: var(--bear); }
+.om-eye.hiding { color: var(--primary); background: var(--surface-3); }
+.om-breaker { color: var(--bear); }
+.om-breaker.on, .om-breaker:hover { background: color-mix(in srgb, var(--bear) 14%, transparent); }
+.om-breaker-menu { position: absolute; top: 100%; right: 0; z-index: 40; width: 300px; padding-bottom: 6px; }
+.om-breaker-menu .cap { padding: 6px 10px 2px; color: var(--dim); font-size: .625rem; text-transform: uppercase; letter-spacing: .06em; }
+.om-breaker-menu button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; text-align: left; }
+.om-breaker-menu button.cur { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--bear); }
+.om-breaker-menu .om-breaker-go { justify-content: center; margin: 4px 10px 0; width: calc(100% - 20px); height: 30px; background: var(--bear); color: #000; font-weight: 700; }
+.om-breaker-menu .om-breaker-go:disabled { opacity: .45; }

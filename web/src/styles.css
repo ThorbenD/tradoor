@@ -991,16 +991,20 @@ table.venues tr.off td { color: var(--dim); }
 .note { padding: 5px 8px; font-size: .625rem; line-height: 1.5; color: var(--dim); }
 
 /* The order system's entry line, hovered: a TP and an SL to drag out of it (ChartPanel). */
-.live-entry { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: 2px; }
-.live-entry.short { flex-direction: column-reverse; }
+.live-entry { position: absolute; z-index: 6; display: flex; gap: 2px; }
+.live-entry .close { color: var(--muted); cursor: pointer; }
+.live-entry .close.asking { color: var(--bear); }
 .live-entry button { height: 20px; padding: 0 7px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; font-weight: 700; cursor: ns-resize; touch-action: none; }
 .live-entry .tp { color: var(--bull); }
 .live-entry .sl { color: var(--bear); }
 .live-entry button:hover { background: var(--surface-3); }
-.live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; pointer-events: none; }
+/* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */
+.live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; background: color-mix(in srgb, currentColor 14%, transparent); pointer-events: none; }
+.live-ghost.down { border-top: 0; border-bottom: 1px dashed currentColor; }
+.live-ghost.down span { top: auto; bottom: -19px; }
 .live-ghost.tp { color: var(--bull); }
 .live-ghost.sl { color: var(--bear); }
-.live-ghost span { position: absolute; right: 8px; top: -18px; padding: 1px 6px; border-radius: 3px; background: currentColor; font-size: .625rem; font-weight: 700; }
+.live-ghost span { position: absolute; left: 8px; top: -18px; padding: 1px 6px; border-radius: 3px; background: currentColor; font-size: .625rem; font-weight: 700; }
 .live-ghost span { color: var(--bg); }
 .live-ghost.tp span { background: var(--bull); }
 .live-ghost.sl span { background: var(--bear); }
