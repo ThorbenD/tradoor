@@ -216,7 +216,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const tpNow = () => exitOrders().find((o) => /take profit/i.test(o.kind))?.trigger ?? null;
   const slNow = () => exitOrders().find((o) => /stop/i.test(o.kind))?.trigger ?? null;
   /** The TP / SL card, open under its cell: where it goes on the screen. */
-  const [editing, setEditing] = createSignal<{ top: number; right: number } | null>(null);
+  const [editing, setEditing] = createSignal<{ top?: number; bottom?: number; right: number } | null>(null);
   const [tp, setTp] = createSignal('');
   const [sl, setSl] = createSignal('');
   /** The box a chart click fills. */
@@ -226,7 +226,9 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     setTp(tpNow() ? String(tpNow()) : '');
     setSl(slNow() ? String(slNow()) : '');
     setFocused(null);
-    setEditing({ top: Math.min(r.bottom + 4, innerHeight - 250), right: Math.max(8, innerWidth - r.right) });
+    // Under the cell where it fits, else over it: near the screen's foot its buttons fell off the bottom.
+    const right = Math.max(8, innerWidth - r.right);
+    setEditing(innerHeight - r.bottom >= 360 ? { top: r.bottom + 4, right } : { bottom: Math.max(8, innerHeight - r.top + 4), right });
   };
   /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
   const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
@@ -239,12 +241,16 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </span>
     );
   };
-  /** A take profit must gain and a stop must lose: either the wrong way is said, and not sent. */
-  const wrong = (side: 'tp' | 'sl', px: number) => px > 0 && (side === 'tp' ? at(px).pnl < 0 : at(px).pnl > 0);
+  /** Against the price now, as the exchange takes them: a long's TP over it and its stop under it, a short's
+   *  the other way. A stop past the entry, locking in a gain, is a stop all the same. The wrong way is said, not sent. */
+  const wrong = (side: 'tp' | 'sl', px: number) => {
+    const now = mark(a(), p().coin) ?? 0;
+    return px > 0 && now > 0 && ((side === 'tp') === (p().size > 0)) === px < now;
+  };
   const wrongSide = () => wrong('tp', Number(tp())) || wrong('sl', Number(sl()));
   const guess = (side: 'tp' | 'sl', px: number) => {
     if (!(px > 0)) return side === 'tp' ? tl('No take profit') : tl('No stop');
-    if (wrong(side, px)) return tl(side === 'tp' ? 'Would lose: a take profit goes where the position gains' : 'Would gain: a stop goes where the position loses');
+    if (wrong(side, px)) return tlf(side === 'tp' ? "A {0}'s take profit goes {1} the price now ({2})" : "A {0}'s stop goes {1} the price now ({2})", tl(p().size > 0 ? 'long' : 'short'), tl((side === 'tp') === (p().size > 0) ? 'above' : 'below'), price(mark(a(), p().coin) ?? 0));
     const e = at(px);
     return `${tl(e.pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${usd(e.pnl, true)}${e.roe !== null ? ` (${pct(e.roe)})` : ''}`;
   };
@@ -316,7 +322,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         <Show when={editing()}>
           {(at) => (
             <Portal>
-              <div class="om-tpsl-card" style={{ top: `${at().top}px`, right: `${at().right}px` }} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}>
+              <div class="om-tpsl-card" style={{ top: at().top !== undefined ? `${at().top}px` : undefined, bottom: at().bottom !== undefined ? `${at().bottom}px` : undefined, right: `${at().right}px` }} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}>
                 <div class="om-tpsl-head">
                   <b>
                     {p().coin} {tl(p().size > 0 ? 'long' : 'short')}
