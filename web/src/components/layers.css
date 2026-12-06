@@ -25,6 +25,7 @@
 .layers .lact { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border-radius: 4px; color: var(--dim); }
 .layers .lact:hover { background: var(--surface-3); color: var(--primary); }
 .layers .lact.del:hover { color: var(--bear); }
+.layers .lact.lon { color: var(--primary); }
 .layers .lrename { flex: 1; min-width: 0; height: 24px; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .layers { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72dvh; padding-bottom: env(safe-area-inset-bottom); border-radius: 16px 16px 0 0; }

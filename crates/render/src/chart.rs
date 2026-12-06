@@ -3931,7 +3931,7 @@ impl Chart {
     /// An anchor handle of the selected drawing under the pointer.
     fn handle_at(&self, x: f32, y: f32) -> Option<(i64, usize)> {
         let id = self.selected?;
-        let shape = self.drawings.iter().find(|d| d.id == Some(id)).filter(|d| d.kind != DrawingKind::Brush)?;
+        let shape = self.drawings.iter().find(|d| d.id == Some(id)).filter(|d| d.kind != DrawingKind::Brush && !d.style.locked)?;
         let placed = self.place(shape, false)?;
         let hit = drawings::handles(&placed).iter().position(|p| (p.0 - x).hypot(p.1 - y) <= HANDLE_HIT)?;
         Some((id, hit))

@@ -64,6 +64,9 @@ export function LayersPanel(props: { target: () => ChartController | undefined; 
       <button class="lact" aria-label={d.style.hidden ? tl('Show') : tl('Hide')} data-tip={d.style.hidden ? 'Show' : 'Hide'} onClick={() => t()?.restyleDrawing(d.id, { hidden: !d.style.hidden })}>
         <Icon name={d.style.hidden ? 'eyeOff' : 'eye'} size={14} />
       </button>
+      <button class="lact" classList={{ lon: d.style.locked === true }} aria-label={d.style.locked ? tl('Unlock') : tl('Lock')} data-tip={d.style.locked ? 'Unlock' : 'Lock'} onClick={() => t()?.restyleDrawing(d.id, { locked: !d.style.locked })}>
+        <Icon name={d.style.locked ? 'lock' : 'unlock'} size={14} />
+      </button>
       <button class="lact" aria-label={tl('Clone')} data-tip="Clone" onClick={() => t()?.cloneDrawing(d.id)}>
         <Icon name="copy" size={14} />
       </button>

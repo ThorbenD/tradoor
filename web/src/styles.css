@@ -1141,6 +1141,7 @@ table.venues tr.off td { color: var(--dim); }
 .dtoolbar > button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--muted); }
 .dtoolbar > button:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); }
 .dtoolbar > button.del:hover { color: var(--bear); }
+.dtoolbar > button.lock.on { color: var(--primary); background: var(--surface-3); }
 .dtoolbar .swatchbtn { width: 22px; height: 22px; }
 .dtoolbar .dinput { height: 24px; }
 .dtoolbar .dstyles { position: relative; display: flex; }
