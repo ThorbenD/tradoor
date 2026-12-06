@@ -726,7 +726,7 @@ fn supertrend(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Stud
         // The first bar with a stop has no trend before it to turn from.
         if trend != was && up_prev.is_some() {
             let buy = trend == 1;
-            markers.push(StudyMarker { time: c.open_time, above: !buy, text: (if buy { "Buy" } else { "Sell" }).to_string(), tone: if buy { Tone::Bull } else { Tone::Bear }, plot: if buy { "buy" } else { "sell" }, hollow: false, price: Some(if buy { up } else { down }) });
+            markers.push(StudyMarker { time: c.open_time, above: !buy, text: (if buy { "Buy" } else { "Sell" }).to_string(), tone: Tone::Ink(if buy { ST_UP } else { ST_DOWN }), plot: if buy { "buy" } else { "sell" }, hollow: false, price: Some(if buy { up } else { down }) });
         }
         (up_prev, down_prev) = (Some(up), Some(down));
     }
@@ -735,13 +735,14 @@ fn supertrend(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Stud
     let mid = StudyLine { style: LineStyle::None, badge: false, ..StudyLine::inked("mid", "Middle", mid, "#787b86") };
     (
         vec![stop("up", "Up trend", up_line, ST_UP), stop("down", "Down trend", down_line, ST_DOWN), mid],
-        vec![StudyFill::between("up", "mid", "upFill", "#26a69a1f"), StudyFill::between("mid", "down", "downFill", "#ff4d5f1f")],
+        vec![StudyFill::between("up", "mid", "upFill", "bull1f"), StudyFill::between("mid", "down", "downFill", "bear1f")],
         markers,
     )
 }
 
-const ST_UP: &str = "#26a69a";
-const ST_DOWN: &str = "#ff4d5f";
+/// The last price line's rising and falling colours, by the names the chart reads them by.
+const ST_UP: &str = "bull";
+const ST_DOWN: &str = "bear";
 
 /// The cloud as it is usually drawn: conversion and base lines at the bar, the
 /// two leading spans ahead of it and price behind it by `shift` less one, so the

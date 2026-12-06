@@ -2405,12 +2405,31 @@ impl Chart {
         }
     }
 
+    /// The last price line's rising and falling colours, as the reader set them, else the theme's:
+    /// what a study coloured `bull` or `bear` draws in.
+    fn rising_falling(&self) -> (Color, Color) {
+        let t = &self.theme;
+        let pick = |key, theme: Color| self.styles.of("price", key).color.unwrap_or(theme).with_alpha(255).readable_on(t.background);
+        (pick("lastUp", t.bull), pick("lastDown", t.bear))
+    }
+
+    /// A study's colour by name: `bull` and `bear` the last price line's, and `bull1f`, `bear1f` a shade of them.
+    fn named_color(&self, name: &str) -> Option<Color> {
+        let (rising, falling) = self.rising_falling();
+        let base = match name.get(..4) {
+            Some("bull") => rising,
+            Some("bear") => falling,
+            _ => return Color::parse(name),
+        };
+        Some(if name.len() > 4 { base.with_alpha(0x1f) } else { base })
+    }
+
     fn line_color(&self, owner: &str, line: &tradoor_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
         self.styles
             .of(owner, line.key)
             .color
             .or_else(|| line.rgba.map(Color::rgba))
-            .or_else(|| line.color.and_then(Color::parse))
+            .or_else(|| line.color.and_then(|c| self.named_color(c)))
             .unwrap_or(self.theme.study_palette[(study_index + line_index) % self.theme.study_palette.len()])
     }
 
@@ -2882,7 +2901,7 @@ impl Chart {
                     Tone::Bull => t.bull,
                     Tone::Bear => t.bear,
                     Tone::Neutral => t.text,
-                    Tone::Ink(ink) => Color::parse(ink).unwrap_or(t.text),
+                    Tone::Ink(ink) => self.named_color(ink).unwrap_or(t.text),
                     Tone::Rgba(v) => Color::rgba(v),
                 });
                 // On a price of its own: a dot there, and its text in a box of its colour beyond it.
@@ -3283,7 +3302,7 @@ impl Chart {
         }
         let paint = |key: &str, color: &str| {
             let own = self.styles.of(&study.id, key);
-            if own.off { None } else { own.color.or_else(|| (fill.rgba != 0).then(|| Color::rgba(fill.rgba).shade())).or_else(|| Color::parse(color)) }
+            if own.off { None } else { own.color.or_else(|| (fill.rgba != 0).then(|| Color::rgba(fill.rgba).shade())).or_else(|| self.named_color(color)) }
         };
         let (over, under) = (paint(fill.key, fill.color), paint(fill.crossed_key, fill.crossed_color));
         let (mut top, mut bottom) = (Vec::new(), Vec::new());

@@ -66,7 +66,7 @@ export const THEMES: readonly ThemePreset[] = [
       bull: '#FFFFFF', bear: '#000000', ribbonFast: '#4CAF50', ribbonSlow: '#E57373', ema200: '#C62828',
       tpo: '#5F6B7A', tpoOutside: '#C3C8D0', tpoPoc: '#000000',
       drawing: '#2962FF', drawingSelected: '#7FA1FF', ...CLASSIC_STUDIES,
-      candleBorder: '1', borderUp: '#000000', borderDown: '#000000', wickUp: '#000000', wickDown: '#000000',
+      candleBorder: '1', borderUp: '#000000', borderDown: '#000000', wickUp: '#000000', wickDown: '#000000', lastUp: '#000000', lastDown: '#000000',
       'ui.primary': '#FFFFFF', 'ui.bg': '#0B0B0D', 'ui.surface': '#131316', 'ui.border': '#26262B', 'ui.text': '#E6E6E6', 'ui.bull': '#3FB68B', 'ui.bear': '#F0616D',
     },
   },

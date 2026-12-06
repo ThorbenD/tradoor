@@ -378,7 +378,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
     out.splice(at < 0 ? out.length : at, 0, ...fills.filter(([n]) => out.some((p) => p.key === `upper${n}`)).map(([n, label, color]): StylePlot => ({ key: `fill${n}`, label, color, noWidth: true })));
   }
   if (kind === 'bb' || kind === 'keltner') out.push({ key: 'fill', label: 'Background', color: '#2196f31a', noWidth: true });
-  if (kind === 'supertrend') out.push({ key: 'upFill', label: 'Up trend shading', color: '#26a69a1f', noWidth: true }, { key: 'downFill', label: 'Down trend shading', color: '#ff4d5f1f', noWidth: true }, { key: 'buy', label: 'Buy', color: '#26a69a', noWidth: true }, { key: 'sell', label: 'Sell', color: '#ff4d5f', noWidth: true });
+  if (kind === 'supertrend') out.push({ key: 'upFill', label: 'Up trend shading', theme: 'lastUp', alpha: '1f', noWidth: true }, { key: 'downFill', label: 'Down trend shading', theme: 'lastDown', alpha: '1f', noWidth: true }, { key: 'buy', label: 'Buy', theme: 'lastUp', noWidth: true }, { key: 'sell', label: 'Sell', theme: 'lastDown', noWidth: true });
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });

@@ -31,7 +31,9 @@ const PATTERNS = [
 ] as const;
 const DIALOG_WIDTH = 390;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const theme = (name: string) => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? '#000000';
+/** The last price line's colours, left empty, are the candles' own. */
+const UNSET: Record<string, string> = { lastUp: 'bull', lastDown: 'bear' };
+const theme = (name: string): string => doc.theme[name] || (UNSET[name] ? theme(UNSET[name]!) : CHART_THEME.find((t) => t.name === name)?.value ?? '#000000');
 
 export function StudySettings(props: { panel: ChartPanelState; target: string; meta(id: string): StudyMeta | undefined; anchor: HTMLElement; onClose(): void }) {
   const originalStyles = untrack(() => props.panel.studyStyles ?? {});
