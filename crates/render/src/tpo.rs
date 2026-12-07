@@ -315,6 +315,14 @@ pub struct Settings {
     pub stat_range: bool,
     /// Where it opened against the last profile's value area, and the 80% rule.
     pub stat_open: bool,
+    // Day type, over each day
+    pub day_type: bool,
+    /// Past the initial balance by less than this many of it counts as not at all.
+    pub day_ext: f64,
+    /// A day this many initial balances high or more, closing at its far end, is a trend.
+    pub day_trend: f64,
+    /// An initial balance under this share of the usual one is narrow: a non-trend day when not left.
+    pub day_narrow: f64,
     // Volume profile
     pub vp: bool,
     pub vp_buy: Option<Color>,
@@ -406,6 +414,10 @@ impl Default for Settings {
             stat_shape: true,
             stat_range: true,
             stat_open: true,
+            day_type: false,
+            day_ext: 0.1,
+            day_trend: 2.5,
+            day_narrow: 0.6,
             vp: false,
             vp_buy: None,
             vp_sell: None,
@@ -510,6 +522,10 @@ impl Settings {
             "statShape" => apply!(self.stat_shape, flag()),
             "statRange" => apply!(self.stat_range, flag()),
             "statOpen" => apply!(self.stat_open, flag()),
+            "dayType" => apply!(self.day_type, flag()),
+            "dayExt" => apply!(self.day_ext, number(0.0, 1.0)),
+            "dayTrend" => apply!(self.day_trend, number(1.0, 10.0)),
+            "dayNarrow" => apply!(self.day_narrow, number(0.0, 1.0)),
             "vp" => apply!(self.vp, flag()),
             "vpBuy" => apply!(self.vp_buy, color().map(Some)),
             "vpSell" => apply!(self.vp_sell, color().map(Some)),
@@ -673,6 +689,10 @@ pub struct Profile {
     /// The 80% rule: opened outside the last value area and back in it for an
     /// hour (armed, 1), then on to its far side (reached, 2).
     pub eighty: u8,
+    /// What kind of day it was, and which way: a daily profile's alone.
+    pub day: Option<(&'static str, i8)>,
+    /// Still under way: the chart's last bar is in it and it has not ended.
+    pub developing: bool,
     /// The bar that first traded back to a level, or None while it is still naked.
     pub naked: Naked,
 }
@@ -831,6 +851,40 @@ fn shape_of(session: &TpoSession, singles: &[Band]) -> &'static str {
     }
 }
 
+/// What kind of day a daily profile was, by its initial balance and how far it
+/// went past it: past neither side, Normal, or Non-trend when the initial
+/// balance was narrow against the usual one; past one, Trend when the day stood
+/// `trend` initial balances high and closed in the quarter of its range that
+/// way, else Double Distribution when two distributions, else Normal Variation; past
+/// both, Neutral, Extreme when it closed beyond one and in its quarter.
+fn day_type(s: &TpoSession, close: f64, shape: &str, usual_ib: Option<f64>, rules: &Settings) -> Option<(&'static str, i8)> {
+    let (ibh, ibl) = s.initial_balance?;
+    let ib = ibh - ibl;
+    let range = s.high - s.low;
+    if !(ib > 0.0) || !(range > 0.0) {
+        return None;
+    }
+    let at = (close - s.low) / range;
+    let little = ib * rules.day_ext;
+    Some(match (s.high - ibh > little, ibl - s.low > little) {
+        (true, true) if close > ibh && at >= 0.75 => ("Neutral Extreme", 1),
+        (true, true) if close < ibl && at <= 0.25 => ("Neutral Extreme", -1),
+        (true, true) => ("Neutral Center", 0),
+        (false, false) if usual_ib.is_some_and(|u| ib < u * rules.day_narrow) => ("Non-trend", 0),
+        (false, false) => ("Normal", 0),
+        (up, _) => {
+            let dir = if up { 1 } else { -1 };
+            if range >= ib * rules.day_trend && (if up { at >= 0.75 } else { at <= 0.25 }) {
+                ("Trend", dir)
+            } else if shape == "DD" {
+                ("Double Distribution", dir)
+            } else {
+                ("Normal Variation", dir)
+            }
+        }
+    })
+}
+
 /// Where the brackets opened against the last value area, and how far the 80%
 /// rule got: armed once they close back inside it for an hour (two brackets at
 /// least), reached once a later one trades to its far side.
@@ -983,6 +1037,13 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
         let rotation = brackets.windows(2).map(|w| sign(w[1].high - w[0].high) + sign(w[1].low - w[0].low)).sum();
         let shape = shape_of(&session, &singles);
         let (open_vs, eighty) = list.last().map_or((None, 0), |prev: &Profile| eighty_rule(&brackets, prev.session.vah, prev.session.val));
+        // The usual initial balance: the last ten days' mean, once there are three.
+        let (sum, n) = list.iter().rev().filter_map(|q: &Profile| q.session.initial_balance).take(10).fold((0.0, 0), |(sum, n), (h, l)| (sum + h - l, n + 1));
+        let usual_ib = (n >= 3).then(|| sum / f64::from(n));
+        let close = brackets.last().map_or(session.poc, |b| b.close);
+        let day = if period == Period::Day { day_type(&session, close, shape, usual_ib, settings) } else { None };
+        let step = bars.len().checked_sub(2).map_or(0, |i| bars[i + 1].open_time - bars[i].open_time);
+        let developing = last + 1 == bars.len() && end > last_bar.open_time + step;
         let naked = Naked {
             poc: touched(bars, last, session.poc, session.poc),
             vah: touched(bars, last, session.vah, session.vah),
@@ -1027,6 +1088,8 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
             rotation,
             open_vs,
             eighty,
+            day,
+            developing,
             naked,
             session,
         });
@@ -1341,6 +1404,18 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
         // ---- over the profile: its name and the header stats, read top down
         if text {
             let mut lines: Vec<(String, Color)> = Vec::new();
+            if s.day_type {
+                let forming = profile.developing && session.periods.len() <= s.ib_candles;
+                let kind = if forming { Some(("IB forming", 0)) } else { profile.day };
+                if let Some((name, dir)) = kind {
+                    let mut line = String::from(name);
+                    line.push_str(["  ↓", "", "  ↑"][(dir + 1) as usize]);
+                    if profile.developing && !forming {
+                        line.push_str(" (developing)");
+                    }
+                    lines.push((line, c.ib));
+                }
+            }
             let shape = s.stats && s.stat_shape;
             if s.session_header {
                 let c = civil(profile.start);
@@ -1364,7 +1439,9 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             }
             // All of it or none, on a profile too narrow to hold its longest line.
             let widest = lines.iter().map(|(l, _)| l.len()).max().unwrap_or(0) as f32;
-            if widest * glyph <= (slot_end - x0).max(blocks_right - x0) + 4.0 || !s.stats {
+            // Room up to the next profile, or the chart's edge after the last.
+            let room = p.list.get(k + 1).map_or(plot_w, |q| (v.edge_x)(q.first as f64)) - x0;
+            if widest * glyph <= room || !(s.stats || s.day_type) {
                 let step = label_size + 2.0;
                 let mut y = y_top(top) - 3.0;
                 for (line, color) in lines.into_iter().rev() {
@@ -1690,6 +1767,50 @@ mod tests {
         assert!(on.iter().any(|t| t.ends_with(" shape")), "{on:?}");
         assert!(!texts("").iter().any(|t| t.contains("pVA") || t.contains("R/F")), "off by default");
         assert!(!texts("stats=1;statOpen=0").iter().any(|t| t.contains("pVA")), "each line on its own");
+    }
+
+    #[test]
+    fn day_types_from_the_initial_balance_and_how_far_past_it() {
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        // Bars of one day, `(low, high)` an hour each, closing at their high.
+        let day = |d: i64, spans: &[(f64, f64)]| -> Vec<Candle> { spans.iter().enumerate().map(|(i, &(lo, hi))| bar(d * 24 + i as i64, lo, hi, 1.0)).collect() };
+        let kind = |bars: Vec<Candle>| build_day(&bars, &s, &Edits::default()).list.last().unwrap().day;
+        assert_eq!(kind(day(0, &[(100.0, 110.0), (100.0, 110.0), (102.0, 108.0), (102.0, 108.0)])), Some(("Normal", 0)), "never left its initial balance");
+        assert_eq!(kind(day(0, &[(100.0, 102.0), (100.0, 102.0), (101.0, 104.0), (103.0, 106.0), (105.0, 108.0), (107.0, 110.0)])), Some(("Trend", 1)), "five IBs high, closed at the top");
+        assert_eq!(kind(day(0, &[(100.0, 106.0), (100.0, 106.0), (104.0, 108.0)])), Some(("Normal Variation", 1)));
+        assert_eq!(kind(day(0, &[(100.0, 104.0), (100.0, 104.0), (103.0, 106.0), (98.0, 102.0)])), Some(("Neutral Center", 0)), "both ways, closed mid-range");
+        assert_eq!(kind(day(0, &[(100.0, 104.0), (100.0, 104.0), (98.0, 101.0), (101.0, 108.0)])), Some(("Neutral Extreme", 1)), "both ways, closed at the high");
+        let dd = day(0, &[(100.0, 105.0), (100.0, 105.0), (101.0, 104.0), (105.5, 107.5), (108.0, 110.0), (108.0, 110.0), (108.0, 110.0)]);
+        assert_eq!(kind(dd), Some(("Double Distribution", 1)), "two distributions, single prints between");
+        // Three days of ten-wide initial balances, then one of two that stays inside it.
+        let mut quiet: Vec<Candle> = (0..3).flat_map(|d| day(d, &[(100.0, 110.0), (100.0, 110.0), (102.0, 108.0)])).collect();
+        quiet.extend(day(3, &[(104.0, 106.0), (104.0, 106.0), (104.5, 105.5)]));
+        assert_eq!(kind(quiet), Some(("Non-trend", 0)), "narrow against the usual");
+        let weekly = build(&day(0, &[(100.0, 102.0), (100.0, 102.0), (102.0, 110.0)]), Period::Week, 0.1, &[], &s, &Edits::default()).unwrap();
+        assert_eq!(weekly.list[0].day, None, "a day's type is a daily profile's alone");
+    }
+
+    #[test]
+    fn the_day_type_is_drawn_over_the_day_and_says_while_it_develops() {
+        let texts = |bars: &[Candle]| {
+            let s = Settings { row_ticks: 10, day_type: true, ..Settings::default() };
+            let p = build_day(bars, &s, &Edits::default());
+            let theme = Theme::default();
+            let edge = |b: f64| b as f32 * 40.0;
+            let y = |price: f64| (130.0 - price) as f32 * 20.0;
+            let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: 40.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars, hovered: None, decimals: 1 };
+            let mut f = Frame::default();
+            f.begin(3000.0, 1000.0, 1.0, theme.background);
+            paint(&mut f, &v, &p, &s);
+            f.texts.iter().map(|t| t.text.clone()).collect::<Vec<String>>()
+        };
+        let trend: Vec<Candle> = [(100.0, 102.0), (100.0, 102.0), (101.0, 106.0), (105.0, 110.0)].iter().enumerate().map(|(i, &(lo, hi))| bar(i as i64, lo, hi, 1.0)).collect();
+        assert!(texts(&trend).iter().any(|t| t == "Trend  ↑ (developing)"), "{:?}", texts(&trend));
+        assert!(texts(&trend[..2]).iter().any(|t| t == "IB forming"));
+        let mut done = trend.clone();
+        done.push(bar(23, 109.0, 110.0, 1.0));
+        done.push(bar(24, 109.0, 110.0, 1.0));
+        assert!(texts(&done).iter().any(|t| t == "Trend  ↑"), "a day over is no longer developing: {:?}", texts(&done));
     }
 
     #[test]

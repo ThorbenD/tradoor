@@ -6,7 +6,7 @@ import { DEFAULT_SESSIONS, parseSessions, serializeSessions, serializeTpo, TPO_D
 Deno.test('the tabs are laid out in order', () => {
   assertEquals(
     TPO_SECTIONS.map((s) => s.title),
-    ['General', 'Session', 'Point of Control', 'Value Area', 'Single Prints', 'Poor High Low', 'Initial Balance', 'Volume Profile'],
+    ['General', 'Session', 'Point of Control', 'Value Area', 'Single Prints', 'Poor High Low', 'Initial Balance', 'Day Type', 'Volume Profile'],
   );
 });
 

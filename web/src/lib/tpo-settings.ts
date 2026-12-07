@@ -68,6 +68,11 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   statShape: flag(true),
   statRange: flag(true),
   statOpen: flag(true),
+  // Day type
+  dayType: flag(false),
+  dayExt: '0.1',
+  dayTrend: '2.5',
+  dayNarrow: '0.6',
   // Volume profile
   vp: flag(false),
   vpBuy: THEMED,
@@ -173,13 +178,13 @@ const STANDARD = { singlePrints: '1', spLabels: '1', poor: '1', ib: '1', ibTarge
 export const TPO_PRESETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   Clean: {},
   Standard: STANDARD,
-  Full: { ...STANDARD, vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1', stats: '1' },
+  Full: { ...STANDARD, vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1', stats: '1', dayType: '1' },
 };
 /** What each preset turns on, for its hover tip. */
 export const TPO_PRESET_TIPS: Readonly<Record<string, string>> = {
   Clean: 'The blocks with their POC and value area',
   Standard: 'Clean, plus single prints, tails, poor high low, the initial balance and letters',
-  Full: 'Standard, plus the volume profile, naked levels, the session header and header stats',
+  Full: 'Standard, plus the volume profile, naked levels, the session header, header stats and day type',
 };
 /** A level carried on until traded back to: the dialog's hint and the menu's tip. */
 export const NAKED_TIP = 'Runs right until price trades back to it, not just to the next profile';

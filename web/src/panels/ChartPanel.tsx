@@ -1943,6 +1943,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 { key: 'statShape', label: 'Shape', tip: 'D, P, b or DD: where the brackets sit in the range', of: 'stats' },
                 { key: 'statRange', label: 'Range and rotation', tip: 'The high to low, and the rotation factor: each bracket’s high and low against the one before, +1 up, −1 down', of: 'stats' },
                 { key: 'statOpen', label: 'Open and 80% rule', tip: 'Where it opened against the last profile’s value area; the 80% rule once it is back inside for an hour, ✓ once at the far side', of: 'stats' },
+                { key: 'dayType', label: 'Day type', tip: 'Each day’s type, from its initial balance and how far price went past it' },
                 { key: 'vp', label: 'Volume profile', tip: 'Volume against time, beside each profile' },
               ]}
             >

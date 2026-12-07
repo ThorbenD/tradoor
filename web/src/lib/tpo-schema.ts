@@ -103,6 +103,15 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
     fields: [bool('ib', 'Show Initial Balance'), color('ibColor', 'Color'), number('ibCandles', 'Candle Count', 1, 100, 1, 'Two 30-minute candles: the first hour'), bool('ibTargets', 'IB targets', '1.5× and 2× the range out from the high and the low')],
   },
   {
+    title: 'Day Type',
+    fields: [
+      bool('dayType', 'Show Day Type', 'What kind of day each daily profile was: Normal, Non-trend, Normal Variation, Trend, Double Distribution or Neutral, from the initial balance and how far price went past it'),
+      number('dayExt', 'Counts as past it from', 0, 1, 0.05, 'Past the initial balance by less than this share of it counts as not past it'),
+      number('dayTrend', 'Trend day range, in IBs', 1, 10, 0.5, 'A day this many initial balances high, closing in its last quarter that way, is a Trend day'),
+      number('dayNarrow', 'Narrow IB, share of usual', 0, 1, 0.05, 'An initial balance under this share of the last ten days’ is narrow: a Non-trend day when price stays in it'),
+    ],
+  },
+  {
     title: 'Volume Profile',
     fields: [
       bool('vp', 'Show Volume Profile', 'Volume against time, beside each profile'),
