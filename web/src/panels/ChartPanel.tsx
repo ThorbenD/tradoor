@@ -696,6 +696,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const liveList = () => (liveShapes()[market()] ?? []).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
+  /** The price at a height on the chart: the crosshair's when it is there already (the pointer at rest), at
+   *  once; else the engine's, a round trip to the worker away. */
+  const priceHere = (y: number): Promise<number | null> => {
+    const cur = legend()?.cursor;
+    return cur && cur.price > 0 && Math.abs(cur.y - y) < 1 ? Promise.resolve(cur.price) : call('priceAt', { id: sid, y });
+  };
   /** An order's or a preview's line under the pointer: it moves when held, so the pointer is a hand. */
   const overLiveLine = () => {
     const l = liveShape(legend()?.live?.id ?? 0)?.style.live;
@@ -2138,10 +2144,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             // always under it: that one is not a line held, or no click would ever land.
             const sticky = pricePick();
             onLive = !!lh && !(sticky?.sticky && liveShape(lh.id)?.style.live === 'draft');
-            if (sticky?.sticky && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
+            if (sticky?.ladder && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
               ladderFrom = local(e);
               box.setPointerCapture(e.pointerId);
-              void call('priceAt', { id: sid, y: ladderFrom.y }).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
+              void priceHere(ladderFrom.y).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
               return;
             }
             const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
@@ -2220,7 +2226,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               const pick = pricePick();
               ladderFrom = null;
               if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
-              if (pick?.sticky && Math.hypot(to.x - from.x, to.y - from.y) > REPLAY_CLICK_SLOP) void call('priceAt', { id: sid, y: to.y }).then((at) => at && at > 0 && pricePick() === pick && pick.set(at));
+              if (pick?.sticky && Math.hypot(to.x - from.x, to.y - from.y) > REPLAY_CLICK_SLOP) void priceHere(to.y).then((at) => at && at > 0 && pricePick() === pick && pick.set(at));
               return;
             }
             held = false;
@@ -2238,7 +2244,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             // move behind, and is not there yet for a click straight after the pointer arrives.
             if (pick && !onLive && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP) {
               const shown = legend()?.cursor?.price;
-              void call('priceAt', { id: sid, y: p.y }).then((at) => {
+              void priceHere(p.y).then((at) => {
                 const px = at && at > 0 ? at : shown;
                 if (px && px > 0 && pricePick() === pick) pick.set(px);
               }, () => shown && shown > 0 && pick.set(shown));

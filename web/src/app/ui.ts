@@ -71,7 +71,7 @@ export interface ChartController {
  * instead of panning. `pickPrice` wires a field to it. A sticky one (the
  * Scaler's chart clicks) stays until it is turned off or Esc is pressed.
  */
-export const [pricePick, setPricePick] = createSignal<{ set(price: number): void; sticky?: boolean; hover?(price: number | null): void; clear?(): boolean } | null>(null);
+export const [pricePick, setPricePick] = createSignal<{ set(price: number): void; sticky?: boolean; ladder?: boolean; hover?(price: number | null): void; clear?(): boolean } | null>(null);
 
 /** Props for an <input> whose price a chart click can fill: `{...pickPrice(setX)}`. */
 export const pickPrice = (set: (price: number) => void) => ({

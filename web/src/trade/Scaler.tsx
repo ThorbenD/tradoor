@@ -186,8 +186,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     return make(side === 'buy', near, far);
   };
 
-  // Chart clicks. Two on a side make the ladder between them at once; a click on a side already
-  // laddered moves the end it is nearer. With one click (⚙) the click is the far end, the near end
+  // Chart clicks. Two on a side make the ladder between them at once, and it stays: a side already
+  // laddered takes no more clicks. With one click (⚙) the click is the far end, the near end
   // the Offset from the price. Following the mouse (⚙, on by default), what the next click would
   // make is drawn under the pointer, as a drawing tool's shape is.
   type Clicks = { picks: number[]; ends: { buy?: [number, number]; sell?: [number, number] } };
@@ -203,12 +203,10 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   const after = (p: number): Clicks => {
     const side = sideOf(p);
     const e = ends()[side];
+    // A side with its two ends is done: the pointer and further clicks leave it be (its end lines
+    // still drag; a right-click or ✕ clears it).
+    if (e) return { picks: picks(), ends: ends() };
     if (oneClick()) return { picks: picks(), ends: { ...ends(), [side]: [round().px(fromPrice(mid(), side === 'buy', offset() / 100, 0).near), p] } };
-    if (e) {
-      const next: [number, number] = [...e];
-      next[Math.abs(p - e[0]) <= Math.abs(p - e[1]) ? 0 : 1] = p;
-      return { picks: picks(), ends: { ...ends(), [side]: next } };
-    }
     const waiting = picks().find((x) => sideOf(x) === side);
     if (waiting === undefined) return { picks: [...picks(), p], ends: ends() };
     return { picks: picks().filter((x) => x !== waiting), ends: { ...ends(), [side]: [waiting, p] } };
@@ -222,6 +220,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   // its price; the next click brings the preview back. With nothing left to take, the chart's menu opens.
   const [rested, setRested] = createSignal(false);
   const addPick = {
+    // A press and its let-go lay a ladder out (ChartPanel): the Scale tab's picks are a ladder's.
+    ladder: true,
     set: (p: number) => (setRested(false), click(p)),
     hover: (p: number | null) => setGhost(p === null ? null : round().px(p)),
     clear: () => (picks().length > 0 || !!ends().buy || !!ends().sell || (follow() && !rested() && ghost() !== null)) && (clearChart(), setRested(true), true),
