@@ -562,9 +562,25 @@
       e.textContent = 'None yet.';
       list.append(e);
     }
-    for (const c of cards) {
+    for (const [i, c] of cards.entries()) {
       const row = document.createElement('div');
       row.className = 'pr-card';
+      // Its turn, and arrows to move it up or down the list.
+      const place = document.createElement('div');
+      place.className = 'place';
+      const num = document.createElement('b');
+      num.textContent = `#${i + 1}`;
+      const move = (by, label) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = by < 0 ? '▲' : '▼';
+        b.title = label;
+        b.disabled = !cards[i + by];
+        b.addEventListener('click', () => void reorder(i, i + by));
+        return b;
+      };
+      place.append(move(-1, 'Show it earlier'), num, move(1, 'Show it later'));
+      row.append(place);
       if (c.image) {
         const img = document.createElement('img');
         img.src = c.image;
@@ -586,7 +602,7 @@
       const meta = document.createElement('span');
       meta.className = 'meta';
       const dates = [c.starts ? `from ${day(c.starts)}` : '', c.ends ? `to ${day(c.ends)}` : ''].filter(Boolean).join(' ');
-      meta.textContent = [c.sponsor, dates, c.hideIn ? `hidden in ${c.hideIn}` : ''].filter(Boolean).join(' · ');
+      meta.textContent = [c.sponsor, dates, c.hideIn ? `hidden in ${c.hideIn}` : '', `close after ${c.closeAfter ?? 5} s`].filter(Boolean).join(' · ');
       const state = document.createElement('span');
       state.className = c.running ? 'pub' : 'gone';
       state.textContent = c.running ? 'showing' : !c.onAir ? 'off' : c.ends && c.ends <= Date.now() ? 'ended' : 'not started';
@@ -631,7 +647,18 @@
       list.append(row);
     }
   }
-  const draftOf = (c) => ({ sponsor: c.sponsor, title: c.title, body: c.body, link: c.link, cta: c.cta, starts: c.starts, ends: c.ends, hideIn: c.hideIn, onAir: c.onAir });
+  const draftOf = (c) => ({ sponsor: c.sponsor, title: c.title, body: c.body, link: c.link, cta: c.cta, starts: c.starts, ends: c.ends, hideIn: c.hideIn, onAir: c.onAir, closeAfter: c.closeAfter ?? 5 });
+  /** Card `from` moved to `to` in the turn, and the new turn saved. */
+  async function reorder(from, to) {
+    const ids = cards.map((c) => c.id);
+    const [id] = ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    const r = await admin('/api/admin/promos/order', { method: 'PUT', body: JSON.stringify({ ids }) }).catch(() => null);
+    if (!r?.ok) return set('pr-note', `Order not saved: ${await why(r)}.`, 'bad');
+    cards = (await r.json()).promos ?? [];
+    set('pr-note', 'Order saved: readers get it within five minutes.');
+    drawCards();
+  }
   function startEdit(c) {
     editing = c.id;
     $('pr-sponsor').value = c.sponsor;
@@ -643,6 +670,7 @@
     $('pr-ends').value = localTime(c.ends);
     $('pr-hide').value = c.hideIn;
     $('pr-on').checked = c.onAir;
+    $('pr-wait').value = `${c.closeAfter ?? 5}`;
     $('pr-file').value = '';
     $('pr-preview').hidden = !c.image;
     if (c.image) $('pr-preview').src = c.image;
@@ -681,7 +709,7 @@
     e.preventDefault();
     const file = $('pr-file').files[0];
     if (file && file.size > 1 << 20) return set('pr-note', 'That picture is over a megabyte: shrink it first.', 'bad');
-    const body = { sponsor: $('pr-sponsor').value, title: $('pr-title').value, body: $('pr-body').value, link: $('pr-link').value, cta: $('pr-cta').value, starts: fromLocal($('pr-starts').value), ends: fromLocal($('pr-ends').value), hideIn: $('pr-hide').value, onAir: $('pr-on').checked };
+    const body = { sponsor: $('pr-sponsor').value, title: $('pr-title').value, body: $('pr-body').value, link: $('pr-link').value, cta: $('pr-cta').value, starts: fromLocal($('pr-starts').value), ends: fromLocal($('pr-ends').value), hideIn: $('pr-hide').value, onAir: $('pr-on').checked, closeAfter: Number($('pr-wait').value) || 0 };
     const id = await save(editing, body);
     if (!id) return;
     if (file) {

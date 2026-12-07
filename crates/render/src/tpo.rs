@@ -307,6 +307,14 @@ pub struct Settings {
     pub sp_labels: bool,
     /// The POC named in a tag of its own, apart from the volume POC.
     pub poc_tag: bool,
+    // Header stats, over each profile
+    pub stats: bool,
+    /// Its shape: D, P, b or DD.
+    pub stat_shape: bool,
+    /// Its range and rotation factor.
+    pub stat_range: bool,
+    /// Where it opened against the last profile's value area, and the 80% rule.
+    pub stat_open: bool,
     // Volume profile
     pub vp: bool,
     pub vp_buy: Option<Color>,
@@ -394,6 +402,10 @@ impl Default for Settings {
             tails: false,
             sp_labels: true,
             poc_tag: false,
+            stats: false,
+            stat_shape: true,
+            stat_range: true,
+            stat_open: true,
             vp: false,
             vp_buy: None,
             vp_sell: None,
@@ -494,6 +506,10 @@ impl Settings {
             "tailLabels" => apply!(self.tails, flag()),
             "spLabels" => apply!(self.sp_labels, flag()),
             "pocTag" => apply!(self.poc_tag, flag()),
+            "stats" => apply!(self.stats, flag()),
+            "statShape" => apply!(self.stat_shape, flag()),
+            "statRange" => apply!(self.stat_range, flag()),
+            "statOpen" => apply!(self.stat_open, flag()),
             "vp" => apply!(self.vp, flag()),
             "vpBuy" => apply!(self.vp_buy, color().map(Some)),
             "vpSell" => apply!(self.vp_sell, color().map(Some)),
@@ -648,6 +664,15 @@ pub struct Profile {
     pub poor_low: bool,
     pub open: f64,
     pub close: f64,
+    /// D, P, b or DD: where its brackets sit in its range.
+    pub shape: &'static str,
+    /// Rotation factor: each bracket's high and low against the one before, +1 up and -1 down.
+    pub rotation: i32,
+    /// Where it opened against the last profile's value area: 1 above, -1 below, 0 inside.
+    pub open_vs: Option<i8>,
+    /// The 80% rule: opened outside the last value area and back in it for an
+    /// hour (armed, 1), then on to its far side (reached, 2).
+    pub eighty: u8,
     /// The bar that first traded back to a level, or None while it is still naked.
     pub naked: Naked,
 }
@@ -761,6 +786,79 @@ fn single_rows(runs: &[Band]) -> impl Iterator<Item = i64> + '_ {
 /// The first bar after `after` whose range reaches `low..=high`.
 fn touched(bars: &[Candle], after: usize, low: f64, high: f64) -> Option<usize> {
     bars.iter().enumerate().skip(after + 1).find(|(_, b)| b.low <= high && b.high >= low).map(|(i, _)| i)
+}
+
+fn sign(x: f64) -> i32 {
+    if x > 0.0 {
+        1
+    } else if x < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Its shape from where its brackets sit: DD when a run of single prints
+/// parts two distributions of a fifth of them or more each; P with the POC in
+/// the top 40% and over 55% of brackets in the upper half; b the same at the
+/// bottom; D otherwise.
+fn shape_of(session: &TpoSession, singles: &[Band]) -> &'static str {
+    // Brackets below each row, counted up from the low.
+    let mut below = 0;
+    let mut under: Vec<(i64, usize)> = Vec::with_capacity(session.rows.len());
+    for r in &session.rows {
+        under.push((r.index, below));
+        below += r.periods.len();
+    }
+    let total = below as f64;
+    let range = session.high - session.low;
+    if !(total > 0.0) || !(range > 0.0) {
+        return "D";
+    }
+    let under_row = |index: i64| under.iter().find(|u| u.0 >= index).map_or(below, |u| u.1);
+    if singles.iter().any(|&(lo, hi)| under_row(lo) as f64 >= total * 0.2 && (below - under_row(hi + 1)) as f64 >= total * 0.2) {
+        return "DD";
+    }
+    let at = (session.poc - session.low) / range;
+    let middle = session.low + range / 2.0;
+    let upper = 1.0 - under_row(((middle - session.row_size / 2.0 - session.rows[0].price) / session.row_size).ceil() as i64 + session.rows[0].index) as f64 / total;
+    if at >= 0.6 && upper > 0.55 {
+        "P"
+    } else if at <= 0.4 && upper < 0.45 {
+        "b"
+    } else {
+        "D"
+    }
+}
+
+/// Where the brackets opened against the last value area, and how far the 80%
+/// rule got: armed once they close back inside it for an hour (two brackets at
+/// least), reached once a later one trades to its far side.
+fn eighty_rule(brackets: &[Candle], vah: f64, val: f64) -> (Option<i8>, u8) {
+    let Some(first) = brackets.first() else { return (None, 0) };
+    let side: i8 = if first.open > vah {
+        1
+    } else if first.open < val {
+        -1
+    } else {
+        0
+    };
+    if side == 0 {
+        return (Some(0), 0);
+    }
+    let step = brackets.get(1).map_or(HOUR, |b| (b.open_time - first.open_time).max(1));
+    let need = (HOUR / step).max(2) as usize;
+    let (mut state, mut inside) = (0, 0);
+    for b in brackets {
+        if state == 1 && (if side > 0 { b.low <= val } else { b.high >= vah }) {
+            return (Some(side), 2);
+        }
+        inside = if b.close >= val && b.close <= vah { inside + 1 } else { 0 };
+        if inside >= need {
+            state = 1;
+        }
+    }
+    (Some(side), state)
 }
 
 /// The row size for `row_ticks`, or, on auto, about forty rows to a median day.
@@ -882,6 +980,9 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
         let (poor_high, poor_low) = (count(top) >= 2, count(bottom) >= 2);
         let band = |(lo, hi): Band| (grid_low + lo as f64 * row_size, grid_low + (hi + 1) as f64 * row_size);
         let ib = session.initial_balance;
+        let rotation = brackets.windows(2).map(|w| sign(w[1].high - w[0].high) + sign(w[1].low - w[0].low)).sum();
+        let shape = shape_of(&session, &singles);
+        let (open_vs, eighty) = list.last().map_or((None, 0), |prev: &Profile| eighty_rule(&brackets, prev.session.vah, prev.session.val));
         let naked = Naked {
             poc: touched(bars, last, session.poc, session.poc),
             vah: touched(bars, last, session.vah, session.vah),
@@ -922,6 +1023,10 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
             tails,
             poor_high,
             poor_low,
+            shape,
+            rotation,
+            open_vs,
+            eighty,
             naked,
             session,
         });
@@ -1233,10 +1338,40 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             let (y0, y1) = ((v.y)(session.high), (v.y)(session.low));
             f.stroke_rect(f.snap(x0) - 1.0, y0 - 1.0, blocks_right - x0 + 2.0, y1 - y0 + 2.0, 1.0, t.text.with_alpha(0xc0));
         }
-        if s.session_header && text {
-            let c = civil(profile.start);
-            let name = if profile.name.is_empty() { format!("{} {:02}/{:02}", WEEKDAYS[weekday(profile.start) as usize], c.day, c.month0 + 1) } else { profile.name.to_string() };
-            f.text(x0, y_top(top) - 3.0, name, profile.color.unwrap_or(t.text), Align::Left, Baseline::Bottom, label_size, None, Some(v.plot));
+        // ---- over the profile: its name and the header stats, read top down
+        if text {
+            let mut lines: Vec<(String, Color)> = Vec::new();
+            let shape = s.stats && s.stat_shape;
+            if s.session_header {
+                let c = civil(profile.start);
+                let name = if profile.name.is_empty() { format!("{} {:02}/{:02}", WEEKDAYS[weekday(profile.start) as usize], c.day, c.month0 + 1) } else { profile.name.to_string() };
+                lines.push((name, profile.color.unwrap_or(t.text)));
+            }
+            if shape {
+                lines.push((format!("{} shape", profile.shape), t.text));
+            }
+            if s.stats && s.stat_range {
+                lines.push((format!("R/F {:+} · Range {}", profile.rotation, price(session.high - session.low)), if profile.rotation < 0 { t.bear } else { t.text.with_alpha(0xb0) }));
+            }
+            if let (true, true, Some(side)) = (s.stats, s.stat_open, profile.open_vs) {
+                lines.push((format!("Open {} pVA", ["below", "inside", "above"][(side + 1) as usize]), t.text.with_alpha(0xb0)));
+                let prev = p.list.get(k.wrapping_sub(1)).map(|q| &q.session);
+                if let (1 | 2, Some(prev)) = (profile.eighty, prev) {
+                    let (arrow, name, level) = if side > 0 { ("↓", "pVAL", prev.val) } else { ("↑", "pVAH", prev.vah) };
+                    let done = if profile.eighty == 2 { " ✓" } else { "" };
+                    lines.push((format!("80% {arrow} {name} {}{done}", price(level)), c.poc));
+                }
+            }
+            // All of it or none, on a profile too narrow to hold its longest line.
+            let widest = lines.iter().map(|(l, _)| l.len()).max().unwrap_or(0) as f32;
+            if widest * glyph <= (slot_end - x0).max(blocks_right - x0) + 4.0 || !s.stats {
+                let step = label_size + 2.0;
+                let mut y = y_top(top) - 3.0;
+                for (line, color) in lines.into_iter().rev() {
+                    f.text(x0, y, line, color, Align::Left, Baseline::Bottom, label_size, None, Some(v.plot));
+                    y -= step;
+                }
+            }
         }
         if s.vp && s.vp_naked_poc && s.vp_poc && profile.naked.vp_poc.is_none() {
             tags.push(Tag { price: profile.vp_poc, color: c.vp_poc });
@@ -1486,6 +1621,75 @@ mod tests {
         for want in ["IBH 106.0", "IBL 100.0", "IB 1.5x 109.0", "IB 2x 112.0", "IB 2x 94.0", "SP 108.0–111.0 (3)", "TPOC", "poor high"] {
             assert!(texts.contains(&want), "{want} in {texts:?}");
         }
+    }
+
+    #[test]
+    fn header_stats_read_shape_rotation_open_and_the_eighty_percent_rule() {
+        let mut bars = day();
+        // Opens above yesterday's value area, closes back in it for two hours, then trades to its low.
+        bars.extend([bar(24, 109.0, 110.0, 10.0), bar(25, 105.0, 106.0, 10.0), bar(26, 105.0, 106.0, 10.0), bar(27, 103.0, 106.0, 10.0)]);
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        let p = build_day(&bars, &s, &Edits::default());
+        let (first, next) = (&p.list[0], &p.list[1]);
+        assert!(first.session.val > 103.0 && first.session.vah < 109.0, "{} {}", first.session.val, first.session.vah);
+        assert_eq!((first.open_vs, first.eighty), (None, 0), "nothing before the first");
+        assert_eq!(next.open_vs, Some(1), "opened above");
+        assert_eq!(next.eighty, 2, "armed, then on to the far side");
+        assert_eq!(next.rotation, -3, "highs -1 0 0, lows -1 0 -1");
+
+        let mut armed = day();
+        armed.extend([bar(24, 109.0, 110.0, 10.0), bar(25, 105.0, 106.0, 10.0), bar(26, 105.0, 106.0, 10.0)]);
+        assert_eq!(build_day(&armed, &s, &Edits::default()).list[1].eighty, 1, "armed, not reached");
+        let mut once = day();
+        once.extend([bar(24, 109.0, 110.0, 10.0), bar(25, 105.0, 106.0, 10.0), bar(26, 103.0, 110.0, 10.0)]);
+        assert_eq!(build_day(&once, &s, &Edits::default()).list[1].eighty, 0, "an hour back inside comes first");
+    }
+
+    #[test]
+    fn shapes_from_where_the_brackets_sit() {
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        let shape = |bars: Vec<Candle>| build_day(&bars, &s, &Edits::default()).list[0].shape;
+        // Most of the brackets high in the range.
+        let mut p = vec![bar(0, 100.0, 110.0, 1.0)];
+        p.extend((1..12).map(|i| bar(i, 107.0, 110.0, 1.0)));
+        assert_eq!(shape(p), "P");
+        let mut b = vec![bar(0, 100.0, 110.0, 1.0)];
+        b.extend((1..12).map(|i| bar(i, 100.0, 103.0, 1.0)));
+        assert_eq!(shape(b), "b");
+        let mut d = vec![bar(0, 100.0, 110.0, 1.0)];
+        d.extend((1..12).map(|i| bar(i, 104.0, 106.0, 1.0)));
+        assert_eq!(shape(d), "D");
+        // Two distributions with one bracket between them.
+        let mut dd: Vec<Candle> = (0..6).map(|i| bar(i, 100.0, 102.0, 1.0)).collect();
+        dd.push(bar(6, 102.5, 107.5, 1.0));
+        dd.extend((7..13).map(|i| bar(i, 108.0, 110.0, 1.0)));
+        assert_eq!(shape(dd), "DD");
+    }
+
+    #[test]
+    fn header_stats_are_drawn_over_the_profile_when_on() {
+        let mut bars = day();
+        bars.extend([bar(24, 109.0, 110.0, 10.0), bar(25, 105.0, 106.0, 10.0), bar(26, 105.0, 106.0, 10.0), bar(27, 103.0, 106.0, 10.0)]);
+        let texts = |raw: &str| {
+            let s = Settings { row_ticks: 10, ..Settings::parse(raw) };
+            let p = build_day(&bars, &s, &Edits::default());
+            let theme = Theme::default();
+            let edge = |b: f64| b as f32 * 40.0;
+            let y = |price: f64| (130.0 - price) as f32 * 20.0;
+            let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: 40.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
+            let mut f = Frame::default();
+            f.begin(3000.0, 1000.0, 1.0, theme.background);
+            paint(&mut f, &v, &p, &s);
+            f.texts.iter().map(|t| t.text.clone()).collect::<Vec<String>>()
+        };
+        let on = texts("stats=1");
+        for want in ["R/F -3 · Range 7.0", "Open above pVA"] {
+            assert!(on.iter().any(|t| t == want), "{want} in {on:?}");
+        }
+        assert!(on.iter().any(|t| t.starts_with("80% ↓ pVAL ") && t.ends_with('✓')), "{on:?}");
+        assert!(on.iter().any(|t| t.ends_with(" shape")), "{on:?}");
+        assert!(!texts("").iter().any(|t| t.contains("pVA") || t.contains("R/F")), "off by default");
+        assert!(!texts("stats=1;statOpen=0").iter().any(|t| t.contains("pVA")), "each line on its own");
     }
 
     #[test]

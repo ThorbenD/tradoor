@@ -2,7 +2,9 @@
 //!
 //! A tab says it is here once a minute while it is shown (`POST /api/presence`):
 //! only its browser id and when, held in memory, and forgotten after a day or
-//! on a restart. `GET /api/admin/status` answers with counts and nothing else —
+//! on a restart. So that the day's count survives a restart, each browser seen
+//! today is also kept in `presence_day` as a one-way hash, never the id, for
+//! two days. `GET /api/admin/status` answers with counts and nothing else —
 //! never an id, a name or a Telegram user — and only to the key set as
 //! `TRADOOR_ADMIN_KEY`. Without one it is not there at all. It only reads.
 //!
@@ -13,7 +15,7 @@
 //!
 //! For the page's graph, the most here at once in each five minutes is kept in
 //! `presence_sample` for a week: a count, never who.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +25,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::api::{owner, ApiResult, AppState};
 use crate::limits::{self, Rate};
@@ -56,6 +59,19 @@ pub struct Presence {
     online: AtomicUsize,
     /// The five minutes being sampled, from when, and the most here in them so far.
     sample: Mutex<(i64, usize)>,
+    /// The UTC day, and a hash of each browser seen in it.
+    day: Mutex<(i64, HashSet<Hash>)>,
+    /// Hashes seen today not yet written to `presence_day`.
+    unwritten: Mutex<Vec<Hash>>,
+}
+
+type Hash = [u8; 16];
+
+/// A browser id, one way: enough to tell browsers apart, no way back to the id.
+fn hash(id: &str) -> Hash {
+    let mut out = [0; 16];
+    out.copy_from_slice(&Sha256::digest(id.as_bytes())[..16]);
+    out
 }
 
 /// How many are here, worked out at `now`.
@@ -78,18 +94,24 @@ impl Presence {
             }
             _ => Some(key.to_string()),
         };
-        let presence = Arc::new(Self { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key, started: now_ms(), up: Instant::now(), online: AtomicUsize::new(0), sample: Mutex::new((0, 0)) });
+        let presence = Arc::new(Self::new(key));
         let ticking = presence.clone();
         tokio::spawn(async move {
+            ticking.load_today(&pool, now_ms()).await;
             let mut every = tokio::time::interval(TICK);
             loop {
                 every.tick().await;
                 if let Some((at, online)) = ticking.tick(now_ms()) {
                     keep_sample(&pool, at, online).await;
                 }
+                ticking.write_today(&pool, now_ms()).await;
             }
         });
         presence
+    }
+
+    fn new(key: Option<String>) -> Self {
+        Self { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key, started: now_ms(), up: Instant::now(), online: AtomicUsize::new(0), sample: Mutex::new((0, 0)), day: Mutex::new((0, HashSet::new())), unwritten: Mutex::new(Vec::new()) }
     }
 
     fn here(&self, id: &str, now: i64) {
@@ -97,13 +119,81 @@ impl Presence {
         if seen.len() < MAX_BROWSERS || seen.contains_key(id) {
             seen.insert(id.to_string(), now);
         }
+        drop(seen);
+        if self.mark(now.div_euclid(DAY_MS), hash(id))
+            && let Ok(mut unwritten) = self.unwritten.lock()
+        {
+            unwritten.push(hash(id));
+        }
+    }
+
+    /// `h` counted in `day`: true when it is new there. A later day starts the
+    /// count again; an earlier one is past.
+    fn mark(&self, day: i64, h: Hash) -> bool {
+        let Ok(mut today) = self.day.lock() else { return false };
+        if day > today.0 {
+            *today = (day, HashSet::new());
+        }
+        day == today.0 && today.1.len() < MAX_BROWSERS && today.1.insert(h)
+    }
+
+    /// How many browsers were seen today, UTC.
+    fn today(&self, now: i64) -> usize {
+        self.day.lock().ok().filter(|d| d.0 == now.div_euclid(DAY_MS)).map_or(0, |d| d.1.len())
+    }
+
+    /// Today's browsers and peak as the database has them, after a restart.
+    async fn load_today(&self, pool: &deadpool_postgres::Pool, now: i64) {
+        let day = now.div_euclid(DAY_MS);
+        let read = async {
+            let client = pool.get().await?;
+            let ids = client.query("SELECT id FROM presence_day WHERE day = $1", &[&day]).await?;
+            let peak = client.query_opt("SELECT online, at FROM presence_sample WHERE at >= $1 ORDER BY online DESC, at LIMIT 1", &[&(day * DAY_MS)]).await?;
+            anyhow::Ok((ids, peak))
+        };
+        match read.await {
+            Ok((ids, peak)) => {
+                for row in ids {
+                    if let Ok(h) = Hash::try_from(row.get::<_, &[u8]>(0)) {
+                        self.mark(day, h);
+                    }
+                }
+                if let (Some(row), Ok(mut p)) = (peak, self.peak.lock()) {
+                    let (online, at) = (row.get::<_, i32>(0) as usize, row.get::<_, i64>(1));
+                    if p.0 != day || online > p.1 {
+                        *p = (day, online.max(if p.0 == day { p.1 } else { 0 }), at);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "reading today's visitors"),
+        }
+    }
+
+    /// Browsers first seen today since the last write, written; days before yesterday let go.
+    async fn write_today(&self, pool: &deadpool_postgres::Pool, now: i64) {
+        let new = self.unwritten.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default();
+        if new.is_empty() {
+            return;
+        }
+        let day = now.div_euclid(DAY_MS);
+        let ids: Vec<&[u8]> = new.iter().map(|h| h.as_slice()).collect();
+        let write = async {
+            let client = pool.get().await?;
+            client.execute("INSERT INTO presence_day (day, id) SELECT $1, unnest($2::bytea[]) ON CONFLICT DO NOTHING", &[&day, &ids]).await?;
+            client.execute("DELETE FROM presence_day WHERE day < $1", &[&(day - 1)]).await?;
+            anyhow::Ok(())
+        };
+        if let Err(e) = write.await {
+            tracing::warn!(error = %e, "writing today's visitors");
+        }
     }
 
     fn counts(&self, now: i64) -> Counts {
         let Ok(seen) = self.seen.lock() else { return Counts { online: 0, recent: 0, today: 0, online_ids: Vec::new() } };
         let day = now - now.rem_euclid(DAY_MS);
         let online_ids: Vec<String> = seen.iter().filter(|(_, at)| now - **at < ONLINE_MS).map(|(id, _)| id.clone()).collect();
-        Counts { online: online_ids.len(), recent: seen.values().filter(|at| now - **at < RECENT_MS).count(), today: seen.values().filter(|at| **at >= day).count(), online_ids }
+        let today = seen.values().filter(|at| **at >= day).count().max(self.today(now));
+        Counts { online: online_ids.len(), recent: seen.values().filter(|at| now - **at < RECENT_MS).count(), today, online_ids }
     }
 
     /// How many have tradoor on screen now, worked out at the last tick: a number, never who.
@@ -388,7 +478,7 @@ mod tests {
     use super::*;
 
     fn presence(key: Option<&str>) -> Presence {
-        Presence { seen: Mutex::new(HashMap::new()), peak: Mutex::new((0, 0, 0)), key: key.map(str::to_string), started: 0, up: Instant::now(), online: AtomicUsize::new(0), sample: Mutex::new((0, 0)) }
+        Presence::new(key.map(str::to_string))
     }
 
     #[test]
@@ -409,6 +499,25 @@ mod tests {
         p.tick(now + DAY_MS + 1);
         assert!(p.seen.lock().unwrap().is_empty(), "a day without a word lets a browser go");
         assert_eq!(p.peak.lock().unwrap().1, 0, "a new day starts its own peak");
+        assert_eq!(p.counts(now + 2 * 3_600_000).today, 3, "today's count outlives the browsers let go");
+    }
+
+    #[test]
+    fn today_is_counted_by_hash_once_a_browser_and_starts_again_each_day() {
+        let p = presence(None);
+        let day = 20_000;
+        let now = day * DAY_MS + 3_600_000;
+        p.here("a", now);
+        p.here("a", now + 60_000);
+        p.here("b", now);
+        assert_eq!(p.today(now), 2);
+        assert_eq!(p.unwritten.lock().unwrap().len(), 2, "each written once");
+        assert!(!p.mark(day, hash("a")), "known from before a restart: not again");
+        assert!(p.mark(day, hash("c")));
+        assert!(!p.mark(day - 1, hash("d")), "yesterday is past");
+        p.here("a", now + DAY_MS);
+        assert_eq!(p.today(now + DAY_MS), 1, "a new day counts afresh");
+        assert_ne!(hash("a"), hash("b"));
     }
 
     #[test]

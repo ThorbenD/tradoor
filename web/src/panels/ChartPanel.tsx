@@ -1939,6 +1939,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 { key: 'letters', label: 'Letters in blocks', tip: 'Each block’s bracket letter, once zoomed in far enough to read' },
                 { key: 'highlight', label: 'Highlight start end', tip: 'The open’s block and the close’s block in their own colours' },
                 { key: 'sessionHeader', label: 'Session header', tip: 'Each profile’s session or day written over it' },
+                { key: 'stats', label: 'Header stats', tip: 'A few lines over each profile: its shape, range and rotation, and where it opened' },
+                { key: 'statShape', label: 'Shape', tip: 'D, P, b or DD: where the brackets sit in the range', of: 'stats' },
+                { key: 'statRange', label: 'Range and rotation', tip: 'The high to low, and the rotation factor: each bracket’s high and low against the one before, +1 up, −1 down', of: 'stats' },
+                { key: 'statOpen', label: 'Open and 80% rule', tip: 'Where it opened against the last profile’s value area; the 80% rule once it is back inside for an hour, ✓ once at the far side', of: 'stats' },
                 { key: 'vp', label: 'Volume profile', tip: 'Volume against time, beside each profile' },
               ]}
             >

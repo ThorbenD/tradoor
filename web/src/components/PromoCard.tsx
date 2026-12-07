@@ -1,7 +1,8 @@
 /**
  * A sponsor's card in the bottom-right corner (lib/promo): picture, title, a
- * few lines of its caption and one button; the picture opens the link too. It closes after five seconds, a
- * ring round the close button counting them down. On a phone it is a strip
+ * few lines of its caption and one button; the picture opens the link too. It
+ * can be closed after the seconds its owner set (five unless told), a ring
+ * round the close button counting them down. On a phone it is a strip
  * above the bottom bar that opens to the whole card when tapped.
  */
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
@@ -10,10 +11,11 @@ import { tl } from '../lib/i18n';
 import { closePromo, promoSeen, setPromoVisible, type Promo } from '../lib/promo';
 import { caption } from '../lib/promo-pick';
 
-const WAIT_MS = 5_000;
+const WAIT_S = 5;
 
 export function PromoCard(props: { promo: Promo }) {
-  const [canClose, setCanClose] = createSignal(false);
+  const wait = Math.max(0, props.promo.closeAfter ?? WAIT_S);
+  const [canClose, setCanClose] = createSignal(wait === 0);
   const [more, setMore] = createSignal(false);
   const [open, setOpen] = createSignal(false);
   /** The picture's width over its height, known once it loads: the card takes its shape. */
@@ -22,7 +24,7 @@ export function PromoCard(props: { promo: Promo }) {
   onMount(() => {
     setPromoVisible(true);
     promoSeen(props.promo);
-    const t = setTimeout(() => setCanClose(true), WAIT_MS);
+    const t = setTimeout(() => setCanClose(true), wait * 1000);
     onCleanup(() => clearTimeout(t));
   });
   onCleanup(() => setPromoVisible(false));
@@ -34,7 +36,7 @@ export function PromoCard(props: { promo: Promo }) {
         </span>
         <button class="x" classList={{ wait: !canClose() }} disabled={!canClose()} aria-label={tl('Close')} onClick={() => closePromo()}>
           <Show when={!canClose()}>
-            <svg class="ring" viewBox="0 0 20 20" aria-hidden="true">
+            <svg class="ring" viewBox="0 0 20 20" aria-hidden="true" style={{ 'animation-duration': `${wait}s` }}>
               <circle cx="10" cy="10" r="8.5" />
             </svg>
           </Show>

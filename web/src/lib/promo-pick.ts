@@ -7,11 +7,14 @@ export interface Promo {
   link: string;
   cta: string;
   image: string | null;
+  /** Seconds before it can be closed. */
+  closeAfter?: number;
 }
 
-/** The card after the one last shown, round the list. */
+/** The card after the one last shown, round the list in the owner's order; the first when that one is gone. */
 export function nextPromo(cards: readonly Promo[], last: number): Promo | null {
-  return cards.find((c) => c.id > last) ?? cards[0] ?? null;
+  const at = cards.findIndex((c) => c.id === last);
+  return cards[(at + 1) % cards.length] ?? null;
 }
 
 /** The caption without its addresses: the button carries the link. */

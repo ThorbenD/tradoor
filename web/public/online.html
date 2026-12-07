@@ -97,11 +97,39 @@
   .pr-card .noimg { display: grid; place-items: center; color: var(--dim); font-size: 10px; }
   .pr-card .what { flex: 1; min-width: 0; }
   .pr-card .about { -webkit-line-clamp: 3; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  .pr-card .place { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 28px; }
+  .pr-card .place b { color: var(--bull); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .pr-card .place button { width: 28px; padding: 2px 0; font-size: 11px; line-height: 1.2; }
+  .pr-card .place button:disabled { opacity: .3; cursor: default; }
+  .an-form #pr-wait { flex: none; width: 4.5em; }
   .pr-card .nums { color: var(--muted); font-size: 11px; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .an-form label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
   .an-form label input[type=datetime-local] { flex: 1 1 auto; }
   .an-form input[type=checkbox] { flex: none; }
   #pr-preview { max-width: 160px; max-height: 160px; object-fit: contain; border: 1px solid var(--border); }
+  /* A phone: the tabs scroll sideways, rows stack, every control a thumb's width. */
+  @media (max-width: 620px) {
+    main { padding: 12px 10px 32px; }
+    header { flex-wrap: wrap; gap: 8px; }
+    .card { padding: 12px; }
+    .tabs { overflow-x: auto; scrollbar-width: none; }
+    .tabs button { flex: none; padding: 10px 12px; }
+    .rows { grid-template-columns: 1fr 1fr; }
+    button, select { min-height: 36px; }
+    input, select, textarea { font-size: 16px; }
+    .bar { flex-wrap: wrap; }
+    .bar > input, .bar > select, .bar > label { flex: 1 1 100%; }
+    .bar #fx-find { flex: 1 1 100%; }
+    .list .acts { margin-left: 0; width: 100%; flex-wrap: wrap; }
+    .list .acts button { flex: 1; min-height: 34px; }
+    .list pre { max-height: 50vh; }
+    .pr-card { gap: 8px; }
+    .pr-card img, .pr-card .noimg { width: 56px; height: 56px; }
+    .pr-card .place button { min-height: 30px; }
+    table.days { display: block; overflow-x: auto; white-space: nowrap; }
+    table.days th, table.days td { padding: 4px 6px; }
+    #pr-preview { max-width: 120px; max-height: 120px; }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -138,7 +166,7 @@
       <div class="big"><span class="n" id="online">–</span><span class="of" id="online-of"></span></div>
       <div class="rows">
         <div><span>last 15 minutes</span><b id="recent">–</b></div>
-        <div><span>today, UTC</span><b id="today">–</b></div>
+        <div><span>visitors today, UTC</span><b id="today">–</b></div>
         <div><span>peak today</span><b id="peak">–</b></div>
       </div>
       <div class="graph">
@@ -316,6 +344,7 @@
         </div>
         <div class="bar">
           <input id="pr-hide" placeholder="Hide in countries, optional: US, GB, CA" autocomplete="off" spellcheck="false">
+          <label>Close after <input id="pr-wait" type="number" min="0" max="60" step="1" value="5" required> s</label>
           <label><input id="pr-on" type="checkbox" checked> On</label>
         </div>
         <div class="bar">
@@ -327,7 +356,7 @@
           <button type="submit" class="go" id="pr-save">Add card</button>
         </div>
       </form>
-      <p class="note" id="pr-note">Shown one at a time in a corner of the app, in turn: first a few minutes into a visit, then two hours after it is closed. A tall poster shows its top only, so the QR code at its foot is cut off. A picture is webp, png, jpeg or avif, a megabyte at most.</p>
+      <p class="note" id="pr-note">Shown one at a time in a corner of the app, in the order listed below, #1 first: first a few minutes into a visit, then two hours after it is closed. A tall poster shows its top only, so the QR code at its foot is cut off. A picture is webp, png, jpeg or avif, a megabyte at most.</p>
     </div>
     <div class="card">
       <h2 id="pr-summary">Sponsor cards</h2>

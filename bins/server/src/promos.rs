@@ -29,6 +29,9 @@ const MAX_BODY: usize = 1200;
 const MAX_LINK: usize = 400;
 const MAX_CTA: usize = 30;
 const MAX_CARDS: usize = 30;
+/// Seconds a card's close button waits, by default and at most.
+const CLOSE_AFTER: i32 = 5;
+const MAX_CLOSE_AFTER: i32 = 60;
 /// A picture's most bytes; the upload's body limit is a little above it.
 pub const MAX_IMAGE: usize = 1 << 20;
 
@@ -46,6 +49,10 @@ struct Promo {
     /// Two-letter country codes it is not shown in.
     hide_in: Vec<String>,
     on_air: bool,
+    /// Its turn: the lowest is shown first.
+    place: i32,
+    /// Seconds before it can be closed.
+    close_after: i32,
     views: i64,
     clicks: i64,
 }
@@ -61,14 +68,14 @@ impl Promo {
     }
 
     fn public(&self) -> serde_json::Value {
-        json!({ "id": self.id, "sponsor": self.sponsor, "title": self.title, "body": self.body, "link": self.link, "cta": self.cta, "image": self.picture() })
+        json!({ "id": self.id, "sponsor": self.sponsor, "title": self.title, "body": self.body, "link": self.link, "cta": self.cta, "image": self.picture(), "closeAfter": self.close_after })
     }
 
     fn admin(&self, now: i64) -> serde_json::Value {
         json!({
             "id": self.id, "sponsor": self.sponsor, "title": self.title, "body": self.body, "link": self.link, "cta": self.cta,
             "image": self.picture(), "starts": self.starts, "ends": self.ends, "hideIn": self.hide_in.join(", "), "onAir": self.on_air,
-            "running": self.shown(now, None), "views": self.views, "clicks": self.clicks,
+            "closeAfter": self.close_after, "running": self.shown(now, None), "views": self.views, "clicks": self.clicks,
         })
     }
 }
@@ -82,7 +89,7 @@ pub struct Promos {
 
 impl Promos {
     pub async fn load(pool: deadpool_postgres::Pool) -> anyhow::Result<Arc<Self>> {
-        let rows = pool.get().await?.query("SELECT id, sponsor, title, body, link, cta, image, image_type, image_at, starts_at, ends_at, hide_in, on_air, views, clicks FROM promo ORDER BY id", &[]).await?;
+        let rows = pool.get().await?.query("SELECT id, sponsor, title, body, link, cta, image, image_type, image_at, starts_at, ends_at, hide_in, on_air, views, clicks, place, close_after FROM promo ORDER BY place, id", &[]).await?;
         let cards = rows
             .iter()
             .map(|r| {
@@ -90,7 +97,7 @@ impl Promos {
                     (Some(b), Some(t), Some(at)) => Some((Arc::from(b), t, at)),
                     _ => None,
                 };
-                Promo { id: r.get(0), sponsor: r.get(1), title: r.get(2), body: r.get(3), link: r.get(4), cta: r.get(5), image, starts: r.get(9), ends: r.get(10), hide_in: countries(&r.get::<_, String>(11)), on_air: r.get(12), views: r.get(13), clicks: r.get(14) }
+                Promo { id: r.get(0), sponsor: r.get(1), title: r.get(2), body: r.get(3), link: r.get(4), cta: r.get(5), image, starts: r.get(9), ends: r.get(10), hide_in: countries(&r.get::<_, String>(11)), on_air: r.get(12), views: r.get(13), clicks: r.get(14), place: r.get(15), close_after: r.get(16) }
             })
             .collect();
         let promos = Arc::new(Self { pool, cards: RwLock::new(cards), counts: Mutex::new(HashMap::new()) });
@@ -168,6 +175,12 @@ pub struct Draft {
     hide_in: String,
     #[serde(default = "yes")]
     on_air: bool,
+    #[serde(default = "close_after")]
+    close_after: i32,
+}
+
+fn close_after() -> i32 {
+    CLOSE_AFTER
 }
 
 fn yes() -> bool {
@@ -185,6 +198,7 @@ struct Checked {
     ends: Option<i64>,
     hide_in: Vec<String>,
     on_air: bool,
+    close_after: i32,
 }
 
 /// One line: no control characters.
@@ -227,7 +241,10 @@ fn checked(d: &Draft) -> Result<Checked, String> {
     {
         return Err("it ends after it starts".into());
     }
-    Ok(Checked { sponsor, title, body, link: link.to_string(), cta, starts: d.starts, ends: d.ends, hide_in: countries(&d.hide_in), on_air: d.on_air })
+    if !(0..=MAX_CLOSE_AFTER).contains(&d.close_after) {
+        return Err(format!("it can be closed after 0 to {MAX_CLOSE_AFTER} seconds"));
+    }
+    Ok(Checked { sponsor, title, body, link: link.to_string(), cta, starts: d.starts, ends: d.ends, hide_in: countries(&d.hide_in), on_air: d.on_air, close_after: d.close_after })
 }
 
 /// What kind of picture the bytes are, by their first few: none of anything else.
@@ -281,11 +298,11 @@ pub async fn click(State(state): State<AppState>, headers: HeaderMap, Path(id): 
 
 fn every(state: &AppState) -> Response {
     let now = now_ms();
-    let cards: Vec<_> = state.promos.cards().iter().rev().map(|p| p.admin(now)).collect();
+    let cards: Vec<_> = state.promos.cards().iter().map(|p| p.admin(now)).collect();
     ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "promos": cards }))).into_response()
 }
 
-/// `GET /api/admin/promos`: every card, the newest first, with its counts.
+/// `GET /api/admin/promos`: every card in its turn, with its counts.
 pub async fn admin_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(answer) = refused(&state, &headers) {
         return answer;
@@ -307,11 +324,13 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(draf
     }
     let id = now_ms();
     let hide = c.hide_in.join(",");
-    let put = async { anyhow::Ok(state.pool.get().await?.execute("INSERT INTO promo (id, sponsor, title, body, link, cta, starts_at, ends_at, hide_in, on_air) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", &[&id, &c.sponsor, &c.title, &c.body, &c.link, &c.cta, &c.starts, &c.ends, &hide, &c.on_air]).await?) };
+    // Last in the turn.
+    let place = state.promos.cards().iter().map(|p| p.place).max().unwrap_or(0) + 1;
+    let put = async { anyhow::Ok(state.pool.get().await?.execute("INSERT INTO promo (id, sponsor, title, body, link, cta, starts_at, ends_at, hide_in, on_air, place, close_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)", &[&id, &c.sponsor, &c.title, &c.body, &c.link, &c.cta, &c.starts, &c.ends, &hide, &c.on_air, &place, &c.close_after]).await?) };
     if let Err(e) = put.await {
         return ApiError::from(e).into_response();
     }
-    let p = Promo { id, sponsor: c.sponsor, title: c.title, body: c.body, link: c.link, cta: c.cta, image: None, starts: c.starts, ends: c.ends, hide_in: c.hide_in, on_air: c.on_air, views: 0, clicks: 0 };
+    let p = Promo { id, sponsor: c.sponsor, title: c.title, body: c.body, link: c.link, cta: c.cta, image: None, starts: c.starts, ends: c.ends, hide_in: c.hide_in, on_air: c.on_air, place, close_after: c.close_after, views: 0, clicks: 0 };
     if let Ok(mut cards) = state.promos.cards.write() {
         cards.push(p);
     }
@@ -329,7 +348,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         Err(why) => return ApiError::bad_request(why).into_response(),
     };
     let hide = c.hide_in.join(",");
-    let put = async { anyhow::Ok(state.pool.get().await?.execute("UPDATE promo SET sponsor = $2, title = $3, body = $4, link = $5, cta = $6, starts_at = $7, ends_at = $8, hide_in = $9, on_air = $10 WHERE id = $1", &[&id, &c.sponsor, &c.title, &c.body, &c.link, &c.cta, &c.starts, &c.ends, &hide, &c.on_air]).await?) };
+    let put = async { anyhow::Ok(state.pool.get().await?.execute("UPDATE promo SET sponsor = $2, title = $3, body = $4, link = $5, cta = $6, starts_at = $7, ends_at = $8, hide_in = $9, on_air = $10, close_after = $11 WHERE id = $1", &[&id, &c.sponsor, &c.title, &c.body, &c.link, &c.cta, &c.starts, &c.ends, &hide, &c.on_air, &c.close_after]).await?) };
     match put.await {
         Ok(0) => return ApiError::not_found("no such card").into_response(),
         Ok(_) => {}
@@ -338,7 +357,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
     if let Ok(mut cards) = state.promos.cards.write()
         && let Some(p) = cards.iter_mut().find(|p| p.id == id)
     {
-        (p.sponsor, p.title, p.body, p.link, p.cta, p.starts, p.ends, p.hide_in, p.on_air) = (c.sponsor, c.title, c.body, c.link, c.cta, c.starts, c.ends, c.hide_in, c.on_air);
+        (p.sponsor, p.title, p.body, p.link, p.cta, p.starts, p.ends, p.hide_in, p.on_air, p.close_after) = (c.sponsor, c.title, c.body, c.link, c.cta, c.starts, c.ends, c.hide_in, c.on_air, c.close_after);
     }
     every(&state)
 }
@@ -370,6 +389,51 @@ pub async fn upload(State(state): State<AppState>, headers: HeaderMap, Path(id):
     every(&state)
 }
 
+#[derive(Deserialize)]
+pub struct Order {
+    ids: Vec<i64>,
+}
+
+/// `PUT /api/admin/promos/order`: the cards' turn, first shown first. Cards
+/// left out keep their order after the ones named.
+pub async fn reorder(State(state): State<AppState>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
+    if let Some(answer) = refused(&state, &headers) {
+        return answer;
+    }
+    let cards = state.promos.cards();
+    let ids = in_turn(&cards.iter().map(|p| p.id).collect::<Vec<_>>(), &order.ids);
+    let put = async {
+        let mut client = state.pool.get().await?;
+        let tx = client.transaction().await?;
+        for (n, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE promo SET place = $2 WHERE id = $1", &[id, &(n as i32 + 1)]).await?;
+        }
+        tx.commit().await?;
+        anyhow::Ok(())
+    };
+    if let Err(e) = put.await {
+        return ApiError::from(e).into_response();
+    }
+    if let Ok(mut cards) = state.promos.cards.write() {
+        for p in cards.iter_mut() {
+            p.place = ids.iter().position(|id| *id == p.id).map_or(i32::MAX, |n| n as i32 + 1);
+        }
+        cards.sort_by_key(|p| (p.place, p.id));
+    }
+    every(&state)
+}
+
+/// `now` reordered: the ids `wanted` names first, as it names them, then the rest as they were.
+fn in_turn(now: &[i64], wanted: &[i64]) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::with_capacity(now.len());
+    for id in wanted.iter().chain(now) {
+        if now.contains(id) && !out.contains(id) {
+            out.push(*id);
+        }
+    }
+    out
+}
+
 /// `DELETE /api/admin/promos/{id}`: the card gone, counts and all.
 pub async fn delete(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
     if let Some(answer) = refused(&state, &headers) {
@@ -393,7 +457,7 @@ mod tests {
     use super::*;
 
     fn draft(link: &str) -> Draft {
-        Draft { sponsor: " BingX ".into(), title: "Christmas Wish Festival".into(), body: "Line one\r\n\n\n\n\nLine two\u{7}".into(), link: link.into(), cta: String::new(), starts: None, ends: None, hide_in: "us, gb,x,USA".into(), on_air: true }
+        Draft { sponsor: " BingX ".into(), title: "Christmas Wish Festival".into(), body: "Line one\r\n\n\n\n\nLine two\u{7}".into(), link: link.into(), cta: String::new(), starts: None, ends: None, hide_in: "us, gb,x,USA".into(), on_air: true, close_after: 5 }
     }
 
     #[test]
@@ -408,6 +472,14 @@ mod tests {
         assert!(checked(&Draft { title: String::new(), ..draft("https://a.example") }).is_err());
         assert!(checked(&Draft { body: "b".repeat(MAX_BODY + 1), ..draft("https://a.example") }).is_err());
         assert!(checked(&Draft { starts: Some(10), ends: Some(10), ..draft("https://a.example") }).is_err(), "ends after it starts");
+        assert!(checked(&Draft { close_after: 61, ..draft("https://a.example") }).is_err());
+        assert_eq!(checked(&Draft { close_after: 0, ..draft("https://a.example") }).map(|c| c.close_after), Ok(0), "closed at once");
+    }
+
+    #[test]
+    fn a_new_turn_puts_the_named_cards_first_and_keeps_the_rest() {
+        assert_eq!(in_turn(&[1, 2, 3, 4], &[3, 1]), [3, 1, 2, 4]);
+        assert_eq!(in_turn(&[1, 2], &[9, 2, 2]), [2, 1], "unknown and twice-named ids are skipped");
     }
 
     #[test]
@@ -422,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_card_runs_between_its_dates_and_outside_its_countries() {
-        let p = Promo { id: 1, sponsor: "s".into(), title: "t".into(), body: String::new(), link: "https://a".into(), cta: String::new(), image: None, starts: Some(100), ends: Some(200), hide_in: vec!["US".into()], on_air: true, views: 0, clicks: 0 };
+        let p = Promo { id: 1, sponsor: "s".into(), title: "t".into(), body: String::new(), link: "https://a".into(), cta: String::new(), image: None, starts: Some(100), ends: Some(200), hide_in: vec!["US".into()], on_air: true, place: 1, close_after: 5, views: 0, clicks: 0 };
         assert!(!p.shown(99, None) && p.shown(100, None) && !p.shown(200, None));
         assert!(!p.shown(150, Some("US")) && p.shown(150, Some("ID")));
         assert!(!Promo { on_air: false, ..p }.shown(150, None));

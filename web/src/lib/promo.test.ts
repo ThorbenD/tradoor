@@ -9,7 +9,8 @@ Deno.test('the cards take turns, round the list', () => {
   assertEquals(nextPromo(cards, 0)?.id, 10, 'none shown yet: the first');
   assertEquals(nextPromo(cards, 10)?.id, 20);
   assertEquals(nextPromo(cards, 30)?.id, 10, 'after the last, the first again');
-  assertEquals(nextPromo(cards, 25)?.id, 30, 'the last shown since deleted: the one after it');
+  assertEquals(nextPromo([card(30), card(10), card(20)], 30)?.id, 10, 'in the owner’s order, not by age');
+  assertEquals(nextPromo(cards, 25)?.id, 10, 'the last shown since deleted: from the top');
   assertEquals(nextPromo([], 0), null);
 });
 

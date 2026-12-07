@@ -151,6 +151,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/promos/{id}/seen", axum::routing::post(crate::promos::seen))
         .route("/promos/{id}/click", axum::routing::post(crate::promos::click))
         .route("/admin/promos", get(crate::promos::admin_list).post(crate::promos::create))
+        .route("/admin/promos/order", axum::routing::put(crate::promos::reorder))
         .route("/admin/promos/{id}", axum::routing::put(crate::promos::update).delete(crate::promos::delete))
         .route("/admin/promos/{id}/image", axum::routing::put(crate::promos::upload).layer(axum::extract::DefaultBodyLimit::max(crate::promos::MAX_IMAGE + 1024)))
         .route("/admin/scripts", get(crate::scripts::moderate_list))

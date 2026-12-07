@@ -68,6 +68,10 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
       { key: 'period', label: 'Session Period', kind: 'period', default: '1d', hint: 'One profile a day, week or month, or a session of each day. Sessions need bars of an hour or less' },
       { key: 'sessions', label: 'Custom Sessions', kind: 'sessions', default: TPO_DEFAULTS.sessions ?? '', hint: 'Used by the Custom period, in UTC. An end at or before its start runs past midnight' },
       bool('sessionHeader', 'Session Header', 'Each profile’s session or day written over it'),
+      bool('stats', 'Header stats', 'A few lines over each profile: its shape, range and rotation, and where it opened'),
+      bool('statShape', 'Shape', 'D, P, b or DD: where the brackets sit in the range'),
+      bool('statRange', 'Range and rotation', 'The high to low, and the rotation factor: each bracket’s high and low against the one before, +1 up, −1 down'),
+      bool('statOpen', 'Open and 80% rule', 'Where it opened against the last profile’s value area; the 80% rule once it is back inside for an hour, ✓ once at the far side'),
     ],
   },
   {
