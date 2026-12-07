@@ -164,12 +164,20 @@ export function serializeTpo(settings: TpoSettings | undefined): string {
  * value area; Standard, the levels traders mark named on them; Full, every
  * level drawn and carried on.
  */
-const STANDARD = { singlePrints: '1', poor: '1', ib: '1', tailLabels: '1', pocTag: '1', letters: '1' };
+const STANDARD = { singlePrints: '1', spLabels: '1', poor: '1', ib: '1', ibTargets: '1', tailLabels: '1', pocTag: '1', letters: '1' };
 export const TPO_PRESETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   Clean: {},
   Standard: STANDARD,
   Full: { ...STANDARD, vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1' },
 };
+/** What each preset turns on, for its hover tip. */
+export const TPO_PRESET_TIPS: Readonly<Record<string, string>> = {
+  Clean: 'The blocks with their POC and value area',
+  Standard: 'Clean, plus single prints, tails, poor high low, the initial balance and letters',
+  Full: 'Standard, plus the volume profile, naked levels and the session header',
+};
+/** A level carried on until traded back to: the dialog's hint and the menu's tip. */
+export const NAKED_TIP = 'Runs right until price trades back to it, not just to the next profile';
 const PRESET_KEYS = [...new Set(Object.values(TPO_PRESETS).flatMap((p) => Object.keys(p)))];
 
 /** The settings with a preset's look laid over them: its keys, the rest of its set at their defaults. */

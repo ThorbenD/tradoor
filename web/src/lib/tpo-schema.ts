@@ -3,7 +3,7 @@
  * Loaded with the dialog; the defaults themselves live in tpo-settings, which
  * the chart needs from the start.
  */
-import { TPO_DEFAULTS } from './tpo-settings';
+import { NAKED_TIP, TPO_DEFAULTS } from './tpo-settings';
 
 interface Base {
   key: string;
@@ -33,7 +33,7 @@ const bool = (key: string, label: string, hint?: string): TpoField => ({ key, la
 const color = (key: string, label: string, hint?: string): TpoField => ({ key, label, kind: 'color', default: TPO_DEFAULTS[key] ?? '#000000', hint });
 const number = (key: string, label: string, min: number, max: number, step?: number, hint?: string): TpoField => ({ key, label, kind: 'number', default: Number(TPO_DEFAULTS[key]), min, max, step, hint });
 const choice = (key: string, label: string, options: readonly { value: string; label: string }[], hint?: string): TpoField => ({ key, label, kind: 'choice', default: TPO_DEFAULTS[key] ?? '', options, hint });
-const naked = (key: string): TpoField => bool(key, 'Naked Extension', 'Runs right until price trades back to it, not just to the next profile');
+const naked = (key: string): TpoField => bool(key, 'Naked Extension', NAKED_TIP);
 
 export const TPO_SECTIONS: readonly TpoSection[] = [
   {

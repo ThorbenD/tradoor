@@ -43,7 +43,7 @@ import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
-import { serializeTpo, TPO_PRESETS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from '../lib/tpo-settings';
+import { NAKED_TIP, serializeTpo, TPO_PRESET_TIPS, TPO_PRESETS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
@@ -1900,7 +1900,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             <div class="group tpo-periods">
               <For each={Object.keys(TPO_PRESETS)}>
                 {(name) => (
-                  <button classList={{ cur: tpoPreset(props.panel.tpoSettings) === name }} onClick={() => patchPanel(id, { tpoSettings: withTpoPreset(props.panel.tpoSettings, name) })}>
+                  <button classList={{ cur: tpoPreset(props.panel.tpoSettings) === name }} data-tip={TPO_PRESET_TIPS[name]} onClick={() => patchPanel(id, { tpoSettings: withTpoPreset(props.panel.tpoSettings, name) })}>
                     {tl(name)}
                   </button>
                 )}
@@ -1922,30 +1922,39 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 </button>
               )}
             </For>
-            <hr />
+            {/* Levels first, each with its own options indented under it and off while it is; then how the profile is drawn. */}
             <For
               each={[
-                { key: 'poc', label: 'Point of control' },
-                { key: 'vaRays', label: 'Value area rays' },
-                { key: 'singlePrints', label: 'Single prints' },
-                { key: 'poor', label: 'Poor high low' },
-                { key: 'ib', label: 'Initial balance' },
-                { key: 'ibTargets', label: 'IB targets' },
-                { key: 'tailLabels', label: 'Tails' },
-                { key: 'spLabels', label: 'Single print labels' },
-                { key: 'letters', label: 'Letters in blocks' },
-                { key: 'vp', label: 'Volume profile' },
-                { key: 'nakedPoc', label: 'Naked POC' },
-                { key: 'highlight', label: 'Highlight start end' },
-                { key: 'sessionHeader', label: 'Session header' },
+                { head: 'Levels' },
+                { key: 'poc', label: 'Point of control', tip: 'The price most brackets traded at' },
+                { key: 'nakedPoc', label: 'Naked POC', tip: NAKED_TIP, of: 'poc' },
+                { key: 'vaRays', label: 'Value area rays', tip: 'Lines at the value area high and low' },
+                { key: 'singlePrints', label: 'Single prints', tip: 'Rows only one bracket traded, inside the profile: gaps price tends to come back and fill' },
+                { key: 'spLabels', label: 'Single print labels', tip: 'Each run’s price range and rows beside it', of: 'singlePrints' },
+                { key: 'tailLabels', label: 'Tails', tip: 'Two or more single prints at the very low (BT) or high (ST), named with their range' },
+                { key: 'poor', label: 'Poor high low', tip: 'A high or low two brackets or more share, with no tail: unfinished business' },
+                { key: 'ib', label: 'Initial balance', tip: 'The first hour’s range on 30-minute bars' },
+                { key: 'ibTargets', label: 'IB targets', tip: '1.5× and 2× the range out from the high and the low', of: 'ib' },
+                { head: 'Display' },
+                { key: 'letters', label: 'Letters in blocks', tip: 'Each block’s bracket letter, once zoomed in far enough to read' },
+                { key: 'highlight', label: 'Highlight start end', tip: 'The open’s block and the close’s block in their own colours' },
+                { key: 'sessionHeader', label: 'Session header', tip: 'Each profile’s session or day written over it' },
+                { key: 'vp', label: 'Volume profile', tip: 'Volume against time, beside each profile' },
               ]}
             >
-              {(item) => (
-                <button onClick={() => tpoSet(item.key, tpoOn(item.key) ? '0' : '1')}>
-                  {tl(item.label)}
-                  <span class={tpoOn(item.key) ? 'bull' : 'dim'}>{tl(tpoOn(item.key) ? 'on' : 'off')}</span>
-                </button>
-              )}
+              {(item) =>
+                item.key === undefined ? (
+                  <>
+                    <hr />
+                    <div class="menu-head">{tl(item.head)}</div>
+                  </>
+                ) : (
+                  <button classList={{ sub: !!item.of }} disabled={!!item.of && !tpoOn(item.of)} data-tip={item.tip} onClick={() => tpoSet(item.key, tpoOn(item.key) ? '0' : '1')}>
+                    {tl(item.label)}
+                    <span class={tpoOn(item.key) ? 'bull' : 'dim'}>{tl(tpoOn(item.key) ? 'on' : 'off')}</span>
+                  </button>
+                )
+              }
             </For>
             <hr />
             <button
