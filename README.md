@@ -153,7 +153,7 @@ The order book by price on every exchange: bids, asks, what traded at each price
 ### Market profile and footprint
 
 <p align="center">
-  <img src="docs/screenshots/tpo.webp" alt="Two weeks of BTCUSDT TPO profiles by day, each with its value area high and low, point of control and prior highs, through a fall from 60,000 to 44,000" width="100%">
+  <img src="docs/screenshots/tpo.webp" alt="Three days of BTCUSDT TPO profiles on 30-minute letters, in the Ink on Paper theme: each half hour its own letter, the point of control, value area high and low, initial balance, single prints and the poor low marked" width="100%">
 </p>
 
 <p align="center">
