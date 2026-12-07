@@ -2684,7 +2684,7 @@ impl Chart {
             let edge_x = |e: f64| self.time.edge_x(e) as f32;
             let y = |p: f64| price.scale.y(p) as f32;
             let hovered = self.tpo_hovered().filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).map(|(k, _)| k);
-            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &bars, hovered };
+            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &bars, hovered, decimals: self.precision() };
             tpo_tags = tpo::paint(f, &view, profiles, &self.tpo_settings);
         }
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
@@ -5267,7 +5267,7 @@ mod tests {
         assert_eq!(painted(frame, candle), 0, "no candle bodies under the profiles");
         assert!(painted(frame, t.tpo_poc) > 0, "the point of control's line carries on to the next profile, in the theme's colour");
         let labels: Vec<&str> = frame.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(["POC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as traders name them: {labels:?}");
+        assert!(["TPOC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as traders name them: {labels:?}");
         assert!(labels.iter().any(|l| l.len() == 9 && l.contains('/')), "each profile's day under it, like Fri 13/02");
 
         let cache = c.tpo_profiles.as_ref().expect("profiles were built");

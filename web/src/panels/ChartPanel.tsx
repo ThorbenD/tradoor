@@ -43,7 +43,7 @@ import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
-import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
+import { serializeTpo, TPO_PRESETS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
@@ -1892,6 +1892,21 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </For>
             </div>
             <hr />
+            {/* A whole look in one click; "Custom" once anything is changed by hand. */}
+            <div class="menu-head">
+              {tl('Preset')}
+              <span class="dim">{tl(tpoPreset(props.panel.tpoSettings) || 'Custom')}</span>
+            </div>
+            <div class="group tpo-periods">
+              <For each={Object.keys(TPO_PRESETS)}>
+                {(name) => (
+                  <button classList={{ cur: tpoPreset(props.panel.tpoSettings) === name }} onClick={() => patchPanel(id, { tpoSettings: withTpoPreset(props.panel.tpoSettings, name) })}>
+                    {tl(name)}
+                  </button>
+                )}
+              </For>
+            </div>
+            <hr />
             {/* The options read most often, a click away; kept inside the panel. */}
             <For
               each={[
@@ -1915,6 +1930,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 { key: 'singlePrints', label: 'Single prints' },
                 { key: 'poor', label: 'Poor high low' },
                 { key: 'ib', label: 'Initial balance' },
+                { key: 'ibTargets', label: 'IB targets' },
+                { key: 'tailLabels', label: 'Tails' },
+                { key: 'spLabels', label: 'Single print labels' },
+                { key: 'letters', label: 'Letters in blocks' },
                 { key: 'vp', label: 'Volume profile' },
                 { key: 'nakedPoc', label: 'Naked POC' },
                 { key: 'highlight', label: 'Highlight start end' },

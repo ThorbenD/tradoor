@@ -57,7 +57,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
       bool('highlight', 'Highlight start end', 'The open’s block and the close’s block in their own colours'),
       color('startColor', 'Start block color'),
       color('endColor', 'End block color'),
-      bool('hideText', 'Hide Text', 'No POC, VAH, VAL, PH or PL names'),
+      bool('hideText', 'Hide Text', 'No names or prices on the levels'),
       bool('letters', 'Letters in blocks', 'Each block’s bracket letter, once zoomed in far enough to read'),
       number('spacing', 'Profile spacing', 0, 50, 1, 'Columns between neighbouring profiles'),
     ],
@@ -72,7 +72,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   },
   {
     title: 'Point of Control',
-    fields: [bool('poc', 'Show POC'), number('pocWidth', 'Thickness', 1, 6), color('pocColor', 'Profile Color', 'The POC row’s blocks'), color('pocRayColor', 'Ray Color'), naked('nakedPoc')],
+    fields: [bool('poc', 'Show POC'), bool('pocTag', 'TPOC tag', 'The POC named in a tag, apart from the volume POC'), number('pocWidth', 'Thickness', 1, 6), color('pocColor', 'Profile Color', 'The POC row’s blocks'), color('pocRayColor', 'Ray Color'), naked('nakedPoc')],
   },
   {
     title: 'Value Area',
@@ -88,7 +88,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   },
   {
     title: 'Single Prints',
-    fields: [bool('singlePrints', 'Show Single Prints', 'Rows only one bracket traded, inside the profile: gaps price tends to come back and fill'), color('singlePrintColor', 'Profile Color'), color('singlePrintRayColor', 'Ray Color'), naked('nakedSinglePrints')],
+    fields: [bool('singlePrints', 'Show Single Prints', 'Rows only one bracket traded, inside the profile: gaps price tends to come back and fill'), color('singlePrintColor', 'Profile Color'), color('singlePrintRayColor', 'Ray Color'), naked('nakedSinglePrints'), bool('spLabels', 'Single print labels', 'Each run’s price range and rows beside it'), bool('tailLabels', 'Tails', 'Two or more single prints at the very low (BT) or high (ST), named with their range')],
   },
   {
     title: 'Poor High Low',
@@ -96,7 +96,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   },
   {
     title: 'Initial Balance',
-    fields: [bool('ib', 'Show Initial Balance'), color('ibColor', 'Color'), number('ibCandles', 'Candle Count', 1, 100, 1, 'Two 30-minute candles: the first hour')],
+    fields: [bool('ib', 'Show Initial Balance'), color('ibColor', 'Color'), number('ibCandles', 'Candle Count', 1, 100, 1, 'Two 30-minute candles: the first hour'), bool('ibTargets', 'IB targets', '1.5× and 2× the range out from the high and the low')],
   },
   {
     title: 'Volume Profile',

@@ -55,9 +55,14 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   poorColor: THEMED,
   nakedPoor: flag(false),
   // Initial balance
-  ib: flag(false),
+  ib: flag(true),
   ibColor: THEMED,
   ibCandles: '2',
+  ibTargets: flag(true),
+  // Labels
+  tailLabels: flag(true),
+  spLabels: flag(true),
+  pocTag: flag(true),
   // Volume profile
   vp: flag(false),
   vpBuy: THEMED,
@@ -153,3 +158,24 @@ export function serializeTpo(settings: TpoSettings | undefined): string {
     .map(([key, value]) => `${key}=${value}`)
     .join(';');
 }
+
+/**
+ * One click to a look: Clean, the blocks with their POC and value area;
+ * Standard, the defaults; Full, every level drawn and carried on.
+ */
+export const TPO_PRESETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  Clean: { singlePrints: '0', poor: '0', ib: '0', ibTargets: '0', tailLabels: '0', spLabels: '0', pocTag: '0', letters: '0' },
+  Standard: {},
+  Full: { vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1' },
+};
+const PRESET_KEYS = [...new Set(Object.values(TPO_PRESETS).flatMap((p) => Object.keys(p)))];
+
+/** The settings with a preset's look laid over them: its keys, the rest of its set at their defaults. */
+export function withTpoPreset(settings: TpoSettings | undefined, name: string): TpoSettings {
+  const preset = TPO_PRESETS[name] ?? {};
+  return PRESET_KEYS.reduce((next, key) => withTpoValue(next, key, preset[key] ?? TPO_DEFAULTS[key] ?? ''), settings ?? {});
+}
+
+/** The preset the settings match, or '' once changed by hand. */
+export const tpoPreset = (settings: TpoSettings | undefined): string =>
+  Object.keys(TPO_PRESETS).find((name) => PRESET_KEYS.every((key) => tpoValue(settings, key) === (TPO_PRESETS[name]![key] ?? TPO_DEFAULTS[key]))) ?? '';

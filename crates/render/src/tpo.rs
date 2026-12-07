@@ -10,7 +10,7 @@
 //! ("naked"). Painting only places it.
 
 use tradoor_core::num::Within;
-use tradoor_core::format::format_turnover;
+use tradoor_core::format::{format_price, format_turnover};
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
 use tradoor_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
@@ -42,6 +42,8 @@ const MIN_LETTER: f32 = 7.0;
 /// The largest, however far in the zoom.
 const MAX_LETTER: f32 = 40.0;
 const LETTER_ALPHA: u8 = 0xc8;
+/// The narrowest profile, in pixels, its IB lines are drawn on.
+const MIN_IB_LINES: f32 = 60.0;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -296,6 +298,15 @@ pub struct Settings {
     pub ib: bool,
     pub ib_color: Option<Color>,
     pub ib_candles: usize,
+    /// Its high and low named with their prices, and 1.5× and 2× its range out each way.
+    pub ib_targets: bool,
+    // Labels
+    /// Single prints at the very high or low named with their range and rows.
+    pub tails: bool,
+    /// Each single-print run named with its range and rows.
+    pub sp_labels: bool,
+    /// The POC named in a tag of its own, apart from the volume POC.
+    pub poc_tag: bool,
     // Volume profile
     pub vp: bool,
     pub vp_buy: Option<Color>,
@@ -376,9 +387,13 @@ impl Default for Settings {
             poor: true,
             poor_color: None,
             naked_poor: false,
-            ib: false,
+            ib: true,
             ib_color: None,
             ib_candles: 2,
+            ib_targets: true,
+            tails: true,
+            sp_labels: true,
+            poc_tag: true,
             vp: false,
             vp_buy: None,
             vp_sell: None,
@@ -475,6 +490,10 @@ impl Settings {
             "ib" => apply!(self.ib, flag()),
             "ibColor" => apply!(self.ib_color, color().map(Some)),
             "ibCandles" => apply!(self.ib_candles, count(1, 100)),
+            "ibTargets" => apply!(self.ib_targets, flag()),
+            "tailLabels" => apply!(self.tails, flag()),
+            "spLabels" => apply!(self.sp_labels, flag()),
+            "pocTag" => apply!(self.poc_tag, flag()),
             "vp" => apply!(self.vp, flag()),
             "vpBuy" => apply!(self.vp_buy, color().map(Some)),
             "vpSell" => apply!(self.vp_sell, color().map(Some)),
@@ -622,6 +641,8 @@ pub struct Profile {
     pub vp_val: f64,
     pub ib: Option<(f64, f64)>,
     pub singles: Vec<Band>,
+    /// Two or more single prints at the very low, and at the very high.
+    pub tails: [Option<Band>; 2],
     /// More than one bracket at the very high, or low: an unfinished auction.
     pub poor_high: bool,
     pub poor_low: bool,
@@ -706,8 +727,9 @@ pub fn infer_tick(bars: &[Candle], decimals: usize) -> f64 {
     [100.0, 50.0, 25.0, 20.0, 10.0, 5.0, 2.0].into_iter().map(|m| base * m).find(|s| !recent.is_empty() && on(*s)).unwrap_or(base)
 }
 
-/// Runs of rows where exactly one bracket traded, away from either end.
-fn single_runs(session: &TpoSession) -> Vec<Band> {
+/// Runs of rows where exactly one bracket traded, away from either end; and
+/// the tails, two or more of them at the low and at the high.
+fn single_runs(session: &TpoSession) -> (Vec<Band>, [Option<Band>; 2]) {
     let mut out = Vec::new();
     let mut run: Option<Band> = None;
     for row in &session.rows {
@@ -725,8 +747,10 @@ fn single_runs(session: &TpoSession) -> Vec<Band> {
     out.extend(run);
     let (bottom, top) = (session.rows.first().map_or(0, |r| r.index), session.rows.last().map_or(0, |r| r.index));
     // At an end a run of single prints is a tail: excess, a good high or low.
+    let tail = |at_end: &dyn Fn(&Band) -> bool| out.iter().copied().find(|b| at_end(b) && b.1 > b.0);
+    let tails = [tail(&|b| b.0 == bottom), tail(&|b| b.1 == top)];
     out.retain(|(lo, hi)| *lo != bottom && *hi != top);
-    out
+    (out, tails)
 }
 
 /// Every row of these runs, low to high.
@@ -853,7 +877,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
         let price_of = |offset: f64| grid_low + (bottom as f64 + offset) * row_size;
         let (vp_poc, vp_vah, vp_val) = (price_of(busiest as f64 + 0.5), price_of(va_hi as f64 + 1.0), price_of(va_lo as f64));
 
-        let singles = single_runs(&session);
+        let (singles, tails) = single_runs(&session);
         let count = |index: i64| dense(index).map_or(0, |i| session.rows[i].periods.len());
         let (poor_high, poor_low) = (count(top) >= 2, count(bottom) >= 2);
         let band = |(lo, hi): Band| (grid_low + lo as f64 * row_size, grid_low + (hi + 1) as f64 * row_size);
@@ -895,6 +919,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
             vp_val,
             ib,
             singles,
+            tails,
             poor_high,
             poor_low,
             naked,
@@ -935,6 +960,8 @@ pub struct View<'a> {
     pub bars: &'a [Candle],
     /// The profile under the pointer, by position.
     pub hovered: Option<usize>,
+    /// Decimals a price is written with.
+    pub decimals: usize,
 }
 
 /// A level to mark on the price axis.
@@ -1138,14 +1165,19 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             let from = row_end(poc_row);
             if right > from {
                 f.hline(from, right, y, s.poc_width / 2.0, c.poc_ray);
-                label(f, right, y, "POC", c.poc_ray);
+                if !s.poc_tag {
+                    label(f, right, y, "POC", c.poc_ray);
+                } else if text && right - from >= 4.0 * glyph + 12.0 {
+                    // A tag, so it is not taken for the volume POC.
+                    f.boxed(right - 2.0, y, "TPOC", c.poc_ray.contrast_text(), Align::Right, Baseline::Middle, label_size, c.poc_ray, Some(v.plot));
+                }
             }
             if s.naked_poc && profile.naked.poc.is_none() {
                 tags.push(Tag { price: session.poc, color: c.poc_ray });
             }
         }
         if s.poor {
-            for (poor, index, name, touch) in [(profile.poor_high, top, "PH", profile.naked.high), (profile.poor_low, bottom, "PL", profile.naked.low)] {
+            for (poor, index, name, touch) in [(profile.poor_high, top, "poor high", profile.naked.high), (profile.poor_low, bottom, "poor low", profile.naked.low)] {
                 if !poor {
                     continue;
                 }
@@ -1159,10 +1191,42 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             }
         }
 
-        // ---- the first brackets' range, by the profile
-        if s.ib {
-            if let Some((h, l)) = profile.ib {
-                f.rect(f.snap(x0 - 4.0), (v.y)(h), 2.0, ((v.y)(l) - (v.y)(h)).max(2.0), c.ib);
+        // ---- the first brackets' range, by the profile, and the targets out from it
+        let price = |x: f64| format_price(x, Some(v.decimals));
+        if let (true, Some((h, l))) = (s.ib, profile.ib) {
+            f.rect(f.snap(x0 - 4.0), (v.y)(h), 2.0, ((v.y)(l) - (v.y)(h)).max(2.0), c.ib);
+            let range = h - l;
+            let mut levels = vec![("IBH", h, 0xc0), ("IBL", l, 0xc0)];
+            if s.ib_targets && range > 0.0 {
+                levels.extend([("IB 1.5x", h + range * 0.5, 0x80), ("IB 2x", h + range, 0x80), ("IB 1.5x", l - range * 0.5, 0x80), ("IB 2x", l - range, 0x80)]);
+            }
+            for (name, level, alpha) in levels {
+                let y = (v.y)(level);
+                // Not on a profile too narrow to tell its lines apart.
+                if slot_end - x0 >= MIN_IB_LINES && (v.plot.y..=v.plot.bottom()).contains(&y) {
+                    f.dashed_line(x0.max(0.0), y, slot_end.min(plot_w), y, hair, c.ib.with_alpha(alpha), 2.0, 3.0);
+                    label(f, slot_end.min(plot_w), y, &format!("{name} {}", price(level)), c.ib);
+                }
+            }
+        }
+
+        // ---- runs of single prints named beside their blocks
+        let mut named: Vec<(&str, Band, Color)> = Vec::new();
+        if s.tails {
+            named.extend(profile.tails[0].map(|b| ("BT", b, t.bull)));
+            named.extend(profile.tails[1].map(|b| ("ST", b, t.bear)));
+        }
+        if s.singles && s.sp_labels {
+            named.extend(profile.singles.iter().map(|b| ("SP", *b, c.va)));
+        }
+        for (kind, (lo, hi), color) in named {
+            let y = (y_top(hi) + y_bottom(lo)) / 2.0;
+            if text && (v.plot.y..=v.plot.bottom()).contains(&y) {
+                let from = (lo..=hi).map(row_end).fold(x0, f32::max) + 4.0;
+                let name = format!("{kind} {}–{} ({})", price(p.grid_low + lo as f64 * p.row_size), price(p.grid_low + (hi + 1) as f64 * p.row_size), hi - lo + 1);
+                if slot_end - from >= name.len() as f32 * glyph * 0.9 {
+                    f.text(from, y, name, color, Align::Left, Baseline::Middle, label_size, None, Some(v.plot));
+                }
             }
         }
         if v.hovered == Some(k) {
@@ -1389,6 +1453,40 @@ mod tests {
     }
 
     #[test]
+    fn tails_are_two_or_more_single_prints_at_an_end() {
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        let p = build_day(&day(), &s, &Edits::default());
+        let profile = &p.list[0];
+        let prices = |(lo, hi): Band| (p.grid_low + lo as f64 * p.row_size, p.grid_low + hi as f64 * p.row_size);
+        assert_eq!(profile.tails[1].map(prices), Some((108.0, 112.0)), "the thin run to the high");
+        assert_eq!(profile.tails[0], None, "one row at the low is no tail");
+        assert!(profile.singles.is_empty(), "a tail is not a single print up the middle");
+    }
+
+    #[test]
+    fn labels_are_read_and_drawn() {
+        let s = Settings::parse("ibTargets=0;tailLabels=0;spLabels=0;pocTag=0");
+        assert!(!s.ib_targets && !s.tails && !s.sp_labels && !s.poc_tag);
+        let d = Settings::default();
+        assert!(d.ib && d.ib_targets && d.tails && d.sp_labels && d.poc_tag, "on to start with");
+
+        let mut bars = day();
+        bars.push(bar(21, 111.0, 112.0, 10.0));
+        let p = build_day(&bars, &Settings { row_ticks: 10, ..Settings::default() }, &Edits::default());
+        let theme = Theme::default();
+        let edge = |b: f64| b as f32 * 40.0;
+        let y = |price: f64| (130.0 - price) as f32 * 20.0;
+        let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: 40.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
+        let mut f = Frame::default();
+        f.begin(3000.0, 1000.0, 1.0, theme.background);
+        paint(&mut f, &v, &p, &Settings { row_ticks: 10, ..Settings::default() });
+        let texts: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
+        for want in ["IBH 106.0", "IBL 100.0", "IB 1.5x 109.0", "IB 2x 112.0", "IB 2x 94.0", "SP 108.0–111.0 (3)", "TPOC", "poor high"] {
+            assert!(texts.contains(&want), "{want} in {texts:?}");
+        }
+    }
+
+    #[test]
     fn single_prints_stay_naked_row_by_row() {
         let mut bars = day();
         bars.push(bar(21, 111.0, 112.0, 10.0));
@@ -1411,7 +1509,7 @@ mod tests {
         let theme = Theme::default();
         let edge = |b: f64| b as f32 * 10.0;
         let y = |_: f64| 0.0;
-        let v = View { plot: Rect { x: 0.0, y: 0.0, w: 1000.0, h: 500.0 }, column: 10.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None };
+        let v = View { plot: Rect { x: 0.0, y: 0.0, w: 1000.0, h: 500.0 }, column: 10.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
         assert_eq!(touch_x(&v, &p, next.first + 3), edge(next.first as f64), "where its blocks start, not partway into them");
     }
 

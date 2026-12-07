@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import { TPO_SECTIONS } from './tpo-schema.ts';
-import { DEFAULT_SESSIONS, parseSessions, serializeSessions, serializeTpo, TPO_DEFAULTS, tpoValue, withTpoValue } from './tpo-settings.ts';
+import { DEFAULT_SESSIONS, parseSessions, serializeSessions, serializeTpo, TPO_DEFAULTS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from './tpo-settings.ts';
 
 Deno.test('the tabs are laid out in order', () => {
   assertEquals(
@@ -34,4 +34,17 @@ Deno.test('custom sessions read and write as the engine reads them', () => {
   assertEquals(list[3], { start: 1200, end: 0, color: '#2aa12a' }, '20:00 to midnight');
   assertEquals(serializeSessions(list), DEFAULT_SESSIONS);
   assertEquals(parseSessions('0800-1630#FF0000,9999-0000#000000,junk'), [{ start: 480, end: 990, color: '#ff0000' }], 'what does not read is skipped');
+});
+
+Deno.test('a preset sets its look in one go and is named until changed by hand', () => {
+  assertEquals(tpoPreset({}), 'Standard', 'the defaults are Standard');
+  const clean = withTpoPreset({ vaPct: '68' }, 'Clean');
+  assertEquals(tpoPreset(clean), 'Clean');
+  assertEquals(clean.vaPct, '68', 'what no preset touches stays');
+  assertEquals(tpoValue(clean, 'ib'), '0');
+  const full = withTpoPreset(clean, 'Full');
+  assertEquals(tpoPreset(full), 'Full');
+  assertEquals(tpoValue(full, 'ib'), '1', 'Clean’s switches go back to their defaults');
+  assertEquals(tpoPreset(withTpoValue(full, 'vp', '0')), '', 'changed by hand: no preset');
+  assertEquals(withTpoPreset(full, 'Standard'), { vaPct: '68' }, 'Standard is the defaults: only what no preset touches is kept');
 });
