@@ -25,6 +25,7 @@ import keylevels from '../../../crates/frost-script/sources/keylevels.frost?raw'
 import macd from '../../../crates/frost-script/sources/macd.frost?raw';
 import moon from '../../../crates/frost-script/sources/moon.frost?raw';
 import obv from '../../../crates/frost-script/sources/obv.frost?raw';
+import pvsra from '../../../crates/frost-script/sources/pvsra.frost?raw';
 import ribbon from '../../../crates/frost-script/sources/ribbon.frost?raw';
 import rsi from '../../../crates/frost-script/sources/rsi.frost?raw';
 import sessions from '../../../crates/frost-script/sources/sessions.frost?raw';
@@ -121,6 +122,12 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'Fair value gaps, three bars whose first and third never traded at the same price, shaded with their size in percent, and the block each starts: one ATR deep on its far side, carried right until a close goes through it, the latest few each way. A Frost Script: each new gap is an alert(…).',
     keywords: 'fvg fair value gap imbalance order block ob smart money smc ict zone supply demand liquidity void frost script',
   },
+  'tradoor.pvsra': {
+    name: 'PVSRA',
+    where: 'on candles',
+    about: 'Candles coloured by how unusual their volume was, the unusual ones left as zones until price comes back through them; daily open, yesterday and last week, floor pivots and M levels, ADR and its relatives, Psy and the weekly interest level, market sessions, and EMAs of this chart and a longer timeframe. A Frost Script: vector candles, ADR and WIL breaks are alerts.',
+    keywords: 'pvsra vector candles climax volume spread analysis vsa zone imbalance daily open yesterday last week adr awr amr pivot m levels psy wil weekly interest level session london new york tokyo ema frost script',
+  },
   'tradoor.emacross': {
     name: 'EMA Cross',
     where: 'on candles',
@@ -141,7 +148,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.wavetrendmtf': wavetrendmtf, 'tradoor.aggregatedvolume': aggregatedvolume, 'tradoor.aggregatedliquidations': aggregatedliquidations, 'tradoor.aggregatedfunding': aggregatedfunding, 'tradoor.longshortratio': longshortratio, 'tradoor.coinbasepremium': coinbasepremium, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.wavetrendmtf': wavetrendmtf, 'tradoor.aggregatedvolume': aggregatedvolume, 'tradoor.aggregatedliquidations': aggregatedliquidations, 'tradoor.aggregatedfunding': aggregatedfunding, 'tradoor.longshortratio': longshortratio, 'tradoor.coinbasepremium': coinbasepremium, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.pvsra': pvsra, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -160,7 +167,7 @@ export const UNWRITTEN: Record<string, string> = {
 };
 
 /** To start from in the editor: the built-ins, and tradoor's own scripts. */
-export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'WaveTrend MTF', source: wavetrendmtf }, { name: 'Aggregated Volume', source: aggregatedvolume }, { name: 'Aggregated Liquidations', source: aggregatedliquidations }, { name: 'Aggregated Funding', source: aggregatedfunding }, { name: 'Long/Short Ratio', source: longshortratio }, { name: 'Coinbase Premium', source: coinbasepremium }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
+export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'WaveTrend MTF', source: wavetrendmtf }, { name: 'Aggregated Volume', source: aggregatedvolume }, { name: 'Aggregated Liquidations', source: aggregatedliquidations }, { name: 'Aggregated Funding', source: aggregatedfunding }, { name: 'Long/Short Ratio', source: longshortratio }, { name: 'Coinbase Premium', source: coinbasepremium }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'PVSRA', source: pvsra }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.

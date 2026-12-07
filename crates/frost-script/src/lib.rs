@@ -532,4 +532,7 @@ mod strategy_tests;
 mod wavetrend_tests;
 
 #[cfg(test)]
+mod pvsra_tests;
+
+#[cfg(test)]
 mod session_tests;
