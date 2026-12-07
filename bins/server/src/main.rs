@@ -287,12 +287,42 @@ async fn main() -> anyhow::Result<()> {
             let app = api::router(state, cli.data_dir.clone(), cli.web_dir.clone());
             let listener = tokio::net::TcpListener::bind(cli.bind).await.with_context(|| format!("binding {}", cli.bind))?;
             tracing::info!(addr = %cli.bind, "listening");
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = tokio::signal::ctrl_c().await;
-                })
-                .await?;
+            // Docker stops the container with SIGTERM and kills it ten seconds later;
+            // answering at once keeps a deploy's gap to the new server's start-up.
+            // Requests in flight get three seconds to finish.
+            let (stop, stopped) = tokio::sync::watch::channel(false);
+            tokio::spawn(async move {
+                shutdown().await;
+                tracing::info!("shutting down");
+                let _ = stop.send(true);
+            });
+            let mut grace = stopped.clone();
+            let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
+                let mut stopped = stopped;
+                let _ = stopped.wait_for(|s| *s).await;
+            });
+            tokio::select! {
+                r = serve => r?,
+                _ = async {
+                    let _ = grace.wait_for(|s| *s).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                } => {}
+            }
             Ok(())
         }
     }
+}
+
+/// SIGTERM (docker stop) or Ctrl+C.
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }

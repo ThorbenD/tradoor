@@ -37,26 +37,46 @@ async fn main() -> anyhow::Result<()> {
     db.migrate().await?;
     let ingest = Ingest::new(DataDir::new(&args.data_dir), Config { binance_spot_rest: args.binance_spot_rest.clone(), ..Config::default() })?;
 
-    loop {
-        for tracked in db.tracked_markets().await? {
-            let id = db.start_run("recorder", Some(&tracked.market)).await?;
-            let result = ingest.sync_market(&tracked.market, tracked.history_from, now_ms(), Some(&mut db)).await;
-            let stats = result.as_ref().map(|s| serde_json::to_value(s).unwrap_or_default()).unwrap_or_default();
-            // One market failing — an exchange down, a delisting — must not stop the rest.
-            if let Err(e) = &result {
-                tracing::error!(market = %tracked.market, error = %e, "sync failed");
+    // Docker stops the container with SIGTERM and kills it ten seconds later, so
+    // stop at once, mid-pass too: files are written under a temporary name and
+    // renamed, and the next start picks the pass up again.
+    let passes = async {
+        loop {
+            for tracked in db.tracked_markets().await? {
+                let id = db.start_run("recorder", Some(&tracked.market)).await?;
+                let result = ingest.sync_market(&tracked.market, tracked.history_from, now_ms(), Some(&mut db)).await;
+                let stats = result.as_ref().map(|s| serde_json::to_value(s).unwrap_or_default()).unwrap_or_default();
+                // One market failing — an exchange down, a delisting — must not stop the rest.
+                if let Err(e) = &result {
+                    tracing::error!(market = %tracked.market, error = %e, "sync failed");
+                }
+                db.finish_run(id, result.is_ok(), stats, result.err().map(|e| e.to_string())).await?;
             }
-            db.finish_run(id, result.is_ok(), stats, result.err().map(|e| e.to_string())).await?;
-        }
-        if args.once {
-            return Ok(());
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(args.interval)) => {}
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("shutting down");
+            if args.once {
                 return Ok(());
             }
+            tokio::time::sleep(Duration::from_secs(args.interval)).await;
+        }
+    };
+    tokio::select! {
+        r = passes => r,
+        _ = shutdown() => {
+            tracing::info!("shutting down");
+            Ok(())
         }
     }
+}
+
+/// SIGTERM (docker stop) or Ctrl+C.
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
