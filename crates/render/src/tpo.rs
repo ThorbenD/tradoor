@@ -39,6 +39,8 @@ const DIM_POC: f32 = 0.72;
 const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /// The smallest letter worth drawing, in pixels.
 const MIN_LETTER: f32 = 7.0;
+/// The largest, however far in the zoom.
+const MAX_LETTER: f32 = 40.0;
 const LETTER_ALPHA: u8 = 0xc8;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -1087,9 +1089,9 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                     f.rect(x, top_y, (chunk.len() as f32 * col).max(hair), h, color_of(mean));
                 }
             } else {
-                // Letters once a block holds one: as tall as the block allows, up to the chart's text.
-                let size = (h * 0.8).min(t.font_px);
-                let letters = s.letters && size >= MIN_LETTER && v.char_width * size / t.font_px <= block * 0.9;
+                // Letters once a block holds one, growing with it: as big as its height and width allow.
+                let size = (h * 0.7).min(block * 0.7 * t.font_px / v.char_width.max(1.0)).min(MAX_LETTER);
+                let letters = s.letters && size >= MIN_LETTER;
                 for (j, period) in row.periods.iter().enumerate() {
                     let x = f.snap(x_of(j, *period) + (col - block) / 2.0);
                     if x > plot_w {

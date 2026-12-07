@@ -5294,10 +5294,10 @@ mod tests {
         let letters = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().filter(|t| t.text.len() == 1 && t.text.bytes().all(|b| b.is_ascii_alphabetic())).count();
         assert_eq!(letters(&mut c), 0, "too small to read zoomed out");
         c.time.bar_spacing = 40.0;
-        c.set_tpo_settings("rowTicks=1000");
+        c.set_tpo_settings("rowTicks=3000");
         let zoomed = letters(&mut c);
         assert!(zoomed > 0, "a letter in each block zoomed in");
-        c.set_tpo_settings("rowTicks=1000;letters=0");
+        c.set_tpo_settings("rowTicks=3000;letters=0");
         assert_eq!(letters(&mut c), 0, "and none once turned off");
     }
 
