@@ -5267,7 +5267,7 @@ mod tests {
         assert_eq!(painted(frame, candle), 0, "no candle bodies under the profiles");
         assert!(painted(frame, t.tpo_poc) > 0, "the point of control's line carries on to the next profile, in the theme's colour");
         let labels: Vec<&str> = frame.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(["TPOC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as traders name them: {labels:?}");
+        assert!(["POC", "VAH", "VAL"].iter().all(|name| labels.contains(name)), "levels are named as traders name them: {labels:?}");
         assert!(labels.iter().any(|l| l.len() == 9 && l.contains('/')), "each profile's day under it, like Fri 13/02");
 
         let cache = c.tpo_profiles.as_ref().expect("profiles were built");
@@ -5294,7 +5294,7 @@ mod tests {
         let letters = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().filter(|t| t.text.len() == 1 && t.text.bytes().all(|b| b.is_ascii_alphabetic())).count();
         assert_eq!(letters(&mut c), 0, "too small to read zoomed out");
         c.time.bar_spacing = 40.0;
-        c.set_tpo_settings("rowTicks=3000");
+        c.set_tpo_settings("rowTicks=3000;letters=1");
         let zoomed = letters(&mut c);
         assert!(zoomed > 0, "a letter in each block zoomed in");
         c.set_tpo_settings("rowTicks=3000;letters=0");

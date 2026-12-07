@@ -26,7 +26,7 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   startColor: THEMED,
   endColor: THEMED,
   hideText: flag(false),
-  letters: flag(true),
+  letters: flag(false),
   spacing: '5',
   // Session
   sessions: DEFAULT_SESSIONS,
@@ -46,23 +46,23 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   fillVa: flag(false),
   fillVaColor: THEMED,
   // Single prints
-  singlePrints: flag(true),
+  singlePrints: flag(false),
   singlePrintColor: THEMED,
   singlePrintRayColor: THEMED,
   nakedSinglePrints: flag(true),
   // Poor high, poor low
-  poor: flag(true),
+  poor: flag(false),
   poorColor: THEMED,
   nakedPoor: flag(false),
   // Initial balance
-  ib: flag(true),
+  ib: flag(false),
   ibColor: THEMED,
   ibCandles: '2',
   ibTargets: flag(true),
   // Labels
-  tailLabels: flag(true),
+  tailLabels: flag(false),
   spLabels: flag(true),
-  pocTag: flag(true),
+  pocTag: flag(false),
   // Volume profile
   vp: flag(false),
   vpBuy: THEMED,
@@ -160,13 +160,15 @@ export function serializeTpo(settings: TpoSettings | undefined): string {
 }
 
 /**
- * One click to a look: Clean, the blocks with their POC and value area;
- * Standard, the defaults; Full, every level drawn and carried on.
+ * One click to a look: Clean, the defaults, the blocks with their POC and
+ * value area; Standard, the levels traders mark named on them; Full, every
+ * level drawn and carried on.
  */
+const STANDARD = { singlePrints: '1', poor: '1', ib: '1', tailLabels: '1', pocTag: '1', letters: '1' };
 export const TPO_PRESETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  Clean: { singlePrints: '0', poor: '0', ib: '0', ibTargets: '0', tailLabels: '0', spLabels: '0', pocTag: '0', letters: '0' },
-  Standard: {},
-  Full: { vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1' },
+  Clean: {},
+  Standard: STANDARD,
+  Full: { ...STANDARD, vp: '1', nakedPoc: '1', nakedVa: '1', nakedPoor: '1', sessionHeader: '1' },
 };
 const PRESET_KEYS = [...new Set(Object.values(TPO_PRESETS).flatMap((p) => Object.keys(p)))];
 

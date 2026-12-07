@@ -37,14 +37,14 @@ Deno.test('custom sessions read and write as the engine reads them', () => {
 });
 
 Deno.test('a preset sets its look in one go and is named until changed by hand', () => {
-  assertEquals(tpoPreset({}), 'Standard', 'the defaults are Standard');
-  const clean = withTpoPreset({ vaPct: '68' }, 'Clean');
-  assertEquals(tpoPreset(clean), 'Clean');
-  assertEquals(clean.vaPct, '68', 'what no preset touches stays');
-  assertEquals(tpoValue(clean, 'ib'), '0');
-  const full = withTpoPreset(clean, 'Full');
+  assertEquals(tpoPreset({}), 'Clean', 'the defaults are Clean');
+  const standard = withTpoPreset({ vaPct: '68' }, 'Standard');
+  assertEquals(tpoPreset(standard), 'Standard');
+  assertEquals(standard.vaPct, '68', 'what no preset touches stays');
+  assertEquals(tpoValue(standard, 'ib'), '1');
+  const full = withTpoPreset(standard, 'Full');
   assertEquals(tpoPreset(full), 'Full');
-  assertEquals(tpoValue(full, 'ib'), '1', 'Clean’s switches go back to their defaults');
+  assertEquals(tpoValue(full, 'vp'), '1');
   assertEquals(tpoPreset(withTpoValue(full, 'vp', '0')), '', 'changed by hand: no preset');
-  assertEquals(withTpoPreset(full, 'Standard'), { vaPct: '68' }, 'Standard is the defaults: only what no preset touches is kept');
+  assertEquals(withTpoPreset(full, 'Clean'), { vaPct: '68' }, 'Clean is the defaults: only what no preset touches is kept');
 });

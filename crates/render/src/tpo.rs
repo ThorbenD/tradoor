@@ -364,7 +364,7 @@ impl Default for Settings {
             start_color: None,
             end_color: None,
             hide_text: false,
-            letters: true,
+            letters: false,
             spacing: 5,
             sessions: Session::parse_list(DEFAULT_SESSIONS),
             session_header: false,
@@ -380,20 +380,20 @@ impl Default for Settings {
             naked_va: false,
             fill_va: false,
             fill_va_color: None,
-            singles: true,
+            singles: false,
             single_color: None,
             single_ray_color: None,
             naked_singles: true,
-            poor: true,
+            poor: false,
             poor_color: None,
             naked_poor: false,
-            ib: true,
+            ib: false,
             ib_color: None,
             ib_candles: 2,
             ib_targets: true,
-            tails: true,
+            tails: false,
             sp_labels: true,
-            poc_tag: true,
+            poc_tag: false,
             vp: false,
             vp_buy: None,
             vp_sell: None,
@@ -1468,18 +1468,20 @@ mod tests {
         let s = Settings::parse("ibTargets=0;tailLabels=0;spLabels=0;pocTag=0");
         assert!(!s.ib_targets && !s.tails && !s.sp_labels && !s.poc_tag);
         let d = Settings::default();
-        assert!(d.ib && d.ib_targets && d.tails && d.sp_labels && d.poc_tag, "on to start with");
+        assert!(!d.ib && !d.tails && !d.poc_tag && !d.singles && !d.poor, "a clean profile to start with");
+        assert!(d.ib_targets && d.sp_labels, "named once their levels are turned on");
+        let on = Settings { row_ticks: 10, ..Settings::parse("ib=1;tailLabels=1;pocTag=1;singlePrints=1;poor=1") };
 
         let mut bars = day();
         bars.push(bar(21, 111.0, 112.0, 10.0));
-        let p = build_day(&bars, &Settings { row_ticks: 10, ..Settings::default() }, &Edits::default());
+        let p = build_day(&bars, &on, &Edits::default());
         let theme = Theme::default();
         let edge = |b: f64| b as f32 * 40.0;
         let y = |price: f64| (130.0 - price) as f32 * 20.0;
         let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: 40.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
         let mut f = Frame::default();
         f.begin(3000.0, 1000.0, 1.0, theme.background);
-        paint(&mut f, &v, &p, &Settings { row_ticks: 10, ..Settings::default() });
+        paint(&mut f, &v, &p, &on);
         let texts: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
         for want in ["IBH 106.0", "IBL 100.0", "IB 1.5x 109.0", "IB 2x 112.0", "IB 2x 94.0", "SP 108.0–111.0 (3)", "TPOC", "poor high"] {
             assert!(texts.contains(&want), "{want} in {texts:?}");
