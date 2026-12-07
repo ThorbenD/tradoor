@@ -1,0 +1,71 @@
+// PVSRA: vector candles and their zones
+// Price, Volume, Support and Resistance Analysis colours each candle by how
+// unusual its volume was. Climax (green up, red down): volume at least twice the
+// average of the bars before it, or spread times volume the highest of them.
+// Rising (blue up, violet down): at least one and a half times that average.
+// The rest are grey, or keep the chart's colours. Volume may be read from another exchange's market of the
+// chart's coin, as PVSRA's override does. Each vector candle leaves its body as
+// a zone, carried right until a later bar's range takes in the whole of it:
+// PVSRA reads these as imbalance that price comes back to.
+input lookback = 10 min 2 max 100 "Bars averaged"
+input source = "Chart" from "Chart", "binance-perp", "bybit-perp", "okx-perp", "binance-spot", "coinbase-spot" "Volume from"
+input showZones = true "Zones"
+input maxZones = 30 min 1 max 150 "Open zones at most"
+input climaxUp = #00ff00 "Climax up"
+input climaxDown = #ff0000 "Climax down"
+input risingUp = #0000ff "Rising up"
+input risingDown = #ff00ff "Rising down"
+input normalUp = #999999 "Normal up"
+input normalDown = #4d4d4d "Normal down"
+input chartNormal = false "Normal candles in the chart's colours"
+
+// The chart's own volume, or the chosen market's where it has a bar there.
+other = volume(source == "Chart" ? "" : source)
+vol = source == "Chart" ? volume : nz(other, volume)
+
+avgVol = sma(vol, lookback)
+spreadVol = (high - low) * vol
+topSpreadVol = highest(spreadVol, lookback)
+prevAvg = avgVol[1]
+prevTop = topSpreadVol[1]
+climax = vol >= prevAvg * 2 or spreadVol >= prevTop
+rising = not climax and vol >= prevAvg * 1.5
+up = close >= open
+colour = climax ? (up ? climaxUp : climaxDown) : rising ? (up ? risingUp : risingDown) : (up ? normalUp : normalDown)
+barcolor(chartNormal and not climax and not rising ? na : colour)
+alert(climax, "PVSRA climax candle")
+alert(rising, "PVSRA rising candle")
+
+// Open zones: each one's box, body and the bar it began on.
+state ids = list()
+state tops = list()
+state bottoms = list()
+state starts = list()
+if showZones and (climax or rising) {
+  t = max(open, close)
+  b = min(open, close)
+  id = box(bar, t, bar, b, color = alpha(colour, 0.2), border = alpha(colour, 0.5))
+  ids.push(id)
+  tops.push(t)
+  bottoms.push(b)
+  starts.push(bar)
+  if ids.size() > maxZones {
+    ids.shift()
+    tops.shift()
+    bottoms.shift()
+    starts.shift()
+  }
+}
+// Each open zone runs on to this bar, or ends here where this bar took in all of it.
+for i = ids.size() - 1 to 0 by -1 {
+  if starts.get(i) < bar {
+    if high >= tops.get(i) and low <= bottoms.get(i) {
+      ids.remove(i)
+      tops.remove(i)
+      bottoms.remove(i)
+      starts.remove(i)
+    } else {
+      set_x2(ids.get(i), bar)
+    }
+  }
+}

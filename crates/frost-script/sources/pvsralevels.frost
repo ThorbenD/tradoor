@@ -1,0 +1,294 @@
+// PVSRA Levels: daily open, yesterday and last week, ADR, pivots, Psy and WIL
+// The levels the PVSRA suites draw beside their candles, each from the bar its
+// day or week begins to a few bars past the newest, with its name at the end.
+// Daily open; yesterday's and last week's high and low. ADR, AWR and AMR: the
+// average true range of the days, weeks or months before, measured from the low
+// up and the high down until the day has travelled it, or from the open. Floor
+// pivots from yesterday, with the M levels halfway between each. Psy: the high
+// and low of the eight hours from the Sydney open on Saturday night (crypto) or
+// from Monday 00:00 UTC (forex). WIL, the weekly interest level: the high and
+// low from the Sydney open to the Hong Kong close as the trading week begins.
+// UTC days and weeks; Sydney's summer time taken into account. Intraday bars,
+// Psy and WIL on bars of an hour or less. The ADR, pivot and Psy rules follow
+// the open MT4 and Pine PVSRA suites (Traders Reality, MPL 2.0), written anew.
+input showDO = true "Daily open"
+input showYesterday = true "Yesterday's high and low"
+input showLastWeek = true "Last week's high and low"
+input showADR = true "ADR"
+input adrDays = 14 min 1 max 31 "ADR days"
+input showAWR = false "AWR"
+input awrWeeks = 4 min 1 max 52 "AWR weeks"
+input showAMR = false "AMR"
+input amrMonths = 6 min 1 max 12 "AMR months"
+input fromOpen = false "Ranges from the open"
+input showHalf = false "50% of each range"
+input showPP = true "Pivot point"
+input showM = true "M levels"
+input showRS = false "R1-R3 and S1-S3"
+input showPsy = true "Psy high and low"
+input psyType = "Crypto" from "Crypto", "Forex" "Psy week"
+input showWIL = true "WIL high and low"
+input history = false "Past days and weeks"
+input showLabels = true "Labels"
+input ahead = 10 min 0 max 200 "Bars drawn ahead"
+input doColour = #ffffff "Daily open colour"
+input dayColour = #2962ff "Yesterday colour"
+input weekColour = #4caf50 "Last week colour"
+input adrColour = #b2b5be "ADR colour"
+input awrColour = #ff9800 "AWR colour"
+input amrColour = #ff5252 "AMR colour"
+input pivotColour = #4dd0e1 "Pivot colour"
+input mColour = #ff9800 "M level colour"
+input rColour = #26a69a "R colour"
+input sColour = #ef5350 "S colour"
+input psyColour = #ff5252 "Psy colour"
+input wilColour = #ff5252 "WIL colour"
+
+dayMs = 86400000
+// Day of the week of a moment, 0 for Sunday; the nth Sunday of a month.
+fn weekdayOf(t) {
+  return (floor(t / dayMs) + 4) % 7
+}
+fn nthSunday(y, m, n) {
+  first = date(y, m, 1)
+  return first + ((7 - weekdayOf(first)) % 7 + 7 * (n - 1)) * dayMs
+}
+dayStart = floor(time / dayMs) * dayMs
+minuteOfDay = (time - dayStart) / 60000
+// Sydney keeps summer time from October's first Sunday to April's: it opens at 21:00 UTC then, else 22:00.
+sydneySummer = dayStart >= nthSunday(year, 10, 1) or dayStart < nthSunday(year, 4, 1)
+sydneyOpen = sydneySummer ? 1260 : 1320
+intraday = interval < dayMs
+short = interval <= 3600000
+prevClose = close[1]
+
+// ---- Days, weeks and months: each one's open, high and low so far, the last one's, and the true ranges of those before.
+newDay = changed(day)
+newWeek = changed(week)
+newMonth = changed(month)
+state dOpen = na
+state dHigh = na
+state dLow = na
+state dStart = na
+state yHigh = na
+state yLow = na
+state yClose = na
+state yyClose = na
+state dRanges = list()
+if newDay {
+  if not isna(dHigh) {
+    dRanges.push(isna(yClose) ? dHigh - dLow : max(dHigh - dLow, abs(dHigh - yClose), abs(dLow - yClose)))
+    if dRanges.size() > 31 {
+      dRanges.shift()
+    }
+    yHigh = dHigh
+    yLow = dLow
+    yClose = prevClose
+  }
+  dOpen = open
+  dHigh = high
+  dLow = low
+  dStart = bar
+} else {
+  dHigh = max(dHigh, high)
+  dLow = min(dLow, low)
+}
+state wOpen = na
+state wHigh = na
+state wLow = na
+state wStart = na
+state lwHigh = na
+state lwLow = na
+state lwClose = na
+state wRanges = list()
+if newWeek {
+  if not isna(wHigh) {
+    wRanges.push(isna(lwClose) ? wHigh - wLow : max(wHigh - wLow, abs(wHigh - lwClose), abs(wLow - lwClose)))
+    if wRanges.size() > 52 {
+      wRanges.shift()
+    }
+    lwHigh = wHigh
+    lwLow = wLow
+    lwClose = prevClose
+  }
+  wOpen = open
+  wHigh = high
+  wLow = low
+  wStart = bar
+} else {
+  wHigh = max(wHigh, high)
+  wLow = min(wLow, low)
+}
+state mOpen = na
+state mHigh = na
+state mLow = na
+state mStart = na
+state lmClose = na
+state mRanges = list()
+if newMonth {
+  if not isna(mHigh) {
+    mRanges.push(isna(lmClose) ? mHigh - mLow : max(mHigh - mLow, abs(mHigh - lmClose), abs(mLow - lmClose)))
+    if mRanges.size() > 12 {
+      mRanges.shift()
+    }
+    lmClose = prevClose
+  }
+  mOpen = open
+  mHigh = high
+  mLow = low
+  mStart = bar
+} else {
+  mHigh = max(mHigh, high)
+  mLow = min(mLow, low)
+}
+
+// The average of a list's last n, na until it holds n.
+fn lastAverage(xs, n) {
+  total = 0
+  if xs.size() < n {
+    return na
+  }
+  for i = xs.size() - n to xs.size() - 1 {
+    total = total + xs.get(i)
+  }
+  return total / n
+}
+adr = lastAverage(dRanges, adrDays)
+awr = lastAverage(wRanges, awrWeeks)
+amr = lastAverage(mRanges, amrMonths)
+// A range's high and low: from the open, or from the low up and the high down until the period has travelled it.
+fn rangeHigh(r, o, h, l) {
+  return fromOpen ? o + r : (h - l < r ? l + r : close >= o ? l + r : h)
+}
+fn rangeLow(r, o, h, l) {
+  return fromOpen ? o - r : (h - l < r ? h - r : close >= o ? l : h - r)
+}
+
+// ---- Floor pivots from yesterday, and the M levels halfway between them.
+pp = (yHigh + yLow + yClose) / 3
+r1 = 2 * pp - yLow
+s1 = 2 * pp - yHigh
+r2 = pp + r1 - s1
+s2 = pp - r1 + s1
+r3 = 2 * pp + yHigh - 2 * yLow
+s3 = 2 * pp - (2 * yHigh - yLow)
+
+// ---- Psy: eight hours from the Sydney open on Saturday night, or from Monday 00:00 UTC.
+inPsy = psyType == "Crypto" ? (dayofweek == saturday and minuteOfDay >= sydneyOpen) or (dayofweek == sunday and minuteOfDay < sydneyOpen - 960) : dayofweek == monday and minuteOfDay < 480
+// WIL: from the Sydney open on Sunday night to the Hong Kong close, Monday 08:00 UTC.
+inWil = (dayofweek == sunday and minuteOfDay >= sydneyOpen) or (dayofweek == monday and minuteOfDay < 480)
+state psyHigh = na
+state psyLow = na
+state psyStart = na
+state wasPsy = false
+if short and inPsy {
+  if not wasPsy {
+    psyHigh = high
+    psyLow = low
+    psyStart = bar
+  } else {
+    psyHigh = max(psyHigh, high)
+    psyLow = min(psyLow, low)
+  }
+}
+wasPsy = short and inPsy
+state wilHigh = na
+state wilLow = na
+state wilStart = na
+state wasWil = false
+if short and inWil {
+  if not wasWil {
+    wilHigh = high
+    wilLow = low
+    wilStart = bar
+  } else {
+    wilHigh = max(wilHigh, high)
+    wilLow = min(wilLow, low)
+  }
+}
+wasWil = short and inWil
+
+// ---- A level: a line from the bar its period began, run ahead of the newest bar, its name at the end.
+// A new period begins a new line; the old one stays where it ended with "Past days and weeks", else goes.
+fn level(on, v, from, name, colour, st, w, drawn) {
+  state ln = na
+  state lb = na
+  state since = na
+  if isna(since) or from != since {
+    if history {
+      set_x2(ln, bar - 1)
+      delete(lb)
+    } else {
+      delete(ln)
+      delete(lb)
+    }
+    ln = na
+    lb = na
+    since = from
+  }
+  if intraday and on and not isna(v) and not isna(from) {
+    if isna(ln) and drawn {
+      ln = line(from, v, bar + ahead, v, color = colour, width = w, style = st)
+    }
+    if isna(lb) and showLabels {
+      lb = label(bar + ahead, v, name, color = na, textcolor = colour, place = right, size = small, box = false)
+    }
+    set_y1(ln, v)
+    set_y2(ln, v)
+    set_x2(ln, bar + ahead)
+    set_xy(lb, bar + ahead, v)
+    set_text(lb, name)
+  }
+}
+
+level(showDO, dOpen, dStart, "Daily Open", doColour, solid, 2, true)
+level(showYesterday, yHigh, dStart, "YDay Hi", dayColour, solid, 2, true)
+level(showYesterday, yLow, dStart, "YDay Lo", dayColour, solid, 2, true)
+level(showLastWeek, lwHigh, wStart, "LWeek Hi", weekColour, solid, 2, true)
+level(showLastWeek, lwLow, wStart, "LWeek Lo", weekColour, solid, 2, true)
+
+adrHigh = rangeHigh(adr, dOpen, dHigh, dLow)
+adrLow = rangeLow(adr, dOpen, dHigh, dLow)
+level(showADR, adrHigh, dStart, "Hi-ADR", adrColour, dotted, 1, true)
+level(showADR, adrLow, dStart, "Lo-ADR", adrColour, dotted, 1, true)
+level(showADR, (adrHigh + adrLow) / 2, dStart, "ADR " + str(adr, decimals), adrColour, dotted, 1, false)
+level(showADR and showHalf, adrHigh - adr / 2, dStart, "50% Hi-ADR", adrColour, dotted, 1, true)
+level(showADR and showHalf, adrLow + adr / 2, dStart, "50% Lo-ADR", adrColour, dotted, 1, true)
+awrHigh = rangeHigh(awr, wOpen, wHigh, wLow)
+awrLow = rangeLow(awr, wOpen, wHigh, wLow)
+level(showAWR, awrHigh, wStart, "Hi-AWR", awrColour, dotted, 1, true)
+level(showAWR, awrLow, wStart, "Lo-AWR", awrColour, dotted, 1, true)
+level(showAWR, (awrHigh + awrLow) / 2, wStart, "AWR " + str(awr, decimals), awrColour, dotted, 1, false)
+level(showAWR and showHalf, awrHigh - awr / 2, wStart, "50% Hi-AWR", awrColour, dotted, 1, true)
+level(showAWR and showHalf, awrLow + awr / 2, wStart, "50% Lo-AWR", awrColour, dotted, 1, true)
+amrHigh = rangeHigh(amr, mOpen, mHigh, mLow)
+amrLow = rangeLow(amr, mOpen, mHigh, mLow)
+level(showAMR, amrHigh, mStart, "Hi-AMR", amrColour, dotted, 1, true)
+level(showAMR, amrLow, mStart, "Lo-AMR", amrColour, dotted, 1, true)
+level(showAMR, (amrHigh + amrLow) / 2, mStart, "AMR " + str(amr, decimals), amrColour, dotted, 1, false)
+level(showAMR and showHalf, amrHigh - amr / 2, mStart, "50% Hi-AMR", amrColour, dotted, 1, true)
+level(showAMR and showHalf, amrLow + amr / 2, mStart, "50% Lo-AMR", amrColour, dotted, 1, true)
+
+level(showPP or showM or showRS, pp, dStart, "PP", pivotColour, dashed, 1, true)
+level(showM, (s2 + s3) / 2, dStart, "M0", mColour, dashed, 1, true)
+level(showM, (s1 + s2) / 2, dStart, "M1", mColour, dashed, 1, true)
+level(showM, (pp + s1) / 2, dStart, "M2", mColour, dashed, 1, true)
+level(showM, (pp + r1) / 2, dStart, "M3", mColour, dashed, 1, true)
+level(showM, (r1 + r2) / 2, dStart, "M4", mColour, dashed, 1, true)
+level(showM, (r2 + r3) / 2, dStart, "M5", mColour, dashed, 1, true)
+level(showRS, r1, dStart, "R1", rColour, dashed, 1, true)
+level(showRS, r2, dStart, "R2", rColour, dashed, 1, true)
+level(showRS, r3, dStart, "R3", rColour, dashed, 1, true)
+level(showRS, s1, dStart, "S1", sColour, dashed, 1, true)
+level(showRS, s2, dStart, "S2", sColour, dashed, 1, true)
+level(showRS, s3, dStart, "S3", sColour, dashed, 1, true)
+
+level(showPsy, psyHigh, psyStart, inPsy ? "Psy-Hi …" : "Psy-Hi", psyColour, solid, 2, true)
+level(showPsy, psyLow, psyStart, inPsy ? "Psy-Lo …" : "Psy-Lo", psyColour, solid, 2, true)
+level(showWIL, wilHigh, wilStart, inWil ? "WIL-Hi …" : "WIL-Hi", wilColour, solid, 2, true)
+level(showWIL, wilLow, wilStart, inWil ? "WIL-Lo …" : "WIL-Lo", wilColour, solid, 2, true)
+
+alert(close > adrHigh and prevClose <= adrHigh[1], "ADR high reached")
+alert(close < adrLow and prevClose >= adrLow[1], "ADR low reached")
+alert(not inWil and close > wilHigh and prevClose <= wilHigh, "Close above the WIL")
+alert(not inWil and close < wilLow and prevClose >= wilLow, "Close below the WIL")

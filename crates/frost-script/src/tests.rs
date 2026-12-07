@@ -81,6 +81,8 @@ fn source(name: &str) -> &'static str {
         "smacross" => include_str!("../sources/smacross.frost"),
         "flowmarks" => include_str!("../sources/flowmarks.frost"),
         "fvg" => include_str!("../sources/fvg.frost"),
+        "pvsra" => include_str!("../sources/pvsra.frost"),
+        "pvsralevels" => include_str!("../sources/pvsralevels.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -221,6 +223,203 @@ fn fvg_blocks_stand_where_no_close_has_gone_through_them() {
     assert_eq!(out.labels.len(), out.boxes.len());
     let off = run_source("fvg", &[0.0, 0.0, 6.0, 0.0, 0.0], &c);
     assert!(off.boxes.iter().all(|b| b.x2 > n), "gaps hidden: blocks alone");
+}
+
+#[test]
+fn pvsra_colours_each_candle_by_its_volume_and_keeps_its_zones() {
+    let c = candles();
+    let n = c.len();
+    let out = run_source("pvsra", &[], &c);
+    let colours = out.bar_colors.as_ref().expect("candle colours");
+    assert_eq!(colours.len(), n);
+    // The rule worked out here: the 10 bars before each, their average volume and highest spread × volume.
+    let (mut climaxes, mut risings) = (0, 0);
+    for i in 0..n {
+        let k = &c[i];
+        let up = k.close >= k.open;
+        let (climax, rising) = if i < 10 {
+            (false, false)
+        } else {
+            let before = &c[i - 10..i];
+            let avg = before.iter().map(|b| b.volume).sum::<f64>() / 10.0;
+            let top = before.iter().map(|b| (b.high - b.low) * b.volume).fold(f64::MIN, f64::max);
+            let climax = k.volume >= avg * 2.0 || (k.high - k.low) * k.volume >= top;
+            (climax, !climax && k.volume >= avg * 1.5)
+        };
+        climaxes += climax as usize;
+        risings += rising as usize;
+        let want = match (climax, rising, up) {
+            (true, _, true) => 0x00ff_00ff,
+            (true, _, false) => 0xff00_00ff,
+            (_, true, true) => 0x0000_ffff,
+            (_, true, false) => 0xff00_ffff,
+            (_, _, true) => 0x9999_99ff,
+            _ => 0x4d4d_4dff,
+        };
+        assert_eq!(colours[i], want, "bar {i}");
+    }
+    assert!(climaxes > 50 && risings > 50, "{climaxes} climax, {risings} rising");
+    // Each zone is a vector candle's body; one still open has had no later bar take in all of it.
+    assert!(!out.boxes.is_empty());
+    let open: Vec<_> = out.boxes.iter().filter(|b| b.x2 as usize == n - 1).collect();
+    assert!(open.len() <= 30, "{} open zones, 30 at most", open.len());
+    for b in &out.boxes {
+        let k = &c[b.x1 as usize];
+        assert_eq!((b.y1, b.y2), (k.open.max(k.close), k.open.min(k.close)), "a zone is its candle's body");
+    }
+    for b in &open {
+        let start = b.x1 as usize;
+        assert!(c[start + 1..].iter().all(|k| !(k.high >= b.y1 && k.low <= b.y2)), "an open zone no bar has taken in");
+    }
+    // The chart's own volume reads no other market; an override asks for its own.
+    assert!(out.wanted.is_empty(), "{:?}", out.wanted);
+    let k = columns(&c);
+    let bars = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    let over = run(source("pvsra"), &[10.0, 1.0], &bars, 2).unwrap();
+    assert_eq!(over.wanted, ["binance-perp"]);
+    // Zones off: the candles alone.
+    let off = run_source("pvsra", &[10.0, 0.0, 0.0], &c);
+    assert!(off.boxes.is_empty());
+    // Normal candles in the chart's colours: only the vector candles coloured.
+    let own = run_source("pvsra", &[10.0, 0.0, 1.0, 30.0, 0x00ff_00ff as f64, 0xff00_00ff_u32 as f64, 0x0000_ffff as f64, 0xff00_ffff_u32 as f64, 0x9999_99ff_u32 as f64, 0x4d4d_4dff as f64, 1.0], &c);
+    let kept = own.bar_colors.as_ref().unwrap();
+    assert!(kept.iter().zip(colours).all(|(&k, &c)| if c == 0x9999_99ff || c == 0x4d4d_4dff { k == 0 } else { k == c }));
+}
+
+/// Days since 1970 of a date (Howard Hinnant's days_from_civil), and a day's year.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+fn year_of(days: i64) -> i64 {
+    let mut y = 1970 + days / 366;
+    while days_from_civil(y + 1, 1, 1) <= days {
+        y += 1;
+    }
+    y
+}
+
+#[test]
+fn pvsra_levels_draw_the_days_weeks_ranges_pivots_psy_and_wil() {
+    const DAY: i64 = 24 * HOUR;
+    let weekday = |days: i64| (days + 4).rem_euclid(7); // 0 Sunday
+    let nth_sunday = |y: i64, m: i64, n: i64| {
+        let first = days_from_civil(y, m, 1);
+        first + (7 - weekday(first)) % 7 + 7 * (n - 1)
+    };
+    let sydney_open = |days: i64| {
+        let y = year_of(days);
+        if days >= nth_sunday(y, 10, 1) || days < nth_sunday(y, 4, 1) { 1260 } else { 1320 }
+    };
+    // The last run of bars a window holds, as its high and low.
+    let last_window = |c: &[Candle], inside: &dyn Fn(i64) -> bool| {
+        let end = c.iter().rposition(|k| inside(k.open_time)).unwrap();
+        let start = c[..=end].iter().rposition(|k| !inside(k.open_time)).map_or(0, |i| i + 1);
+        let w = &c[start..=end];
+        (w.iter().map(|k| k.high).fold(f64::MIN, f64::max), w.iter().map(|k| k.low).fold(f64::MAX, f64::min))
+    };
+    let at = |out: &Output, name: &str| -> f64 {
+        let found: Vec<_> = out.labels.iter().filter(|l| l.text == name).collect();
+        assert_eq!(found.len(), 1, "one {name} label: {:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        found[0].y
+    };
+    let near = |a: f64, b: f64, what: &str| assert!((a - b).abs() < 1e-6 * b.abs().max(1.0), "{what}: {a} against {b}");
+
+    // Late in the bars (Sydney's winter), and early (its summer): the Psy and WIL windows move with it.
+    let all = candles();
+    for c in [&all[..], &all[..400]] {
+        let out = run_source("pvsralevels", &[], c);
+        let n = c.len();
+        let last = &c[n - 1];
+        let day_of = |k: &Candle| k.open_time.div_euclid(DAY);
+        let week_of = |k: &Candle| (day_of(k) + 3).div_euclid(7);
+        let today: Vec<_> = c.iter().filter(|k| day_of(k) == day_of(last)).collect();
+        let (d_open, d_high, d_low) = (today[0].open, today.iter().map(|k| k.high).fold(f64::MIN, f64::max), today.iter().map(|k| k.low).fold(f64::MAX, f64::min));
+        near(at(&out, "Daily Open"), d_open, "daily open");
+
+        // Each whole day before today: its high, low and close.
+        let mut days: Vec<(f64, f64, f64)> = vec![];
+        let mut weeks: Vec<(f64, f64)> = vec![];
+        for (i, k) in c.iter().enumerate() {
+            if i == 0 || day_of(k) != day_of(&c[i - 1]) {
+                days.push((k.high, k.low, k.close));
+            }
+            if i == 0 || week_of(k) != week_of(&c[i - 1]) {
+                weeks.push((k.high, k.low));
+            }
+            let d = days.last_mut().unwrap();
+            *d = (d.0.max(k.high), d.1.min(k.low), k.close);
+            let w = weeks.last_mut().unwrap();
+            *w = (w.0.max(k.high), w.1.min(k.low));
+        }
+        days.pop();
+        weeks.pop();
+        let (yh, yl, yc) = *days.last().unwrap();
+        near(at(&out, "YDay Hi"), yh, "yesterday's high");
+        near(at(&out, "YDay Lo"), yl, "yesterday's low");
+        let (wh, wl) = *weeks.last().unwrap();
+        near(at(&out, "LWeek Hi"), wh, "last week's high");
+        near(at(&out, "LWeek Lo"), wl, "last week's low");
+
+        // ADR: the true range of the 14 days before today, from the low up and the high down.
+        let ranges: Vec<f64> = (0..days.len()).map(|i| {
+            let (h, l, _) = days[i];
+            if i == 0 { h - l } else { (h - l).max((h - days[i - 1].2).abs()).max((l - days[i - 1].2).abs()) }
+        }).collect();
+        assert!(ranges.len() >= 14);
+        let adr = ranges[ranges.len() - 14..].iter().sum::<f64>() / 14.0;
+        let (hi, lo) = if d_high - d_low < adr { (d_low + adr, d_high - adr) } else if last.close >= d_open { (d_low + adr, d_low) } else { (d_high, d_high - adr) };
+        near(at(&out, "Hi-ADR"), hi, "ADR high");
+        near(at(&out, "Lo-ADR"), lo, "ADR low");
+
+        // Floor pivots from yesterday and the M levels between them.
+        let pp = (yh + yl + yc) / 3.0;
+        let (r1, s1) = (2.0 * pp - yl, 2.0 * pp - yh);
+        let (r2, s2) = (pp + r1 - s1, pp - r1 + s1);
+        let (r3, s3) = (2.0 * pp + yh - 2.0 * yl, 2.0 * pp - (2.0 * yh - yl));
+        near(at(&out, "PP"), pp, "pivot");
+        for (name, want) in [("M0", (s2 + s3) / 2.0), ("M1", (s1 + s2) / 2.0), ("M2", (pp + s1) / 2.0), ("M3", (pp + r1) / 2.0), ("M4", (r1 + r2) / 2.0), ("M5", (r2 + r3) / 2.0)] {
+            near(at(&out, name), want, name);
+        }
+        assert!(out.labels.iter().all(|l| l.text != "R1"), "R and S off by default");
+
+        // Psy: eight hours from Saturday's Sydney open; WIL: Sunday's Sydney open to Monday 08:00.
+        let minute = |t: i64| t.rem_euclid(DAY) / 60_000;
+        let psy = |t: i64| {
+            let (d, m) = (t.div_euclid(DAY), minute(t));
+            let open = sydney_open(d);
+            (weekday(d) == 6 && m >= open) || (weekday(d) == 0 && m < open - 960)
+        };
+        let wil = |t: i64| {
+            let (d, m) = (t.div_euclid(DAY), minute(t));
+            (weekday(d) == 0 && m >= sydney_open(d)) || (weekday(d) == 1 && m < 480)
+        };
+        assert!(!psy(last.open_time) && !wil(last.open_time), "the newest bar is outside both windows");
+        let (ph, pl) = last_window(c, &psy);
+        near(at(&out, "Psy-Hi"), ph, "Psy high");
+        near(at(&out, "Psy-Lo"), pl, "Psy low");
+        let (wh, wl) = last_window(c, &wil);
+        near(at(&out, "WIL-Hi"), wh, "WIL high");
+        near(at(&out, "WIL-Lo"), wl, "WIL low");
+
+        // A line for each level, from its period's first bar to 10 bars ahead.
+        let first_today = c.iter().position(|k| day_of(k) == day_of(last)).unwrap() as f64;
+        let open_line = out.lines.iter().find(|l| (l.y1 - d_open).abs() < 1e-9 && l.x1 == first_today).expect("the daily open's line");
+        assert_eq!(open_line.x2, (n - 1 + 10) as f64);
+    }
+
+    // Past days kept: yesterday's daily open still drawn, ending where today began.
+    let c = &all[..400];
+    let k = columns(c);
+    let bars = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    // The settings in order, "Past days and weeks" (the 18th) on.
+    let kept = [1.0, 1.0, 1.0, 1.0, 14.0, 0.0, 4.0, 0.0, 6.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0];
+    let out = run(source("pvsralevels"), &kept, &bars, 2).unwrap();
+    let days_drawn = out.lines.iter().filter(|l| c.get(l.x1 as usize).is_some_and(|k| k.open_time.rem_euclid(DAY) == 0) && l.y1 == c[l.x1 as usize].open).count();
+    assert!(days_drawn > 10, "{days_drawn} daily opens kept");
 }
 
 #[test]
@@ -432,8 +631,13 @@ fn every_limit_holds() {
     let slow = "total = 0\nfor i = 1 to 1000 {\n  for j = 1 to 1000 {\n    total = total + j\n  }\n}\nplot(total, \"T\")";
     assert!(check(slow).unwrap_err().message.contains("takes too long"));
     fails("x = close[6000]\nplot(x, \"X\")", 1, "5000 bars at most");
-    let many = (0..33).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
-    assert!(check(&many).unwrap_err().message.contains("32 lines at most"));
+    let many = (0..=MAX_PLOTS).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
+    assert!(check(&many).unwrap_err().message.contains(&format!("{MAX_PLOTS} lines at most")));
+    let most = (0..MAX_PLOTS).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
+    assert_eq!(check(&most).unwrap().plots.len(), MAX_PLOTS);
+    let settings = |n: usize| (0..n).map(|i| format!("input s{i} = {i} \"S{i}\"")).collect::<Vec<_>>().join("\n") + "\nplot(close, \"C\")";
+    assert_eq!(describe(&settings(MAX_INPUTS)).unwrap().inputs.len(), MAX_INPUTS);
+    assert!(describe(&settings(MAX_INPUTS + 1)).unwrap_err().message.contains(&format!("{MAX_INPUTS} settings at most")));
     // A list past its size lets its oldest go; shapes past theirs too.
     let out = check("state xs = list()\nxs.push(bar)\nplot(xs.size(), \"N\")\nplot(xs.first(), \"F\")").unwrap();
     assert_eq!(line(&out, "N")[299], 300.0);

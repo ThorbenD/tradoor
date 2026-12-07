@@ -19,6 +19,8 @@ import keylevels from '../../../crates/frost-script/sources/keylevels.frost?raw'
 import macd from '../../../crates/frost-script/sources/macd.frost?raw';
 import moon from '../../../crates/frost-script/sources/moon.frost?raw';
 import obv from '../../../crates/frost-script/sources/obv.frost?raw';
+import pvsra from '../../../crates/frost-script/sources/pvsra.frost?raw';
+import pvsralevels from '../../../crates/frost-script/sources/pvsralevels.frost?raw';
 import ribbon from '../../../crates/frost-script/sources/ribbon.frost?raw';
 import rsi from '../../../crates/frost-script/sources/rsi.frost?raw';
 import sessions from '../../../crates/frost-script/sources/sessions.frost?raw';
@@ -79,6 +81,18 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'Fair value gaps, three bars whose first and third never traded at the same price, shaded with their size in percent, and the block each starts: one ATR deep on its far side, carried right until a close goes through it, the latest few each way. A Frost Script: each new gap is an alert(…).',
     keywords: 'fvg fair value gap imbalance order block ob smart money smc ict zone supply demand liquidity void frost script',
   },
+  'tradoor.pvsra': {
+    name: 'PVSRA Vector Candles',
+    where: 'on candles',
+    about: 'Candles coloured by how unusual their volume was: climax green and red at twice the last bars’ average or the highest spread times volume, rising blue and violet at one and a half times, the rest grey; volume from the chart or another exchange. Each vector candle’s body stays as a zone until a later bar takes in all of it. A Frost Script: each vector candle is an alert(…).',
+    keywords: 'pvsra vector candles climax volume spread analysis vsa imbalance zone recovery override market maker frost script',
+  },
+  'tradoor.pvsralevels': {
+    name: 'PVSRA Levels',
+    where: 'on price',
+    about: 'The levels PVSRA suites draw beside their candles: daily open, yesterday’s and last week’s high and low, ADR, AWR and AMR, floor pivots with the M levels between them, the weekly Psy high and low, and the WIL from the Sydney open to the Hong Kong close. A Frost Script.',
+    keywords: 'pvsra levels daily open yesterday last week high low adr awr amr average daily range pivot pivots m levels psy psychological wil weekly interest level sydney hong kong frost script',
+  },
   'tradoor.emacross': {
     name: 'EMA Cross',
     where: 'on candles',
@@ -99,7 +113,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.pvsra': pvsra, 'tradoor.pvsralevels': pvsralevels, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -117,7 +131,7 @@ export const UNWRITTEN: Record<string, string> = {
 };
 
 /** To start from in the editor: the built-ins, and tradoor's own scripts. */
-export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
+export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'PVSRA Vector Candles', source: pvsra }, { name: 'PVSRA Levels', source: pvsralevels }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.
