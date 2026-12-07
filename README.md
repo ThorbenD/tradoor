@@ -38,12 +38,7 @@
   <a href="https://discord.gg/zCaWsFpXq4">Discord</a>
 </p>
 
-<p align="center">
-  <picture>
-    <source type="image/avif" srcset="https://raw.githubusercontent.com/tradoor-terminal/tradoor/main/docs/screenshots/demo.avif">
-    <img src="docs/screenshots/demo.webp" alt="A 30-second tour of the live site: the workspace, a BTCUSDT chart panned and zoomed, a footprint in delta and bid × ask, the order book heatmap, TPO profiles by day, the DOM and tape, six charts on one screen, a Fibonacci retracement drawn, EMA Cross added and its Frost Script source opened, an indicator alert with how often it would have fired, and the strategy tester's results and equity" width="100%">
-  </picture>
-</p>
+https://github.com/user-attachments/assets/b2c01779-4422-43ef-a779-b952d131a8eb
 
 **⚡ Light and fast.** The chart engine is Rust in a Web Worker, drawing with WebGL2 on an OffscreenCanvas, so the page thread never touches a candle. A minute chart with months behind it costs what one opened today does.
 
