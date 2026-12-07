@@ -83,7 +83,7 @@ input lineColor = #2962ff "Line colour"            a colour
 input size = "small" from "tiny", "small", "normal", "large" "Label size"
                                                    a choice: its value is the text
 input start = date(2024, 1, 1) "Range start"      a moment: date(y, m, d, h, min), UTC
-At most 32 settings.
+At most 200 settings.
 
 VARIABLES
 
@@ -196,7 +196,7 @@ background(color)                               bgcolor; opaque is shaded
 barcolor(color)                                 barcolor
 pane own                                        overlay=false
 Each plot, histogram and hline needs its own title (40 characters). At most
-32 lines, 16 fills, 16 marks, 4 backgrounds. plot(x, "T", color=na) draws
+64 lines, 16 fills, 16 marks, 4 backgrounds. plot(x, "T", color=na) draws
 nothing and keeps the values, as display=display.none.
 
 STRATEGIES (at the top level, each once, as plot is)

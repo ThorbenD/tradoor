@@ -44,11 +44,13 @@ pub const MAX_ARGS: usize = 12;
 pub const MAX_TEXT: usize = 200;
 /// A title's: a line's, a setting's label, a mark's name.
 pub const MAX_TITLE: usize = 40;
-pub const MAX_INPUTS: usize = 32;
+/// Settings: as many as a suite such as Traders Reality Main has (153); they are
+/// worked out once before the first bar, so they cost nothing a bar.
+pub const MAX_INPUTS: usize = 200;
 /// What one choice setting offers.
 pub const MAX_CHOICES: usize = 16;
-/// Lines, histograms and levels together.
-pub const MAX_PLOTS: usize = 32;
+/// Lines, histograms and levels together: Pine's 64. Each keeps a value a bar.
+pub const MAX_PLOTS: usize = 64;
 pub const MAX_FILLS: usize = 16;
 pub const MAX_MARKS: usize = 16;
 /// `alert(…)` calls in one script.
