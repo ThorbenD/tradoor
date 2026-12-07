@@ -372,7 +372,7 @@ impl Default for Settings {
             singles: true,
             single_color: None,
             single_ray_color: None,
-            naked_singles: false,
+            naked_singles: true,
             poor: true,
             poor_color: None,
             naked_poor: false,
@@ -977,7 +977,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     let glyph = v.char_width * label_size / t.font_px;
     let text = !s.hide_text;
     // x where a level stops: the bar that traded back into it, or the chart's edge.
-    let naked_end = |touch: Option<usize>| touch.map_or(plot_w, |i| (v.edge_x)(i as f64));
+    let naked_end = |touch: Option<usize>| touch.map_or(plot_w, |i| touch_x(v, p, i));
     let reach_naked = s.naked_poc || s.naked_va || s.naked_singles || s.naked_poor || (s.vp && (s.vp_naked_poc || s.vp_naked_va));
 
     for (k, profile) in p.list.iter().enumerate() {
@@ -1181,6 +1181,14 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     tags
 }
 
+/// x where a level traded back into by bar `i` stops: that bar's own column in
+/// an expanded profile, else the left edge of the profile it is in, where its
+/// blocks start whichever bar printed them.
+fn touch_x(v: &View, p: &Profiles, i: usize) -> f32 {
+    let at = p.at_bar(i).map(|k| &p.list[k]).filter(|q| !q.expanded).map_or(i, |q| q.first);
+    (v.edge_x)(at as f64)
+}
+
 /// One profile's volume by row, against the far side of its slot (or under
 /// its blocks, from the left), with its own levels.
 #[allow(clippy::too_many_arguments)]
@@ -1254,7 +1262,7 @@ fn paint_volume(f: &mut Frame, v: &View, p: &Profiles, s: &Settings, profile: &P
         }
     }
     let start = if under { x0 } else { anchor - length };
-    let line_end = |naked: bool, touch: Option<usize>| if naked { touch.map_or(v.plot.w, |i| (v.edge_x)(i as f64)) } else { slot_end };
+    let line_end = |naked: bool, touch: Option<usize>| if naked { touch.map_or(v.plot.w, |i| touch_x(v, p, i)) } else { slot_end };
     let text = !s.vp_hide_text;
     if s.vp_poc {
         let y = (v.y)(profile.vp_poc);
@@ -1389,6 +1397,22 @@ mod tests {
         let s = Settings { row_ticks: 10, ..Settings::default() };
         let p = build_day(&bars, &s, &Edits::default());
         assert_eq!(p.list[0].naked.singles, vec![None, None, Some(22)], "the rows below it carry on");
+    }
+
+    #[test]
+    fn a_level_traded_into_by_a_later_profile_stops_at_its_left_edge() {
+        let mut bars = day();
+        for i in 24..30 {
+            bars.push(bar(i, 109.0, 115.0, 5.0));
+        }
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        let p = build_day(&bars, &s, &Edits::default());
+        let next = &p.list[1];
+        let theme = Theme::default();
+        let edge = |b: f64| b as f32 * 10.0;
+        let y = |_: f64| 0.0;
+        let v = View { plot: Rect { x: 0.0, y: 0.0, w: 1000.0, h: 500.0 }, column: 10.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None };
+        assert_eq!(touch_x(&v, &p, next.first + 3), edge(next.first as f64), "where its blocks start, not partway into them");
     }
 
     #[test]

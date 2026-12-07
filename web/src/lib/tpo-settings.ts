@@ -49,7 +49,7 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   singlePrints: flag(true),
   singlePrintColor: THEMED,
   singlePrintRayColor: THEMED,
-  nakedSinglePrints: flag(false),
+  nakedSinglePrints: flag(true),
   // Poor high, poor low
   poor: flag(true),
   poorColor: THEMED,
