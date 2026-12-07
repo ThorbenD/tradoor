@@ -35,6 +35,11 @@ const OUTSIDE_COLUMNS: f64 = 0.001;
 const DIM_OUTSIDE: f32 = 0.3;
 const DIM_VALUE: f32 = 0.6;
 const DIM_POC: f32 = 0.72;
+/// A bracket's letter: A to Z, then a to z, then over again.
+const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/// The smallest letter worth drawing, in pixels.
+const MIN_LETTER: f32 = 7.0;
+const LETTER_ALPHA: u8 = 0xc8;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -255,6 +260,8 @@ pub struct Settings {
     pub start_color: Option<Color>,
     pub end_color: Option<Color>,
     pub hide_text: bool,
+    /// Each block's bracket letter in it, once zoomed in far enough to read.
+    pub letters: bool,
     /// Columns between neighbouring profiles.
     pub spacing: u32,
     // Session
@@ -344,6 +351,7 @@ impl Default for Settings {
             start_color: None,
             end_color: None,
             hide_text: false,
+            letters: true,
             spacing: 5,
             sessions: Session::parse_list(DEFAULT_SESSIONS),
             session_header: false,
@@ -439,6 +447,7 @@ impl Settings {
             "startColor" => apply!(self.start_color, color().map(Some)),
             "endColor" => apply!(self.end_color, color().map(Some)),
             "hideText" => apply!(self.hide_text, flag()),
+            "letters" => apply!(self.letters, flag()),
             "spacing" => apply!(self.spacing, v.parse::<u32>().ok().filter(|n| *n <= 50)),
             "sessions" => self.sessions = Session::parse_list(v),
             "sessionHeader" => apply!(self.session_header, flag()),
@@ -1078,13 +1087,21 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                     f.rect(x, top_y, (chunk.len() as f32 * col).max(hair), h, color_of(mean));
                 }
             } else {
+                // Letters once a block holds one: as tall as the block allows, up to the chart's text.
+                let size = (h * 0.8).min(t.font_px);
+                let letters = s.letters && size >= MIN_LETTER && v.char_width * size / t.font_px <= block * 0.9;
                 for (j, period) in row.periods.iter().enumerate() {
                     let x = f.snap(x_of(j, *period) + (col - block) / 2.0);
                     if x > plot_w {
                         break;
                     }
                     if x + block >= 0.0 {
-                        f.rect(x, top_y, block, h, color_of(*period));
+                        let color = color_of(*period);
+                        f.rect(x, top_y, block, h, color);
+                        if letters {
+                            let k = period % LETTERS.len();
+                            f.text(x + block / 2.0, top_y + h / 2.0, &LETTERS[k..k + 1], color.contrast_text().with_alpha(LETTER_ALPHA), Align::Center, Baseline::Middle, size, None, Some(v.plot));
+                        }
                     }
                 }
             }

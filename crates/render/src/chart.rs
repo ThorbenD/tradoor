@@ -5288,6 +5288,20 @@ mod tests {
     }
 
     #[test]
+    fn tpo_blocks_carry_their_letters_once_zoomed_in() {
+        let mut c = chart();
+        c.set_tpo("1d");
+        let letters = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().filter(|t| t.text.len() == 1 && t.text.bytes().all(|b| b.is_ascii_alphabetic())).count();
+        assert_eq!(letters(&mut c), 0, "too small to read zoomed out");
+        c.time.bar_spacing = 40.0;
+        c.set_tpo_settings("rowTicks=1000");
+        let zoomed = letters(&mut c);
+        assert!(zoomed > 0, "a letter in each block zoomed in");
+        c.set_tpo_settings("rowTicks=1000;letters=0");
+        assert_eq!(letters(&mut c), 0, "and none once turned off");
+    }
+
+    #[test]
     fn a_tpo_session_must_be_longer_than_the_bars_it_stacks() {
         let mut c = chart();
         c.set_tpo("1h");

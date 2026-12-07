@@ -58,6 +58,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
       color('startColor', 'Start block color'),
       color('endColor', 'End block color'),
       bool('hideText', 'Hide Text', 'No POC, VAH, VAL, PH or PL names'),
+      bool('letters', 'Letters in blocks', 'Each block’s bracket letter, once zoomed in far enough to read'),
       number('spacing', 'Profile spacing', 0, 50, 1, 'Columns between neighbouring profiles'),
     ],
   },

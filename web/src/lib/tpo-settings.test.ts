@@ -20,7 +20,7 @@ Deno.test('a chart keeps only what differs from the defaults', () => {
 });
 
 Deno.test('the engine is sent known keys only', () => {
-  assertEquals(serializeTpo({ vp: '1', poorColor: '#112233', letters: '1', bogus: 'x', vaColor: 'bad;value' }), 'vp=1;poorColor=#112233');
+  assertEquals(serializeTpo({ vp: '1', poorColor: '#112233', letters: '1', bogus: 'x', vaColor: 'bad;value' }), 'vp=1;poorColor=#112233;letters=1');
 });
 
 Deno.test('every field in the dialog has a default, and every default a field', () => {
