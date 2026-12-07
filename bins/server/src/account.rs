@@ -202,6 +202,8 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         "telegram": state.telegram.is_some(),
         "bot": state.telegram.as_ref().and_then(|t| t.bot()),
         "discord": state.discord.is_some(),
+        // Local mode: the server's own account, and whether other devices need its password.
+        "local": state.local.as_ref().map(|l| json!({ "password": l.has_password() })),
         "account": account.map(|r| json!({
             "name": r.get::<_, Option<String>>(1),
             "since": r.get::<_, i64>(2),
@@ -224,6 +226,9 @@ pub async fn sign_in(State(state): State<AppState>, headers: HeaderMap, body: Op
     let (offset, zone) = telegram::clock(&body);
     // `{link: true}` from a signed-in browser: add Telegram to its account.
     let link = if body["link"] == true { Some(session_hash(&headers).ok_or_else(|| ApiError::bad_request("sign in first, then link Telegram"))?) } else { None };
+    if link.is_none() && state.local.is_some() {
+        return Err(ApiError::bad_request("this server signs browsers in by itself: Telegram can only be linked, for alerts"));
+    }
     let code = mint(&state.pool, &owner, offset, zone, link.as_deref()).await?;
     Ok(Json(json!({ "code": code, "url": format!("https://t.me/{bot}?start={START_PREFIX}{code}"), "goodForMs": CODE_GOOD_FOR })))
 }
@@ -373,6 +378,9 @@ pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token
 pub async fn unlink(State(state): State<AppState>, headers: HeaderMap, Path(provider): Path<String>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     session_hash(&headers).ok_or_else(|| ApiError::forbidden("sign in first"))?;
+    if provider == "local" {
+        return Err(ApiError::bad_request("the server's own way in cannot be unlinked"));
+    }
     let client = state.pool.get().await?;
     let keys: i64 = client.query_one("SELECT count(*) FROM account WHERE owner = $1", &[&owner]).await?.get(0);
     if keys <= 1 {

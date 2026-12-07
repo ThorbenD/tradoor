@@ -457,6 +457,7 @@ pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Optio
     let session = crate::account::session_hash(&headers);
     let mode = match body["mode"].as_str().unwrap_or("notify") {
         "signin" if session.is_some() => return Err(ApiError::bad_request("this browser is signed in already: link Discord instead")),
+        "signin" if state.local.is_some() => return Err(ApiError::bad_request("this server signs browsers in by itself: Discord can only be linked, for alerts")),
         "link" if session.is_none() => return Err(ApiError::bad_request("sign in first, then link Discord")),
         m @ ("notify" | "signin" | "link") => m,
         _ => return Err(ApiError::bad_request("mode must be notify, signin or link")),

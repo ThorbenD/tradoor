@@ -56,6 +56,8 @@ pub struct AppState {
     pub sessions: Arc<session::Sessions>,
     /// The US economic calendar, read in the background.
     pub econ: Arc<econ::Calendar>,
+    /// Local mode's account and password; absent on a public server.
+    pub local: Option<Arc<crate::local::Local>>,
 }
 
 /// An error with the status it answers with. The message goes to the client,
@@ -186,6 +188,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/heatmap/markets", get(heatmap::recorded))
         .route("/account", get(account::status))
         .route("/account/signin", axum::routing::post(account::sign_in))
+        .route("/account/local", axum::routing::post(crate::local::sign_in))
         .route("/account/signin/{code}", get(account::collected))
         .route("/account/session", delete(account::sign_out))
         .route("/account/sessions", delete(account::sign_out_everywhere))
@@ -271,7 +274,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         Err(_) => false,
     };
     let status = if db { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
-    (status, Json(json!({ "ok": db, "db": db })))
+    (status, Json(json!({ "ok": db, "db": db, "local": state.local.is_some() })))
 }
 
 async fn markets(State(state): State<AppState>) -> Response {

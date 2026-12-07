@@ -11,7 +11,7 @@ import { THEMES, themeOf, withTheme, type ThemePreset } from '../lib/themes';
 import { LayoutsMenu } from './LayoutsMenu';
 import { formatDateTime } from '../lib/timezone';
 import { doc, resetWorkspace, setThemeValue, update } from '../workspace/store';
-import { AccountCard, Brand, clock } from './Account';
+import { AccountCard, Brand, clock, localServer } from './Account';
 import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from '../lib/fp-recorder';
 import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
@@ -251,7 +251,9 @@ function AccountSection() {
     <>
       <h2>{tl('Account')}</h2>
       <p class="lead">
-        {tl('Your drawings, journal, layout, watchlists and alerts are kept on the server. Sign in with Telegram or Discord and they follow you — after clearing this browser\'s history, or on another device, sign in again to have them back.')}
+        {localServer()
+          ? tl('Your drawings, journal, layout, watchlists and alerts are kept on this server, under its one account: every browser signed in to it has the same.')
+          : tl('Your drawings, journal, layout, watchlists and alerts are kept on the server. Sign in with Telegram or Discord and they follow you — after clearing this browser\'s history, or on another device, sign in again to have them back.')}
       </p>
       <AccountCard />
     </>

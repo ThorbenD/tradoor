@@ -32,6 +32,7 @@ mod import;
 mod indices;
 mod journal;
 mod limits;
+mod local;
 mod messenger;
 mod notify;
 mod liquidations;
@@ -112,6 +113,15 @@ struct Cli {
     /// Without one the page has nothing to read.
     #[arg(long, env = "TRADOOR_ADMIN_KEY", default_value = "", hide_env_values = true)]
     admin_key: String,
+    /// Local mode: a server of one's own, with no Telegram or Discord bot to
+    /// sign in through. It keeps one account, its owner's, and answers nobody
+    /// else: browsers on this machine sign in to it at once (see local.rs).
+    #[arg(long, env = "TRADOOR_LOCAL_MODE", action = clap::ArgAction::Set, default_value_t = false, value_parser = clap::builder::BoolishValueParser::new(), num_args = 0..=1, default_missing_value = "true")]
+    local_mode: bool,
+    /// In local mode, the password other devices sign in with: 12 characters
+    /// or more. Without it only the machine the server runs on gets in.
+    #[arg(long, env = "TRADOOR_LOCAL_PASSWORD", default_value = "", hide_env_values = true)]
+    local_password: String,
 }
 
 #[derive(Subcommand)]
@@ -225,6 +235,19 @@ async fn main() -> anyhow::Result<()> {
             let announcements = announce::Board::load(pool.clone()).await?;
             let promos = promos::Promos::load(pool.clone()).await?;
             let messenger = messenger::Messenger::load(pool.clone()).await?;
+            let local = if cli.local_mode {
+                let local = local::Local::start(&pool, &sessions, cli.local_password.trim()).await.context("starting local mode")?;
+                if local.has_password() {
+                    tracing::info!("local mode: browsers here and elsewhere sign in with the password");
+                } else if cli.bind.ip().is_loopback() {
+                    tracing::info!(addr = %cli.bind, "local mode: browsers on this machine sign in at once");
+                } else {
+                    tracing::warn!(addr = %cli.bind, "local mode with no TRADOOR_LOCAL_PASSWORD: only browsers on this machine can sign in, other devices are refused");
+                }
+                Some(Arc::new(local))
+            } else {
+                None
+            };
             let telegram = if token.is_empty() { None } else { Some(telegram::Telegram::start(pool.clone(), token, &doh, sessions.clone())?) };
             let discord_keys = [&cli.discord_token, &cli.discord_client_id, &cli.discord_client_secret, &cli.discord_guild_id].map(|k| k.trim().to_string());
             let discord = if discord_keys.iter().any(|k| k.is_empty()) {
@@ -283,6 +306,7 @@ async fn main() -> anyhow::Result<()> {
                 announcements,
                 promos,
                 messenger,
+                local,
             };
             let app = api::router(state, cli.data_dir.clone(), cli.web_dir.clone());
             let listener = tokio::net::TcpListener::bind(cli.bind).await.with_context(|| format!("binding {}", cli.bind))?;
@@ -297,7 +321,8 @@ async fn main() -> anyhow::Result<()> {
                 let _ = stop.send(true);
             });
             let mut grace = stopped.clone();
-            let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
+            // Local mode tells this machine's browsers by the connection's own address.
+            let serve = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move {
                 let mut stopped = stopped;
                 let _ = stopped.wait_for(|s| *s).await;
             });

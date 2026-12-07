@@ -3,7 +3,7 @@
 import type { DrawingPoint } from '../engine/protocol';
 import type { Style } from './drawing-style';
 import { listing, type Listing } from './catalog-wire';
-import { authHeaders, SIGNED_OUT, startOver } from './owner';
+import { authHeaders, SIGNED_OUT, signInLocally, startOver } from './owner';
 import { read } from './read';
 import { errorText } from './error-text';
 
@@ -40,6 +40,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
     throw new ApiError(res.status, res.status >= 500 ? 'the tradoor server is not reachable' : `unexpected response (${res.status})`);
   }
   if (isSignedOut(res.status, body)) startOver(SIGNED_OUT);
+  else if (res.status === 401 && (body as { local?: unknown } | null)?.local === true) signInLocally();
   return { status: res.status, body };
 }
 
@@ -613,6 +614,8 @@ export interface AccountStatus {
   bot: string | null;
   /** Whether signing in with Discord is on offer here. */
   discord?: boolean;
+  /** Local mode: the server's own account, and whether other devices sign in with its password. */
+  local?: { password: boolean } | null;
   /** The account and how many browsers are signed in to it. */
   account: {
     name: string | null;

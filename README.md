@@ -292,6 +292,71 @@ Tests: `cargo test`, then in `web/`: `deno task check`, `deno task test`, and `d
 
 Keys: `a–z` symbol · `← →` timeframe · `/` or `Ctrl K` commands · `?` help · `Esc` cancel · `Delete` remove a drawing.
 
+## Local mode
+
+Your own tradoor, on a desktop, a home server or a VPS, with no Telegram or Discord bot. The server keeps one account, yours, and every browser you open it in signs in to that account. The journal, training, saved layouts, favourites, Frost Scripts, alerts and flow then work as they do on tradoorterminal.com, and every device shows the same data.
+
+**With Docker:** nothing else to install.
+
+```sh
+cp .env.example .env     # set POSTGRES_PASSWORD and TRADOOR_LOCAL_PASSWORD (12+ characters)
+docker compose -f compose.local.yml up -d --build
+```
+
+Open http://127.0.0.1:8080 and enter the password once in each browser. The first build takes a while.
+
+**Without Docker:** the tools from [Run it](#run-it), then:
+
+```sh
+cp .env.example .env && docker compose up -d   # PostgreSQL only
+./scripts/build-wasm.sh && cargo build --release
+(cd web && deno install && deno task build)
+
+set -a; . ./.env; set +a
+./target/release/tradoor-recorder &
+TRADOOR_LOCAL_MODE=true TRADOOR_WEB_DIR=./web/dist ./target/release/tradoor-server
+```
+
+Open http://127.0.0.1:8080. A browser on the same machine signs in automatically, with no password.
+
+**Updating.** Your data lives in PostgreSQL and the data folder, which an update leaves alone. Database changes apply themselves when the server starts, and browsers stay signed in. A backup first costs a minute (without Docker for the app, drop `-f compose.local.yml`):
+
+```sh
+docker compose -f compose.local.yml exec postgres pg_dump -U tradoor tradoor > tradoor-backup.sql
+```
+
+With Docker, pull and rebuild; the containers restart on the new version:
+
+```sh
+git pull
+docker compose -f compose.local.yml up -d --build
+```
+
+Without Docker, pull, rebuild all three parts, then stop and start the server and the recorder:
+
+```sh
+git pull
+./scripts/build-wasm.sh && cargo build --release
+(cd web && deno install && deno task build)
+```
+
+Reload the page afterwards. If a tab still shows the old version, a hard reload (Ctrl+Shift+R) fetches the new one. To go back, `git checkout` an earlier release tag and run the same steps. A newer version's database changes are not undone, so if the older server will not start, restore the backup into a fresh database.
+
+**Who gets in.** Local mode has no guests. A request that names a browser without a session is refused, and that covers everything that belongs to someone: drawings, layouts, alerts, the journal, training. What belongs to no one stays open, as on any tradoor server: the page, the `/data` history files, and the shared market data (catalogue, relay, heatmap).
+
+| From | Without `TRADOOR_LOCAL_PASSWORD` | With it |
+|---|---|---|
+| A browser on the server's machine | signs in automatically | enters the password once |
+| Another device, through a proxy, or in Docker | refused | enters the password once |
+
+"The server's machine" is checked strictly. The connection must come from loopback, carry no proxy header, and the page must be on `localhost` or `127.0.0.1`. A reverse proxy or a hostile page that points a domain at 127.0.0.1 therefore cannot get in. Wrong passwords are limited to 8 per address and 64 in total per 15 minutes. Settings → Account → **Sign out everywhere** ends every browser's session, for example after losing a phone.
+
+**On a VPS or your network:** set the password, and put HTTPS in front so it never travels in clear text (`deploy/nginx` works as it is, or Caddy). On a machine other people can log in to, set the password even for local use. Anyone who can open a connection from that machine counts as being on it.
+
+**Bots are optional.** With `TRADOOR_TELEGRAM_TOKEN` or the Discord keys set, Telegram or Discord can be linked to your account in Settings to receive alerts. They are never used to sign in. Browser push alerts need no keys.
+
+**Trading keys** for the order system never reach the server, in local mode or not. They are encrypted in the browser that added them, and the browser only allows that on HTTPS or on `localhost`/`127.0.0.1`. A phone opening the server as `http://192.168.x.x` can chart but cannot add a trading account; HTTPS in front fixes that.
+
 ## How it's built
 
 - **Engine:** Rust to WebAssembly (about 165 kB gzip) in a Web Worker, WebGL2 on an OffscreenCanvas.
@@ -410,6 +475,7 @@ ssh user@server 'bash -s' < scripts/export-signals.sh > signals.tar.gz   # the s
 ## Security
 
 - **Sessions:** a Telegram sign-in gives the browser a random token, and the server keeps only its hash. `/signout` to the bot ends every session.
+- **Local mode:** no guests; a browser without a session reaches nothing of anyone's. A session comes without a password only to a browser on the server's own machine (loopback, no proxy headers, loopback `Host` and `Origin`), and otherwise for the password, compared in constant time and limited to 8 wrong tries per address and 64 in total per 15 minutes (`bins/server/src/local.rs`).
 - **Rate limits** per address and per kind of request, and per exchange host for the relay (`bins/server/src/limits.rs`).
 - **Relay:** only the exchanges' market data calls, over HTTPS, without following redirects.
 - **Database:** every value goes in as a bound parameter.

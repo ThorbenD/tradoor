@@ -5,7 +5,7 @@ import { loadOtherStreams } from './engine/streams';
 import './styles.css';
 import { installTooltips } from './lib/tooltip';
 import { startLang } from './lib/i18n';
-import { collectDiscord } from './lib/owner';
+import { collectDiscord, LOCAL_SIGN_IN } from './lib/owner';
 
 // On the old address public/moved.js, read before this, is already sending the visitor on: nothing to start.
 const leaving = ['tradoor.rsalianto.com', 'www.tradoorterminal.com'].includes(location.hostname);
@@ -15,6 +15,8 @@ function start(): void {
   // The language first: its words load while the page does.
   startLang();
   installTooltips();
+  // A server in local mode turned this browser away: its sign-in loads only then.
+  addEventListener(LOCAL_SIGN_IN, () => void import('./components/LocalSignIn').then((m) => m.signInLocally()), { once: true });
   render(() => <App />, document.getElementById('root')!);
   void collectDiscord();
 

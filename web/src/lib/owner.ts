@@ -60,6 +60,22 @@ export function holdSession(token: string): void {
   location.reload();
 }
 
+let askedLocally = false;
+
+/** The event main.tsx answers by loading the screen that signs in locally. */
+export const LOCAL_SIGN_IN = 'tradoor-local-sign-in';
+
+/**
+ * A server in local mode (bins/server local) answers its owner only, and said
+ * this browser holds no session: it is asked for one — at once from the
+ * machine it runs on, with its password from anywhere else.
+ */
+export function signInLocally(): void {
+  if (askedLocally) return;
+  askedLocally = true;
+  dispatchEvent(new Event(LOCAL_SIGN_IN));
+}
+
 /** A Discord sign-in this browser started, kept until it is collected: `state:time`. */
 const DISCORD_KEY = 'discordPending';
 

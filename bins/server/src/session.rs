@@ -212,6 +212,8 @@ pub async fn middleware(State(state): State<AppState>, mut req: Request, next: N
             }
             Err(_) => return signed_out("this session's account cannot be read"),
         },
+        // A server in local mode has no guests: a browser id with no session opens nothing.
+        Who::AsSent if state.local.is_some() && req.headers().contains_key(OWNER_HEADER) && !crate::local::open_without_session(req.uri().path()) => return crate::local::sign_in_first(),
         Who::AsSent => {}
         Who::SignedOut(why) => return signed_out(why),
     }

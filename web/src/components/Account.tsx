@@ -37,6 +37,10 @@ export const clock = () => {
  * is asked after until the reader says yes in the chat. Settings shows it, and
  * the journal, which is kept for an account, before it opens.
  */
+/** Whether the server is in local mode (bins/server local), once the card has asked. */
+const [localServer, setLocalServer] = createSignal(false);
+export { localServer };
+
 export function AccountCard(props: { onSignedIn?: () => void }) {
   const [status, setStatus] = createSignal<AccountStatus | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -55,6 +59,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
     try {
       const next = await api.account();
       setStatus(next);
+      setLocalServer(!!next.local);
       setError(null);
       if (next.account) noteUsername(next.account.username ?? null);
       if (!next.account && next.telegram && next.bot && !invite()) void mint();
@@ -311,15 +316,21 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
                   <div class="who">
                     <b>{a().name ?? tl('Your account')}</b>
                     <span class="dim">
-                      {a().via === 'discord' ? tl('Signed in with Discord · since') : tl('Signed in with Telegram · since')} {formatDateTime(a().since).slice(0, 10)}
+                      {a().via === 'local' ? tl('This server’s own account · since') : a().via === 'discord' ? tl('Signed in with Discord · since') : tl('Signed in with Telegram · since')} {formatDateTime(a().since).slice(0, 10)}
                     </span>
                   </div>
-                  <button class="btn" disabled={leaving()} onClick={() => void signOut()}>
-                    {tl('Sign out of this browser')}
-                  </button>
+                  {/* On the server's own machine a browser signed out is signed straight back in. */}
+                  <Show when={!s().local || s().local?.password}>
+                    <button class="btn" disabled={leaving()} onClick={() => void signOut()}>
+                      {tl('Sign out of this browser')}
+                    </button>
+                  </Show>
                 </div>
                 <div class="set-keys">
-                  <b>{tl('Ways to sign in')}</b>
+                  {/* A server in local mode with no bot: nothing to link, no heading over nothing. */}
+                  <Show when={providers().some((p) => p.on || linked(p.id))}>
+                    <b>{tl('Ways to sign in')}</b>
+                  </Show>
                   <For each={providers().filter((p) => p.on || linked(p.id))}>
                     {(p) => (
                       <div class="notify-row key-row">
@@ -388,25 +399,33 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
                     fallback={
                       <>
                         <p class="note">
-                          {tl('What you go by where others see you, such as the Frost Scripts you share — in place of your Telegram name, so you can stay anonymous. You choose it once: it can never be changed, and stays with this Telegram account.')}
+                          {s().local
+                            ? tl('What you go by where others see you, such as the Frost Scripts you share. You choose it once: it can never be changed.')
+                            : tl('What you go by where others see you, such as the Frost Scripts you share — in place of your Telegram name, so you can stay anonymous. You choose it once: it can never be changed, and stays with this Telegram account.')}
                         </p>
                         <UsernameClaim />
                       </>
                     }
                   >
-                    <p class="note">{tl('Shown with the Frost Scripts you share, in place of your Telegram name. It is bound to this Telegram account and cannot be changed.')}</p>
+                    <p class="note">{s().local ? tl('Shown with the Frost Scripts you share. It cannot be changed.') : tl('Shown with the Frost Scripts you share, in place of your Telegram name. It is bound to this Telegram account and cannot be changed.')}</p>
                   </Show>
                 </div>
-                <div class="set-actions">
-                  <span class="dim">
-                    {tl('Signed in on')} {a().devices ?? 1} {tl('browser')}{(a().devices ?? 1) === 1 ? '' : 's'}.
-                  </span>
-                  <button class="btn" disabled={leaving()} onClick={() => void signOutEverywhere()}>
-                    {tl('Sign out everywhere')}
-                  </button>
-                </div>
+                <Show when={!s().local || s().local?.password}>
+                  <div class="set-actions">
+                    <span class="dim">
+                      {tl('Signed in on')} {a().devices ?? 1} {tl('browser')}{(a().devices ?? 1) === 1 ? '' : 's'}.
+                    </span>
+                    <button class="btn" disabled={leaving()} onClick={() => void signOutEverywhere()}>
+                      {tl('Sign out everywhere')}
+                    </button>
+                  </div>
+                </Show>
                 <p class="note">
-                  {tl('Sign in on any other browser or device to have the same drawings, journal, layout, watchlists and alerts there. Lost a phone? Sign out everywhere here, or send /signout to the bot in Telegram.')}
+                  {s().local
+                    ? s().local?.password
+                      ? tl('Local mode: every browser that enters this server’s password once is signed in to this account. Lost a device? Sign out everywhere here.')
+                      : tl('Local mode: every browser on the machine this server runs on signs in to this account by itself. Other devices are refused until TRADOOR_LOCAL_PASSWORD is set on the server.')
+                    : tl('Sign in on any other browser or device to have the same drawings, journal, layout, watchlists and alerts there. Lost a phone? Sign out everywhere here, or send /signout to the bot in Telegram.')}
                 </p>
               </div>
             )}

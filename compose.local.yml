@@ -1,0 +1,68 @@
+# tradoor on your own machine or server, in local mode: no Telegram or Discord
+# bot, one account — yours. PostgreSQL, tradoor-server (serving the web app too)
+# and tradoor-recorder, all built from this checkout:
+#
+#   cp .env.example .env        # set POSTGRES_PASSWORD and TRADOOR_LOCAL_PASSWORD
+#   docker compose -f compose.local.yml up -d --build
+#
+# then open http://127.0.0.1:8080 and enter the password once per browser. The
+# first build takes a while (Rust, WebAssembly and the web app); later ones reuse
+# their layers. Data stays in the two volumes below across rebuilds.
+name: tradoor-local
+
+x-app: &app
+  build: .
+  image: tradoor-local:latest
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+  environment:
+    DATABASE_URL: postgres://${POSTGRES_USER:-tradoor}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tradoor}
+    MALLOC_ARENA_MAX: "2"
+    TRADOOR_LOCAL_MODE: "true"
+    # Inside a container every browser reaches the server through Docker's
+    # network, so none counts as "this machine": the password is how each one
+    # signs in. 12 characters or more.
+    TRADOOR_LOCAL_PASSWORD: ${TRADOOR_LOCAL_PASSWORD:?set TRADOOR_LOCAL_PASSWORD in .env (12 characters or more)}
+    # Optional, for alerts sent to your own bots; sign-in never needs them.
+    TRADOOR_TELEGRAM_TOKEN: ${TRADOOR_TELEGRAM_TOKEN:-}
+    TRADOOR_DISCORD_TOKEN: ${TRADOOR_DISCORD_TOKEN:-}
+    TRADOOR_DISCORD_CLIENT_ID: ${TRADOOR_DISCORD_CLIENT_ID:-}
+    TRADOOR_DISCORD_CLIENT_SECRET: ${TRADOOR_DISCORD_CLIENT_SECRET:-}
+    TRADOOR_DISCORD_GUILD_ID: ${TRADOOR_DISCORD_GUILD_ID:-}
+    TRADOOR_FOOTPRINT_HISTORY: ${TRADOOR_FOOTPRINT_HISTORY:-}
+  volumes:
+    - data:/data
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tradoor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-tradoor}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    <<: *app
+    command: ["tradoor-server"]
+    # This machine only by default. TRADOOR_LISTEN=0.0.0.0 opens it to your
+    # network; on the internet, put HTTPS in front (see README, Local mode).
+    ports:
+      - "${TRADOOR_LISTEN:-127.0.0.1}:${TRADOOR_PORT:-8080}:8080"
+
+  recorder:
+    <<: *app
+    command: ["tradoor-recorder"]
+
+volumes:
+  pgdata:
+  data:
