@@ -632,6 +632,7 @@ pub struct Naked {
     pub poc: Option<usize>,
     pub vah: Option<usize>,
     pub val: Option<usize>,
+    /// Each single-print row, run by run from the low: a row stays naked until traded through.
     pub singles: Vec<Option<usize>>,
     pub high: Option<usize>,
     pub low: Option<usize>,
@@ -715,6 +716,11 @@ fn single_runs(session: &TpoSession) -> Vec<Band> {
     // At an end a run of single prints is a tail: excess, a good high or low.
     out.retain(|(lo, hi)| *lo != bottom && *hi != top);
     out
+}
+
+/// Every row of these runs, low to high.
+fn single_rows(runs: &[Band]) -> impl Iterator<Item = i64> + '_ {
+    runs.iter().flat_map(|(lo, hi)| *lo..=*hi)
 }
 
 /// The first bar after `after` whose range reaches `low..=high`.
@@ -845,7 +851,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
             poc: touched(bars, last, session.poc, session.poc),
             vah: touched(bars, last, session.vah, session.vah),
             val: touched(bars, last, session.val, session.val),
-            singles: singles.iter().map(|s| band(*s)).map(|(lo, hi)| touched(bars, last, lo, hi)).collect(),
+            singles: single_rows(&singles).map(|r| band((r, r))).map(|(lo, hi)| touched(bars, last, lo, hi)).collect(),
             high: touched(bars, last, session.high, session.high),
             low: touched(bars, last, session.low, session.low),
             vp_poc: touched(bars, last, vp_poc, vp_poc),
@@ -995,11 +1001,12 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             let right = line_end(s.naked_va, profile.naked.vah.max(profile.naked.val));
             f.rect(x0, (v.y)(vah), (right - x0).max(0.0), (v.y)(val) - (v.y)(vah), c.fill_va);
         }
+        let single_rows: Vec<i64> = if s.singles { single_rows(&profile.singles).collect() } else { Vec::new() };
         if s.singles {
-            for (i, (lo, hi)) in profile.singles.iter().enumerate() {
-                let from = (*lo..=*hi).map(row_end).fold(x0, f32::max);
-                let right = line_end(s.naked_singles, profile.naked.singles.get(i).copied().flatten());
-                f.rect(from, y_top(*hi), (right - from).max(0.0), y_bottom(*lo) - y_top(*hi), c.single_ray);
+            // Each row runs on until a bar trades into it, so a part left untouched carries on.
+            for (r, touch) in single_rows.iter().zip(&profile.naked.singles) {
+                let (from, right) = (row_end(*r), line_end(s.naked_singles, *touch));
+                f.rect(from, y_top(*r), (right - from).max(0.0), y_bottom(*r) - y_top(*r), c.single_ray);
             }
         }
         if s.vp && !s.vp_right {
@@ -1007,7 +1014,6 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
         }
 
         // ---- the blocks
-        let single_rows: Vec<i64> = if s.singles { profile.singles.iter().flat_map(|(lo, hi)| *lo..=*hi).collect() } else { Vec::new() };
         let open_row = row_of(profile.open);
         let close_row = row_of(profile.close);
         let last_index = session.periods.len().saturating_sub(1);
@@ -1353,6 +1359,17 @@ mod tests {
         let prices = |(lo, hi): Band| (p.grid_low + lo as f64 * p.row_size, p.grid_low + hi as f64 * p.row_size);
         assert_eq!(profile.singles.iter().copied().map(prices).collect::<Vec<_>>(), vec![(108.0, 110.0)], "the run up the middle, not the tail at the bottom");
         assert_eq!(profile.ib, Some((106.0, 100.0)), "the first two brackets' range");
+    }
+
+    #[test]
+    fn single_prints_stay_naked_row_by_row() {
+        let mut bars = day();
+        bars.push(bar(21, 111.0, 112.0, 10.0));
+        // The next day trades into the run's top row only.
+        bars.push(bar(24, 110.5, 115.0, 10.0));
+        let s = Settings { row_ticks: 10, ..Settings::default() };
+        let p = build_day(&bars, &s, &Edits::default());
+        assert_eq!(p.list[0].naked.singles, vec![None, None, Some(22)], "the rows below it carry on");
     }
 
     #[test]
