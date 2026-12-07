@@ -430,7 +430,7 @@ export function savedDefault(all: Record<string, unknown> | undefined, kind: str
   const raw = all?.[kind];
   if (!KIND.test(kind) || typeof raw !== 'object' || raw === null) return null;
   const { params, styles } = raw as { params?: unknown; styles?: unknown };
-  if (!Array.isArray(params) || params.length > 64 || !params.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+  if (!Array.isArray(params) || params.length > 200 || !params.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
   return { params, styles: readStyles(styles) };
 }
 
