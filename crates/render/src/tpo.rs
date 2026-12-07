@@ -1311,8 +1311,10 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
 
         // ---- lines from the profile on to the next one, or until traded back to
         // Named just under the line, at its far end.
+        // Whole or not at all: never cut at the chart's left edge, over its legend.
         let label = |f: &mut Frame, right: f32, y: f32, name: &str, color: Color| {
-            if text && right - x0 >= name.len() as f32 * glyph + 6.0 {
+            let width = name.len() as f32 * glyph + 6.0;
+            if text && right - x0 >= width && right >= width {
                 f.text(right - 2.0, y + 2.0, name, color, Align::Right, Baseline::Top, label_size, None, Some(v.plot));
             }
         };
@@ -1392,7 +1394,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             if text && (v.plot.y..=v.plot.bottom()).contains(&y) {
                 let from = (lo..=hi).map(row_end).fold(x0, f32::max) + 4.0;
                 let name = format!("{kind} {}–{} ({})", price(p.grid_low + lo as f64 * p.row_size), price(p.grid_low + (hi + 1) as f64 * p.row_size), hi - lo + 1);
-                if slot_end - from >= name.len() as f32 * glyph * 0.9 {
+                if slot_end - from >= name.len() as f32 * glyph * 0.9 && from >= 0.0 {
                     f.text(from, y, name, color, Align::Left, Baseline::Middle, label_size, None, Some(v.plot));
                 }
             }
@@ -1402,7 +1404,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             f.stroke_rect(f.snap(x0) - 1.0, y0 - 1.0, blocks_right - x0 + 2.0, y1 - y0 + 2.0, 1.0, t.text.with_alpha(0xc0));
         }
         // ---- over the profile: its name and the header stats, read top down
-        if text {
+        if text && x0 >= 0.0 {
             let mut lines: Vec<(String, Color)> = Vec::new();
             if s.day_type {
                 let forming = profile.developing && session.periods.len() <= s.ib_candles;
@@ -1811,6 +1813,34 @@ mod tests {
         done.push(bar(23, 109.0, 110.0, 1.0));
         done.push(bar(24, 109.0, 110.0, 1.0));
         assert!(texts(&done).iter().any(|t| t == "Trend  ↑"), "a day over is no longer developing: {:?}", texts(&done));
+    }
+
+    #[test]
+    fn no_label_is_cut_at_the_left_edge() {
+        let mut bars = day();
+        bars.push(bar(21, 111.0, 112.0, 10.0));
+        let s = Settings { row_ticks: 10, stats: true, day_type: true, session_header: true, ib: true, poor: true, ..Settings::default() };
+        let p = build_day(&bars, &s, &Edits::default());
+        let theme = Theme::default();
+        let y = |price: f64| (130.0 - price) as f32 * 20.0;
+        let drawn = |shift: f32| {
+            let edge = move |b: f64| b as f32 * 40.0 - shift;
+            let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: 40.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
+            let mut f = Frame::default();
+            f.begin(3000.0, 1000.0, 1.0, theme.background);
+            paint(&mut f, &v, &p, &s);
+            f.texts.iter().map(|t| (t.text.clone(), t.x)).collect::<Vec<(String, f32)>>()
+        };
+        assert!(drawn(0.0).iter().any(|(t, _)| t.starts_with("IBH")), "{:?}", drawn(0.0));
+        // The profile slid off the left bit by bit: no label ever starts left of the plot.
+        let glyph = 6.0 * (theme.font_px - 2.0) / theme.font_px;
+        for shift in (0..1200).step_by(10) {
+            for (t, x) in drawn(shift as f32) {
+                let right_aligned = t.starts_with("IB") || t == "poor high" || t == "VAH" || t == "VAL" || t == "POC";
+                let left = if right_aligned { x - t.len() as f32 * glyph } else { x };
+                assert!(left >= -1.0, "{t} starts at {left}, slid {shift}");
+            }
+        }
     }
 
     #[test]
