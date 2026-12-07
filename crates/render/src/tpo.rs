@@ -1169,7 +1169,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                     label(f, right, y, "POC", c.poc_ray);
                 } else if text && right - from >= 4.0 * glyph + 12.0 {
                     // A tag, so it is not taken for the volume POC.
-                    f.boxed(right - 2.0, y, "TPOC", c.poc_ray.contrast_text(), Align::Right, Baseline::Middle, label_size, c.poc_ray, Some(v.plot));
+                    f.text(right - 2.0, y, "TPOC", c.poc_ray.contrast_text(), Align::Right, Baseline::Middle, label_size, Some(c.poc_ray), Some(v.plot));
                 }
             }
             if s.naked_poc && profile.naked.poc.is_none() {

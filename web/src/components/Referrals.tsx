@@ -48,7 +48,7 @@ const exchangeLogo =
 const PARTNERS: readonly Partner[] = [
   { name: 'Bitget', Logo: exchangeLogo('bitget'), url: 'https://partner.bitget.com/bg/T76NC1', lead: true },
   { name: 'BingX', Logo: exchangeLogo('bingx'), url: 'https://bingxdao.com/invite/WVGO7C/' },
-  { name: 'Bitunix', Logo: exchangeLogo('bitunix'), url: 'https://www.bitunix.top/u-link/referral/invitee?dl_mode=bu_dl&t_act=-1&inviteCode=Qwp4Ah' },
+  { name: 'Bitunix', Logo: exchangeLogo('bitunix'), url: 'https://www.bitunix.com/register?vipCode=tradoor' },
   { name: 'BloFin', Logo: exchangeLogo('blofin'), url: 'https://blofin.com/register?referral_code=4CYzt5' },
   {
     name: 'Lighter',
