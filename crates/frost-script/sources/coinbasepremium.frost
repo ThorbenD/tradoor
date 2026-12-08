@@ -1,0 +1,18 @@
+// Coinbase Premium
+// How far Coinbase's dollar price sits above Binance's tether one, in percent:
+// above the line where buyers in the United States pay up, below where they
+// sell harder. The close of each bar on both, or another pair of markets:
+// it is close("coinbase-spot@USD") against close("binance-spot").
+pane own
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LINK", "AVAX" "Coin"
+input against = "Binance spot" from "Binance spot", "Binance perp" "Against"
+input smooth = 1 min 1 max 200 "Average of bars"
+
+title("Coinbase Premium %" + (coin == "Chart" ? "" : " · " + coin) + (against == "Binance spot" ? "" : " · vs Perp"))
+
+named = coin == "Chart" ? "" : ":" + coin
+us = close("coinbase-spot" + named + "@USD")
+them = close((against == "Binance spot" ? "binance-spot" : "binance-perp") + named + "@USDT")
+premium = sma((us / them - 1) * 100, smooth)
+
+histogram(premium, "Premium", premium >= 0 ? green : red)

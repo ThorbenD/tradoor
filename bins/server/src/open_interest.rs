@@ -35,21 +35,21 @@ const DAY: i64 = 24 * HOUR;
 /// Rows a minute apart are kept a week, then only those on five minutes for
 /// the month, then only those on the hour — plenty for the longer charts that
 /// reach back, at a fraction of the rows.
-const KEEP_MINUTES_MS: i64 = 7 * DAY;
-const KEEP_MS: i64 = 35 * DAY;
-const KEEP_HOURLY_MS: i64 = 400 * DAY;
+pub(crate) const KEEP_MINUTES_MS: i64 = 7 * DAY;
+pub(crate) const KEEP_MS: i64 = 35 * DAY;
+pub(crate) const KEEP_HOURLY_MS: i64 = 400 * DAY;
 /// Binance keeps thirty days; asking for the very edge of that is refused.
 const BACKFILL_MS: i64 = 29 * 86_400_000;
 /// A venue that does not list a coin is asked again after this long.
 const UNLISTED_RETRY_MS: i64 = 10 * MINUTE;
 /// Past this long without a reading, a venue's last figure no longer counts.
-const STALE_MS: i64 = 2 * 3_600_000;
+pub(crate) const STALE_MS: i64 = 2 * 3_600_000;
 /// Coins a chart can start recording, beyond the configured ones.
 const MAX_COINS: usize = 40;
 /// Steps a chart may ask for; each divides the next, and an hour divides every bar.
-const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE];
+pub(crate) const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE];
 /// The most candles one request answers with.
-const MAX_BUCKETS: i64 = 20_000;
+pub(crate) const MAX_BUCKETS: i64 = 20_000;
 
 // ---------------------------------------------------------------- venues
 
@@ -67,7 +67,7 @@ pub enum OiVenue {
 }
 
 impl OiVenue {
-    /// Velo's order: stablecoin-margined first, then the coin-margined contracts.
+    /// Stablecoin-margined first, then the coin-margined contracts.
     pub const ALL: [OiVenue; 9] = [Self::BinanceUsdt, Self::BybitUsdt, Self::OkxUsdt, Self::Deribit, Self::Hyperliquid, Self::BlofinUsdt, Self::BinanceUsd, Self::BybitUsd, Self::OkxUsd];
 
     pub fn id(self) -> &'static str {
@@ -146,7 +146,7 @@ impl Coin {
     }
 
     /// Hyperliquid spells a thousand-coin `kPEPE`.
-    fn hyperliquid(&self) -> Option<String> {
+    pub(crate) fn hyperliquid(&self) -> Option<String> {
         match self.mult {
             m if m == 1.0 => Some(self.bare.clone()),
             m if m == 1000.0 => Some(format!("k{}", self.bare)),
@@ -155,13 +155,13 @@ impl Coin {
     }
 }
 
-const BINANCE: &str = "https://fapi.binance.com";
+pub(crate) const BINANCE: &str = "https://fapi.binance.com";
 const BINANCE_COIN: &str = "https://dapi.binance.com";
-const BYBIT: &str = "https://api.bybit.com";
-const OKX: &str = "https://www.okx.com";
+pub(crate) const BYBIT: &str = "https://api.bybit.com";
+pub(crate) const OKX: &str = "https://www.okx.com";
 const BLOFIN: &str = "https://openapi.blofin.com";
-const DERIBIT: &str = "https://www.deribit.com";
-const HYPERLIQUID: &str = "https://api.hyperliquid.xyz/info";
+pub(crate) const DERIBIT: &str = "https://www.deribit.com";
+pub(crate) const HYPERLIQUID: &str = "https://api.hyperliquid.xyz/info";
 
 /// Numbers arrive as strings or numbers.
 fn num(v: &Value) -> Option<f64> {
@@ -263,11 +263,11 @@ impl Http {
         serde_json::from_str(&body).map_err(|e| e.to_string())
     }
 
-    async fn get(&self, url: &str) -> Result<Value, String> {
+    pub(crate) async fn get(&self, url: &str) -> Result<Value, String> {
         self.json(self.client.get(url)).await
     }
 
-    async fn post(&self, url: &str, body: &Value) -> Result<Value, String> {
+    pub(crate) async fn post(&self, url: &str, body: &Value) -> Result<Value, String> {
         self.json(self.client.post(url).header("content-type", "application/json").body(body.to_string())).await
     }
 }

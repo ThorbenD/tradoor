@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -26,6 +26,11 @@ pub const DAY_MS: i64 = 86_400_000;
 const WINDOWS: [(&str, i64); 4] = [("1h", 3_600_000), ("4h", 14_400_000), ("12h", 43_200_000), ("24h", DAY_MS)];
 /// Seconds between reconnects, growing while an exchange stays unreachable.
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
+/// How long a minute's sums are kept, for the history a chart draws.
+const MINUTES_KEPT_MS: i64 = 400 * DAY_MS;
+/// Steps a chart may ask the history in, and the most of them in one answer.
+const STEPS: [i64; 5] = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
+const MAX_BUCKETS: i64 = 20_000;
 /// Rows the panel's tape opens with.
 const RECENT_ROWS: i64 = 200;
 /// Hits waiting to be written before the writer stops waiting for the second.
@@ -666,11 +671,62 @@ async fn insert(pool: &deadpool_postgres::Pool, batch: &mut Vec<(String, Hit)>) 
     if let Err(e) = result {
         tracing::error!(error = %e, rows = rows.len(), "writing liquidations");
     }
+    if let Err(e) = add_minutes(pool, &minutes(&rows)).await {
+        tracing::error!(error = %e, "adding up liquidation minutes");
+    }
+}
+
+/// A minute's liquidations of one coin, every exchange together.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Minute {
+    pub long_qty: f64,
+    pub short_qty: f64,
+    pub long_usd: f64,
+    pub short_usd: f64,
+}
+
+/// The hits summed by coin and minute.
+pub fn minutes(rows: &[(String, Hit)]) -> Vec<((String, i64), Minute)> {
+    let mut sums: HashMap<(String, i64), Minute> = HashMap::new();
+    for (ticker, h) in rows {
+        let m = sums.entry((coin_of(ticker).to_string(), h.time - h.time.rem_euclid(60_000))).or_default();
+        if h.long {
+            m.long_qty += h.qty;
+            m.long_usd += h.qty * h.price;
+        } else {
+            m.short_qty += h.qty;
+            m.short_usd += h.qty * h.price;
+        }
+    }
+    sums.into_iter().collect()
+}
+
+async fn add_minutes(pool: &deadpool_postgres::Pool, sums: &[((String, i64), Minute)]) -> Result<(), String> {
+    if sums.is_empty() {
+        return Ok(());
+    }
+    let client = pool.get().await.map_err(|e| e.to_string())?;
+    let coins: Vec<&str> = sums.iter().map(|((c, _), _)| c.as_str()).collect();
+    let times: Vec<i64> = sums.iter().map(|((_, t), _)| *t).collect();
+    let col = |f: fn(&Minute) -> f64| sums.iter().map(|(_, m)| f(m)).collect::<Vec<f64>>();
+    let (lq, sq, lu, su) = (col(|m| m.long_qty), col(|m| m.short_qty), col(|m| m.long_usd), col(|m| m.short_usd));
+    client
+        .execute(
+            "INSERT INTO liquidation_minute (coin, time, long_qty, short_qty, long_usd, short_usd)
+             SELECT * FROM UNNEST($1::text[], $2::int8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[])
+             ON CONFLICT (coin, time) DO UPDATE SET long_qty = liquidation_minute.long_qty + EXCLUDED.long_qty, short_qty = liquidation_minute.short_qty + EXCLUDED.short_qty,
+                 long_usd = liquidation_minute.long_usd + EXCLUDED.long_usd, short_usd = liquidation_minute.short_usd + EXCLUDED.short_usd",
+            &[&coins, &times, &lq, &sq, &lu, &su],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 async fn trim_to_a_day(pool: &deadpool_postgres::Pool) -> Result<(), String> {
     let client = pool.get().await.map_err(|e| e.to_string())?;
     let gone = client.execute("DELETE FROM liquidation WHERE time < $1", &[&(now_ms() - DAY_MS)]).await.map_err(|e| e.to_string())?;
+    client.execute("DELETE FROM liquidation_minute WHERE time < $1", &[&(now_ms() - MINUTES_KEPT_MS)]).await.map_err(|e| e.to_string())?;
     if gone > 0 {
         tracing::debug!(rows = gone, "trimmed liquidations older than a day");
     }
@@ -841,6 +897,54 @@ pub async fn live(State(state): State<AppState>, headers: axum::http::HeaderMap,
     Ok(([("x-accel-buffering", "no")], Sse::new(stream).keep_alive(KeepAlive::default())).into_response())
 }
 
+#[derive(serde::Deserialize)]
+pub struct HistoryParams {
+    coin: String,
+    step: i64,
+    from: i64,
+    to: Option<i64>,
+}
+
+/// `GET /api/liquidation-history?coin=BTC&step=3600000&from=…`: the coin's
+/// liquidations on every exchange, summed in steps, oldest first: longs and
+/// shorts closed out, in coins and in dollars. `since` is when the server began
+/// keeping them; a step since then that is missing had none.
+pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParams>) -> ApiResult<Json<Value>> {
+    let collector = state.liquidations.as_ref().ok_or_else(|| ApiError::not_found("liquidations are not being kept on this server"))?;
+    if !collector.tickers.iter().any(|t| coin_of(t) == p.coin) {
+        let kept: Vec<&str> = collector.tickers.iter().map(|t| coin_of(t)).collect();
+        return Err(ApiError::not_found(format!("liquidations are kept for {} only", kept.join(", "))));
+    }
+    if !STEPS.contains(&p.step) {
+        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000 or 3600000 ms"));
+    }
+    let to = p.to.unwrap_or_else(now_ms);
+    let from = p.from - p.from.rem_euclid(p.step);
+    if to <= from || (to - from) / p.step > MAX_BUCKETS {
+        return Err(ApiError::bad_request(format!("from..to must span 1 to {MAX_BUCKETS} steps")));
+    }
+    let client = state.pool.get().await?;
+    let since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
+    let rows = client
+        .query(
+            "SELECT (time / $4) * $4 AS b, SUM(long_qty), SUM(short_qty), SUM(long_usd), SUM(short_usd)
+             FROM liquidation_minute WHERE coin = $1 AND time >= $2 AND time < $3 GROUP BY b ORDER BY b",
+            &[&p.coin, &from, &to, &p.step],
+        )
+        .await?;
+    let col = |i: usize| rows.iter().map(|r| r.get::<_, f64>(i)).collect::<Vec<_>>();
+    Ok(Json(json!({
+        "coin": p.coin,
+        "step": p.step,
+        "since": since,
+        "time": rows.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>(),
+        "long": col(1),
+        "short": col(2),
+        "longUsd": col(3),
+        "shortUsd": col(4),
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -976,6 +1080,16 @@ mod tests {
         let hits = parse_kraken(&fill.replace("\"fill\"", "\"liquidation\""), &Lookup::default());
         assert_eq!(hits, [Hit { venue: "kraken-perp", symbol: "BTC".into(), time: 1790141853843, price: 86800.0, qty: 0.02, long: true }]);
         assert!(parse_kraken(r#"{"feed":"trade_snapshot","product_id":"PF_SOLUSD","trades":[]}"#, &Lookup::default()).is_empty());
+    }
+
+    #[test]
+    fn hits_add_up_by_coin_and_minute() {
+        let hit = |time: i64, long: bool, qty: f64| Hit { venue: "binance-perp", symbol: "BTCUSDT".into(), time, price: 100.0, qty, long };
+        let rows = vec![("BTCUSDT".to_string(), hit(60_001, true, 1.0)), ("BTCUSDC".to_string(), hit(119_999, false, 2.0)), ("BTCUSDT".to_string(), hit(120_000, true, 3.0))];
+        let mut sums = minutes(&rows);
+        sums.sort_by_key(|s| s.0 .1);
+        assert_eq!(sums[0], (("BTC".to_string(), 60_000), Minute { long_qty: 1.0, short_qty: 2.0, long_usd: 100.0, short_usd: 200.0 }));
+        assert_eq!(sums[1].1.long_qty, 3.0);
     }
 
     #[test]

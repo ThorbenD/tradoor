@@ -4,19 +4,20 @@
  * A venue alone is the chart's coin there; with a symbol after it, that market
  * if it is listed, else that coin. The coin decides, as liquidations' do: Binance's
  * `1000PEPE` and Bybit's `PEPE1000` are one coin. Of its listings the one in the
- * chart's quote is taken, then USDT, USD and USDC.
+ * chart's quote is taken, then USDT, USD and USDC; `@USD` after it asks for that
+ * quote first: `coinbase-spot@USD`, `binance-spot:ETH@USDT`.
  */
 import type { Product } from './api';
 import { coinOf } from './liquidation-venues';
 import { parseMarket, ratioLegs, VENUES } from './markets';
 
-const NAME = /^([a-z]+-(?:spot|perp))(?::([A-Z0-9_]+))?$/;
+const NAME = /^([a-z]+-(?:spot|perp))(?::([A-Z0-9_]+))?(?:@([A-Z0-9]+))?$/;
 const QUOTES = ['USDT', 'USD', 'USDC'];
 
 /** A script's name for a market: its venue, and the symbol or coin after it, if any. */
-export function readName(name: string): { venue: string; symbol: string | null } | null {
+export function readName(name: string): { venue: string; symbol: string | null; quote: string | null } | null {
   const m = NAME.exec(name);
-  return m && m[1] !== 'index' && (VENUES as readonly string[]).includes(m[1]!) ? { venue: m[1]!, symbol: m[2] ?? null } : null;
+  return m && m[1] !== 'index' && (VENUES as readonly string[]).includes(m[1]!) ? { venue: m[1]!, symbol: m[2] ?? null, quote: m[3] ?? null } : null;
 }
 
 /**
@@ -34,8 +35,8 @@ export function resolveOther(name: string, chart: string, products: readonly Pro
   const coin = read.symbol ? bare(read.symbol) : mine ? coinOf(mine.base) : null;
   const of = read.symbol ? bare : coinOf;
   if (!coin) return null;
-  // The chart's quote first, then the dollars in order, then anything.
-  const rank = (p: Product) => (p.quote === mine?.quote ? 0 : QUOTES.indexOf(p.quote) + 1 || QUOTES.length + 1);
+  // The quote asked for, else the chart's, then the dollars in order, then anything.
+  const rank = (p: Product) => (p.quote === (read.quote ?? mine?.quote) ? 0 : QUOTES.indexOf(p.quote) + 1 || QUOTES.length + 1);
   let pick: Product | undefined;
   for (const p of products) {
     if (p.venue !== read.venue || of(p.base) !== coin) continue;

@@ -1,0 +1,18 @@
+// Aggregated Funding
+// One coin's funding rate on its perpetuals, each weighted by its open
+// interest: Binance, Bybit and OKX stablecoin swaps, Deribit and Hyperliquid.
+// In percent per eight hours, or any other number of hours; each bar the
+// average of the rates through it, or the rate where it closed. Green where
+// longs pay, red where shorts do. Recorded by the tradoor server: as a script,
+// close("funding") and volume("funding"), its average.
+pane own
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "ADA", "LINK", "AVAX" "Coin"
+input hours = 8 min 1 max 8760 "Rate per hours"
+input value = "Average" from "Average", "Close" "Each bar"
+
+title("Aggregated Funding · " + str(hours) + "h · " + (value == "Average" ? "Avg" : "Close") + (coin == "Chart" ? "" : " · " + coin))
+
+market = "funding" + (coin == "Chart" ? "" : ":" + coin)
+rate = (value == "Average" ? volume(market) : close(market)) * hours / 8
+
+histogram(rate, "Funding", rate >= 0 ? green : red)

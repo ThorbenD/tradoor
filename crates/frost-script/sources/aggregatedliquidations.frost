@@ -1,0 +1,23 @@
+// Aggregated Liquidations
+// Positions closed out on every perpetual exchange tradoor follows, added up a
+// bar at a time: shorts above the line (each a forced buy), longs below it, in
+// dollars or coins, or the two netted. Read from what the tradoor server keeps,
+// from the day it began keeping each coin. As a script: volume("liquidations-usd")
+// is all of them, delta("liquidations-usd") shorts less longs; "liquidations"
+// counts coins.
+pane own
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL" "Coin"
+input unit = "Dollars" from "Dollars", "Coins" "Counted in"
+input show = "Both" from "Both", "Longs", "Shorts", "Net" "Show"
+
+title("Aggregated Liquidations · " + (unit == "Dollars" ? "USD" : "Coin") + (show == "Both" ? "" : " · " + show) + (coin == "Chart" ? "" : " · " + coin))
+
+market = (unit == "Dollars" ? "liquidations-usd" : "liquidations") + (coin == "Chart" ? "" : ":" + coin)
+all = volume(market)
+net = delta(market)
+shorts = (all + net) / 2
+longs = (all - net) / 2
+
+histogram(show == "Both" or show == "Shorts" ? shorts : na, "Shorts", green)
+histogram(show == "Both" or show == "Longs" ? -longs : na, "Longs", red)
+histogram(show == "Net" ? net : na, "Net", net >= 0 ? green : red)

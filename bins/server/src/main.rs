@@ -37,6 +37,7 @@ mod messenger;
 mod notify;
 mod liquidations;
 mod open_interest;
+mod funding;
 mod presence;
 mod push;
 mod scripts;
@@ -230,6 +231,10 @@ async fn main() -> anyhow::Result<()> {
             // recorder's writes never wait on each other; its queries may run long.
             let work = self::pool(&database_url, WORK_CONNECTIONS, None)?;
             let open_interest = if coins.is_empty() { None } else { Some(open_interest::Recorder::start(work.clone(), coins, &doh).await?) };
+            let funding = match &open_interest {
+                Some(oi) => Some(funding::Recorder::start(work.clone(), oi.clone(), &doh)?),
+                None => None,
+            };
             let token = cli.telegram_token.trim().to_string();
             let sessions = session::Sessions::load(pool.clone()).await?;
             let announcements = announce::Board::load(pool.clone()).await?;
@@ -287,6 +292,7 @@ async fn main() -> anyhow::Result<()> {
             let state = api::AppState {
                 econ,
                 open_interest,
+                funding,
                 flow,
                 telegram,
                 discord,

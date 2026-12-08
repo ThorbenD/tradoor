@@ -34,6 +34,8 @@ pub struct AppState {
     pub liquidations: Option<Arc<liquidations::Collector>>,
     /// Absent when no coin's open interest is being recorded.
     pub open_interest: Option<Arc<open_interest::Recorder>>,
+    /// Absent when open interest is not recorded: funding is weighed by it.
+    pub funding: Option<Arc<crate::funding::Recorder>>,
     /// The net taker flow of the markets followed.
     pub flow: Option<Arc<flow::Flow>>,
     /// Absent when no Telegram bot token was given.
@@ -214,6 +216,8 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/liquidations/{ticker}", get(liquidations::stats))
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))
+        .route("/funding", get(crate::funding::candles))
+        .route("/liquidation-history", get(liquidations::history))
         .route("/index/candles", get(indices::candles))
         .route("/index/latest", get(indices::latest))
         .route("/journal", get(journal::list).post(journal::create))

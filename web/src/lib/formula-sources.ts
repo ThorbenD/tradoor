@@ -12,6 +12,10 @@ import ema from '../../../crates/frost-script/sources/ema.frost?raw';
 import emacross from '../../../crates/frost-script/sources/emacross.frost?raw';
 import flowmarks from '../../../crates/frost-script/sources/flowmarks.frost?raw';
 import fvg from '../../../crates/frost-script/sources/fvg.frost?raw';
+import aggregatedfunding from '../../../crates/frost-script/sources/aggregatedfunding.frost?raw';
+import aggregatedliquidations from '../../../crates/frost-script/sources/aggregatedliquidations.frost?raw';
+import aggregatedvolume from '../../../crates/frost-script/sources/aggregatedvolume.frost?raw';
+import coinbasepremium from '../../../crates/frost-script/sources/coinbasepremium.frost?raw';
 import cvdaggregated from '../../../crates/frost-script/sources/cvdaggregated.frost?raw';
 import ichimoku from '../../../crates/frost-script/sources/ichimoku.frost?raw';
 import keltner from '../../../crates/frost-script/sources/keltner.frost?raw';
@@ -67,6 +71,30 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'One coin’s cumulative volume delta on each exchange you tick, a line each, and their total, under the candles or in its own pane: perpetuals, spot or both, in coins or dollars. A Frost Script: its source shows how to read any market with cvd("bybit-perp").',
     keywords: 'cvd cumulative volume delta exchanges aggregate aggregated combined multi exchange screener perp spot binance bybit okx coinbase frost script',
   },
+  'tradoor.aggregatedvolume': {
+    name: 'Aggregated Volume',
+    where: 'own pane',
+    about: 'One coin’s volume on each exchange you tick, added up into one bar: perpetuals, spot or both, in coins or dollars, green where buyers took more across them and red where sellers did. A Frost Script: each exchange is volume("bybit-perp").',
+    keywords: 'aggregated volume exchanges combined total multi exchange perp spot coins dollars binance bybit okx coinbase frost script',
+  },
+  'tradoor.aggregatedliquidations': {
+    name: 'Aggregated Liquidations',
+    where: 'own pane',
+    about: 'Positions closed out on every perpetual exchange, added up each bar: shorts above the line, longs below, in dollars or coins, or netted. Kept by the tradoor server for the coins it follows, from the day it began. A Frost Script: volume("liquidations-usd").',
+    keywords: 'aggregated liquidations liqs rekt long short squeeze forced exchanges combined dollars coins frost script',
+  },
+  'tradoor.aggregatedfunding': {
+    name: 'Aggregated Funding',
+    where: 'own pane',
+    about: 'One coin’s funding rate on Binance, Bybit, OKX, Deribit and Hyperliquid, each weighted by its open interest, in percent per eight hours or any hours you set: each bar’s average or its close. Recorded by the tradoor server. A Frost Script: close("funding").',
+    keywords: 'aggregated funding rate perpetual open interest weighted oi 8h hours average longs shorts pay exchanges frost script',
+  },
+  'tradoor.coinbasepremium': {
+    name: 'Coinbase Premium',
+    where: 'own pane',
+    about: 'How far Coinbase’s dollar price sits above or below Binance’s tether price, in percent, each bar: buyers in the United States paying up, or selling harder. A Frost Script: close("coinbase-spot@USD") against close("binance-spot").',
+    keywords: 'coinbase premium index gap spread usd usdt us demand binance frost script',
+  },
   'tradoor.flowmarks': {
     name: 'Net Taker Flow Marks',
     where: 'on candles',
@@ -99,7 +127,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.aggregatedvolume': aggregatedvolume, 'tradoor.aggregatedliquidations': aggregatedliquidations, 'tradoor.aggregatedfunding': aggregatedfunding, 'tradoor.coinbasepremium': coinbasepremium, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -112,12 +140,12 @@ export function builtIn(id: string): CommunityScript & { source: string } {
 export const UNWRITTEN: Record<string, string> = {
   liquidations: 'It reads the liquidations the exchanges report as they happen. A script is given the chart’s candles alone.',
   vpvr: 'It reads the bars on screen, which change as you scroll and zoom. A script works out each bar from the bars before it.',
+  oi: 'It is drawn by the chart itself, from the open interest the tradoor server records. A script reads the same with close("oi"), or open, high and low of it; "oi:ETH" another coin’s.',
   vwaplevels: 'It reads hourly and daily bars the chart loads beside its own, back to the start of last year, so a minute chart has the year’s levels. A script is given the chart’s own bars alone.',
-  oi: 'It reads open interest from the exchanges, beside the candles. A script is given the candles alone.',
 };
 
 /** To start from in the editor: the built-ins, and tradoor's own scripts. */
-export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
+export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'Aggregated Volume', source: aggregatedvolume }, { name: 'Aggregated Liquidations', source: aggregatedliquidations }, { name: 'Aggregated Funding', source: aggregatedfunding }, { name: 'Coinbase Premium', source: coinbasepremium }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.

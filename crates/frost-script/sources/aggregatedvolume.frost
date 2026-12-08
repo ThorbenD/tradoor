@@ -1,0 +1,52 @@
+// Aggregated Volume
+// One coin's volume on each exchange you tick, added up: one bar for the
+// whole market, perpetuals, spot or both, in coins or dollars. Green where
+// buyers took more than sellers across them, red where sellers did, or one
+// colour. Coinbase is read in dollars, the rest in the chart's quote. Each is
+// volume("bybit-perp") and the like: copy this to add any market there is.
+pane own
+input kind = "Perp" from "Perp", "Spot", "Both" "Markets"
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "ADA", "LINK", "AVAX" "Coin"
+input unit = "Coin" from "Coin", "USD" "Counted in"
+input colour = "Delta" from "Delta", "Single" "Colour"
+input binance = true "Binance"
+input bybit = true "Bybit"
+input okx = true "OKX"
+input bitget = true "Bitget"
+input coinbase = true "Coinbase"
+input hyperliquid = true "Hyperliquid"
+input kraken = false "Kraken"
+input gate = false "Gate"
+input htx = false "HTX"
+input bitfinex = false "Bitfinex"
+input bitstamp = false "Bitstamp"
+input bingx = false "BingX"
+input blofin = false "BloFin"
+input aster = false "Aster"
+input deribit = false "Deribit"
+input lighter = false "Lighter"
+
+title("Aggregated Volume · " + kind + (coin == "Chart" ? "" : " · " + coin) + " · " + unit)
+
+named = coin == "Chart" ? "" : ":" + coin
+
+// One market's volume, or its buyers less its sellers, on this bar; na where it had no bar.
+fn size(market, signed) {
+  v = signed ? delta(market) : volume(market)
+  return unit == "USD" ? v * close(market) : v
+}
+
+// An exchange's perpetual, its spot or both.
+fn exchange(on, name, quote, signed) {
+  perp = on and kind != "Spot" ? size(name + "-perp" + named, signed) : na
+  spot = on and kind != "Perp" ? size(name + "-spot" + named + quote, signed) : na
+  return isna(perp) and isna(spot) ? na : nz(perp) + nz(spot)
+}
+
+fn all(signed) {
+  return nz(exchange(binance, "binance", "", signed)) + nz(exchange(bybit, "bybit", "", signed)) + nz(exchange(okx, "okx", "", signed)) + nz(exchange(bitget, "bitget", "", signed)) + nz(exchange(coinbase, "coinbase", "@USD", signed)) + nz(exchange(hyperliquid, "hyperliquid", "", signed)) + nz(exchange(kraken, "kraken", "", signed)) + nz(exchange(gate, "gate", "", signed)) + nz(exchange(htx, "htx", "", signed)) + nz(exchange(bitfinex, "bitfinex", "", signed)) + nz(exchange(bitstamp, "bitstamp", "", signed)) + nz(exchange(bingx, "bingx", "", signed)) + nz(exchange(blofin, "blofin", "", signed)) + nz(exchange(aster, "aster", "", signed)) + nz(exchange(deribit, "deribit", "", signed)) + nz(exchange(lighter, "lighter", "", signed))
+}
+
+total = all(false)
+flow = colour == "Delta" ? all(true) : 0
+histogram(total > 0 ? total : na, "Volume", colour == "Single" or flow >= 0 ? green : red)

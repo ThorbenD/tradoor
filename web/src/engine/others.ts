@@ -7,9 +7,10 @@
  * not list stays NaN throughout, and draws nothing.
  */
 import { listing } from '../lib/catalog-wire';
-import { parseMarket } from '../lib/markets';
+import { parseMarket, ratioLegs } from '../lib/markets';
 import { nativeOf } from '../lib/native';
 import { resolveOther } from '../lib/other-markets';
+import { serve, servedCoin, type Served } from './served';
 import { emptyCols, openSeries, type CandleSeries, type Cols, type Series } from './history';
 import { lacksUtcOf, marketInterval } from './intervals';
 import type { OtherBars } from './formula';
@@ -41,7 +42,10 @@ interface Held {
   /** Chart bars its history was asked to cover. */
   asked: number;
   off: (() => void)[];
+  /** What the server records, in place of a market: see served.ts. */
+  served?: Served | null;
 }
+
 
 export class OtherMarkets {
   /** By the name the script gives. */
@@ -77,6 +81,11 @@ export class OtherMarkets {
     const cols = new Float64Array(this.held.size * 6 * n).fill(Number.NaN);
     let at = 0;
     for (const h of this.held.values()) {
+      if (h.served !== undefined) {
+        h.served?.columns(time, cols, at);
+        at += 6 * n;
+        continue;
+      }
       // The chart widened: so does the history behind it.
       if (h.series && n > h.asked) void h.series.ensure(this.host.need(h.series, (h.asked = n))).catch(() => undefined);
       const c = h.cols;
@@ -99,6 +108,17 @@ export class OtherMarkets {
   }
 
   private async load(name: string, h: Held): Promise<void> {
+    // What the server records, in place of a market: see served.ts.
+    if (/^(oi|funding|liq)/.test(name)) {
+      const own = parseMarket(ratioLegs(this.chart)?.[0] ?? this.chart);
+      const base = (await listing()).products.find((p) => p.market === `${own?.venue}:${own?.symbol}`)?.base;
+      const served = serve(name, own ? servedCoin(base, own.symbol) : null, () => this.host.due());
+      if (this.held.get(name) !== h) return served?.stop();
+      h.served = served;
+      if (served) h.off.push(() => served.stop());
+      this.host.due();
+      return;
+    }
     const market = resolveOther(name, this.chart, (await listing()).products);
     const ref = market && parseMarket(market);
     if (!ref) return;

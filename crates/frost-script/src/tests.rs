@@ -81,6 +81,10 @@ fn source(name: &str) -> &'static str {
         "smacross" => include_str!("../sources/smacross.frost"),
         "flowmarks" => include_str!("../sources/flowmarks.frost"),
         "fvg" => include_str!("../sources/fvg.frost"),
+        "aggregatedvolume" => include_str!("../sources/aggregatedvolume.frost"),
+        "aggregatedliquidations" => include_str!("../sources/aggregatedliquidations.frost"),
+        "aggregatedfunding" => include_str!("../sources/aggregatedfunding.frost"),
+        "coinbasepremium" => include_str!("../sources/coinbasepremium.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -811,4 +815,78 @@ fn an_alert_run_ends_at_its_own_step_limit_and_reads_its_market_alone() {
     assert!(run_alerts("alert(close > 0)", &[], &bars, 2, ALERT_STEPS).is_ok());
     assert!(run_alerts("plot(close, \"C\")", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("no alert"));
     assert!(run_alerts("o = close(\"okx-spot\")\nalert(o > 0)", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("its own market"));
+}
+
+/// Each of tradoor's scripts that reads other markets, given `given` for every one it asks for.
+fn run_given(name: &str, inputs: &[f64], bare: &Bars, given: impl Fn(&str) -> [Vec<f64>; 6]) -> Output {
+    let named = run(source(name), inputs, bare, 2).unwrap_or_else(|e| panic!("{name}: {e}")).wanted;
+    let cols: Vec<[Vec<f64>; 6]> = named.iter().map(|m| given(m)).collect();
+    let others: Vec<Other> = named.iter().zip(&cols).map(|(m, c)| Other { market: m, open: &c[0], high: &c[1], low: &c[2], close: &c[3], volume: &c[4], buy: &c[5] }).collect();
+    run(source(name), inputs, &Bars { others: &others, ..*bare }, 2).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+#[test]
+fn aggregated_volume_adds_up_each_ticked_exchange_coloured_by_their_delta() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let first = run(source("aggregatedvolume"), &[], &bare, 2).unwrap();
+    assert_eq!(first.wanted, ["binance-perp", "bybit-perp", "okx-perp", "bitget-perp", "coinbase-perp", "hyperliquid-perp"]);
+    assert_eq!(first.title.as_deref(), Some("Aggregated Volume · Perp · Coin"));
+    let spot = run(source("aggregatedvolume"), &[1.0, 1.0], &bare, 2).unwrap();
+    assert!(spot.wanted.contains(&"coinbase-spot:BTC@USD".to_string()) && spot.wanted.contains(&"binance-spot:BTC".to_string()), "{:?}", spot.wanted);
+    let n = time.len();
+    // Every market 10 a bar, 3 of it bought: sellers ahead.
+    let out = run_given("aggregatedvolume", &[], &bare, |_| [vec![1.0; n], vec![2.0; n], vec![0.5; n], vec![1.5; n], vec![10.0; n], vec![3.0; n]]);
+    assert_eq!(line(&out, "Volume"), vec![60.0; n]);
+    let usd = run_given("aggregatedvolume", &[0.0, 0.0, 1.0], &bare, |m| if m == "bybit-perp" { [vec![1.0; n], vec![2.0; n], vec![0.5; n], vec![2.0; n], vec![10.0; n], vec![3.0; n]] } else { [vec![], vec![], vec![], vec![], vec![], vec![]] });
+    assert_eq!(line(&usd, "Volume"), vec![20.0; n], "Bybit alone listed, in dollars");
+}
+
+#[test]
+fn aggregated_liquidations_put_shorts_above_and_longs_below() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    // 10 closed out a bar, 7 of them shorts (the forced buys).
+    let given = |m: &str| {
+        assert_eq!(m, "liquidations-usd");
+        [vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![7.0; n]]
+    };
+    let out = run_given("aggregatedliquidations", &[], &bare, given);
+    assert_eq!(line(&out, "Shorts"), vec![7.0; n]);
+    assert_eq!(line(&out, "Longs"), vec![-3.0; n]);
+    assert!(line(&out, "Net").iter().all(|v| v.is_nan()));
+    assert_eq!(out.title.as_deref(), Some("Aggregated Liquidations · USD"));
+    let net = run_given("aggregatedliquidations", &[3.0, 1.0, 3.0], &bare, |m| {
+        assert_eq!(m, "liquidations:SOL");
+        [vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![10.0; n], vec![7.0; n]]
+    });
+    assert_eq!(line(&net, "Net"), vec![4.0; n]);
+}
+
+#[test]
+fn aggregated_funding_reads_the_average_or_the_close_in_any_hours() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    let nan = vec![f64::NAN; n];
+    let given = |_: &str| [nan.clone(), nan.clone(), nan.clone(), vec![0.02; n], vec![0.01; n], nan.clone()];
+    let out = run_given("aggregatedfunding", &[], &bare, given);
+    assert_eq!(out.title.as_deref(), Some("Aggregated Funding · 8h · Avg"));
+    assert_eq!(line(&out, "Funding"), vec![0.01; n]);
+    let close_24 = run_given("aggregatedfunding", &[0.0, 24.0, 1.0], &bare, given);
+    assert!(line(&close_24, "Funding").iter().all(|v| (v - 0.06).abs() < 1e-12));
+    assert_eq!(close_24.title.as_deref(), Some("Aggregated Funding · 24h · Close"));
+}
+
+#[test]
+fn coinbase_premium_is_coinbase_in_dollars_over_binance_in_tether() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    let at = |c: f64| [vec![c; n], vec![c; n], vec![c; n], vec![c; n], vec![1.0; n], vec![-1.0; n]];
+    let out = run_given("coinbasepremium", &[], &bare, |m| if m == "coinbase-spot@USD" { at(101.0) } else { assert_eq!(m, "binance-spot@USDT"); at(100.0) });
+    assert!(line(&out, "Premium").iter().all(|v| (v - 1.0).abs() < 1e-9));
+    let eth = run(source("coinbasepremium"), &[2.0, 1.0], &bare, 2).unwrap();
+    assert_eq!(eth.wanted, ["coinbase-spot:ETH@USD", "binance-perp:ETH@USDT"]);
 }
