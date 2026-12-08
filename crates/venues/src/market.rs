@@ -21,6 +21,14 @@ pub enum Exchange {
     Bingx,
     Blofin,
     Bitunix,
+    Upbit,
+    Bithumb,
+    Kucoin,
+    Cryptocom,
+    Hashkey,
+    Mexc,
+    Woofi,
+    Nado,
     /// Series this server works out itself — the crypto market's total
     /// capitalisation and its parts, and indices such as the VIX — rather
     /// than markets anyone trades.
@@ -72,11 +80,22 @@ pub enum Venue {
     BingxPerp,
     BlofinPerp,
     BitunixPerp,
+    UpbitSpot,
+    BithumbSpot,
+    KucoinSpot,
+    KucoinPerp,
+    CryptocomSpot,
+    CryptocomPerp,
+    HashkeySpot,
+    HashkeyPerp,
+    MexcPerp,
+    WoofiPerp,
+    NadoPerp,
     Index,
 }
 
 impl Venue {
-    pub const ALL: [Venue; 29] = [
+    pub const ALL: [Venue; 40] = [
         Self::BinanceSpot,
         Self::BinancePerp,
         Self::BybitSpot,
@@ -105,6 +124,17 @@ impl Venue {
         Self::BingxPerp,
         Self::BlofinPerp,
         Self::BitunixPerp,
+        Self::UpbitSpot,
+        Self::BithumbSpot,
+        Self::KucoinSpot,
+        Self::KucoinPerp,
+        Self::CryptocomSpot,
+        Self::CryptocomPerp,
+        Self::HashkeySpot,
+        Self::HashkeyPerp,
+        Self::MexcPerp,
+        Self::WoofiPerp,
+        Self::NadoPerp,
         Self::Index,
     ];
 
@@ -138,6 +168,17 @@ impl Venue {
             Self::BingxPerp => "bingx-perp",
             Self::BlofinPerp => "blofin-perp",
             Self::BitunixPerp => "bitunix-perp",
+            Self::UpbitSpot => "upbit-spot",
+            Self::BithumbSpot => "bithumb-spot",
+            Self::KucoinSpot => "kucoin-spot",
+            Self::KucoinPerp => "kucoin-perp",
+            Self::CryptocomSpot => "cryptocom-spot",
+            Self::CryptocomPerp => "cryptocom-perp",
+            Self::HashkeySpot => "hashkey-spot",
+            Self::HashkeyPerp => "hashkey-perp",
+            Self::MexcPerp => "mexc-perp",
+            Self::WoofiPerp => "woofi-perp",
+            Self::NadoPerp => "nado-perp",
             Self::Index => "index",
         }
     }
@@ -172,6 +213,17 @@ impl Venue {
             Self::BingxPerp => "BingX Perp",
             Self::BlofinPerp => "BloFin Perp",
             Self::BitunixPerp => "Bitunix Perp",
+            Self::UpbitSpot => "Upbit Spot",
+            Self::BithumbSpot => "Bithumb Spot",
+            Self::KucoinSpot => "KuCoin Spot",
+            Self::KucoinPerp => "KuCoin Perp",
+            Self::CryptocomSpot => "Crypto.com Spot",
+            Self::CryptocomPerp => "Crypto.com Perp",
+            Self::HashkeySpot => "HashKey Spot",
+            Self::HashkeyPerp => "HashKey Perp",
+            Self::MexcPerp => "MEXC Perp",
+            Self::WoofiPerp => "WOOFi Pro Perp",
+            Self::NadoPerp => "Nado Perp",
             Self::Index => "Index",
         }
     }
@@ -195,6 +247,14 @@ impl Venue {
             Self::BingxSpot | Self::BingxPerp => Exchange::Bingx,
             Self::BlofinPerp => Exchange::Blofin,
             Self::BitunixPerp => Exchange::Bitunix,
+            Self::UpbitSpot => Exchange::Upbit,
+            Self::BithumbSpot => Exchange::Bithumb,
+            Self::KucoinSpot | Self::KucoinPerp => Exchange::Kucoin,
+            Self::CryptocomSpot | Self::CryptocomPerp => Exchange::Cryptocom,
+            Self::HashkeySpot | Self::HashkeyPerp => Exchange::Hashkey,
+            Self::MexcPerp => Exchange::Mexc,
+            Self::WoofiPerp => Exchange::Woofi,
+            Self::NadoPerp => Exchange::Nado,
             Self::Index => Exchange::Index,
         }
     }
@@ -202,7 +262,7 @@ impl Venue {
     pub fn kind(self) -> Kind {
         match self {
             // An index is no perpetual: nothing is funded or liquidated on it.
-            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::Index => Kind::Spot,
+            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::UpbitSpot | Self::BithumbSpot | Self::KucoinSpot | Self::CryptocomSpot | Self::HashkeySpot | Self::Index => Kind::Spot,
             _ => Kind::Perp,
         }
     }
@@ -262,7 +322,7 @@ mod tests {
         assert!(MarketRef::parse("binance-perp:btcusdt").is_none());
         assert_eq!(MarketRef::parse("kraken-spot:BTCUSD").unwrap().venue, Venue::KrakenSpot);
         assert_eq!(MarketRef::parse("index:TOTAL2").map(|m| m.dir()), Some("index/TOTAL2".to_string()));
-        assert!(MarketRef::parse("kucoin-spot:BTCUSDT").is_none());
+        assert!(MarketRef::parse("nowhere-spot:BTCUSDT").is_none());
         assert_eq!(MarketRef::parse("gate-perp:BTCUSDT").map(|m| (m.venue.exchange(), m.venue.kind())), Some((Exchange::Gate, Kind::Perp)));
         assert_eq!(MarketRef::parse("coinbase-spot:BTCUSD").map(|m| m.venue.kind()), Some(Kind::Spot));
         for v in Venue::ALL {

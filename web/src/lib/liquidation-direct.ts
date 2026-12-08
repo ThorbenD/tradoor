@@ -18,12 +18,13 @@ import * as lighter from '../venues/lighter/liquidations';
 import * as aster from '../venues/aster/liquidations';
 import * as deribit from '../venues/deribit/liquidations';
 import * as kraken from '../venues/kraken/liquidations';
+import * as nado from '../venues/nado/liquidations';
 import type { Venue } from './markets';
 import { nativeOf } from './native';
 import { parseMarket } from './markets';
 
 /** Each exchange's liquidation socket, from its module (venues/). */
-const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, okx.LIQUIDATIONS, bitget.LIQUIDATIONS, gate.LIQUIDATIONS, htx.LIQUIDATIONS, bitfinex.LIQUIDATIONS, lighter.LIQUIDATIONS, aster.LIQUIDATIONS, deribit.LIQUIDATIONS, kraken.LIQUIDATIONS);
+const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, okx.LIQUIDATIONS, bitget.LIQUIDATIONS, gate.LIQUIDATIONS, htx.LIQUIDATIONS, bitfinex.LIQUIDATIONS, lighter.LIQUIDATIONS, aster.LIQUIDATIONS, deribit.LIQUIDATIONS, kraken.LIQUIDATIONS, nado.LIQUIDATIONS);
 
 /** The venues read here: Binance and Bybit stay on the streams the charts share. */
 export const DIRECT: ReadonlySet<string> = new Set(Object.keys(PROTOCOLS));
@@ -41,7 +42,7 @@ function coinsPer(venue: string, native: string): Promise<number> {
   if (!size) {
     size = fetch(contract.url(native))
       .then((r) => r.json())
-      .then((b) => contract.read(b) || 0)
+      .then((b) => contract.read(b, native) || 0)
       .catch(() => 0)
       .then((n) => {
         // Not known: asked again next time rather than counting contracts as coins.

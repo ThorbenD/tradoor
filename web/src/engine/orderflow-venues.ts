@@ -15,5 +15,13 @@ import * as bitstamp from '../venues/bitstamp/flow';
 import * as bingx from '../venues/bingx/flow';
 import * as blofin from '../venues/blofin/flow';
 import * as bitunix from '../venues/bitunix/flow';
+import * as upbit from '../venues/upbit/flow';
+import * as bithumb from '../venues/bithumb/flow';
+import * as kucoin from '../venues/kucoin/flow';
+import * as cryptocom from '../venues/cryptocom/flow';
+import * as hashkey from '../venues/hashkey/flow';
+import * as mexc from '../venues/mexc/flow';
+import * as woofi from '../venues/woofi/flow';
+import * as nado from '../venues/nado/flow';
 
-export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, gate.FLOW, aster.FLOW, htx.FLOW, bitfinex.FLOW, deribit.FLOW, coinbase.FLOW, bitstamp.FLOW, bingx.FLOW, blofin.FLOW, bitunix.FLOW);
+export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, gate.FLOW, aster.FLOW, htx.FLOW, bitfinex.FLOW, deribit.FLOW, coinbase.FLOW, bitstamp.FLOW, bingx.FLOW, blofin.FLOW, bitunix.FLOW, upbit.FLOW, bithumb.FLOW, kucoin.FLOW, cryptocom.FLOW, hashkey.FLOW, mexc.FLOW, woofi.FLOW, nado.FLOW);

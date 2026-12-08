@@ -1,7 +1,9 @@
 //! The market catalogue a symbol search offers: every tradable spot and
 //! perpetual market on Binance, Bybit, OKX, Bitget, Hyperliquid (trade.xyz's
 //! stocks and indices with its coins), Kraken, Lighter, Gate, Aster, HTX,
-//! Bitfinex, Bitstamp, BingX, BloFin and Bitunix (perpetuals alone), Deribit and Coinbase (spot alone), with 24h stats, and each
+//! Bitfinex, Bitstamp, BingX, KuCoin, Crypto.com, HashKey, BloFin, Bitunix, MEXC,
+//! WOOFi Pro and Nado (perpetuals alone), Deribit, Coinbase, Upbit and Bithumb
+//! (spot alone), with 24h stats, and each
 //! exchange's own name for it where that is not this app's — and the series
 //! this server works out itself (`indices`).
 //!
@@ -22,7 +24,7 @@ use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Mutex;
-use tradoor_venues::{aster, binance, bingx, bitfinex, bitunix, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue};
+use tradoor_venues::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, nado, okx, upbit, woofi, Exchange, Product, Venue};
 
 const TTL: Duration = Duration::from_secs(30 * 60);
 /// How often `keep_fresh` reads the lists again: their prices and changes are what the
@@ -208,6 +210,39 @@ impl Catalog {
             Exchange::Bitunix => {
                 let (list, tickers) = self.pair(bitunix::pairs_url(), bitunix::tickers_url()).await?;
                 bitunix::parse_perps(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Upbit => {
+                let (list, tickers) = self.pair(upbit::markets_url(), upbit::tickers_url()).await?;
+                upbit::parse_spot(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Bithumb => {
+                let (list, tickers) = self.pair(bithumb::markets_url(), bithumb::tickers_url()).await?;
+                bithumb::parse_spot(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Kucoin if venue == Venue::KucoinSpot => {
+                let (list, tickers) = self.pair(kucoin::spot_symbols_url(), kucoin::spot_tickers_url()).await?;
+                kucoin::parse_spot(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Kucoin => kucoin::parse_perps(&self.text(&kucoin::contracts_url()).await?).map_err(err),
+            Exchange::Cryptocom => {
+                let (list, tickers) = self.pair(cryptocom::instruments_url(), cryptocom::tickers_url()).await?;
+                cryptocom::parse_products(venue, &list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Hashkey => {
+                let (info, tickers) = self.pair(hashkey::info_url(), hashkey::tickers_url()).await?;
+                hashkey::parse_products(venue, &info, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Mexc => {
+                let (list, tickers) = self.pair(mexc::contracts_url(), mexc::tickers_url()).await?;
+                mexc::parse_perps(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Woofi => {
+                let (info, futures) = self.pair(woofi::info_url(), woofi::futures_url()).await?;
+                woofi::parse_perps(&info, futures.as_deref()).map_err(err)
+            }
+            Exchange::Nado => {
+                let (symbols, tickers) = self.pair(nado::symbols_url(), nado::tickers_url()).await?;
+                nado::parse_perps(&symbols, tickers.as_deref()).map_err(err)
             }
             Exchange::Blofin => {
                 let (list, tickers) = self.pair(blofin::instruments_url(), blofin::tickers_url()).await?;

@@ -18,7 +18,7 @@ use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 /// Names under these are looked up over HTTPS.
-const EXCHANGE_DOMAINS: [&str; 19] = [
+const EXCHANGE_DOMAINS: [&str; 27] = [
     "binance.com",
     "binance.vision",
     "bybit.com",
@@ -38,6 +38,14 @@ const EXCHANGE_DOMAINS: [&str; 19] = [
     "bingx.com",
     "blofin.com",
     "bitunix.com",
+    "upbit.com",
+    "bithumb.com",
+    "kucoin.com",
+    "crypto.com",
+    "hashkey.com",
+    "mexc.com",
+    "orderly.org",
+    "nado.xyz",
 ];
 /// DNS-over-HTTPS endpoints, by address: asking a resolver for their names would defeat the point.
 const ENDPOINTS: [&str; 2] = ["https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"];
@@ -90,8 +98,17 @@ impl Doh {
         Arc::new(Resolver(self.clone()))
     }
 
-    /// A WebSocket to `url`, its host looked up this way.
+    /// A WebSocket to `url`, its host looked up this way. A `bullet:` address
+    /// (see tradoor_venues::feed::BULLET) is asked for the socket's own first.
     pub async fn connect_ws(&self, url: &str) -> anyhow::Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
+        let address;
+        let url = match url.strip_prefix(tradoor_venues::feed::BULLET) {
+            Some(bullet) => {
+                address = self.socket_address(bullet).await?;
+                address.as_str()
+            }
+            None => url,
+        };
         let uri: Uri = url.parse()?;
         let host = uri.host().ok_or_else(|| anyhow::anyhow!("{url} has no host"))?;
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
@@ -108,6 +125,19 @@ impl Doh {
             }
         }
         anyhow::bail!("could not reach {host}: {}", last.unwrap_or_else(|| "no addresses".into()))
+    }
+}
+
+impl Doh {
+    /// KuCoin's socket address and token, from a POST to `bullet`.
+    async fn socket_address(&self, bullet: &str) -> anyhow::Result<String> {
+        let parsed = reqwest::Url::parse(bullet)?;
+        let host = parsed.host_str().ok_or_else(|| anyhow::anyhow!("{bullet} has no host"))?;
+        let ips = self.lookup(host).await.map_err(|e| anyhow::anyhow!("looking up {host}: {e}"))?;
+        let addrs: Vec<SocketAddr> = ips.into_iter().map(|ip| SocketAddr::new(ip, 443)).collect();
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).resolve_to_addrs(host, &addrs).build()?;
+        let answer = http.post(parsed).send().await?.error_for_status()?.text().await?;
+        tradoor_venues::kucoin::socket_address(&answer).ok_or_else(|| anyhow::anyhow!("no socket address in {bullet}'s answer"))
     }
 }
 

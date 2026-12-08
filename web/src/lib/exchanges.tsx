@@ -8,7 +8,7 @@ import { Dynamic, For } from 'solid-js/web';
 import type { ExchangeMark } from './exchange-marks';
 import { parseMarket, ratioLegs, venueLabel, type Venue } from './markets';
 
-export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin' | 'bitunix';
+export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin' | 'bitunix' | 'upbit' | 'bithumb' | 'kucoin' | 'cryptocom' | 'hashkey' | 'mexc' | 'woofi' | 'nado';
 
 interface LogoProps {
   size?: number;
@@ -74,6 +74,14 @@ export const EXCHANGES: Record<ExchangeId, ExchangeDef> = {
   bingx: { id: 'bingx', name: 'BingX', live: true, Logo: logo('bingx') },
   blofin: { id: 'blofin', name: 'BloFin', live: true, Logo: logo('blofin') },
   bitunix: { id: 'bitunix', name: 'Bitunix', live: true, Logo: logo('bitunix') },
+  upbit: { id: 'upbit', name: 'Upbit', live: true, Logo: logo('upbit') },
+  bithumb: { id: 'bithumb', name: 'Bithumb', live: true, Logo: logo('bithumb') },
+  kucoin: { id: 'kucoin', name: 'KuCoin', live: true, Logo: logo('kucoin') },
+  cryptocom: { id: 'cryptocom', name: 'Crypto.com', live: true, Logo: logo('cryptocom') },
+  hashkey: { id: 'hashkey', name: 'HashKey', live: true, Logo: logo('hashkey') },
+  mexc: { id: 'mexc', name: 'MEXC', live: true, Logo: logo('mexc') },
+  woofi: { id: 'woofi', name: 'WOOFi Pro', live: true, Logo: logo('woofi') },
+  nado: { id: 'nado', name: 'Nado', live: true, Logo: logo('nado') },
 };
 
 export const ALL_EXCHANGES: readonly ExchangeDef[] = Object.values(EXCHANGES);

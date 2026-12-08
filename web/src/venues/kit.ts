@@ -56,5 +56,5 @@ export type Funding = (native: string, from: number, to: number, add: (time: unk
 /** How many coins one contract is, where an exchange sizes in contracts: the page to ask and what to read from its answer. */
 export interface ContractSize {
   url(native: string): string;
-  read(body: unknown): number;
+  read(body: unknown, native: string): number;
 }

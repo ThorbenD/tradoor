@@ -29,6 +29,15 @@ input blofin = false "BloFin"
 input aster = false "Aster"
 input deribit = false "Deribit"
 input lighter = false "Lighter"
+input bitunix = false "Bitunix"
+input kucoin = false "KuCoin"
+input mexc = false "MEXC"
+input cryptocom = false "Crypto.com"
+input hashkey = false "HashKey"
+input woofi = false "WOOFi Pro"
+input nado = false "Nado"
+input upbit = false "Upbit"
+input bithumb = false "Bithumb"
 input place = "Under the candles" from "Under the candles", "Own pane" "Place"
 input height = 30 min 10 max 80 "Height %"
 input gap = 5 min 0 max 50 "Gap above it %"
@@ -47,32 +56,49 @@ fn flow(market) {
 }
 
 // An exchange's CVD since the last reset: its perpetual's flow, its spot's or
-// both; na until either has had a bar. Each market's name is written out whole,
-// from the settings alone, so it is worked out once rather than on every bar,
-// and an exchange not ticked costs next to nothing.
-fn exchange(on, name) {
-  perp = on and kind != "Spot" ? flow(name + "-perp" + (coin == "Chart" ? "" : ":" + coin)) : na
-  spot = on and kind != "Perp" ? flow(name + "-spot" + (coin == "Chart" ? "" : ":" + coin)) : na
+// both; na until either has had a bar. `has` is what it lists ("Perp", "Spot"
+// or "Both"), so a market it lacks is never asked for. Each market's name is
+// written out whole, from the settings alone, so it is worked out once rather
+// than on every bar, and an exchange not ticked costs next to nothing.
+fn exchange(on, name, has) {
+  perp = on and kind != "Spot" and has != "Spot" ? flow(name + "-perp" + (coin == "Chart" ? "" : ":" + coin)) : na
+  spot = on and kind != "Perp" and has != "Perp" ? flow(name + "-spot" + (coin == "Chart" ? "" : ":" + coin)) : na
   return cum(kind == "Perp" ? perp : kind == "Spot" ? spot : isna(perp) and isna(spot) ? na : nz(perp) + nz(spot), restart)
 }
 
-cBinance = exchange(binance, "binance")
-cBybit = exchange(bybit, "bybit")
-cOkx = exchange(okx, "okx")
-cBitget = exchange(bitget, "bitget")
-cCoinbase = exchange(coinbase, "coinbase")
-cHyperliquid = exchange(hyperliquid, "hyperliquid")
-cKraken = exchange(kraken, "kraken")
-cGate = exchange(gate, "gate")
-cHtx = exchange(htx, "htx")
-cBitfinex = exchange(bitfinex, "bitfinex")
-cBitstamp = exchange(bitstamp, "bitstamp")
-cBingx = exchange(bingx, "bingx")
-cBlofin = exchange(blofin, "blofin")
-cAster = exchange(aster, "aster")
-cDeribit = exchange(deribit, "deribit")
-cLighter = exchange(lighter, "lighter")
-combined = show == "Each" ? na : nz(cBinance) + nz(cBybit) + nz(cOkx) + nz(cBitget) + nz(cCoinbase) + nz(cHyperliquid) + nz(cKraken) + nz(cGate) + nz(cHtx) + nz(cBitfinex) + nz(cBitstamp) + nz(cBingx) + nz(cBlofin) + nz(cAster) + nz(cDeribit) + nz(cLighter)
+// Upbit and Bithumb trade in won: a dollar there is the coin's delta at
+// Binance's dollar price.
+fn won(on, name) {
+  d = on and kind != "Perp" ? delta(name + "-spot" + (coin == "Chart" ? "" : ":" + coin)) : na
+  return cum(unit == "USD" ? d * close("binance-spot" + (coin == "Chart" ? "" : ":" + coin)) : d, restart)
+}
+
+cBinance = exchange(binance, "binance", "Both")
+cBybit = exchange(bybit, "bybit", "Both")
+cOkx = exchange(okx, "okx", "Both")
+cBitget = exchange(bitget, "bitget", "Both")
+cCoinbase = exchange(coinbase, "coinbase", "Spot")
+cHyperliquid = exchange(hyperliquid, "hyperliquid", "Perp")
+cKraken = exchange(kraken, "kraken", "Both")
+cGate = exchange(gate, "gate", "Both")
+cHtx = exchange(htx, "htx", "Both")
+cBitfinex = exchange(bitfinex, "bitfinex", "Both")
+cBitstamp = exchange(bitstamp, "bitstamp", "Both")
+cBingx = exchange(bingx, "bingx", "Both")
+cBlofin = exchange(blofin, "blofin", "Perp")
+cAster = exchange(aster, "aster", "Both")
+cDeribit = exchange(deribit, "deribit", "Perp")
+cLighter = exchange(lighter, "lighter", "Perp")
+cBitunix = exchange(bitunix, "bitunix", "Perp")
+cKucoin = exchange(kucoin, "kucoin", "Both")
+cMexc = exchange(mexc, "mexc", "Perp")
+cCryptocom = exchange(cryptocom, "cryptocom", "Both")
+cHashkey = exchange(hashkey, "hashkey", "Both")
+cWoofi = exchange(woofi, "woofi", "Perp")
+cNado = exchange(nado, "nado", "Perp")
+cUpbit = won(upbit, "upbit")
+cBithumb = won(bithumb, "bithumb")
+combined = show == "Each" ? na : nz(cBinance) + nz(cBybit) + nz(cOkx) + nz(cBitget) + nz(cCoinbase) + nz(cHyperliquid) + nz(cKraken) + nz(cGate) + nz(cHtx) + nz(cBitfinex) + nz(cBitstamp) + nz(cBingx) + nz(cBlofin) + nz(cAster) + nz(cDeribit) + nz(cLighter) + nz(cBitunix) + nz(cKucoin) + nz(cMexc) + nz(cCryptocom) + nz(cHashkey) + nz(cWoofi) + nz(cNado) + nz(cUpbit) + nz(cBithumb)
 
 hline(0, "Zero", gray)
 plot(show != "Total" ? cBinance : na, "Binance", #f0b90b)
@@ -91,4 +117,13 @@ plot(show != "Total" ? cBlofin : na, "BloFin", #ff5722)
 plot(show != "Total" ? cAster : na, "Aster", #f48fb1)
 plot(show != "Total" ? cDeribit : na, "Deribit", #4dd0e1)
 plot(show != "Total" ? cLighter : na, "Lighter", #b0bec5)
+plot(show != "Total" ? cBitunix : na, "Bitunix", #b9f641)
+plot(show != "Total" ? cKucoin : na, "KuCoin", #00b47d)
+plot(show != "Total" ? cMexc : na, "MEXC", #3378ff)
+plot(show != "Total" ? cCryptocom : na, "Crypto.com", #90caf9)
+plot(show != "Total" ? cHashkey : na, "HashKey", #a87cff)
+plot(show != "Total" ? cWoofi : na, "WOOFi Pro", #f84600)
+plot(show != "Total" ? cNado : na, "Nado", #eeeeee)
+plot(show != "Total" ? cUpbit : na, "Upbit", #5c8dff)
+plot(show != "Total" ? cBithumb : na, "Bithumb", #ff7a00)
 plot(combined, "Total", white, 2)

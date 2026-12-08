@@ -28,7 +28,7 @@ use crate::dns::Doh;
 /// REST calls a chart makes, by host and exact path — or by a prefix ending
 /// in `/`, where the market is part of the path (Kraken Futures' charts).
 /// Hyperliquid's are POSTs and are not relayed.
-const REST: [(&str, &[&str]); 21] = [
+const REST: [(&str, &[&str]); 29] = [
     // `depth`: the order book a DOM lays the stream's changes over. `fundingRate` and the
     // others' funding histories: what a backtest pays on a perpetual.
     ("api.binance.com", &["/api/v3/klines", "/api/v3/ping", "/api/v3/depth"]),
@@ -59,7 +59,23 @@ const REST: [(&str, &[&str]); 21] = [
     ("openapi.blofin.com", &["/api/v1/market/candles", "/api/v1/market/instruments", "/api/v1/market/funding-rate-history"]),
     // Answers no page: a Bitunix chart's bars, and a backtest's funding, come through here.
     ("fapi.bitunix.com", &["/api/v1/futures/market/kline", "/api/v1/futures/market/get_funding_rate_history"]),
+    ("api.upbit.com", &["/v1/candles/"]),
+    ("api.bithumb.com", &["/v1/candles/"]),
+    // Neither answers a page. `contracts/`: the coins in one, which its sizes count.
+    ("api.kucoin.com", &["/api/v1/market/candles"]),
+    ("api-futures.kucoin.com", &["/api/v1/kline/query", "/api/v1/contracts/"]),
+    ("api.crypto.com", &["/exchange/v1/public/get-candlestick"]),
+    // `exchangeInfo`: the coins in a contract.
+    ("api-glb.hashkey.com", &["/quote/v1/klines", "/api/v1/exchangeInfo"]),
+    // Answers no page. `detail`: the coins in a contract.
+    ("contract.mexc.com", &["/api/v1/contract/kline/", "/api/v1/contract/detail"]),
+    ("api.orderly.org", &["/v1/tv/history"]),
 ];
+/// The relayed calls that are POSTs, by host and path, and what their body
+/// must start with: Nado's candles, which refuse a page's own POST.
+const REST_POST: [(&str, &str, &str); 1] = [("api.prod.nado.xyz", "/archive/v1", "{\"candlesticks\":")];
+/// A relayed POST's body is a short query.
+const MAX_POST: usize = 1024;
 /// Upstream responses larger than this are refused: a kline page is a few hundred kilobytes.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 /// What a browser may send up a relayed stream: Binance takes five messages a
@@ -100,6 +116,15 @@ fn stream_url(venue: &str) -> Option<&'static str> {
         "bingx-perp" => "wss://open-api-swap.bingx.com/swap-market",
         "blofin-perp" => "wss://openapi.blofin.com/ws/public",
         "bitunix-perp" => "wss://fapi.bitunix.com/public/",
+        "upbit-spot" => "wss://api.upbit.com/websocket/v1",
+        "bithumb-spot" => "wss://ws-api.bithumb.com/websocket/v1",
+        // A token first (see dns): KuCoin's sockets reach a page only this way.
+        "kucoin-spot" => "bullet:https://api.kucoin.com/api/v1/bullet-public",
+        "kucoin-perp" => "bullet:https://api-futures.kucoin.com/api/v1/bullet-public",
+        "cryptocom-spot" | "cryptocom-perp" => "wss://stream.crypto.com/exchange/v1/market",
+        "hashkey-spot" | "hashkey-perp" => "wss://stream-glb.hashkey.com/quote/ws/v1",
+        "mexc-perp" => "wss://contract.mexc.com/edge",
+        "woofi-perp" => "wss://ws-evm.orderly.org/ws/stream/tradoor",
         _ => return None,
     })
 }
@@ -141,6 +166,24 @@ pub async fn rest(State(state): State<AppState>, Query(q): Query<RestQuery>) -> 
     if !allowed_rest(&url) {
         return Err(ApiError(StatusCode::FORBIDDEN, "only the exchanges' market data calls are relayed".into()));
     }
+    forward(&state, url, None).await
+}
+
+/// Whether `url` and `body` are one of the POSTs relayed.
+pub fn allowed_post(url: &reqwest::Url, body: &[u8]) -> bool {
+    url.scheme() == "https" && url.port().is_none() && url.query().is_none() && body.len() <= MAX_POST && REST_POST.iter().any(|(host, path, start)| url.host_str() == Some(*host) && url.path() == *path && body.starts_with(start.as_bytes()))
+}
+
+/// `POST /api/relay/rest?url=…`: the same, for the few market data calls that are POSTs.
+pub async fn rest_post(State(state): State<AppState>, Query(q): Query<RestQuery>, body: axum::body::Bytes) -> Result<Response, ApiError> {
+    let url = reqwest::Url::parse(&q.url).map_err(|_| ApiError::bad_request("not a URL"))?;
+    if !allowed_post(&url, &body) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "only the exchanges' market data calls are relayed".into()));
+    }
+    forward(&state, url, Some(body)).await
+}
+
+async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::Bytes>) -> Result<Response, ApiError> {
     // Everyone's relayed calls to one exchange together stay well under what it would ban this server for.
     let rate = match url.host_str() {
         Some("api-pub.bitfinex.com") => limits::RELAY_BITFINEX,
@@ -150,7 +193,12 @@ pub async fn rest(State(state): State<AppState>, Query(q): Query<RestQuery>) -> 
     if !state.limits.take(rate, url.host_str().unwrap_or_default()) {
         return Ok(limits::too_many("relayed calls to this exchange"));
     }
-    let upstream = state.relay.http.get(url).send().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}")))?;
+    let request = match post {
+        // Nado's archive refuses a call whose Accept-Encoding names no compression; this names one and takes none.
+        Some(body) => state.relay.http.post(url).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT_ENCODING, "gzip;q=0, identity").body(body),
+        None => state.relay.http.get(url),
+    };
+    let upstream = request.send().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}")))?;
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = upstream.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
     let bytes = upstream.bytes().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange's answer broke off: {e}")))?;
@@ -305,6 +353,14 @@ mod tests {
         assert!(!ok("https://openapi.blofin.com/api/v1/account/balance"), "nothing of an account's");
         assert!(ok("https://fapi.bitunix.com/api/v1/futures/market/kline?symbol=BTCUSDT&interval=1h&limit=200&endTime=1796220000000"));
         assert!(!ok("https://fapi.bitunix.com/api/v1/futures/account?marginCoin=USDT"), "nothing of an account's");
+        assert!(ok("https://contract.mexc.com/api/v1/contract/kline/BTC_USDT?interval=Min60&start=1796720000&end=1796727000"));
+        assert!(!ok("https://contract.mexc.com/api/v1/private/account/assets"), "nothing of an account's");
+        assert!(!ok("https://api.prod.nado.xyz/archive/v1"), "Nado's candles are a POST");
+        let nado = reqwest::Url::parse("https://api.prod.nado.xyz/archive/v1").unwrap();
+        assert!(allowed_post(&nado, br#"{"candlesticks":{"product_id":2,"granularity":60,"limit":500}}"#));
+        assert!(!allowed_post(&nado, br#"{"orders":{"sender":"0x"}}"#), "only candles");
+        assert!(!allowed_post(&reqwest::Url::parse("https://api.prod.nado.xyz/gateway/v1/execute").unwrap(), br#"{"candlesticks":{}}"#));
+        assert_eq!(stream_url("kucoin-perp"), Some("bullet:https://api-futures.kucoin.com/api/v1/bullet-public"));
         assert!(ok("https://open-api.bingx.com/openApi/spot/v2/market/kline?symbol=BTC-USDT&interval=1h&limit=1000"));
         assert!(!ok("https://open-api.bingx.com/openApi/swap/v2/user/balance"), "nothing of an account's");
         assert!(ok("https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=BTC-USDT-SWAP"));

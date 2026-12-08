@@ -44,7 +44,7 @@ pub const MAX_ARGS: usize = 12;
 pub const MAX_TEXT: usize = 200;
 /// A title's: a line's, a setting's label, a mark's name.
 pub const MAX_TITLE: usize = 40;
-pub const MAX_INPUTS: usize = 32;
+pub const MAX_INPUTS: usize = 40;
 /// What one choice setting offers.
 pub const MAX_CHOICES: usize = 16;
 /// Lines, histograms and levels together.
@@ -76,7 +76,7 @@ pub const MAX_LOOP: usize = 10_000;
 pub const MAX_STEPS: u64 = 40_000_000;
 pub const MAX_BARS: usize = 100_000;
 /// Other markets one script reads: `cvd("bybit-perp")`.
-pub const MAX_MARKETS: usize = 32;
+pub const MAX_MARKETS: usize = 40;
 pub const MAX_LISTS: usize = 32;
 /// What one list holds: pushed when full, its oldest value is let go.
 pub const MAX_LIST: usize = 5_000;

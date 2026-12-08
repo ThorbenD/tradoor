@@ -12,6 +12,10 @@ import type { BookMsg, PrintMsg, SocketState } from '../engine/streams';
 import { parseMarket, type Venue } from './markets';
 import { Side } from './book-side';
 import { nativeOf } from './native';
+import type { ContractSize } from '../venues/kit';
+import * as kucoin from '../venues/kucoin/contracts';
+import * as mexc from '../venues/mexc/contracts';
+import * as hashkey from '../venues/hashkey/contracts';
 
 const hub = new OrderFlowHub();
 
@@ -369,30 +373,33 @@ async function rest(url: string): Promise<unknown> {
  * to read the answer. HTX's list of contracts answers no browser, but a bar says
  * both its contracts and its coins, and this month's has traded if any has.
  */
-const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body: never): unknown }>> = {
+const CONTRACT: Partial<Record<Venue, ContractSize>> = {
   'okx-perp': {
     url: (native) => `https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${encodeURIComponent(native)}`,
-    coins: (body: { data?: { ctVal?: string }[] }) => body.data?.[0]?.ctVal,
+    read: (body) => Number((body as { data?: { ctVal?: string }[] }).data?.[0]?.ctVal),
   },
   'blofin-perp': {
     url: (native) => `https://openapi.blofin.com/api/v1/market/instruments?instType=SWAP&instId=${encodeURIComponent(native)}`,
-    coins: (body: { data?: { contractValue?: string }[] }) => body.data?.[0]?.contractValue,
+    read: (body) => Number((body as { data?: { contractValue?: string }[] }).data?.[0]?.contractValue),
   },
   'gate-perp': {
     url: (native) => `https://api.gateio.ws/api/v4/futures/usdt/contracts/${encodeURIComponent(native)}`,
-    coins: (body: { quanto_multiplier?: string }) => body.quanto_multiplier,
+    read: (body) => Number((body as { quanto_multiplier?: string }).quanto_multiplier),
   },
   'htx-perp': {
     url: (native) => `https://api.hbdm.com/linear-swap-ex/market/history/kline?contract_code=${encodeURIComponent(native)}&period=1mon&size=1`,
-    coins: (body: { data?: { amount: number; vol: number }[] }) => {
-      const bar = body.data?.[0];
-      return bar && bar.vol > 0 ? (bar.amount / bar.vol).toPrecision(6) : undefined;
+    read: (body) => {
+      const bar = (body as { data?: { amount: number; vol: number }[] }).data?.[0];
+      return bar && bar.vol > 0 ? Number((bar.amount / bar.vol).toPrecision(6)) : 0;
     },
   },
+  'kucoin-perp': kucoin.contractSize,
+  'mexc-perp': mexc.contractSize,
+  'hashkey-perp': hashkey.contractSize,
 };
 
 /** The coins in one contract, as an exchange's answer says: 1 if it does not. */
-export const coinsPerContract = (venue: Venue, body: unknown): number => Number(CONTRACT[venue]?.coins(body as never)) || 1;
+export const coinsPerContract = (venue: Venue, body: unknown, native = ''): number => CONTRACT[venue]?.read(body, native) || 1;
 
 const contracts = new Map<string, Promise<number>>();
 function contractSize(venue: Venue, native: string): Promise<number> {
@@ -402,7 +409,7 @@ function contractSize(venue: Venue, native: string): Promise<number> {
   let size = contracts.get(key);
   if (!size) {
     size = rest(contract.url(native))
-      .then((body) => coinsPerContract(venue, body))
+      .then((body) => coinsPerContract(venue, body, native))
       .catch(() => {
         contracts.delete(key);
         return 1;

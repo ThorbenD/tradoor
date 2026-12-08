@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{aster, binance, bingx, bitfinex, bitget, bitstamp, bitunix, blofin, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Venue};
+use crate::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, okx, upbit, woofi, Exchange, Venue};
 
 /// One trade as both readers need it: what it cost, how much, and whether the
 /// aggressor was buying — the taker's side, which is what flow counts.
@@ -76,7 +76,15 @@ pub fn trades(venue: Venue) -> Option<&'static TradeFeed> {
         Exchange::Bingx => &bingx::TRADES,
         Exchange::Blofin => &blofin::TRADES,
         Exchange::Bitunix => &bitunix::TRADES,
-        Exchange::Index => return None,
+        Exchange::Upbit => &upbit::TRADES,
+        Exchange::Bithumb => &bithumb::TRADES,
+        Exchange::Kucoin => &kucoin::TRADES,
+        Exchange::Cryptocom => &cryptocom::TRADES,
+        Exchange::Hashkey => &hashkey::TRADES,
+        Exchange::Mexc => &mexc::TRADES,
+        Exchange::Woofi => &woofi::TRADES,
+        // Its socket sends only compressed frames, which the server's cannot read.
+        Exchange::Nado | Exchange::Index => return None,
     })
 }
 
@@ -103,6 +111,10 @@ pub fn quoted(symbols: &[String]) -> String {
 pub fn op_subscribe(args: impl IntoIterator<Item = String>) -> String {
     format!("{{\"op\":\"subscribe\",\"args\":[{}]}}", args.into_iter().collect::<Vec<_>>().join(","))
 }
+
+/// An address to POST to for a socket's address, which KuCoin hands out with
+/// a token: `bullet:https://…`. The server's socket connector asks it first.
+pub const BULLET: &str = "bullet:";
 
 /// Seconds since 1970, for the exchanges that want the time in a frame.
 pub fn now_secs() -> u64 {

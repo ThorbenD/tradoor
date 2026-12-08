@@ -620,7 +620,7 @@ fn cvd_aggregated_asks_for_each_ticked_exchange_and_adds_them_up() {
     let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
     let src = source("cvdaggregated");
     let out = run(src, &[], &bare, 2).unwrap();
-    assert_eq!(out.wanted, ["binance-perp", "bybit-perp", "okx-perp", "bitget-perp", "coinbase-perp", "hyperliquid-perp"]);
+    assert_eq!(out.wanted, ["binance-perp", "bybit-perp", "okx-perp", "bitget-perp", "hyperliquid-perp"], "Coinbase lists no perpetual, so none is asked for");
     // Both kinds, ETH, Kraken on, Binance off.
     let out = run(src, &[2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], &bare, 2).unwrap();
     assert_eq!(&out.wanted[..3], ["bybit-perp:ETH", "bybit-spot:ETH", "okx-perp:ETH"]);
@@ -641,7 +641,7 @@ fn cvd_aggregated_asks_for_each_ticked_exchange_and_adds_them_up() {
 }
 
 #[test]
-fn cvd_aggregated_reads_thirty_markets_over_a_long_chart_within_its_steps() {
+fn cvd_aggregated_reads_thirty_nine_markets_over_a_long_chart_within_its_steps() {
     // Every exchange ticked, perpetuals and spot, in dollars, a total and a daily reset: the most it does.
     let n = 30_000;
     let time: Vec<f64> = (0..n).map(|i| 1_700_000_000_000.0 + i as f64 * 60_000.0).collect();
@@ -651,17 +651,17 @@ fn cvd_aggregated_reads_thirty_markets_over_a_long_chart_within_its_steps() {
     let buy: Vec<f64> = (0..n).map(|i| if i % 2 == 0 { 6.0 } else { -1.0 }).collect();
     let bare = Bars { time: &time, open: &wave, high: &high, low: &low, close: &wave, volume: &volume, buy: &[], others: &[] };
     let mut inputs = vec![2.0, 0.0, 1.0, 2.0, 1.0];
-    inputs.extend([1.0; 15]);
+    inputs.extend([1.0; 25]);
     let src = source("cvdaggregated");
     let named = run(src, &inputs, &bare, 2).unwrap().wanted;
-    assert_eq!(named.len(), 30);
+    assert_eq!(named.len(), 39, "each exchange's own kinds, Binance's spot pricing the won");
     let given: Vec<Other> = named.iter().map(|m| Other { market: m, open: &wave, high: &high, low: &low, close: &wave, volume: &volume, buy: &buy }).collect();
     let out = run(src, &inputs, &Bars { others: &given, ..bare }, 2).unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.wanted.is_empty() && out.read.len() == 30);
+    assert!(out.wanted.is_empty() && out.read.len() == 39);
     let total = line(&out, "Total");
     assert!(total.iter().all(|v| v.is_finite()), "every exchange has every bar");
     let each = line(&out, "Binance")[n - 1];
-    assert!((total[n - 1] - each * 15.0).abs() < 1e-6 * each.abs(), "fifteen alike");
+    assert!((total[n - 1] - each * 39.0 / 2.0).abs() < 1e-6 * each.abs(), "thirty-nine markets alike, Binance two of them");
 }
 
 #[test]

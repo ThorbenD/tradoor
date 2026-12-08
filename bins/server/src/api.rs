@@ -238,7 +238,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/training/leverage/{symbol}", axum::routing::put(training::leverage))
         .route("/training/reset", axum::routing::post(training::reset))
         .route("/training/trades", get(training::history))
-        .route("/relay/rest", get(relay::rest))
+        .route("/relay/rest", get(relay::rest).post(relay::rest_post))
         .route("/relay/ws", get(relay::ws))
         .layer(middleware::from_fn_with_state(state.clone(), session::middleware))
         .layer(middleware::from_fn_with_state(state.clone(), limits::middleware))
