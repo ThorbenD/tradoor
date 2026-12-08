@@ -11,14 +11,14 @@
 import { parseMarket } from './markets';
 import { nativeOf } from './native';
 import type { Funding } from '../venues/kit';
-import * as binance from '../venues/binance';
-import * as bybit from '../venues/bybit';
-import * as okx from '../venues/okx';
-import * as blofin from '../venues/blofin';
-import * as hyperliquid from '../venues/hyperliquid';
-import * as bitget from '../venues/bitget';
-import * as bitunix from '../venues/bitunix';
-import * as bingx from '../venues/bingx';
+import * as binance from '../venues/binance/funding';
+import * as bybit from '../venues/bybit/funding';
+import * as okx from '../venues/okx/funding';
+import * as blofin from '../venues/blofin/funding';
+import * as hyperliquid from '../venues/hyperliquid/funding';
+import * as bitget from '../venues/bitget/funding';
+import * as bitunix from '../venues/bitunix/funding';
+import * as bingx from '../venues/bingx/funding';
 
 /** The exchange's answer, or the tradoor server's relay of it where the network will not reach the exchange. */
 async function getJson(url: string, direct = true): Promise<unknown> {

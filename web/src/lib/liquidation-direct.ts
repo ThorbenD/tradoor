@@ -9,15 +9,15 @@
  */
 import type { ContractSize } from '../venues/kit';
 import { Connection, type Protocol, type StreamListener } from '../engine/streams';
-import * as okx from '../venues/okx';
-import * as bitget from '../venues/bitget';
-import * as gate from '../venues/gate';
-import * as htx from '../venues/htx';
-import * as bitfinex from '../venues/bitfinex';
-import * as lighter from '../venues/lighter';
-import * as aster from '../venues/aster';
-import * as deribit from '../venues/deribit';
-import * as kraken from '../venues/kraken';
+import * as okx from '../venues/okx/liquidations';
+import * as bitget from '../venues/bitget/liquidations';
+import * as gate from '../venues/gate/liquidations';
+import * as htx from '../venues/htx/liquidations';
+import * as bitfinex from '../venues/bitfinex/liquidations';
+import * as lighter from '../venues/lighter/liquidations';
+import * as aster from '../venues/aster/liquidations';
+import * as deribit from '../venues/deribit/liquidations';
+import * as kraken from '../venues/kraken/liquidations';
 import type { Venue } from './markets';
 import { nativeOf } from './native';
 import { parseMarket } from './markets';

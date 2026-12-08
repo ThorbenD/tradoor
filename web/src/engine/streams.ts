@@ -6,6 +6,9 @@
  */
 import type { Venue } from '../lib/markets';
 import { block, isBlocked as known, onWake, reached } from './reach';
+import { chunks, num, relay } from '../venues/kit';
+import * as binance from '../venues/binance/candles';
+import * as bybit from '../venues/bybit/candles';
 
 export type SocketState = 'connecting' | 'live' | 'stalled' | 'retrying';
 
@@ -109,128 +112,10 @@ export interface Protocol {
   inflate?(data: Blob): Promise<string>;
 }
 
-export const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN);
-
-export function chunks<T>(list: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
-}
-
-/**
- * Binance: a bare `/ws` socket and SUBSCRIBE frames. Streams named in the URL
- * path are silently dropped on some networks — the handshake succeeds and
- * nothing is pushed — while a SUBSCRIBE on the bare path is not.
- */
-function binance(urls: string[]): Protocol {
-  let id = 0;
-  return {
-    urls,
-    topic(spec) {
-      const s = spec.symbol.toLowerCase();
-      if (spec.kind === 'kline') return `${s}@kline_${spec.interval}`;
-      return `${s}@${spec.kind === 'trades' ? 'aggTrade' : 'forceOrder'}`;
-    },
-    // Every frame counts against a five-a-second limit, so topics travel in batches.
-    frames: (op, topics) => chunks(topics, 100).map((params) => ({ method: op.toUpperCase(), params, id: ++id })),
-    read(m, emit) {
-      const s = typeof m.s === 'string' ? m.s.toLowerCase() : '';
-      if (m.e === 'kline' && m.k && typeof m.k === 'object') {
-        const k = m.k as Json;
-        emit(`${s}@kline_${k.i}`, {
-          kind: 'kline',
-          openTime: num(k.t),
-          open: num(k.o),
-          high: num(k.h),
-          low: num(k.l),
-          close: num(k.c),
-          volume: num(k.v),
-          buy: num(k.V),
-          lastTradeId: typeof k.L === 'number' ? k.L : -1,
-          closed: k.x === true,
-        });
-      } else if (m.e === 'aggTrade') {
-        emit(`${s}@aggTrade`, { kind: 'trade', time: num(m.T), price: num(m.p), qty: num(m.q), lastTradeId: typeof m.l === 'number' ? m.l : -1 });
-      } else if (m.e === 'forceOrder' && m.o && typeof m.o === 'object') {
-        const o = m.o as Json;
-        // `p` is the order's limit price, set through the book so the position
-        // is certain to close — a percent or more off the market. `ap` is what
-        // it actually filled at, which is where the hit belongs on the chart.
-        const filled = num(o.ap);
-        // A forced SELL closes a long position.
-        emit(`${String(o.s ?? '').toLowerCase()}@forceOrder`, {
-          kind: 'liquidation',
-          time: num(o.T),
-          price: filled > 0 ? filled : num(o.p),
-          qty: num(o.q),
-          long: o.S === 'SELL',
-        });
-      }
-    },
-  };
-}
-
-const BYBIT_INTERVAL: Record<string, string> = {
-  '1m': '1', '5m': '5', '15m': '15', '30m': '30',
-  '1h': '60', '2h': '120', '4h': '240', '6h': '360', '12h': '720',
-  '1d': 'D', '1w': 'W', '1M': 'M',
-};
-
-/**
- * Bybit: a ping every 15 seconds against its 20-second idle timeout. Trades are
- * not folded — its trade ids are strings that cannot be compared with a kline,
- * and its kline already pushes often.
- */
-function bybit(urls: string[]): Protocol {
-  return {
-    urls,
-    topic(spec) {
-      if (spec.kind === 'kline') return `kline.${BYBIT_INTERVAL[spec.interval] ?? spec.interval}.${spec.symbol}`;
-      return `${spec.kind === 'liquidations' ? 'allLiquidation' : 'publicTrade'}.${spec.symbol}`;
-    },
-    // Spot accepts at most ten topics a frame. The id carries the batch back:
-    // Bybit refuses the whole frame over one bad topic and names only that one.
-    frames: (op, topics) => chunks(topics, 10).map((args) => ({ op, args, req_id: args.join(',') })),
-    refused(m) {
-      if (m.op !== 'subscribe' || m.success !== false) return null;
-      const named = /topic:([^\s,]+)/.exec(String(m.ret_msg ?? ''));
-      return { bad: named?.[1] ?? '', batch: typeof m.req_id === 'string' && m.req_id !== '' ? m.req_id.split(',') : [] };
-    },
-    read(m, emit) {
-      const topic = m.topic;
-      if (typeof topic !== 'string') return;
-      if (topic.startsWith('kline.') && Array.isArray(m.data)) {
-        for (const k of m.data as Json[]) {
-          // No trades are folded here, so every kline is taken whole: id 0.
-          emit(topic, { kind: 'kline', openTime: num(k.start), open: num(k.open), high: num(k.high), low: num(k.low), close: num(k.close), volume: num(k.volume), lastTradeId: 0, closed: k.confirm === true });
-        }
-      } else if (topic.startsWith('allLiquidation.') && Array.isArray(m.data)) {
-        for (const l of m.data as Json[]) {
-          // Bybit reports the POSITION side: Buy means a long was liquidated.
-          emit(topic, { kind: 'liquidation', time: num(l.T), price: num(l.p), qty: num(l.v), long: l.S === 'Buy' });
-        }
-      }
-    },
-    heartbeat: { op: 'ping' },
-  };
-}
-
-/**
- * The same stream through the tradoor server, tried last: on networks that
- * block the exchanges' names the server can still reach them. A socket that
- * fails before a word moves to the next address, so the relay is only used
- * where the exchange itself is out of reach.
- */
-export const relay = (socket: string): string[] =>
-  typeof location === 'undefined' ? [] : [`${location.origin.replace(/^http/, 'ws')}/api/relay/ws?venue=${socket}`];
+export { chunks, num, relay };
 
 /** Sockets by name: one per venue, except where an exchange shares or splits them. */
-const PROTOCOLS: Record<string, () => Protocol> = {
-  'binance-spot': () => binance(['wss://stream.binance.com:9443/ws', 'wss://data-stream.binance.vision/ws', ...relay('binance-spot')]),
-  'binance-perp': () => binance(['wss://fstream.binance.com/market/ws', 'wss://fstream.binance.com/ws', ...relay('binance-perp')]),
-  'bybit-spot': () => bybit(['wss://stream.bybit.com/v5/public/spot', ...relay('bybit-spot')]),
-  'bybit-perp': () => bybit(['wss://stream.bybit.com/v5/public/linear', ...relay('bybit-perp')]),
-};
+const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, binance.CANDLES, bybit.CANDLES);
 
 /** The other exchanges' protocols load with the first market that needs one. */
 let more: Promise<typeof import('./streams-more')> | null = null;

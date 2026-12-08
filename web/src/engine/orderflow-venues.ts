@@ -5,15 +5,15 @@
  * of these needs any of this.
  */
 import type { Protocol } from './streams';
-import * as gate from '../venues/gate';
-import * as aster from '../venues/aster';
-import * as htx from '../venues/htx';
-import * as bitfinex from '../venues/bitfinex';
-import * as deribit from '../venues/deribit';
-import * as coinbase from '../venues/coinbase';
-import * as bitstamp from '../venues/bitstamp';
-import * as bingx from '../venues/bingx';
-import * as blofin from '../venues/blofin';
-import * as bitunix from '../venues/bitunix';
+import * as gate from '../venues/gate/flow';
+import * as aster from '../venues/aster/flow';
+import * as htx from '../venues/htx/flow';
+import * as bitfinex from '../venues/bitfinex/flow';
+import * as deribit from '../venues/deribit/flow';
+import * as coinbase from '../venues/coinbase/flow';
+import * as bitstamp from '../venues/bitstamp/flow';
+import * as bingx from '../venues/bingx/flow';
+import * as blofin from '../venues/blofin/flow';
+import * as bitunix from '../venues/bitunix/flow';
 
 export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, gate.FLOW, aster.FLOW, htx.FLOW, bitfinex.FLOW, deribit.FLOW, coinbase.FLOW, bitstamp.FLOW, bingx.FLOW, blofin.FLOW, bitunix.FLOW);

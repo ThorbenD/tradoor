@@ -12,18 +12,18 @@ import type { MarketRef } from '../lib/markets';
 import type { Range, Row } from './history';
 import type { Protocol } from './streams';
 import type { Ask, Rows } from '../venues/kit';
-import * as gate from '../venues/gate';
-import * as aster from '../venues/aster';
-import * as htx from '../venues/htx';
-import * as bitfinex from '../venues/bitfinex';
-import * as deribit from '../venues/deribit';
-import * as coinbase from '../venues/coinbase';
-import * as bitstamp from '../venues/bitstamp';
-import * as bingx from '../venues/bingx';
-import * as blofin from '../venues/blofin';
-import * as bitunix from '../venues/bitunix';
+import * as gate from '../venues/gate/candles';
+import * as aster from '../venues/aster/candles';
+import * as htx from '../venues/htx/candles';
+import * as bitfinex from '../venues/bitfinex/candles';
+import * as deribit from '../venues/deribit/candles';
+import * as coinbase from '../venues/coinbase/candles';
+import * as bitstamp from '../venues/bitstamp/candles';
+import * as bingx from '../venues/bingx/candles';
+import * as blofin from '../venues/blofin/candles';
+import * as bitunix from '../venues/bitunix/candles';
 
-export { bitunixOpen } from '../venues/bitunix';
+export { bitunixOpen } from '../venues/bitunix/candles';
 
 export const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, gate.CANDLES, aster.CANDLES, htx.CANDLES, bitfinex.CANDLES, deribit.CANDLES, coinbase.CANDLES, bitstamp.CANDLES, bingx.CANDLES, blofin.CANDLES, bitunix.CANDLES);
 

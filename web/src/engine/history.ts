@@ -14,6 +14,9 @@ import { emptyCols, KEYS } from './cols';
 import { INTERVALS, lacksUtc, marketInterval } from './intervals';
 import { block, isBlocked, reached } from './reach';
 import { isBinance, quietUntil, throttled, throttledError } from '../lib/binance-quiet';
+import type { Rows } from '../venues/kit';
+import * as binance from '../venues/binance/candles';
+import * as bybit from '../venues/bybit/candles';
 
 export interface Cols {
   time: Float64Array;
@@ -102,14 +105,8 @@ export const intervalMs = (interval: string): number => FIXED[interval] ?? 30 * 
 
 // ---------------------------------------------------------------- exchange REST
 
-const BINANCE_SPOT = ['https://api.binance.com', 'https://data-api.binance.vision'];
-let binanceSpotHost = 0;
-
-const BYBIT_INTERVAL: Record<string, string> = {
-  '1m': '1', '5m': '5', '15m': '15', '30m': '30',
-  '1h': '60', '2h': '120', '4h': '240', '6h': '360', '12h': '720',
-  '1d': 'D', '1w': 'W', '1M': 'M',
-};
+/** Binance's and Bybit's candle pages, from their modules (venues/); the others' load with their first market. */
+const ROWS: Record<string, Rows> = { binance: binance.rows, bybit: bybit.rows };
 
 /** Bars one request returns at most, per venue. */
 const PAGE_LIMIT: Partial<Record<Venue, number>> = {
@@ -223,20 +220,6 @@ export async function getJson(url: string): Promise<unknown> {
   }
 }
 
-/** api.binance.com is unreachable from some networks; its market-data mirror is not. */
-async function binanceSpot(query: string): Promise<unknown> {
-  for (let i = 0; ; i += 1) {
-    const index = (binanceSpotHost + i) % BINANCE_SPOT.length;
-    try {
-      const body = await getJson(BINANCE_SPOT[index]! + query);
-      binanceSpotHost = index;
-      return body;
-    } catch (e) {
-      if (!(e instanceof TypeError) || i >= BINANCE_SPOT.length - 1) throw e;
-    }
-  }
-}
-
 export type Row = number[];
 export type Range = { start?: number; end?: number };
 
@@ -283,23 +266,9 @@ export async function formingRows(market: string, interval: string, start: numbe
 /** The exchange's klines opening inside the range, oldest first, the forming one included. */
 async function rowsIn(ref: MarketRef, interval: string, range: Range, limit: number): Promise<Row[]> {
   let rows: Row[];
-  if (ref.venue.startsWith('binance')) {
-    const path = ref.venue === 'binance-perp' ? '/fapi/v1/klines' : '/api/v3/klines';
-    let query = `${path}?symbol=${ref.symbol}&interval=${interval}&limit=${limit}`;
-    if (range.start !== undefined) query += `&startTime=${range.start}`;
-    if (range.end !== undefined) query += `&endTime=${range.end}`;
-    const body = ref.venue === 'binance-perp' ? await getJson(`https://fapi.binance.com${query}`) : await binanceSpot(query);
-    if (!Array.isArray(body)) throw new Error('Binance sent an unexpected kline response');
-    rows = (body as unknown[][]).map((r) => [Number(r[0]), Number(r[1]), Number(r[2]), Number(r[3]), Number(r[4]), Number(r[5]), Number(r[9])]);
-  } else if (ref.venue.startsWith('bybit')) {
-    const category = ref.venue === 'bybit-perp' ? 'linear' : 'spot';
-    let url = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${ref.symbol}&interval=${BYBIT_INTERVAL[interval] ?? interval}&limit=${limit}`;
-    if (range.start !== undefined) url += `&start=${range.start}`;
-    if (range.end !== undefined) url += `&end=${range.end}`;
-    const body = (await getJson(url)) as { retCode?: number; retMsg?: string; result?: { list?: string[][] } };
-    if (body.retCode !== 0) throw new Error(body.retMsg || 'Bybit refused the kline request');
-    // Newest first on Bybit.
-    rows = (body.result?.list ?? []).map((r) => r.slice(0, 6).map(Number)).reverse();
+  const own = ROWS[ref.venue.split('-')[0]!];
+  if (own) {
+    rows = await own(ref.venue, ref.symbol, interval, range, limit, getJson, intervalMs(interval));
   } else {
     // The other exchanges' loaders come with the first market on one of them.
     const { venueRows } = await import('./history-venues');
