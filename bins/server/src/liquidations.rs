@@ -671,7 +671,7 @@ async fn insert(pool: &deadpool_postgres::Pool, batch: &mut Vec<(String, Hit)>) 
     if let Err(e) = result {
         tracing::error!(error = %e, rows = rows.len(), "writing liquidations");
     }
-    if let Err(e) = add_minutes(pool, &minutes(&rows)).await {
+    if let Err(e) = add_minutes(pool, &minutes(&rows, now_ms())).await {
         tracing::error!(error = %e, "adding up liquidation minutes");
     }
 }
@@ -685,10 +685,16 @@ pub struct Minute {
     pub short_usd: f64,
 }
 
-/// The hits summed by coin and minute.
-pub fn minutes(rows: &[(String, Hit)]) -> Vec<((String, i64), Minute)> {
+/// How old a hit may arrive and still be added to its minute. Some exchanges send
+/// the day's earlier liquidations again on every reconnect: counted, they would
+/// be counted twice, and the first of them would date the history from hours
+/// before it was kept.
+const LATE_MS: i64 = 10 * 60_000;
+
+/// The hits summed by coin and minute, all but those that arrive late.
+pub fn minutes(rows: &[(String, Hit)], now: i64) -> Vec<((String, i64), Minute)> {
     let mut sums: HashMap<(String, i64), Minute> = HashMap::new();
-    for (ticker, h) in rows {
+    for (ticker, h) in rows.iter().filter(|(_, h)| now - h.time <= LATE_MS) {
         let m = sums.entry((coin_of(ticker).to_string(), h.time - h.time.rem_euclid(60_000))).or_default();
         if h.long {
             m.long_qty += h.qty;
@@ -1086,7 +1092,9 @@ mod tests {
     fn hits_add_up_by_coin_and_minute() {
         let hit = |time: i64, long: bool, qty: f64| Hit { venue: "binance-perp", symbol: "BTCUSDT".into(), time, price: 100.0, qty, long };
         let rows = vec![("BTCUSDT".to_string(), hit(60_001, true, 1.0)), ("BTCUSDC".to_string(), hit(119_999, false, 2.0)), ("BTCUSDT".to_string(), hit(120_000, true, 3.0))];
-        let mut sums = minutes(&rows);
+        let mut sums = minutes(&rows, 120_000);
+        let late = minutes(&rows, 119_999 + LATE_MS);
+        assert!(late.iter().all(|(_, m)| m.long_qty != 1.0) && late.len() == 2, "the hit at 60 001 arrived late: left out");
         sums.sort_by_key(|s| s.0 .1);
         assert_eq!(sums[0], (("BTC".to_string(), 60_000), Minute { long_qty: 1.0, short_qty: 2.0, long_usd: 100.0, short_usd: 200.0 }));
         assert_eq!(sums[1].1.long_qty, 3.0);
