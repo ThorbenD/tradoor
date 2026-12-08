@@ -123,6 +123,80 @@ fn result_list(body: &str) -> Result<Vec<Value>, VenueError> {
     Ok(result.get("list").and_then(Value::as_array).cloned().unwrap_or_default())
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_reply, num, op_subscribe, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::BybitPerp { &["wss://stream.bybit.com/v5/public/linear"] } else { &["wss://stream.bybit.com/v5/public/spot"] }
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        vec![op_subscribe(symbols.iter().map(|s| format!("\"publicTrade.{s}\"")))]
+    }
+
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"op\":\"ping\"}".to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if !frame["topic"].as_str().is_some_and(|t| t.starts_with("publicTrade.")) {
+            return;
+        }
+        let Some(rows) = frame["data"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["s"].as_str(), num(&r["p"]), num(&r["v"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["S"] == "Buy", at: r["T"].as_i64().unwrap_or_default() });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Bybit closes a socket that has not pinged in twenty seconds.
+mod liquidations {
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, secs, number};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { ping: Some((|| r#"{"op":"ping"}"#.into(), secs(15))), silence: secs(60), ..LiquidationFeed::new("bybit-perp", "wss://stream.bybit.com/v5/public/linear", subscribe, parse) };
+
+    /// One topic a frame: Bybit refuses a whole frame over one topic it does not know.
+    fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        tickers.iter().map(|t| json!({ "op": "subscribe", "args": [format!("allLiquidation.{t}")] }).to_string()).collect()
+    }
+
+    /// Bybit's `allLiquidation`: a batch a message. `S` is the side of the position
+    /// that was closed, so `Buy` is a long.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
+        if !v["topic"].as_str().is_some_and(|t| t.starts_with("allLiquidation.")) {
+            return Vec::new();
+        }
+        let Some(rows) = v["data"].as_array() else { return Vec::new() };
+        rows.iter()
+            .filter_map(|l| match (l["s"].as_str(), l["T"].as_i64(), number(&l["p"]), number(&l["v"])) {
+                (Some(symbol), Some(time), Some(price), Some(qty)) if price > 0.0 && qty > 0.0 => {
+                    Some(Hit { venue: "bybit-perp", symbol: symbol.to_string(), time, price, qty, long: l["S"] == "Buy" })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

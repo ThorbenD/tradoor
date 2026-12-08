@@ -203,6 +203,82 @@ pub fn parse_products(venue: Venue, info: &str, tickers: Option<&str>) -> Result
         .collect())
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+/// What another exchange that speaks as this one does borrows.
+pub(crate) use trades as trades_as_binance;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+pub(crate) mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_ping, no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: no_ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::BinancePerp { &["wss://fstream.binance.com/market/ws", "wss://fstream.binance.com/ws"] } else { &["wss://stream.binance.com:9443/ws", "wss://data-stream.binance.vision/ws"] }
+    }
+
+    /// Aster speaks as Binance does, and asks the same way.
+    pub fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        let params: Vec<String> = symbols.iter().map(|s| format!("\"{}@aggTrade\"", s.to_lowercase())).collect();
+        vec![format!("{{\"method\":\"SUBSCRIBE\",\"params\":[{}],\"id\":1}}", params.join(","))]
+    }
+
+    pub fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["e"] != "aggTrade" {
+            return;
+        }
+        let (Some(symbol), Some(price), Some(qty)) = (frame["s"].as_str(), num(&frame["p"]), num(&frame["q"])) else { return };
+        // `m` is whether the BUYER was the maker, so the taker bought when it is false.
+        into.push(Print { symbol, price, qty, buy: frame["m"] == false, at: frame["T"].as_i64().unwrap_or_default() });
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Binance pings every three minutes and drops a socket after a day.
+pub(crate) mod liquidations {
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, number};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed::new("binance-perp", "wss://fstream.binance.com/market/ws", subscribe, parse);
+
+    pub fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        let params: Vec<String> = tickers.iter().map(|t| format!("{}@forceOrder", t.to_lowercase())).collect();
+        vec![json!({ "method": "SUBSCRIBE", "params": params, "id": 1 }).to_string()]
+    }
+
+    /// Binance's `forceOrder`: one order a message. `p` is the limit the order was
+    /// pushed through the book at, a percent or more off the market; `ap` is what
+    /// it filled at, and is the price kept. A forced SELL closes a long.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        force_order(text, "binance-perp")
+    }
+
+    pub fn force_order(text: &str, venue: &'static str) -> Vec<Hit> {
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
+        if v["e"] != "forceOrder" {
+            return Vec::new();
+        }
+        let o = &v["o"];
+        let price = number(&o["ap"]).filter(|p| *p > 0.0).or_else(|| number(&o["p"]));
+        match (o["s"].as_str(), o["T"].as_i64(), price, number(&o["q"])) {
+            (Some(symbol), Some(time), Some(price), Some(qty)) if price > 0.0 && qty > 0.0 => {
+                vec![Hit { venue, symbol: symbol.to_string(), time, price, qty, long: o["S"] == "SELL" }]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

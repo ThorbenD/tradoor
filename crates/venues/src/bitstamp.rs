@@ -50,6 +50,44 @@ pub fn parse_products(venue: Venue, markets: &str, tickers: Option<&str>) -> Res
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://ws.bitstamp.net"]
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"event\":\"bts:subscribe\",\"data\":{{\"channel\":\"live_trades_{s}\"}}}}")).collect()
+    }
+
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"event\":\"bts:heartbeat\"}".to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["event"] != "trade" {
+            return;
+        }
+        let Some(symbol) = frame["channel"].as_str().and_then(|c| c.strip_prefix("live_trades_")) else { return };
+        let d = &frame["data"];
+        let (Some(price), Some(qty)) = (num(&d["price"]), num(&d["amount"])) else { return };
+        // `type` 0 is a buy. Spot's `timestamp` is in seconds and a perpetual's in milliseconds.
+        into.push(Print { symbol, price, qty, buy: d["type"] == 0, at: millis(&d["microtimestamp"]) / 1000 });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

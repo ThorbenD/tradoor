@@ -58,6 +58,38 @@ pub fn parse_perps(instruments: &str, tickers: Option<&str>) -> Result<Vec<Produ
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, Print, TradeFeed};
+    use crate::okx::trades_as_okx as okx;
+    use crate::Venue;
+
+    /// OKX's frames, with BloFin's names: sizes are contracts, as OKX's swaps' are.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe: okx::subscribe, ping: okx::ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://openapi.blofin.com/ws/public"]
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["arg"]["channel"] != "trades" {
+            return;
+        }
+        let Some(rows) = frame["data"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["instId"].as_str(), num(&r["price"]), num(&r["size"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: millis(&r["ts"]) });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

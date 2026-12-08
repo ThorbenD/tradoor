@@ -49,6 +49,46 @@ pub fn parse_perps(pairs: &str, tickers: Option<&str>) -> Result<Vec<Product>, V
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, op_subscribe, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://fapi.bitunix.com/public/"]
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        vec![op_subscribe(symbols.iter().map(|s| format!("{{\"symbol\":\"{s}\",\"ch\":\"trade\"}}")))]
+    }
+
+    /// Bitunix closes a socket that says nothing for a minute; any number is answered.
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"op\":\"ping\",\"ping\":1}".to_string())
+    }
+
+    /// A trade's own time is to the second; the frame's, to the millisecond.
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["ch"] != "trade" {
+            return;
+        }
+        let (Some(symbol), Some(rows)) = (frame["symbol"].as_str(), frame["data"].as_array()) else { return };
+        for r in rows {
+            let (Some(price), Some(qty)) = (num(&r["p"]), num(&r["v"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["s"] == "buy", at: millis(&frame["ts"]) });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -438,7 +438,7 @@ impl Flow {
         let get = |url: String| async move { serde_json::from_str::<Value>(&self.http.get(url).send().await.ok()?.text().await.ok()?).ok() };
         let size = match venue {
             Venue::OkxPerp => {
-                let sizes = crate::liquidations::parse_okx_sizes(&get("https://www.okx.com/api/v5/public/instruments?instType=SWAP".into()).await?);
+                let sizes = tradoor_venues::okx::contract_sizes(&get("https://www.okx.com/api/v5/public/instruments?instType=SWAP".into()).await?);
                 sizes.get(native).copied()
             }
             Venue::GatePerp => contract_of(&get(format!("https://api.gateio.ws/api/v4/futures/usdt/contracts/{native}")).await?, venue),

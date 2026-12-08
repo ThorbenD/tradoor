@@ -80,6 +80,80 @@ pub fn parse_perps(contracts: &str, tickers: Option<&str>) -> Result<Vec<Product
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use serde_json::json;
+
+    use crate::feed::{millis, no_ping, num, Print, TradeFeed};
+    use crate::Venue;
+
+    /// Every frame gzipped, and a ping every few seconds that must be answered.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: no_ping, reply, gzipped: true, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::HtxPerp { &["wss://api.hbdm.com/linear-swap-ws"] } else { &["wss://api.huobi.pro/ws"] }
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"sub\":\"market.{s}.trade.detail\",\"id\":\"{s}\"}}")).collect()
+    }
+
+    /// HTX pings, and closes a socket that does not answer.
+    fn reply(_: Venue, text: &str) -> Option<String> {
+        if !text.starts_with("{\"ping\"") {
+            return None;
+        }
+        let frame: Value = serde_json::from_str(text).ok()?;
+        Some(json!({ "pong": frame.get("ping")? }).to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        let Some(symbol) = frame["ch"].as_str().and_then(|c| c.strip_prefix("market.")).and_then(|c| c.strip_suffix(".trade.detail")) else { return };
+        let Some(rows) = frame["tick"]["data"].as_array() else { return };
+        for r in rows {
+            let (Some(price), Some(qty)) = (num(&r["price"]), num(&r["amount"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["direction"] == "buy", at: millis(&r["ts"]) });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Gzipped frames on the notification socket.
+mod liquidations {
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, secs, number, int, value, hit, coin_of};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { reply, silence: secs(60), gzip: true, ..LiquidationFeed::new("htx-perp", "wss://api.hbdm.com/linear-swap-notification", subscribe, parse) };
+
+    fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        tickers.iter().map(|t| json!({ "op": "sub", "topic": format!("public.{}-USDT.liquidation_orders", coin_of(t)) }).to_string()).collect()
+    }
+
+    /// HTX pings with `{"op":"ping","ts":…}` and closes a socket that does not answer.
+    fn reply(text: &str) -> Option<String> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        (v["op"] == "ping").then(|| json!({ "op": "pong", "ts": v["ts"] }).to_string())
+    }
+
+    /// HTX's liquidation notification: `amount` in coins, a `sell` closes a long.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        let Some(coin) = v["topic"].as_str().and_then(|t| t.strip_prefix("public.")).and_then(|t| t.strip_suffix("-USDT.liquidation_orders")) else { return Vec::new() };
+        v["data"].as_array().into_iter().flatten().filter_map(|d| hit("htx-perp", coin, int(&d["created_at"]), number(&d["price"]), number(&d["amount"]), d["direction"] == "sell")).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

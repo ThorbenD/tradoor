@@ -109,6 +109,46 @@ pub fn parse_klines(body: &str) -> Result<Vec<OwnedKline>, VenueError> {
     Ok(out)
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://api.hyperliquid.xyz/ws"]
+    }
+
+    /// One subscription a market.
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"method\":\"subscribe\",\"subscription\":{{\"type\":\"trades\",\"coin\":\"{s}\"}}}}")).collect()
+    }
+
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"method\":\"ping\"}".to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["channel"] != "trades" {
+            return;
+        }
+        let Some(rows) = frame["data"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["coin"].as_str(), num(&r["px"]), num(&r["sz"])) else { continue };
+            // `B` is the aggressor buying, `A` taking the ask away.
+            into.push(Print { symbol, price, qty, buy: r["side"] == "B", at: r["time"].as_i64().unwrap_or_default() });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

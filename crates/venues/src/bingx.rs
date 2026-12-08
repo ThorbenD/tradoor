@@ -164,6 +164,65 @@ pub fn parse_klines(body: &str) -> Result<Vec<OwnedKline>, VenueError> {
     Ok(out)
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use serde_json::json;
+
+    use crate::feed::{millis, num, Print, TradeFeed};
+    use crate::Venue;
+
+    /// Gzipped frames on both sockets.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply, gzipped: true, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::BingxPerp { &["wss://open-api-swap.bingx.com/swap-market"] } else { &["wss://open-api-ws.bingx.com/market"] }
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"id\":\"{s}\",\"reqType\":\"sub\",\"dataType\":\"{s}@trade\"}}")).collect()
+    }
+
+    /// Its perpetuals close a socket that sends no Pong for half a minute; one
+    /// unasked every fifteen seconds is taken, as is the answer to each Ping.
+    fn ping(venue: Venue) -> Option<String> {
+        (venue == Venue::BingxPerp).then(|| "Pong".to_string())
+    }
+
+    /// Its perpetuals say `Ping`; its spot pings with the time, and wants both back.
+    fn reply(venue: Venue, text: &str) -> Option<String> {
+        if venue == Venue::BingxPerp && text == "Ping" {
+            return Some("Pong".to_string());
+        }
+        if !text.starts_with("{\"ping\"") {
+            return None;
+        }
+        let frame: Value = serde_json::from_str(text).ok()?;
+        if venue == Venue::BingxSpot {
+            return Some(json!({ "pong": frame.get("ping")?, "time": frame.get("time")? }).to_string());
+        }
+        Some(json!({ "pong": frame.get("ping")? }).to_string())
+    }
+
+    /// A perpetual's trades come as a list, a spot pair's one at a time; `m` is a sale.
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if !frame["dataType"].as_str().is_some_and(|t| t.ends_with("@trade")) {
+            return;
+        }
+        let data = &frame["data"];
+        for r in data.as_array().map_or_else(|| std::slice::from_ref(data), Vec::as_slice) {
+            let (Some(symbol), Some(price), Some(qty)) = (r["s"].as_str(), num(&r["p"]), num(&r["q"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["m"] != true, at: millis(&r["T"]) });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

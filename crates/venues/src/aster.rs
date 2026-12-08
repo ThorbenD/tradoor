@@ -20,6 +20,53 @@ pub fn tickers_url(venue: Venue) -> String {
     }
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::binance::trades_as_binance as binance;
+    use crate::feed::{no_reply, Print, TradeFeed};
+    use crate::Venue;
+
+    /// Binance's stream, except that nothing is pushed for a quiet market, so the
+    /// subscriptions are asked for to show the socket is up.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe: binance::subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::AsterPerp { &["wss://fstream.asterdex.com/ws"] } else { &["wss://sstream.asterdex.com/ws"] }
+    }
+
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":0}".to_string())
+    }
+
+    fn read<'a>(venue: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        binance::read(venue, frame, into)
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Asked for as Binance is.
+mod liquidations {
+    use crate::binance::liquidations::{force_order, subscribe};
+    use crate::feed::{Hit, Lookup, LiquidationFeed};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed::new("aster-perp", "wss://fstream.asterdex.com/ws", subscribe, parse);
+
+    /// Aster is a Binance clone down to the stream.
+    fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        force_order(text, "aster-perp")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

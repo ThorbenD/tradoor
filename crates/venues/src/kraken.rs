@@ -105,6 +105,96 @@ pub fn parse_futures(instruments: &str, tickers: Option<&str>) -> Result<Vec<Pro
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_reply, num, quoted, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::KrakenPerp { &["wss://futures.kraken.com/ws/v1"] } else { &["wss://ws.kraken.com/v2"] }
+    }
+
+    fn subscribe(venue: Venue, symbols: &[String]) -> Vec<String> {
+        if venue == Venue::KrakenPerp {
+            vec![format!("{{\"event\":\"subscribe\",\"feed\":\"trade\",\"product_ids\":[{}]}}", quoted(symbols))]
+        } else {
+            vec![format!("{{\"method\":\"subscribe\",\"params\":{{\"channel\":\"trade\",\"symbol\":[{}]}}}}", quoted(symbols))]
+        }
+    }
+
+    fn ping(venue: Venue) -> Option<String> {
+        Some(if venue == Venue::KrakenPerp { "{\"event\":\"ping\"}" } else { "{\"method\":\"ping\"}" }.to_string())
+    }
+
+    fn read<'a>(venue: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if venue == Venue::KrakenSpot {
+            if frame["channel"] != "trade" {
+                return;
+            }
+            let Some(rows) = frame["data"].as_array() else { return };
+            for r in rows {
+                let (Some(symbol), Some(price), Some(qty)) = (r["symbol"].as_str(), num(&r["price"]), num(&r["qty"])) else { continue };
+                into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: 0 });
+            }
+            return;
+        }
+        // One trade a frame, or a snapshot of the last few on subscribing.
+        let rows: Vec<&Value> = match frame["feed"].as_str() {
+            Some("trade") => vec![frame],
+            Some("trade_snapshot") => frame["trades"].as_array().map(|r| r.iter().collect()).unwrap_or_default(),
+            _ => return,
+        };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["product_id"].as_str().or_else(|| frame["product_id"].as_str()), num(&r["price"]), num(&r["qty"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: r["time"].as_i64().unwrap_or_default() });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Typed on the trade feed.
+mod liquidations {
+    use serde_json::json;
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, secs, number, int, value, hit, coin_of};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { silence: secs(120), ..LiquidationFeed::new("kraken-perp", "wss://futures.kraken.com/ws/v1", subscribe, parse) };
+
+    /// Kraken spells bitcoin XBT.
+    fn product(coin: &str) -> String {
+        format!("PF_{}USD", if coin == "BTC" { "XBT" } else { coin })
+    }
+
+    fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        let products: Vec<String> = tickers.iter().map(|t| product(coin_of(t))).collect();
+        vec![json!({ "event": "subscribe", "feed": "trade", "product_ids": products }).to_string(), json!({ "event": "subscribe", "feed": "heartbeat" }).to_string()]
+    }
+
+    /// Kraken's trade feed types each trade; a `liquidation` is the forced order
+    /// taking liquidity, so a `sell` closes a long. Sizes are in coins.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["feed"] != "trade" || v["type"] != "liquidation" {
+            return Vec::new();
+        }
+        let Some(coin) = v["product_id"].as_str().and_then(|p| p.strip_prefix("PF_")).and_then(|p| p.strip_suffix("USD")) else { return Vec::new() };
+        let coin = if coin == "XBT" { "BTC" } else { coin };
+        hit("kraken-perp", coin, int(&v["time"]), number(&v["price"]), number(&v["qty"]), v["side"] == "sell").into_iter().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

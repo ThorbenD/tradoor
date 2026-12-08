@@ -82,6 +82,115 @@ pub fn parse_perps(contracts: &str, tickers: Option<&str>) -> Result<Vec<Product
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, now_secs, num, quoted, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(venue: Venue) -> &'static [&'static str] {
+        if venue == Venue::GatePerp { &["wss://fx-ws.gateio.ws/v4/ws/usdt"] } else { &["wss://api.gateio.ws/ws/v4/"] }
+    }
+
+    fn side(venue: Venue) -> &'static str {
+        if venue == Venue::GatePerp { "futures" } else { "spot" }
+    }
+
+    fn subscribe(venue: Venue, symbols: &[String]) -> Vec<String> {
+        vec![format!("{{\"time\":{},\"channel\":\"{}.trades\",\"event\":\"subscribe\",\"payload\":[{}]}}", now_secs(), side(venue), quoted(symbols))]
+    }
+
+    /// Gate leaves a ping without the time unanswered.
+    fn ping(venue: Venue) -> Option<String> {
+        Some(format!("{{\"time\":{},\"channel\":\"{}.ping\"}}", now_secs(), side(venue)))
+    }
+
+    fn read<'a>(venue: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if venue == Venue::GateSpot {
+            let r = &frame["result"];
+            if frame["channel"] != "spot.trades" || frame["event"] != "update" {
+                return;
+            }
+            let (Some(symbol), Some(price), Some(qty)) = (r["currency_pair"].as_str(), num(&r["price"]), num(&r["amount"])) else { return };
+            into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: millis(&r["create_time_ms"]) });
+            return;
+        }
+        if frame["channel"] != "futures.trades" || frame["event"] != "update" {
+            return;
+        }
+        let Some(rows) = frame["result"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(size)) = (r["contract"].as_str(), num(&r["price"]), r["size"].as_f64()) else { continue };
+            // In contracts; a negative size is a sale. It is the price that is read here.
+            into.push(Print { symbol, price, qty: size.abs(), buy: size > 0.0, at: millis(&r["create_time_ms"]) });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Counted in contracts: the sizes are fetched first.
+mod liquidations {
+    use std::collections::HashMap;
+
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, Prepare, secs, number, int, value, hit, coin_of, now_ms};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { ping: Some((ping, secs(18))), silence: secs(60), prepare: Some(Prepare { url: "https://api.gateio.ws/api/v4/futures/usdt/contracts", read: |v, lookup| lookup.sizes = contract_sizes(v) }), ..LiquidationFeed::new("gate-perp", "wss://fx-ws.gateio.ws/v4/ws/usdt", subscribe, parse) };
+
+    fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        let contracts: Vec<String> = tickers.iter().map(|t| format!("{}_USDT", coin_of(t))).collect();
+        vec![json!({ "time": now_ms() / 1000, "channel": "futures.public_liquidates", "event": "subscribe", "payload": contracts }).to_string()]
+    }
+
+    /// Gate's ping carries the time; one without it is dropped, and so is the socket.
+    fn ping() -> String {
+        json!({ "time": now_ms() / 1000, "channel": "futures.ping" }).to_string()
+    }
+
+    /// Gate's `futures.public_liquidates`: `size` is signed contracts — negative
+    /// is a forced sell, closing a long.
+    pub fn parse(text: &str, lookup: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["channel"] != "futures.public_liquidates" || v["event"] != "update" {
+            return Vec::new();
+        }
+        let items: Vec<&Value> = match &v["result"] {
+            Value::Array(a) => a.iter().collect(),
+            one @ Value::Object(_) => vec![one],
+            _ => Vec::new(),
+        };
+        items
+            .into_iter()
+            .filter_map(|d| {
+                let contract = d["contract"].as_str()?;
+                let coin = contract.strip_suffix("_USDT")?;
+                let size = number(&d["size"])?;
+                let per = lookup.sizes.get(contract)?;
+                // `time_ms` when present; `time` is seconds on some pushes and milliseconds on others.
+                let time = int(&d["time_ms"]).or_else(|| int(&d["time"]).map(|t| if t >= 1_000_000_000_000 { t } else { t * 1000 }));
+                hit("gate-perp", coin, time, number(&d["price"]), Some(size.abs() * per), size < 0.0)
+            })
+            .collect()
+    }
+
+    /// Gate's `quanto_multiplier`, the coins in a contract.
+    pub fn contract_sizes(v: &Value) -> HashMap<String, f64> {
+        v.as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str()?.to_string(), number(&c["quanto_multiplier"])?))).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

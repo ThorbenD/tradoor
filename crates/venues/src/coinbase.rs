@@ -44,6 +44,39 @@ pub fn parse_spot(products: &str, stats: Option<&str>) -> Result<Vec<Product>, V
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_ping, no_reply, num, quoted, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: no_ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://ws-feed.exchange.coinbase.com"]
+    }
+
+    /// The heartbeat is what keeps a socket on a quiet product from looking dead.
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        vec![format!("{{\"type\":\"subscribe\",\"product_ids\":[{}],\"channels\":[\"matches\",\"heartbeat\"]}}", quoted(symbols))]
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["type"] != "match" {
+            return;
+        }
+        let (Some(symbol), Some(price), Some(qty)) = (frame["product_id"].as_str(), num(&frame["price"]), num(&frame["size"])) else { return };
+        // `side` is the maker's, so the taker bought when it is a sell.
+        into.push(Print { symbol, price, qty, buy: frame["side"] == "sell", at: 0 });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

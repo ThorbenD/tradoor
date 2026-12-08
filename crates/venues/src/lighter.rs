@@ -36,6 +36,84 @@ pub fn parse_products(body: &str) -> Result<Vec<Product>, VenueError> {
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{no_ping, no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: no_ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://mainnet.zklighter.elliot.ai/stream"]
+    }
+
+    /// Asked with a slash, answered with a colon.
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"type\":\"subscribe\",\"channel\":\"market_stats/{s}\"}}")).collect()
+    }
+
+    /// Lighter streams the market rather than each trade: the last price is
+    /// there, which is what an alert reads; flow is not followed here.
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        let Some(market) = frame["channel"].as_str().and_then(|c| c.strip_prefix("market_stats:")) else { return };
+        let Some(price) = num(&frame["market_stats"]["last_trade_price"]) else { return };
+        into.push(Print { symbol: market, price, qty: 0.0, buy: false, at: 0 });
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Markets are numbers: they are fetched first.
+mod liquidations {
+    use std::collections::HashMap;
+
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, Prepare, secs, number, int, value, hit, coin_of};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { ping: Some((|| r#"{"type":"ping"}"#.into(), secs(30))), silence: secs(120), prepare: Some(Prepare { url: "https://mainnet.zklighter.elliot.ai/api/v1/orderBooks", read: |v, lookup| lookup.markets = markets(v) }), ..LiquidationFeed::new("lighter-perp", "wss://mainnet.zklighter.elliot.ai/stream", subscribe, parse) };
+
+    fn subscribe(tickers: &[String], lookup: &Lookup) -> Vec<String> {
+        tickers.iter().filter_map(|t| lookup.markets.get(coin_of(t))).map(|id| json!({ "type": "subscribe", "channel": format!("trade/{id}") }).to_string()).collect()
+    }
+
+    /// Lighter's trade channel carries `liquidation_trades` apart from the rest.
+    /// The liquidated account is the taker: a position that was short before is a
+    /// short closed out.
+    pub fn parse(text: &str, lookup: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["type"] != "update/trade" {
+            return Vec::new();
+        }
+        v["liquidation_trades"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let id = t["market_id"].as_u64()? as u32;
+                let coin = lookup.markets.iter().find(|(_, m)| **m == id)?.0.clone();
+                // Milliseconds, or seconds on older pushes.
+                let time = int(&t["timestamp"]).map(|ts| if ts >= 1_000_000_000_000 { ts } else { ts * 1000 });
+                hit("lighter-perp", coin, time, number(&t["price"]), number(&t["size"]), number(&t["taker_position_size_before"]).is_some_and(|p| p > 0.0))
+            })
+            .collect()
+    }
+
+    /// Lighter's perpetual markets by coin.
+    pub fn markets(v: &Value) -> HashMap<String, u32> {
+        v["order_books"].as_array().into_iter().flatten().filter(|o| o["market_type"] == "perp").filter_map(|o| Some((o["symbol"].as_str()?.to_string(), o["market_id"].as_u64()? as u32))).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

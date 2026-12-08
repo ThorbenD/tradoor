@@ -114,6 +114,78 @@ pub fn parse_klines(body: &str) -> Result<Vec<OwnedKline>, VenueError> {
     Ok(out)
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, op_subscribe, Print, TradeFeed};
+    use crate::okx::trades_as_okx as okx;
+    use crate::{Kind, Venue};
+
+    /// Spot and futures on one socket, told apart by `instType`.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: okx::ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://ws.bitget.com/v2/ws/public"]
+    }
+
+    fn subscribe(venue: Venue, symbols: &[String]) -> Vec<String> {
+        let inst = if venue.kind() == Kind::Perp { "USDT-FUTURES" } else { "SPOT" };
+        vec![op_subscribe(symbols.iter().map(|s| format!("{{\"instType\":\"{inst}\",\"channel\":\"trade\",\"instId\":\"{s}\"}}")))]
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["arg"]["channel"] != "trade" {
+            return;
+        }
+        let (Some(symbol), Some(rows)) = (frame["arg"]["instId"].as_str(), frame["data"].as_array()) else { return };
+        for r in rows {
+            let (Some(price), Some(qty)) = (num(&r["price"]), num(&r["size"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: millis(&r["ts"]) });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Every USDT perpetual on one channel of the v3 socket.
+mod liquidations {
+    use serde_json::json;
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, secs, number, int, value, hit};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { ping: Some((|| "ping".into(), secs(25))), silence: secs(90), ..LiquidationFeed::new("bitget-perp", "wss://ws.bitget.com/v3/ws/public", subscribe, parse) };
+
+    fn subscribe(_: &[String], _: &Lookup) -> Vec<String> {
+        vec![json!({ "op": "subscribe", "args": [{ "instType": "usdt-futures", "topic": "liquidation" }] }).to_string()]
+    }
+
+    /// Bitget's `liquidation`: every USDT perpetual; `amount` is in USDT and a
+    /// `buy` closes a long.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["arg"]["topic"] != "liquidation" {
+            return Vec::new();
+        }
+        v["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| {
+                let price = number(&d["price"])?;
+                hit("bitget-perp", d["symbol"].as_str()?, int(&d["ts"]), Some(price), number(&d["amount"]).map(|usd| usd / price), d["side"] == "buy")
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

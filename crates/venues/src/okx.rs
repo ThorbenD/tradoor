@@ -123,6 +123,92 @@ pub fn parse_products(venue: Venue, instruments: &str, tickers: Option<&str>) ->
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+/// What another exchange that speaks as this one does borrows.
+pub(crate) use trades as trades_as_okx;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+pub(crate) mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, op_subscribe, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://ws.okx.com/ws/v5/public"]
+    }
+
+    /// BloFin speaks as OKX does, and asks the same way.
+    pub fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        vec![op_subscribe(symbols.iter().map(|s| format!("{{\"channel\":\"trades\",\"instId\":\"{s}\"}}")))]
+    }
+
+    /// The bare word, as BloFin and Bitget want too: a socket that says nothing
+    /// for thirty seconds is closed.
+    pub fn ping(_: Venue) -> Option<String> {
+        Some("ping".to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["arg"]["channel"] != "trades" {
+            return;
+        }
+        let Some(rows) = frame["data"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["instId"].as_str(), num(&r["px"]), num(&r["sz"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["side"] == "buy", at: millis(&r["ts"]) });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::{contract_sizes, LIQUIDATIONS};
+
+/// Its public liquidation stream (see feed). Every swap on one channel, counted in contracts: the sizes are fetched first.
+mod liquidations {
+    use std::collections::HashMap;
+
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, Prepare, secs, number, int, value, hit};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { ping: Some((|| "ping".into(), secs(25))), silence: secs(90), prepare: Some(Prepare { url: "https://www.okx.com/api/v5/public/instruments?instType=SWAP", read: |v, lookup| lookup.sizes = contract_sizes(v) }), ..LiquidationFeed::new("okx-perp", "wss://ws.okx.com/ws/v5/public", subscribe, parse) };
+
+    /// OKX and Bitget send every market's liquidations on one channel.
+    fn subscribe(_: &[String], _: &Lookup) -> Vec<String> {
+        vec![json!({ "op": "subscribe", "args": [{ "channel": "liquidation-orders", "instType": "SWAP" }] }).to_string()]
+    }
+
+    /// OKX's `liquidation-orders`: every swap, sizes in contracts. A `sell` closes
+    /// a long; `bkPx` is the bankruptcy price. Only USDT swaps, named by coin.
+    pub fn parse(text: &str, lookup: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["arg"]["channel"] != "liquidation-orders" {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for pair in v["data"].as_array().into_iter().flatten() {
+            let Some(inst) = pair["instId"].as_str() else { continue };
+            let (Some(coin), Some(&size)) = (inst.strip_suffix("-USDT-SWAP"), lookup.sizes.get(inst)) else { continue };
+            for d in pair["details"].as_array().into_iter().flatten() {
+                out.extend(hit("okx-perp", coin, int(&d["ts"]), number(&d["bkPx"]), number(&d["sz"]).map(|c| c * size), d["side"] == "sell"));
+            }
+        }
+        out
+    }
+
+    /// OKX linear swaps' `ctVal`, the coins in a contract.
+    pub fn contract_sizes(v: &Value) -> HashMap<String, f64> {
+        v["data"].as_array().into_iter().flatten().filter(|i| i["ctType"] == "linear").filter_map(|i| Some((i["instId"].as_str()?.to_string(), number(&i["ctVal"])?))).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

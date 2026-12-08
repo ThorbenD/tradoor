@@ -47,6 +47,98 @@ pub fn parse_perps(instruments: &str, summaries: &[Option<String>]) -> Result<Ve
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://www.deribit.com/ws/api/v2"]
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        let channels: Vec<String> = symbols.iter().map(|s| format!("\"trades.{s}.100ms\"")).collect();
+        vec![format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"public/subscribe\",\"params\":{{\"channels\":[{}]}}}}", channels.join(","))]
+    }
+
+    fn ping(_: Venue) -> Option<String> {
+        Some("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"public/test\"}".to_string())
+    }
+
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if !frame["params"]["channel"].as_str().is_some_and(|c| c.starts_with("trades.")) {
+            return;
+        }
+        let Some(rows) = frame["params"]["data"].as_array() else { return };
+        for r in rows {
+            let (Some(symbol), Some(price), Some(qty)) = (r["instrument_name"].as_str(), num(&r["price"]), num(&r["amount"])) else { continue };
+            into.push(Print { symbol, price, qty, buy: r["direction"] == "buy", at: millis(&r["timestamp"]) });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). Marked on the trades themselves; its heartbeat wants answers.
+mod liquidations {
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, secs, number, int, value, hit, coin_of};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed { reply, silence: secs(90), ..LiquidationFeed::new("deribit-perp", "wss://www.deribit.com/ws/api/v2", subscribe, parse) };
+
+    fn instruments(tickers: &[String]) -> Vec<String> {
+        tickers.iter().map(|t| coin_of(t)).filter(|c| matches!(*c, "BTC" | "ETH")).map(|c| format!("trades.{c}-PERPETUAL.100ms")).collect()
+    }
+
+    /// Deribit drops a socket that does not answer its heartbeat's test requests.
+    fn subscribe(tickers: &[String], _: &Lookup) -> Vec<String> {
+        vec![
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "public/set_heartbeat", "params": { "interval": 30 } }).to_string(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "public/subscribe", "params": { "channels": instruments(tickers) } }).to_string(),
+        ]
+    }
+
+    fn reply(text: &str) -> Option<String> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        (v["method"] == "heartbeat" && v["params"]["type"] == "test_request").then(|| json!({ "jsonrpc": "2.0", "id": 3, "method": "public/test", "params": {} }).to_string())
+    }
+
+    /// Deribit marks a liquidation on the trade itself: `T` when the taker was
+    /// liquidated, `M` the maker. The perpetual is inverse — `amount` is dollars.
+    /// A taker selling, or a maker on the buy side of a sell, was long.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["method"] != "subscription" {
+            return Vec::new();
+        }
+        v["params"]["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let liquidated = t["liquidation"].as_str()?;
+                let coin = t["instrument_name"].as_str()?.strip_suffix("-PERPETUAL")?;
+                let price = number(&t["price"])?;
+                let sold = t["direction"] == "sell";
+                let long = if liquidated.contains('T') { sold } else { !sold };
+                hit("deribit-perp", coin, int(&t["timestamp"]), Some(price), number(&t["amount"]).map(|usd| usd / price), long)
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

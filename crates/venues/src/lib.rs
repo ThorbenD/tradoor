@@ -17,6 +17,7 @@ pub mod bybit;
 pub mod catalog;
 pub mod coinbase;
 pub mod deribit;
+pub mod feed;
 pub mod gate;
 pub mod htx;
 pub mod hyperliquid;

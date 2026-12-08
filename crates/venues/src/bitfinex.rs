@@ -74,6 +74,84 @@ pub fn parse_products(venue: Venue, pairs: &str, tickers: Option<&str>) -> Resul
     Ok(unique(list))
 }
 
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): addresses, frames, and the trade read from one.
+mod trades {
+    use serde_json::Value;
+
+    use crate::feed::{millis, no_ping, no_reply, num, Print, TradeFeed};
+    use crate::Venue;
+
+    /// Bitfinex allows 25 channels on a connection; a socket's frames are named
+    /// back by the server's `Channels`, which leaves `{symbol, trade}`.
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping: no_ping, reply: no_reply, gzipped: false, most_symbols: 25, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &["wss://api-pub.bitfinex.com/ws/2"]
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().map(|s| format!("{{\"event\":\"subscribe\",\"channel\":\"trades\",\"symbol\":\"{s}\"}}")).collect()
+    }
+
+    /// As `Channels` leaves it: `[id, time, amount, price]`, a negative amount a sale.
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        let t = &frame["trade"];
+        let (Some(symbol), Some(price), Some(amount)) = (frame["symbol"].as_str(), num(&t[3]), t[2].as_f64()) else { return };
+        into.push(Print { symbol, price, qty: amount.abs(), buy: amount > 0.0, at: millis(&t[1]) });
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed). One global feed for every market.
+mod liquidations {
+    use serde_json::{json, Value};
+
+    use crate::feed::{Hit, Lookup, LiquidationFeed, number, int, value, hit, now_ms};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed::new("bitfinex-perp", "wss://api-pub.bitfinex.com/ws/2", subscribe, parse);
+
+    fn subscribe(_: &[String], _: &Lookup) -> Vec<String> {
+        vec![json!({ "event": "subscribe", "channel": "status", "key": "liq:global" }).to_string()]
+    }
+
+    /// Bitfinex's global liquidation feed: `[chan, ["pos", id, mts, _, symbol,
+    /// amount, basePrice, _, isMatch, isMarketSold, _, priceAcquired]]`, or a
+    /// list of those. Only a position's first announcement counts; the snapshot
+    /// sent on subscribing is older than a minute and left out. A positive amount
+    /// was a long. Perpetuals are `tBTCF0:USTF0`.
+    pub fn parse(text: &str, _: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        let Some(payload) = v.get(1) else { return Vec::new() };
+        let rows: Vec<&Value> = match payload.get(0) {
+            Some(Value::Array(_)) => payload.as_array().into_iter().flatten().collect(),
+            Some(Value::String(_)) => vec![payload],
+            _ => Vec::new(),
+        };
+        let now = now_ms();
+        rows.into_iter()
+            .filter(|a| a[0] == "pos" && !truthy(&a[8]) && !truthy(&a[10]) && !truthy(&a[11]))
+            .filter_map(|a| {
+                let coin = a[4].as_str()?.strip_prefix('t')?.strip_suffix("F0:USTF0")?;
+                let amount = number(&a[5])?;
+                let time = int(&a[2]).filter(|t| now - t < 60_000);
+                hit("bitfinex-perp", coin, time, number(&a[6]), Some(amount.abs()), amount > 0.0)
+            })
+            .collect()
+    }
+
+    fn truthy(v: &Value) -> bool {
+        !(v.is_null() || v == &json!(0) || v == &json!(false))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
