@@ -8,7 +8,9 @@
 //! coins' worth, read beside it, carries CoinGecko's figures from one update to
 //! the next — each part moved as its own coins have since. Kept a row a minute
 //! (`market_cap`), it is drawn as candles of any length, from when the
-//! recording began, CoinGecko keeping its own history for paying subscribers.
+//! recording began, CoinGecko keeping its own history for paying subscribers;
+//! the year before it is read once from CoinMarketCap's and DefiLlama's free
+//! daily figures (`read_cap_history`).
 //! The stablecoins' worth, for TOTALES, is read every ten minutes. The VIX is
 //! Cboe's: its daily bars since 1990 from the CSV it publishes, read every
 //! hour, and its delayed quote every minute — the day's own bar until the
@@ -37,6 +39,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
+use tradoor_core::time::{iso_date, parse_iso};
 use tradoor_core::Interval;
 use tradoor_store::now_ms;
 use tradoor_venues::{Product, Venue};
@@ -56,6 +59,13 @@ const COINS: &str = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=
 const STABLECOINS: &str = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&per_page=250&page=1";
 const VIX_HISTORY: &str = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv";
 const VIX_QUOTE: &str = "https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json";
+/// The year before the recording, read once: CoinMarketCap's keyless daily
+/// figures (twelve months back at most) and DefiLlama's stablecoins.
+const CAP_HISTORY: &str = "https://pro-api.coinmarketcap.com/public-api/v1/global-metrics/quotes/historical?interval=daily&count=400&time_start=";
+const STABLE_HISTORY: &str = "https://stablecoins.llama.fi/stablecoincharts/all";
+const USDT_HISTORY: &str = "https://stablecoins.llama.fi/stablecoincharts/all?stablecoin=1";
+/// Days back CoinMarketCap's keyless history is asked from, inside its year.
+const HISTORY_DAYS: i64 = 362;
 
 const READ_EVERY: Duration = Duration::from_secs(60);
 /// Reads between two of the stablecoins' worth, and of the VIX's history.
@@ -173,6 +183,9 @@ impl Indices {
                 if let Err(e) = self.read_vix_history().await {
                     tracing::warn!(error = %e, "reading the VIX's history");
                 }
+                if let Err(e) = self.read_cap_history().await {
+                    tracing::warn!(error = %e, "reading the market cap's year before the recording");
+                }
             }
             if let Err(e) = self.read_vix_quote().await {
                 tracing::warn!(error = %e, "reading the VIX");
@@ -263,15 +276,64 @@ impl Indices {
         self.roll_up(Some(at.div_euclid(HOUR) * HOUR)).await
     }
 
+    /// The days before the recording began, once: while the oldest row is
+    /// younger than the year CoinMarketCap gives, each of its days before the
+    /// first recorded minute, Bitcoin's and Ether's worth from their shares,
+    /// Tether's and the stablecoins' from DefiLlama — each scaled to meet the
+    /// recording where it begins, as these count a few coins otherwise than
+    /// CoinGecko does.
+    async fn read_cap_history(&self) -> anyhow::Result<()> {
+        let client = self.pool.get().await?;
+        let oldest: Option<i64> = client.query_one("SELECT min(at) FROM market_cap", &[]).await?.get(0);
+        if oldest.is_none_or(|at| at < now_ms() - HISTORY_DAYS / 2 * DAY) {
+            return Ok(());
+        }
+        let Some(first) = client.query_opt("SELECT at, total, btc, eth, usdt, stable FROM market_cap WHERE top10 IS NOT NULL ORDER BY at LIMIT 1", &[]).await? else { return Ok(()) };
+        let recorded: i64 = first.get(0);
+        let joint = (Cap { total: first.get(1), btc: first.get(2), eth: first.get(3), usdt: first.get(4), top10: 0.0 }, first.get::<_, Option<f64>>(5));
+        drop(client);
+        let from = (now_ms().div_euclid(DAY) - HISTORY_DAYS) * DAY;
+        let url = format!("{CAP_HISTORY}{}T00:00:00Z", iso_date(from));
+        let (caps, stable, usdt) = tokio::join!(
+            self.text(&url),
+            self.text(STABLE_HISTORY),
+            self.text(USDT_HISTORY)
+        );
+        let days = cap_days(&serde_json::from_str(&caps?)?);
+        let stable = pegged_days(&serde_json::from_str(&stable?)?);
+        let usdt = pegged_days(&serde_json::from_str(&usdt?)?);
+        let days: Vec<(i64, Cap, f64)> =
+            days.into_iter().filter_map(|(at, cap)| Some((at, Cap { usdt: *usdt.get(&at.div_euclid(DAY))?, ..cap }, *stable.get(&at.div_euclid(DAY))?))).collect();
+        let rows = met(days, recorded, joint);
+        let Some(first) = rows.first().map(|r| r.0) else { bail!("no days before the recording in CoinMarketCap's answer") };
+        let col = |f: fn(&(i64, Cap, f64)) -> f64| rows.iter().map(f).collect::<Vec<f64>>();
+        let client = self.pool.get().await?;
+        client
+            .execute(
+                "INSERT INTO market_cap (at, total, btc, eth, usdt, stable)
+                 SELECT * FROM UNNEST($1::bigint[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[]) ON CONFLICT (at) DO NOTHING",
+                &[&rows.iter().map(|r| r.0).collect::<Vec<i64>>(), &col(|r| r.1.total), &col(|r| r.1.btc), &col(|r| r.1.eth), &col(|r| r.1.usdt), &col(|r| r.2)],
+            )
+            .await?;
+        drop(client);
+        self.roll_up_between(first, recorded.div_euclid(HOUR) * HOUR).await?;
+        tracing::info!(days = rows.len(), from = iso_date(first), "read the market cap's year before the recording");
+        Ok(())
+    }
+
     /// Each cap series' hourly bar from the minutes: the hour opening at
     /// `hour`, or every hour since the last rolled up.
     async fn roll_up(&self, hour: Option<i64>) -> anyhow::Result<()> {
-        let client = self.pool.get().await?;
         let from = match hour {
             Some(h) => h,
-            None => client.query_one("SELECT coalesce(max(open_time), 0) FROM index_hour", &[]).await?.get(0),
+            None => self.pool.get().await?.query_one("SELECT coalesce(max(open_time), 0) FROM index_hour", &[]).await?.get(0),
         };
-        let to = hour.map_or(i64::MAX, |h| h + HOUR);
+        self.roll_up_between(from, hour.map_or(i64::MAX, |h| h + HOUR)).await
+    }
+
+    /// Each cap series' hourly bars from the moments from `from` to before `to`.
+    async fn roll_up_between(&self, from: i64, to: i64) -> anyhow::Result<()> {
+        let client = self.pool.get().await?;
         let values = SERIES
             .iter()
             .filter_map(|s| match s.source {
@@ -446,6 +508,66 @@ impl Anchor {
     }
 }
 
+/// A worth has no session to open: each bar opens where the one before
+/// closed, so the days before the recording, one figure each, are bars that
+/// move rather than dashes.
+fn from_last_close(bars: &mut [(i64, f64, f64, f64, f64)]) {
+    for i in 1..bars.len() {
+        let close = bars[i - 1].4;
+        let b = &mut bars[i];
+        b.1 = close;
+        b.2 = b.2.max(close);
+        b.3 = b.3.min(close);
+    }
+}
+
+/// The days before `recorded`, each part scaled by what the recording's first
+/// figures are to the day they fall in (the last before them, if it is not
+/// there): the history meets the recording rather than stepping to it.
+fn met(days: Vec<(i64, Cap, f64)>, recorded: i64, (cap, stable): (Cap, Option<f64>)) -> Vec<(i64, Cap, f64)> {
+    let Some(&(_, then, then_stable)) = days.iter().filter(|d| d.0 <= recorded).next_back() else { return Vec::new() };
+    let ratio = |now: f64, then: f64| if now > 0.0 && then > 0.0 { now / then } else { 1.0 };
+    let r = Cap {
+        total: ratio(cap.total, then.total),
+        btc: ratio(cap.btc, then.btc),
+        eth: ratio(cap.eth, then.eth),
+        usdt: ratio(cap.usdt, then.usdt),
+        top10: 1.0,
+    };
+    let rs = stable.map_or(1.0, |s| ratio(s, then_stable));
+    days.into_iter()
+        .filter(|d| d.0 < recorded)
+        .map(|(at, c, s)| (at, Cap { total: c.total * r.total, btc: c.btc * r.btc, eth: c.eth * r.eth, usdt: c.usdt * r.usdt, top10: 0.0 }, s * rs))
+        .collect()
+}
+
+/// CoinMarketCap's daily figures: each day's total worth, and Bitcoin's and
+/// Ether's from their shares (Tether's is filled in from DefiLlama).
+fn cap_days(v: &Value) -> Vec<(i64, Cap)> {
+    let Some(quotes) = v["data"]["quotes"].as_array() else { return Vec::new() };
+    quotes
+        .iter()
+        .filter_map(|q| {
+            let at = parse_iso(q["timestamp"].as_str()?.get(..19)?)?;
+            let total = q["quote"]["USD"]["total_market_cap"].as_f64().filter(|t| *t > 0.0)?;
+            let share = |key: &str| q[key].as_f64().map(|p| p * total / 100.0);
+            Some((at, Cap { total, btc: share("btc_dominance")?, eth: share("eth_dominance")?, usdt: 0.0, top10: 0.0 }))
+        })
+        .collect()
+}
+
+/// DefiLlama's stablecoin history: dollars in circulation by day since the epoch.
+fn pegged_days(v: &Value) -> HashMap<i64, f64> {
+    let Some(days) = v.as_array() else { return HashMap::new() };
+    days.iter()
+        .filter_map(|d| {
+            let at = d["date"].as_str().and_then(|t| t.parse::<i64>().ok()).or_else(|| d["date"].as_i64())?;
+            let worth = d["totalCirculatingUSD"]["peggedUSD"].as_f64().filter(|w| *w > 0.0)?;
+            Some((at.div_euclid(86_400), worth))
+        })
+        .collect()
+}
+
 #[derive(Debug, PartialEq)]
 struct Bar {
     open_time: i64,
@@ -617,10 +739,14 @@ impl Indices {
             Source::Quoted => client.query(&rolled("index_bar"), &[&from, &to, &s.symbol]).await?,
             Source::Filed => unreachable!("answered from memory above"),
         };
-        let mut bars: Vec<Value> = rows
+        let mut ohlc: Vec<(i64, f64, f64, f64, f64)> = rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4))).collect();
+        if let Source::Cap(_) = s.source {
+            from_last_close(&mut ohlc);
+        }
+        let mut bars: Vec<Value> = ohlc
             .iter()
-            .filter(|r| start.is_none_or(|start| r.get::<_, i64>(0) >= start) && end.is_none_or(|end| r.get::<_, i64>(0) <= end))
-            .map(|r| Value::from(vec![r.get::<_, i64>(0) as f64, s.round(r.get(1)), s.round(r.get(2)), s.round(r.get(3)), s.round(r.get(4)), 0.0]))
+            .filter(|b| start.is_none_or(|start| b.0 >= start) && end.is_none_or(|end| b.0 <= end))
+            .map(|b| Value::from(vec![b.0 as f64, s.round(b.1), s.round(b.2), s.round(b.3), s.round(b.4), 0.0]))
             .collect();
         let keep = limit as usize;
         if start.is_some() {
@@ -698,6 +824,42 @@ pub async fn latest(State(state): State<AppState>, Query(ask): Query<Latest>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_year_before_reads_coinmarketcap_and_defillama() {
+        let caps: Value = serde_json::from_str(
+            r#"{"data": {"quotes": [{"timestamp": "2025-12-10T00:00:00.000Z", "btc_dominance": 60.0, "eth_dominance": 10.0,
+                "quote": {"USD": {"total_market_cap": 2000.0}}}, {"timestamp": "2025-12-11T00:00:00.000Z", "quote": {"USD": {}}}]}}"#,
+        )
+        .unwrap();
+        let days = cap_days(&caps);
+        assert_eq!(days.len(), 1);
+        assert_eq!(days[0].0, parse_iso("2025-12-10").unwrap());
+        assert_eq!((days[0].1.total, days[0].1.btc, days[0].1.eth), (2000.0, 1200.0, 200.0));
+        let pegged: Value = serde_json::from_str(r#"[{"date": "1765324800", "totalCirculatingUSD": {"peggedUSD": 180.5}}, {"date": "1765411200", "totalCirculatingUSD": {}}]"#).unwrap();
+        let pegged = pegged_days(&pegged);
+        assert_eq!(pegged.get(&(parse_iso("2025-12-10").unwrap() / DAY)), Some(&180.5));
+        assert_eq!(pegged.len(), 1);
+    }
+
+    #[test]
+    fn the_year_before_meets_the_recording() {
+        let cap = |total: f64| Cap { total, btc: total / 2.0, eth: total / 10.0, usdt: total / 20.0, top10: 0.0 };
+        let days = vec![(0, cap(100.0), 10.0), (DAY, cap(200.0), 20.0), (2 * DAY, cap(400.0), 40.0)];
+        let joint = (Cap { total: 300.0, btc: 150.0, eth: 30.0, usdt: 15.0, top10: 1.0 }, Some(30.0));
+        let rows = met(days, DAY + HOUR, joint);
+        assert_eq!(rows.len(), 2);
+        let (at, c, s) = rows[1];
+        assert_eq!((at, c.total, c.btc, c.eth, c.usdt, s), (DAY, 300.0, 150.0, 30.0, 15.0, 30.0));
+        assert_eq!((rows[0].1.total, rows[0].1.btc, rows[0].2), (150.0, 75.0, 15.0));
+    }
+
+    #[test]
+    fn a_worth_opens_where_it_last_closed() {
+        let mut bars = vec![(0, 5.0, 5.0, 5.0, 5.0), (1, 7.0, 7.0, 7.0, 7.0), (2, 6.0, 6.5, 5.5, 6.0)];
+        from_last_close(&mut bars);
+        assert_eq!(bars, vec![(0, 5.0, 5.0, 5.0, 5.0), (1, 5.0, 7.0, 5.0, 7.0), (2, 7.0, 7.0, 5.5, 6.0)]);
+    }
 
     #[test]
     fn dates_count_from_the_epoch() {
