@@ -144,6 +144,30 @@ fn points(history: &[Value], field: &str) -> Vec<(i64, f64)> {
     history.iter().filter_map(|p| Some((p["t"].as_i64()? * 1000, num(&p[field])?))).collect()
 }
 
+/// The exchanges whose liquidations the server follows (liquidations.rs VENUES).
+const FOLLOWED: [&str; 11] = ["binance", "bybit", "okx", "bitget", "gate", "huobi", "bitfinex", "lighter", "aster", "deribit", "kraken"];
+
+/// Binance's USDT perpetual closes at `step` (a day or an hour) from `from`, time to close.
+async fn binance_closes(http: &reqwest::Client, name: &str, step: i64, from: i64) -> Vec<(i64, f64)> {
+    let interval = if step == DAY { "1d" } else { "1h" };
+    let mut out = Vec::new();
+    let mut start = from;
+    for _ in 0..20 {
+        let url = format!("https://fapi.binance.com/fapi/v1/klines?symbol={name}USDT&interval={interval}&limit=1500&startTime={start}");
+        let Ok(resp) = http.get(&url).send().await else { break };
+        let Ok(text) = resp.text().await else { break };
+        let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(&text) else { break };
+        let page: Vec<(i64, f64)> = rows.iter().filter_map(|r| Some((r[0].as_i64()?, num(&r[4])?))).collect();
+        let Some(&(last, _)) = page.last() else { break };
+        out.extend(page);
+        if rows.len() < 1500 {
+            break;
+        }
+        start = last + step;
+    }
+    out
+}
+
 /// The funding venues, as the server weighs them (funding.rs).
 const FUNDING_VENUES: [OiVenue; 5] = [OiVenue::BinanceUsdt, OiVenue::BybitUsdt, OiVenue::OkxUsdt, OiVenue::Deribit, OiVenue::Hyperliquid];
 
@@ -173,7 +197,11 @@ pub async fn fetch(coins: &[String], out: &Path) -> anyhow::Result<()> {
         };
         // Daily first: the hours' days are then added under it, never over.
         for (interval, step, from) in [("daily", DAY, EPOCH_S), ("1hour", HOUR, now_s - HOURS_KEPT * 3600)] {
-            let price: HashMap<i64, f64> = points(api.history("ohlcv-history", std::slice::from_ref(&priced), interval, from, now_s, false).await?.get(&priced).map_or(&[][..], |h| h), "c").into_iter().collect();
+            let mut price: HashMap<i64, f64> = points(api.history("ohlcv-history", std::slice::from_ref(&priced), interval, from, now_s, false).await?.get(&priced).map_or(&[][..], |h| h), "c").into_iter().collect();
+            // Where the API's prices stop, Binance's own candles reach further back.
+            for (t, c) in binance_closes(&live, &coin.name, step, from * 1000).await {
+                price.entry(t).or_insert(c);
+            }
             let coins_at = |t: i64, usd: f64| price.get(&t).filter(|p| **p > 0.0).map(|p| usd / p);
 
             // Open interest: each venue in coins, Bybit's two sides as one, as the server counts it.
@@ -215,8 +243,9 @@ pub async fn fetch(coins: &[String], out: &Path) -> anyhow::Result<()> {
             }
             keep(&staging, &FUNDING, name, step, sums.into_iter().map(|(t, (r, w))| (t, vec![r / w])).collect())?;
 
-            // Liquidations: every perpetual of the coin, in dollars, and in coins at the price.
-            let symbols: Vec<String> = mine.iter().map(|m| m.symbol.clone()).collect();
+            // Liquidations: the coin's perpetuals on the exchanges the server follows (liquidations.rs),
+            // in dollars, and in coins at the price, so the history runs on into the recording alike.
+            let symbols: Vec<String> = mine.iter().filter(|m| FOLLOWED.iter().any(|f| m.exchange.contains(f))).map(|m| m.symbol.clone()).collect();
             let lq = api.history("liquidation-history", &symbols, interval, from, now_s, true).await?;
             let mut rows: HashMap<i64, Vec<f64>> = HashMap::new();
             for history in lq.values() {
