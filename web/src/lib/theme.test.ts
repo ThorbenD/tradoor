@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { candleStyles } from './theme.ts';
+import { candleStyles, readableOn } from './theme.ts';
 
 Deno.test('the candles as they always were send nothing; each part changed sends its own entry', () => {
   assertEquals(candleStyles({}), '');
@@ -28,4 +28,11 @@ Deno.test('the grid one way only, and a background fading to a second colour', (
   assertEquals(candleStyles({ grid: '1' }), 'chart/grid=,1;chart/gridAxes=0');
   assertEquals(candleStyles({ gridAxes: '1' }), '', 'no grid, no direction');
   assertEquals(candleStyles({ gradient: '1', gradientColor: '#102030' }), 'chart/gradient=#102030,1');
+});
+
+Deno.test('a colour reads on a background when their brightness is apart', () => {
+  assertEquals(readableOn('#FFFFFF', '#FFFFFF'), false);
+  assertEquals(readableOn('#000000', '#FFFFFF'), true);
+  assertEquals(readableOn('#a4c588', '#0f0f0f'), true);
+  assertEquals(readableOn('#283B39', '#0F0F0F'), false);
 });

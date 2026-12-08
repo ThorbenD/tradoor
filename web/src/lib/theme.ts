@@ -34,6 +34,15 @@ export const CHART_THEME: readonly { name: string; value: string }[] = [
   { name: 'study5', value: '#9ae66e' },
 ];
 
+/** Whether a colour stands out from a background: the engine's test (Color::readable_on), brightness 45 apart. */
+export function readableOn(color: string, background: string): boolean {
+  const light = (hex: string) => {
+    const v = parseInt(hex.slice(1, 7), 16);
+    return 0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255);
+  };
+  return Math.abs(light(color) - light(background)) >= 45;
+}
+
 /**
  * The candles' parts, kept with the theme: each part on or off (`1`, `0`), and the
  * borders' and wicks' own colours, the body's where none is set. The page sends them

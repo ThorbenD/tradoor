@@ -2450,8 +2450,8 @@ impl Chart {
             return self.ink(c).with_alpha(255);
         }
         match (line.kind, last) {
-            (LineType::Histogram, Some((_, v))) if v >= 0.0 => self.styles.color(owner, "histogram", self.theme.bull).with_alpha(255),
-            (LineType::Histogram, Some(_)) => self.styles.color(owner, "histogramDown", self.theme.bear).with_alpha(255),
+            (LineType::Histogram, Some((_, v))) if v >= 0.0 => self.styles.color(owner, "histogram", self.theme.study_up).with_alpha(255),
+            (LineType::Histogram, Some(_)) => self.styles.color(owner, "histogramDown", self.theme.study_down).with_alpha(255),
             _ => self.line_color(owner, line, study_index, line_index),
         }
     }
@@ -2633,8 +2633,8 @@ impl Chart {
     /// A script's colour bar by bar: `upcolor` and `downcolor` (1 and 2) are the theme's own.
     fn ink(&self, c: u32) -> Color {
         match c {
-            1 => self.theme.bull,
-            2 => self.theme.bear,
+            1 => self.theme.study_up,
+            2 => self.theme.study_down,
             c => Color::rgba(c),
         }
     }
@@ -3520,7 +3520,7 @@ impl Chart {
         let w = (body * 0.7).max(1.0 / f.dpr);
         let (above, below) = match color {
             Some(c) => (c.with_alpha(0x99), c.with_alpha(0x99)),
-            None => (self.styles.color(owner, "histogram", self.theme.bull.with_alpha(0x80)), self.styles.color(owner, "histogramDown", self.theme.bear.with_alpha(0x80))),
+            None => (self.styles.color(owner, "histogram", self.theme.study_up.with_alpha(0x80)), self.styles.color(owner, "histogramDown", self.theme.study_down.with_alpha(0x80))),
         };
         for (i, v) in values.iter().enumerate().take(i1.saturating_add(1)).skip(i0) {
             let Some(v) = *v else { continue };

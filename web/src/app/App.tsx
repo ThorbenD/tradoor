@@ -14,7 +14,7 @@ import { deviceZone, formatClock, LOCAL_ZONE, offsetMinutes, timeZone, zoneLabel
 import { useDismiss } from '../lib/dismiss';
 import { Icon } from '../lib/icons';
 import { tabTitle } from '../lib/tab-title';
-import { CHART_THEME, FONT_BOLD, FONT_PX, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
+import { CHART_THEME, FONT_BOLD, FONT_PX, readableOn, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
 import { allTimeframes, stepTimeframe, tfLabel, tfName } from '../lib/timeframes';
 import { loadMarks } from '../lib/exchanges';
 import { pageOnlyAlerts, showAlertsPanel, startAlerts, unread } from '../lib/alerts';
@@ -295,6 +295,14 @@ function applyTheme(): void {
   // The marks travel from here so the worker does not carry their artwork, and come a moment after the page.
   void loadMarks().then(({ MARK_ORDER, MARKS, markSpec }) => send({ t: 'marks', list: MARK_ORDER.map((id, index) => ({ index, box: MARKS[id].box, spec: markSpec(MARKS[id]) })) }));
   for (const t of CHART_THEME) createEffect(() => send({ t: 'theme', key: t.name, value: doc.theme[t.name] ?? t.value }));
+  // A study's up and down: the page's where either candle colour is lost on the chart (white on white), else the candles'.
+  createEffect(() => {
+    const chart = (name: string) => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)!.value;
+    const page = (name: string) => doc.theme[name] ?? UI_THEME.find((t) => t.name === name)!.value;
+    const lost = ['bull', 'bear'].some((name) => !readableOn(chart(name), chart('background')));
+    send({ t: 'theme', key: 'studyUp', value: lost ? page('ui.bull') : chart('bull') });
+    send({ t: 'theme', key: 'studyDown', value: lost ? page('ui.bear') : chart('bear') });
+  });
   // The zone's offset, again every minute: daylight saving moves it under a running page.
   createEffect(() => {
     const zone = timeZone();

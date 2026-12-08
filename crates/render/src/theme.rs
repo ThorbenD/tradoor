@@ -38,6 +38,10 @@ pub struct Theme {
     pub tpo: Color,
     pub tpo_outside: Color,
     pub tpo_poc: Color,
+    /// A study's up and down: the candles' as the page sends them, or the
+    /// page's own where the candles' are lost on the chart (white on white).
+    pub study_up: Color,
+    pub study_down: Color,
     pub font_px: f32,
     /// The chart's text in bold: axis, badges, legends drawn on the chart, footprint numbers.
     pub font_bold: bool,
@@ -73,6 +77,8 @@ impl Default for Theme {
             tpo: Color::hex(0x5f9f3a),
             tpo_outside: Color::hex(0x858c86),
             tpo_poc: Color::hex(0xe6f5d3),
+            study_up: Color::hex(0xa4c588),
+            study_down: Color::hex(0xd97161),
             font_px: 11.0,
             font_bold: false,
         }
@@ -106,6 +112,8 @@ impl Theme {
             "border" => &mut self.border,
             "bull" => &mut self.bull,
             "bear" => &mut self.bear,
+            "studyUp" => &mut self.study_up,
+            "studyDown" => &mut self.study_down,
             "ribbonFast" => &mut self.ribbon_fast,
             "ribbonSlow" => &mut self.ribbon_slow,
             "crosshair" => &mut self.crosshair,
@@ -126,6 +134,14 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_study_takes_the_up_and_down_the_page_sends() {
+        let mut t = Theme::default();
+        assert_eq!((t.study_up, t.study_down), (t.bull, t.bear));
+        assert!(t.set("studyUp", "#3fb68b") && t.set("studyDown", "#f0616d"));
+        assert_eq!((t.study_up, t.study_down), (Color::hex(0x3fb68b), Color::hex(0xf0616d)));
+    }
 
     #[test]
     fn bold_text_is_a_switch_and_the_font_size_has_bounds() {
