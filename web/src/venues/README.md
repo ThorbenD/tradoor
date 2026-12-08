@@ -60,7 +60,7 @@ Page (`web/src`):
 6. `engine/intervals.ts`: the bar lengths it lacks (`LACKS`); its own names for
    the rest stay in its `candles.ts`. `engine/history.ts` `RELAYED` if its REST
    answers no browser.
-7. `lib/backtest.ts` (`FEES`), `lib/flow-local.ts` (dollar-quoted only),
+7. `lib/backtest.ts` (`FEES`), `bins/server/src/flow.rs` (`MARKETS`, its BTC market),
    `crates/frost-script/sources/cvdaggregated.frost` (an input, the line, the
    total).
 

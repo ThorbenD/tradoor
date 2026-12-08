@@ -298,10 +298,9 @@ mod tests {
     }
 
     #[test]
-    fn every_venue_but_the_index_and_nado_has_somewhere_to_listen() {
-        // Nado sends compressed frames alone, which this server cannot read (see tradoor_venues::nado).
+    fn every_venue_but_the_index_has_somewhere_to_listen() {
         for venue in Venue::ALL {
-            assert_eq!(stream_urls(venue).is_empty(), matches!(venue, Venue::Index | Venue::NadoPerp), "{}", venue.id());
+            assert_eq!(stream_urls(venue).is_empty(), venue == Venue::Index, "{}", venue.id());
         }
     }
 }

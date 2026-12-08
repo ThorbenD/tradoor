@@ -8,14 +8,23 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::Value;
 use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::http::Uri;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+use tokio_rustls::TlsConnector;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, Uri};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use crate::inflate::{self, Inflating};
+
+/// A socket to an exchange, compressed where it was asked to be (see inflate).
+pub type Socket = WebSocketStream<Inflating<MaybeTlsStream<TcpStream>>>;
 
 /// Names under these are looked up over HTTPS.
 const EXCHANGE_DOMAINS: [&str; 28] = [
@@ -100,8 +109,13 @@ impl Doh {
     }
 
     /// A WebSocket to `url`, its host looked up this way. A `bullet:` address
-    /// (see tradoor_venues::feed::BULLET) is asked for the socket's own first.
-    pub async fn connect_ws(&self, url: &str) -> anyhow::Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
+    /// (see tradoor_venues::feed::BULLET) is asked for the socket's own first;
+    /// a `deflate:` one (feed::DEFLATE) is opened compressed.
+    pub async fn connect_ws(&self, url: &str) -> anyhow::Result<Socket> {
+        let (url, deflate) = match url.strip_prefix(tradoor_venues::feed::DEFLATE) {
+            Some(rest) => (rest, true),
+            None => (url, false),
+        };
         let address;
         let url = match url.strip_prefix(tradoor_venues::feed::BULLET) {
             Some(bullet) => {
@@ -117,16 +131,56 @@ impl Doh {
         let mut last = None;
         for ip in ips {
             match tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(SocketAddr::new(ip, port))).await {
-                Ok(Ok(stream)) => {
-                    let (ws, _) = tokio_tungstenite::client_async_tls_with_config(url, stream, None, None).await?;
-                    return Ok(ws);
-                }
+                Ok(Ok(stream)) => return handshake(url, stream, deflate).await,
                 Ok(Err(e)) => last = Some(e.to_string()),
                 Err(_) => last = Some(format!("connecting to {ip} timed out")),
             }
         }
         anyhow::bail!("could not reach {host}: {}", last.unwrap_or_else(|| "no addresses".into()))
     }
+}
+
+/// A WebSocket to `url`, looked up by the system: for tests on this machine.
+pub async fn connect_plain(url: &str) -> anyhow::Result<Socket> {
+    let uri: Uri = url.parse()?;
+    let host = uri.host().ok_or_else(|| anyhow::anyhow!("{url} has no host"))?;
+    let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
+    handshake(url, TcpStream::connect((host, port)).await?, false).await
+}
+
+/// TLS where the address says so, as the socket library would do it, then
+/// the WebSocket over it, with the compressed reader between where asked.
+async fn handshake(url: &str, stream: TcpStream, deflate: bool) -> anyhow::Result<Socket> {
+    let mut request = url.into_client_request()?;
+    if deflate {
+        request.headers_mut().insert("Sec-WebSocket-Extensions", HeaderValue::from_static(inflate::OFFER));
+    }
+    let stream = if request.uri().scheme_str() == Some("wss") {
+        let host = request.uri().host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_string();
+        let name = ServerName::try_from(host)?;
+        MaybeTlsStream::Rustls(TlsConnector::from(tls()?).connect(name, stream).await?)
+    } else {
+        MaybeTlsStream::Plain(stream)
+    };
+    let (ws, _) = tokio_tungstenite::client_async(request, Inflating::new(stream, deflate)).await?;
+    Ok(ws)
+}
+
+/// The system's root certificates, read once.
+fn tls() -> anyhow::Result<Arc<ClientConfig>> {
+    static CONFIG: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let found = rustls_native_certs::load_native_certs();
+            if !found.errors.is_empty() {
+                tracing::warn!(errors = ?found.errors, "reading the system's root certificates");
+            }
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(found.certs);
+            (!roots.is_empty()).then(|| Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()))
+        })
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("no root certificates on this system"))
 }
 
 impl Doh {

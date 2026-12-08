@@ -133,7 +133,7 @@ async fn session(venue: &LiquidationFeed, url: &str, collector: &Collector, tx: 
     let connect = async {
         match &collector.doh {
             Some(doh) => doh.connect_ws(url).await,
-            None => Ok(tokio_tungstenite::connect_async(url).await?.0),
+            None => crate::dns::connect_plain(url).await,
         }
     };
     let lookup = prepare(venue, collector).await?;

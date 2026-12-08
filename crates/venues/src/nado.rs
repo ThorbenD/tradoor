@@ -1,7 +1,6 @@
 //! Nado perpetuals, named by product number as Lighter's are; prices and
 //! sizes on its socket and candles are integers scaled by 10^18. Its socket
-//! sends compressed frames only, which this server's socket library cannot
-//! read: trades and liquidations are read in the page alone.
+//! opens compressed only (`feed::DEFLATE`).
 
 use std::collections::HashMap;
 
@@ -45,9 +44,120 @@ pub fn parse_perps(symbols: &str, tickers: Option<&str>) -> Result<Vec<Product>,
     Ok(unique(products))
 }
 
+/// Its socket, for trades and liquidations alike; it will not open uncompressed.
+const SOCKET: &str = "deflate:wss://api.prod.nado.xyz/gateway/v1/subscribe";
+
+/// A price or a size Nado scales by 10^18.
+fn x18(v: &Value) -> Option<f64> {
+    crate::feed::number(v).map(|n| n / 1e18)
+}
+
+/// Its times are nanoseconds.
+fn millis(v: &Value) -> Option<i64> {
+    crate::feed::int(v).map(|ns| ns / 1_000_000)
+}
+
+// ---------------------------------------------------------------- trades
+
+pub use trades::TRADES;
+
+/// Its public trade stream (see feed): one request a market, by number.
+mod trades {
+    use std::sync::LazyLock;
+
+    use serde_json::Value;
+
+    use super::{millis, x18, SOCKET};
+    use crate::feed::{no_reply, Print, TradeFeed};
+    use crate::Venue;
+
+    pub const TRADES: TradeFeed = TradeFeed { urls, subscribe, ping, reply: no_reply, gzipped: false, most_symbols: usize::MAX, read };
+
+    fn urls(_: Venue) -> &'static [&'static str] {
+        &[SOCKET]
+    }
+
+    fn subscribe(_: Venue, symbols: &[String]) -> Vec<String> {
+        symbols.iter().filter_map(|s| s.parse::<u32>().ok()).map(|id| format!("{{\"method\":\"subscribe\",\"stream\":{{\"type\":\"trade\",\"product_id\":{id}}},\"id\":{id}}}")).collect()
+    }
+
+    /// It wants a word every thirty seconds.
+    fn ping(_: Venue) -> Option<String> {
+        Some(r#"{"method":"ping","id":0}"#.into())
+    }
+
+    /// Product numbers as names, so a trade can name its market as the others do.
+    static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| (0..4096).map(|n: u32| n.to_string()).collect());
+
+    /// `is_taker_buyer` says the side; the taker's size is the trade's.
+    fn read<'a>(_: Venue, frame: &'a Value, into: &mut Vec<Print<'a>>) {
+        if frame["type"] != "trade" {
+            return;
+        }
+        let Some(symbol) = frame["product_id"].as_u64().and_then(|id| NAMES.get(usize::try_from(id).ok()?)) else { return };
+        let (Some(price), Some(qty)) = (x18(&frame["price"]), x18(&frame["taker_qty"]).map(f64::abs)) else { return };
+        if price > 0.0 && qty > 0.0 {
+            into.push(Print { symbol: symbol.as_str(), price, qty, buy: frame["is_taker_buyer"] == true, at: millis(&frame["timestamp"]).unwrap_or_default() });
+        }
+    }
+}
+
+// ---------------------------------------------------------- liquidations
+
+pub use liquidations::LIQUIDATIONS;
+
+/// Its public liquidation stream (see feed): one subscription carries every
+/// market, named by number, so the numbers are fetched first.
+mod liquidations {
+    use serde_json::Value;
+
+    use super::{millis, x18, SOCKET};
+    use crate::feed::{hit, secs, value, Hit, LiquidationFeed, Lookup, Prepare};
+
+    pub const LIQUIDATIONS: LiquidationFeed = LiquidationFeed {
+        ping: Some((|| r#"{"method":"ping","id":0}"#.into(), secs(30))),
+        prepare: Some(Prepare { url: "https://api.prod.nado.xyz/archive/v2/symbols", read: |v, lookup| lookup.markets = markets(v) }),
+        ..LiquidationFeed::new("nado-perp", SOCKET, subscribe, parse)
+    };
+
+    fn subscribe(_: &[String], _: &Lookup) -> Vec<String> {
+        vec![r#"{"method":"subscribe","stream":{"type":"liquidation","product_id":null},"id":1}"#.into()]
+    }
+
+    /// A positive amount was a long closed out.
+    pub fn parse(text: &str, lookup: &Lookup) -> Vec<Hit> {
+        let v = value(text);
+        if v["type"] != "liquidation" {
+            return Vec::new();
+        }
+        let amount = x18(&v["amount"]).unwrap_or_default();
+        v["product_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| {
+                let id = id.as_u64()? as u32;
+                let coin = lookup.markets.iter().find(|(_, m)| **m == id)?.0.clone();
+                hit("nado-perp", coin, millis(&v["timestamp"]), x18(&v["price"]), Some(amount.abs()), amount > 0.0)
+            })
+            .collect()
+    }
+
+    /// Its live perpetuals' numbers by coin.
+    pub fn markets(v: &Value) -> std::collections::HashMap<String, u32> {
+        v.as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, s)| s["type"] == "perp")
+            .filter_map(|(_, s)| Some((s["symbol"].as_str()?.strip_suffix("-PERP")?.to_string(), s["product_id"].as_u64()? as u32)))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feed::{Hit, Lookup};
 
     // Captured 2026-12-08, trimmed.
     #[test]
@@ -59,5 +169,26 @@ mod tests {
         let p = parse_perps(symbols, Some(tickers)).unwrap();
         assert_eq!(p.iter().map(|p| p.market.as_str()).collect::<Vec<_>>(), ["nado-perp:BTCUSDT"]);
         assert_eq!((p[0].native.as_deref(), p[0].price_decimals, p[0].last_price), (Some("2"), Some(0), Some(47443.0)));
+    }
+
+    // Captured 2026-12-09 from its socket.
+    #[test]
+    fn a_trade_names_its_market_by_number() {
+        let frame: Value = serde_json::from_str(r#"{"type":"trade","timestamp":"1796757731852082957","product_id":2,"price":"47620000000000000000000","taker_qty":"2100000000000000","maker_qty":"2100000000000000","is_taker_buyer":true}"#).unwrap();
+        let mut prints = Vec::new();
+        (TRADES.read)(Venue::NadoPerp, &frame, &mut prints);
+        assert_eq!(prints.len(), 1);
+        let p = prints[0];
+        assert_eq!((p.symbol, p.price, p.buy, p.at), ("2", 47620.0, true, 1796757731852));
+        assert!((p.qty - 0.0021).abs() < 1e-12);
+        assert_eq!((TRADES.subscribe)(Venue::NadoPerp, &["2".into()]), [r#"{"method":"subscribe","stream":{"type":"trade","product_id":2},"id":2}"#]);
+        assert!((TRADES.urls)(Venue::NadoPerp)[0].starts_with(crate::feed::DEFLATE), "it opens compressed only");
+    }
+
+    #[test]
+    fn a_liquidation_is_named_by_coin() {
+        let lookup = Lookup { markets: liquidations::markets(&serde_json::from_str(r#"{"BTC-PERP":{"type":"perp","product_id":2,"symbol":"BTC-PERP"},"USDT0":{"type":"spot","product_id":0,"symbol":"USDT0"}}"#).unwrap()), ..Lookup::default() };
+        let hits = (LIQUIDATIONS.parse)(r#"{"type":"liquidation","timestamp":"1796757731852082957","product_ids":[2],"price":"47000000000000000000000","amount":"-500000000000000000"}"#, &lookup);
+        assert_eq!(hits, [Hit { venue: "nado-perp", symbol: "BTC".into(), time: 1796757731852, price: 47000.0, qty: 0.5, long: false }]);
     }
 }

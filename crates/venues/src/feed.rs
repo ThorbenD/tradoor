@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, okx, poloniex, upbit, woofi, Exchange, Venue};
+use crate::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, nado, okx, poloniex, upbit, woofi, Exchange, Venue};
 
 /// One trade as both readers need it: what it cost, how much, and whether the
 /// aggressor was buying — the taker's side, which is what flow counts.
@@ -84,8 +84,8 @@ pub fn trades(venue: Venue) -> Option<&'static TradeFeed> {
         Exchange::Mexc => &mexc::TRADES,
         Exchange::Woofi => &woofi::TRADES,
         Exchange::Poloniex => &poloniex::TRADES,
-        // Its socket sends only compressed frames, which the server's cannot read.
-        Exchange::Nado | Exchange::Index => return None,
+        Exchange::Nado => &nado::TRADES,
+        Exchange::Index => return None,
     })
 }
 
@@ -116,6 +116,10 @@ pub fn op_subscribe(args: impl IntoIterator<Item = String>) -> String {
 /// An address to POST to for a socket's address, which KuCoin hands out with
 /// a token: `bullet:https://…`. The server's socket connector asks it first.
 pub const BULLET: &str = "bullet:";
+
+/// An address to open compressed (permessage-deflate), which Nado's socket
+/// insists on: `deflate:wss://…`. The server's socket connector reads it.
+pub const DEFLATE: &str = "deflate:";
 
 /// Seconds since 1970, for the exchanges that want the time in a frame.
 pub fn now_secs() -> u64 {
@@ -185,7 +189,7 @@ impl LiquidationFeed {
 /// Every exchange with a public feed of its liquidations, Deribit and Kraken
 /// through trade feeds that mark them. Hyperliquid publishes none. Where a feed
 /// carries every market, the hits are matched to the followed tickers by coin.
-pub const LIQUIDATION_FEEDS: [&LiquidationFeed; 12] = [
+pub const LIQUIDATION_FEEDS: [&LiquidationFeed; 13] = [
     &binance::LIQUIDATIONS,
     &bybit::LIQUIDATIONS,
     &okx::LIQUIDATIONS,
@@ -198,6 +202,7 @@ pub const LIQUIDATION_FEEDS: [&LiquidationFeed; 12] = [
     &deribit::LIQUIDATIONS,
     &kraken::LIQUIDATIONS,
     &poloniex::LIQUIDATIONS,
+    &nado::LIQUIDATIONS,
 ];
 
 pub const fn secs(s: u64) -> Duration {

@@ -11,9 +11,6 @@ import { parseMarket, type Venue } from './markets';
  *  server does not follow the ticker. The server's feed covers every other. */
 export const PERP_VENUES: readonly Venue[] = ['binance-perp', 'bybit-perp', 'okx-perp', 'bitget-perp', 'gate-perp', 'htx-perp', 'bitfinex-perp', 'lighter-perp', 'aster-perp', 'deribit-perp', 'kraken-perp', 'nado-perp', 'poloniex-perp'];
 
-/** Those the server cannot read (Nado's socket wants a compression it lacks): the page listens to them beside its feed. */
-export const BROWSER_ONLY: ReadonlySet<string> = new Set(['nado-perp']);
-
 export interface LiquidationVenue {
   /** A chart venue, or any exchange the server's feed names. */
   venue: Venue | string;

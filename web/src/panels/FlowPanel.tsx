@@ -13,9 +13,7 @@
  * Telegram hears about it — sits under the gear, since it is set once and read
  * every minute after.
  *
- * A reader's own coins the server reads on its first eleven markets; on the
- * other exchanges this browser counts them itself while the panel is open
- * (lib/flow-local), and those rows say so.
+ * The server reads a reader's own coins on every exchange it reads BTC on.
  */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { pointerDrag } from '../lib/drag';
@@ -205,38 +203,9 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
   };
 
   const markets = (): FlowMarket[] => state()?.markets ?? [];
-  // A reader's own coins on the exchanges the server leaves to this browser.
-  const [local, setLocal] = createSignal<FlowMarket[]>([]);
-  const own = () => coins().filter((c) => !fixed(c)).map((c) => c.coin);
-  createEffect(
-    on(
-      () => own().join(),
-      (list) => {
-        if (!list) return setLocal([]);
-        let off: (() => void) | undefined;
-        let gone = false;
-        void import('../lib/flow-local').then((m) => {
-          if (gone) return;
-          off = m.watch(list.split(','));
-          const read = () => setLocal(list.split(',').includes(shown()) ? m.rows(shown()) : []);
-          read();
-          const timer = setInterval(read, 2_000);
-          const stop = off;
-          off = () => {
-            clearInterval(timer);
-            stop();
-          };
-        });
-        onCleanup(() => {
-          gone = true;
-          off?.();
-        });
-      },
-    ),
-  );
-  /** The table's rows: the server's, then this browser's own, in the column's order where one is chosen. */
-  const rows = createMemo((): (FlowMarket & { local?: boolean })[] => {
-    const all = [...markets(), ...local().map((m) => ({ ...m, local: true }))];
+  /** The table's rows, in the column's order where one is chosen. */
+  const rows = createMemo((): FlowMarket[] => {
+    const all = [...markets()];
     const sort = props.panel.sort;
     if (!sort) return all;
     const { by, dir } = sort;
@@ -478,7 +447,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
           {(market) => {
             const m = () => byMarket().get(market) ?? rows()[0]!;
             return (
-              <div class="flow-line" classList={{ local: m().local }} data-tip={m().local ? 'Counted in this browser while this panel is open, kept here a day' : undefined}>
+              <div class="flow-line">
                 <Venue market={market} />
                 <span class={`num r ${tone(m().minute)}`}>{money(m().minute)}</span>
                 <span class={`num r ${tone(m().h1)}`}>{money(m().h1)}</span>

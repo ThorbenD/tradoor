@@ -1658,7 +1658,6 @@ table.venues tr.off td { color: var(--dim); }
 .flow .fl-sort .arrow { flex: none; font-size: .5625rem; color: var(--accent); }
 .flow .flow-line { border-bottom: 1px solid color-mix(in oklab, var(--border) 50%, transparent); }
 /* Counted in this browser, not by the server: an edge says so. */
-.flow .flow-line.local { box-shadow: inset 2px 0 0 color-mix(in oklab, var(--muted) 45%, transparent); }
 .flow .flow-line:last-child { border-bottom: 0; }
 .flow .sym { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .flow .sym .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

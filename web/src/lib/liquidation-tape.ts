@@ -14,7 +14,7 @@ import { StreamHub, type SocketState } from '../engine/streams';
 import { catalog, type LiquidationRow } from './api';
 import { demoHit, demoRate } from './demo';
 import type { ServerVenue } from './liquidation-feed';
-import { BROWSER_ONLY, liquidationVenues, serverTicker, type LiquidationVenue } from './liquidation-venues';
+import { liquidationVenues, serverTicker, type LiquidationVenue } from './liquidation-venues';
 import { parseMarket, symbolOf } from './markets';
 
 /** Tapes keep their own sockets: liquidations are few and the engine thread is busy. */
@@ -85,11 +85,9 @@ function open(market: string): Entry {
 
   const SERVER_STATE: Record<string, VenueStatus> = { connected: 'live', connecting: 'connecting', retrying: 'retrying' };
   const showServerVenues = (list: ServerVenue[]) => {
-    const own = venues().filter((v) => BROWSER_ONLY.has(v.venue));
-    setVenues([...list.map((v) => ({ venue: v.venue, market: `${v.venue}:${ticker}` })), ...own]);
+    setVenues(list.map((v) => ({ venue: v.venue, market: `${v.venue}:${ticker}` })));
     for (const v of list) setStatus(v.venue, SERVER_STATE[v.state] ?? 'connecting');
   };
-  let besideServer = false;
 
   // The server first: one feed for every exchange it follows. Its reader loads with the first tape.
   void import('./liquidation-feed').then(({ followLiquidations }) => {
@@ -103,10 +101,6 @@ function open(market: string): Entry {
         venues: (list) => {
           setFromServer(true);
           showServerVenues(list);
-          if (!besideServer && !closed) {
-            besideServer = true;
-            listenDirectly(BROWSER_ONLY);
-          }
         },
         unavailable: () => {
           if (!closed) listenDirectly();
@@ -115,19 +109,16 @@ function open(market: string): Entry {
     );
   });
 
-  /** Every exchange from the page's own sockets, or only those in `only` beside the server's feed. */
-  const listenDirectly = (only?: ReadonlySet<string>) => void catalog()
+  /** Every exchange from the page's own sockets, when the server's feed is not there. */
+  const listenDirectly = () => void catalog()
     .then(
       (c) => ({ list: liquidationVenues(market, c.products), last: c.byMarket.get(market)?.lastPrice ?? 0 }),
       () => ({ list: liquidationVenues(market, null), last: 0 }),
     )
-    .then(({ list: every, last }) => {
+    .then(({ list, last }) => {
       if (closed) return;
-      const list = only ? every.filter((v) => only.has(v.venue)) : every;
-      setVenues(only ? [...venues().filter((v) => !only.has(v.venue)), ...list] : list);
+      setVenues(list);
       for (const v of list) {
-        // Already heard beside the server's feed, before it went quiet.
-        if (!only && besideServer && BROWSER_ONLY.has(v.venue)) continue;
         const ref = v.market ? parseMarket(v.market) : null;
         if (!ref) {
           setStatus(v.venue, 'unlisted');
@@ -157,7 +148,6 @@ function open(market: string): Entry {
           ),
         );
       }
-      if (only) return;
       // Development only: invented hits spread over the listed exchanges.
       const listed = list.filter((v) => v.market);
       if (demoRate() > 0 && listed.length > 0 && last > 0) {
