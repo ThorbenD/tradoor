@@ -8,6 +8,7 @@ import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show
 import type { DrawingPoint } from '../engine/protocol';
 import type { Drawing } from '../lib/api';
 import {
+  fibSlots,
   isPosition,
   KIND_NAMES,
   parseLevels,
@@ -25,7 +26,7 @@ import {
 } from '../lib/drawing-options';
 import { defaultStyle, factoryStyle, visibleOn, type Style } from '../lib/drawing-style';
 import { useDismiss } from '../lib/dismiss';
-import { ColorField } from './ColorField';
+import { ColorField, joinColor, splitColor } from './ColorField';
 import { PositionTicket } from './PositionTicket';
 import { tl } from '../lib/i18n';
 import { Check, SettingRow, Tabs } from './controls';
@@ -246,25 +247,20 @@ export function DrawingSettings(props: {
             </SettingRow>
           </Show>
 
-          <Show when={kind === 'channel' || kind === 'fib' || kind === 'fibext'}>
+          <Show when={kind === 'fib' || kind === 'fibext'}>
+            <FibStyle style={style()} str={str} num={num} flag={flag} set={set} merge={merge} />
+          </Show>
+          <Show when={kind === 'channel'}>
             <LevelsEditor
               kind={kind}
               raw={style().levels}
-              mainColor={str('color', kind === 'channel' ? '#2962ff' : '#787b86')}
+              mainColor={str('color', '#2962ff')}
               onMainColor={(c) => set('color', c)}
               onChange={(levels) => set('levels', serializeLevels(levels))}
             />
-            <Show when={kind === 'fib' || kind === 'fibext'}>
-              <SettingRow label="Trend line">
-                <LineField color={str('color', '#787b86')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-              </SettingRow>
-              <Check label="Labels" checked={flag('levelLabels', true)} onChange={(v) => set('levelLabels', v)} />
-            </Show>
-            <Show when={kind === 'channel'}>
-              <SettingRow label="Lines">
-                <LineField color={str('color', '#2962ff')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
-              </SettingRow>
-            </Show>
+            <SettingRow label="Lines">
+              <LineField color={str('color', '#2962ff')} width={num('width', 1)} dash={str('dash', 'solid') as Dash} set={set} />
+            </SettingRow>
             <ExtendRow flag={flag} set={set} />
             <SettingRow label="Background">
               <input type="checkbox" checked={flag('fillOn', true)} onChange={(e) => set('fillOn', e.currentTarget.checked)} />
@@ -597,6 +593,196 @@ function ProfileStyle(props: ReadFlags & { kind: string }) {
       </SettingRow>
       <Check label="Labels on price scale" checked={props.flag('scaleLabels', props.kind === 'avprofile')} onChange={(v) => props.set('scaleLabels', v)} />
     </>
+  );
+}
+
+// ---------------------------------------------------------------- fib
+
+const DASHES: { value: Dash; label: string }[] = [
+  { value: 'solid', label: 'Line' },
+  { value: 'dashed', label: 'Dashed line' },
+  { value: 'dotted', label: 'Dotted line' },
+];
+const ACROSS = ['left', 'center', 'right'] as const;
+const DOWN = ['top', 'middle', 'bottom'] as const;
+
+/** A fib's style: its trend line, levels line, extension, 24 levels in two
+ *  columns, one colour for all, background, reverse, labels, text and log levels. */
+function FibStyle(props: {
+  style: Style;
+  str(key: string, fallback?: string): string;
+  num(key: string, fallback: number): number;
+  flag(key: string, fallback?: boolean): boolean;
+  set(key: string, v: string | number | boolean): void;
+  merge(values: Style): void;
+}) {
+  const levels = () => fibSlots(parseLevels(props.style.levels, 'fib'));
+  const setLevels = (list: Level[]) => props.set('levels', serializeLevels(list));
+  const update = (i: number, patch: Partial<Level>) => setLevels(levels().map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const dash = (): Dash => levels().find((l) => l.on)?.dash ?? 'solid';
+  const fill = () => splitColor(props.str('fill', '#2962ff14'));
+  const half = () => Math.ceil(levels().length / 2);
+  const where = (key: string, fallback: string, options: readonly string[]) => (
+    <select class="dinput narrow" value={props.str(key, fallback)} onChange={(e) => props.set(key, e.currentTarget.value)}>
+      <For each={options}>{(o) => <option value={o}>{tl(o[0]!.toUpperCase() + o.slice(1))}</option>}</For>
+    </select>
+  );
+  return (
+    <>
+      <div class="drow">
+        <Check label="Trend line" checked={props.flag('trendOn', true)} onChange={(v) => props.set('trendOn', v)} />
+        <div class="dctl fibctl">
+          <ColorField value={props.str('color', '#787b8670')} onChange={(v) => props.set('color', v)} />
+        </div>
+      </div>
+      <SettingRow label="Levels line">
+        <Picker
+          tip="Thickness"
+          options={[1, 2, 3, 4].map((w) => ({ value: String(w), body: <span class="lineart" style={{ 'border-top-width': `${w}px` }} /> }))}
+          value={String(props.num('width', 1))}
+          onChange={(v) => props.set('width', Number(v))}
+        />
+        <Picker
+          tip="Line style"
+          narrow
+          options={DASHES.map((d) => ({ value: d.value, body: <span class="lineart" style={{ 'border-top-style': d.value }} />, label: d.label }))}
+          value={dash()}
+          onChange={(v) => setLevels(levels().map((l) => ({ ...l, dash: v as Dash })))}
+        />
+      </SettingRow>
+      <ExtendChecks flag={props.flag} set={props.set} />
+      <div class="fiblevels" style={{ 'grid-template-rows': `repeat(${half()}, auto)` }}>
+        <For each={levels()}>
+          {(l, i) => (
+            <div class="dlevel" classList={{ off: !l.on }}>
+              <input type="checkbox" checked={l.on} onChange={(e) => update(i(), { on: e.currentTarget.checked })} />
+              <input
+                class="dinput num"
+                type="number"
+                step="any"
+                value={l.value}
+                onChange={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  if (Number.isFinite(v)) update(i(), { value: v });
+                }}
+              />
+              <ColorField value={l.color || props.str('color', '#787b86')} onChange={(c) => update(i(), { color: c })} />
+            </div>
+          )}
+        </For>
+      </div>
+      <SettingRow label="Use one color">
+        <span class="onecolor">
+          <ColorField value={levels().find((l) => l.on)?.color || '#787b86'} title={tl('Use one color')} onChange={(c) => props.merge({ color: c, levels: serializeLevels(levels().map((l) => ({ ...l, color: c }))) })} />
+        </span>
+      </SettingRow>
+      <div class="drow">
+        <Check label="Background" checked={props.flag('fillOn', true)} onChange={(v) => props.set('fillOn', v)} />
+        <div class="dctl fibctl">
+          <input
+            class="fibfill"
+            type="range"
+            min="0"
+            max="100"
+            data-tip="Background opacity"
+            value={fill().opacity}
+            disabled={!props.flag('fillOn', true)}
+            onInput={(e) => props.set('fill', joinColor(fill().hex, Number(e.currentTarget.value)))}
+          />
+        </div>
+      </div>
+      <Check label="Reverse" checked={props.flag('reverse')} onChange={(v) => props.set('reverse', v)} />
+      <Check label="Prices" checked={props.flag('showPrices', true)} onChange={(v) => props.merge({ showPrices: v, levelLabels: true })} />
+      <div class="drow">
+        <Check label="Levels" checked={props.flag('showLevels', true)} onChange={(v) => props.merge({ showLevels: v, levelLabels: true })} />
+        <div class="dctl fibctl">
+          <select class="dinput" value={props.str('levelsAs', 'values')} onChange={(e) => props.set('levelsAs', e.currentTarget.value)}>
+            <option value="values">{tl('Values')}</option>
+            <option value="percent">{tl('Percents')}</option>
+          </select>
+        </div>
+      </div>
+      <SettingRow label="Labels">
+        {where('labelH', 'left', ACROSS)}
+        {where('labelV', 'top', DOWN)}
+      </SettingRow>
+      <div class="drow">
+        <Check label="Text" checked={props.flag('textOn', true)} onChange={(v) => props.set('textOn', v)} />
+        <div class="dctl fibctl">
+          {where('textH', 'center', ACROSS)}
+          {where('textV', 'middle', DOWN)}
+        </div>
+      </div>
+      <SettingRow label="Font size">
+        <SizeSelect value={props.num('textSize', 11)} onChange={(v) => props.set('textSize', v)} />
+      </SettingRow>
+      <Check label="Fib levels based on log scale" checked={props.flag('logLevels')} onChange={(v) => props.set('logLevels', v)} />
+    </>
+  );
+}
+
+/** A button showing the chosen option, opening the list of them: lines of each width, or each dash. */
+function Picker(props: { tip: string; narrow?: boolean; options: { value: string; body: JSX.Element; label?: string }[]; value: string; onChange(v: string): void }) {
+  const [open, setOpen] = createSignal(false);
+  useDismiss(open, () => setOpen(false));
+  const current = () => props.options.find((o) => o.value === props.value) ?? props.options[0]!;
+  return (
+    <span class="picker" onPointerDown={(e) => e.stopPropagation()}>
+      <button class="dinput pickbtn" classList={{ narrow: props.narrow }} data-tip={tl(props.tip)} onClick={() => setOpen(!open())}>
+        {current().body}
+      </button>
+      <Show when={open()}>
+        <div class="pickmenu">
+          <For each={props.options}>
+            {(o) => (
+              <button
+                classList={{ cur: o.value === props.value }}
+                onClick={() => {
+                  props.onChange(o.value);
+                  setOpen(false);
+                }}
+              >
+                {o.body}
+                <Show when={o.label}>
+                  <span>{tl(o.label!)}</span>
+                </Show>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </span>
+  );
+}
+
+/** Extend: a list of two ticks, lines left and lines right. */
+function ExtendChecks(props: { flag(key: string, fallback?: boolean): boolean; set(key: string, v: boolean): void }) {
+  const [open, setOpen] = createSignal(false);
+  useDismiss(open, () => setOpen(false));
+  const left = () => props.flag('extendLeft');
+  const right = () => props.flag('extendRight');
+  const text = () => (left() ? (right() ? 'Extend both' : 'Extend left') : right() ? 'Extend right' : 'Don\'t extend');
+  return (
+    <SettingRow label="Extend">
+      <span class="picker" onPointerDown={(e) => e.stopPropagation()}>
+        <button class="dinput pickbtn wide" classList={{ open: open() }} onClick={() => setOpen(!open())}>
+          <span>{tl(text())}</span>
+          <span class="caret">{open() ? '▴' : '▾'}</span>
+        </button>
+        <Show when={open()}>
+          <div class="pickmenu">
+            <label class="dcheck">
+              <input type="checkbox" checked={left()} onChange={(e) => props.set('extendLeft', e.currentTarget.checked)} />
+              {tl('Extend lines left')}
+            </label>
+            <label class="dcheck">
+              <input type="checkbox" checked={right()} onChange={(e) => props.set('extendRight', e.currentTarget.checked)} />
+              {tl('Extend lines right')}
+            </label>
+          </div>
+        </Show>
+      </span>
+    </SettingRow>
   );
 }
 

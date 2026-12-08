@@ -89,19 +89,21 @@ const CHANNEL_LEVELS: Level[] = [
   { value: 1.25, on: false, color: '#2962ff', dash: 'solid' },
 ];
 
-const FIB_LEVELS: Level[] = [
-  { value: 0, on: true, color: '#787b86', dash: 'solid' },
-  { value: 0.236, on: true, color: '#f23645', dash: 'solid' },
-  { value: 0.382, on: true, color: '#ff9800', dash: 'solid' },
-  { value: 0.5, on: true, color: '#4caf50', dash: 'solid' },
-  { value: 0.618, on: true, color: '#089981', dash: 'solid' },
-  { value: 0.786, on: true, color: '#00bcd4', dash: 'solid' },
-  { value: 1, on: true, color: '#787b86', dash: 'solid' },
-  { value: 1.618, on: false, color: '#2962ff', dash: 'solid' },
-  { value: 2.618, on: false, color: '#f23645', dash: 'solid' },
-  { value: 3.618, on: false, color: '#9c27b0', dash: 'solid' },
-  { value: 4.236, on: false, color: '#e91e63', dash: 'solid' },
-];
+/** A fib's 24 levels, as the engine has them (`FIB_DEFAULTS`): the usual seven on. */
+const FIB_LEVELS: Level[] = ([
+  [0, true, '#787b86'], [0.236, true, '#f23645'], [0.382, true, '#ff9800'], [0.5, true, '#4caf50'],
+  [0.618, true, '#089981'], [0.65, false, '#ff9800'], [0.786, true, '#00bcd4'], [1, true, '#787b86'],
+  [1.272, false, '#9c27b0'], [1.414, false, '#f23645'], [1.618, false, '#2962ff'], [2, false, '#089981'],
+  [2.272, false, '#ff9800'], [2.414, false, '#4caf50'], [2.618, false, '#f23645'], [3, false, '#00bcd4'],
+  [3.272, false, '#787b86'], [3.414, false, '#2962ff'], [3.618, false, '#9c27b0'], [4, false, '#f23645'],
+  [4.236, false, '#e91e63'], [4.414, false, '#9c27b0'], [4.618, false, '#ff9800'], [4.764, false, '#089981'],
+] as const).map(([value, on, color]) => ({ value, on, color, dash: 'solid' as Dash }));
+
+/** A fib saved with fewer levels, filled up to 24 with the defaults it lacks (off), so each has a slot to set. */
+export function fibSlots(levels: Level[]): Level[] {
+  const more = FIB_LEVELS.filter((d) => !levels.some((l) => l.value === d.value)).map((d) => ({ ...d, on: false }));
+  return [...levels, ...more].slice(0, Math.max(levels.length, FIB_LEVELS.length));
+}
 
 /** An anchored VWAP's bands: a multiple each, the first on. */
 const VWAP_BANDS: Level[] = [

@@ -308,6 +308,36 @@ impl DrawingKind {
     }
 }
 
+/// A fib's 24 levels before anyone changes them: the ratio in thousandths, then
+/// the colour, its top byte 1 for the usual seven drawn. The page's table
+/// (`drawing-options.ts`) is the same.
+const FIB_DEFAULTS: [(u16, u32); 24] = [
+    (0, 0x01_787b86),
+    (236, 0x01_f23645),
+    (382, 0x01_ff9800),
+    (500, 0x01_4caf50),
+    (618, 0x01_089981),
+    (650, 0x00_ff9800),
+    (786, 0x01_00bcd4),
+    (1000, 0x01_787b86),
+    (1272, 0x00_9c27b0),
+    (1414, 0x00_f23645),
+    (1618, 0x00_2962ff),
+    (2000, 0x00_089981),
+    (2272, 0x00_ff9800),
+    (2414, 0x00_4caf50),
+    (2618, 0x00_f23645),
+    (3000, 0x00_00bcd4),
+    (3272, 0x00_787b86),
+    (3414, 0x00_2962ff),
+    (3618, 0x00_9c27b0),
+    (4000, 0x00_f23645),
+    (4236, 0x00_e91e63),
+    (4414, 0x00_9c27b0),
+    (4618, 0x00_ff9800),
+    (4764, 0x00_089981),
+];
+
 pub const FIB_LEVELS: [f64; 7] = [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
 pub const MAX_POINTS: usize = 2000;
 /// A circle's radius on screen, whatever the zoom: it marks a bar, not a range.
@@ -362,6 +392,45 @@ impl Level {
                 Some(Level { value, on, color, dash })
             })
             .collect()
+    }
+}
+
+/// A fib's own settings beyond its levels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FibStyle {
+    /// The dashed line between its two ends, its width and dash.
+    pub trend: bool,
+    pub trend_width: f32,
+    pub trend_dash: Dash,
+    /// Measured from its second end: 0 there, 1 at the first.
+    pub reverse: bool,
+    /// What each level's label shows: its price, its ratio (as a percent or not).
+    pub prices: bool,
+    pub ratios: bool,
+    pub percent: bool,
+    /// Where the level labels sit: 0 left, 1 centre, 2 right; 0 above the line, 1 on it, 2 below.
+    pub label_h: u8,
+    pub label_v: u8,
+    /// The drawing's text, and where it sits in the fib: across, then 0 top, 1 middle, 2 bottom.
+    pub text: bool,
+    pub text_h: u8,
+    pub text_v: u8,
+    /// Levels as ratios of the move's log prices, as a log scale shows them.
+    pub log: bool,
+}
+
+impl Default for FibStyle {
+    fn default() -> Self {
+        Self { trend: true, trend_width: 1.0, trend_dash: Dash::Dashed, reverse: false, prices: true, ratios: true, percent: false, label_h: 0, label_v: 0, text: true, text_h: 1, text_v: 1, log: false }
+    }
+}
+
+/// `left`/`top` 0, `center`/`middle` 1, `right`/`bottom` 2.
+fn place(value: &str) -> u8 {
+    match value.as_bytes().first() {
+        Some(b'c' | b'm') => 1,
+        Some(b'r' | b'b') => 2,
+        _ => 0,
     }
 }
 
@@ -483,6 +552,7 @@ pub struct DrawingStyle {
     pub angle: bool,
     pub levels: Option<Vec<Level>>,
     pub level_labels: Option<bool>,
+    pub fib: FibStyle,
     /// A measure of the price only (`p`) or the time only (`t`); both when unset.
     pub axis: Option<u8>,
     /// An arrow mark drawn at its bar rather than its price: under the low pointing up, over the high pointing down.
@@ -558,6 +628,19 @@ impl DrawingStyle {
             "angle" => self.angle = flag(),
             "levels" => self.levels = Some(Level::parse_list(value)),
             "levelLabels" => self.level_labels = Some(flag()),
+            "trendOn" => self.fib.trend = flag(),
+            "trendWidth" => self.fib.trend_width = size().map_or(1.0, |w| w.min(8.0)),
+            "trendDash" => self.fib.trend_dash = Dash::parse(value),
+            "reverse" => self.fib.reverse = flag(),
+            "showPrices" => self.fib.prices = flag(),
+            "showLevels" => self.fib.ratios = flag(),
+            "levelsAs" => self.fib.percent = value == "percent",
+            "labelH" => self.fib.label_h = place(value),
+            "labelV" => self.fib.label_v = place(value),
+            "textOn" => self.fib.text = flag(),
+            "textH" => self.fib.text_h = place(value),
+            "textV" => self.fib.text_v = place(value),
+            "logLevels" => self.fib.log = flag(),
             "axis" => self.axis = value.bytes().next(),
             "atBar" => self.at_bar = flag(),
             "profitFill" => self.profit_fill = color(),
@@ -640,22 +723,7 @@ impl DrawingStyle {
                 lvl(1.0, true, None, Dash::Solid),
                 lvl(1.25, false, blue, Dash::Solid),
             ],
-            _ => [
-                (0.0, true, 0x787b86),
-                (0.236, true, 0xf23645),
-                (0.382, true, 0xff9800),
-                (0.5, true, 0x4caf50),
-                (0.618, true, 0x089981),
-                (0.786, true, 0x00bcd4),
-                (1.0, true, 0x787b86),
-                (1.618, false, 0x2962ff),
-                (2.618, false, 0xf23645),
-                (3.618, false, 0x9c27b0),
-                (4.236, false, 0xe91e63),
-            ]
-            .into_iter()
-            .map(|(v, on, c)| lvl(v, on, Some(Color::hex(c)), Dash::Solid))
-            .collect(),
+            _ => FIB_DEFAULTS.iter().map(|&(v, c)| lvl(f64::from(v) / 1000.0, c >> 24 == 1, Some(Color::hex(c & 0xff_ffff)), Dash::Solid)).collect(),
         }
     }
 
@@ -773,6 +841,34 @@ impl Profile {
 impl Placed<'_> {
     fn y(&self, price: f64) -> f32 {
         self.scale.y(price) as f32
+    }
+
+    /// A fib's drawn levels, lowest ratio first: each with its height on screen
+    /// and its price. An extension lays its first move off from its third point.
+    fn fib_levels(&self) -> Vec<(Level, f32, f64)> {
+        let style = &self.shape.style;
+        let (Some(&a), Some(&b)) = (self.points.first(), self.points.get(1)) else { return Vec::new() };
+        let ext = self.shape.kind == DrawingKind::FibExt;
+        let o = if ext { self.points.get(2).copied().unwrap_or(a) } else { a };
+        let (p0, p1) = (self.price(0), self.price(1));
+        let op = if ext { self.price(2) } else { p0 };
+        // Reversed: a retracement from its second end, an extension laid off the other way.
+        let (from_y, from_p, rise_y, start, end) = match (style.fib.reverse, ext) {
+            (false, _) => (o.1, op, b.1 - a.1, p0, p1),
+            (true, false) => (b.1, p1, a.1 - b.1, p1, p0),
+            (true, true) => (o.1, op, a.1 - b.1, p1, p0),
+        };
+        let priced = from_p.is_finite() && start.is_finite() && end.is_finite();
+        let log = style.fib.log && priced && from_p > 0.0 && start > 0.0 && end > 0.0;
+        let mut on: Vec<Level> = style.levels_for(self.shape.kind).into_iter().filter(|l| l.on).collect();
+        tradoor_core::sort::insertion_sort_by(&mut on, |p, q| p.value < q.value);
+        on.into_iter()
+            .map(|l| {
+                let price = if log { from_p * ((end / start).ln() * l.value).exp() } else { from_p + (end - start) * l.value };
+                let y = if priced { self.y(price) } else { from_y + rise_y * l.value as f32 };
+                (l, y, price)
+            })
+            .collect()
     }
 
     fn price(&self, i: usize) -> f64 {
@@ -1517,37 +1613,70 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             }
         }
         (DrawingKind::Fib | DrawingKind::FibExt, Some(b), _) => {
-            // An extension measures its first move and lays it off from its third point.
-            let (o, op) = match (kind, c) {
-                (DrawingKind::FibExt, Some(c)) => (c, prices[2]),
-                _ => (a, prices[0]),
-            };
+            let o = if kind == DrawingKind::FibExt { c.unwrap_or(a) } else { a };
+            let fib = style.fib;
             let (left, right) = (a.0.min(b.0).min(o.0), a.0.max(b.0).max(o.0));
             let (x0, x1) = (if ext_left { plot.x } else { left }, if ext_right { plot.right() } else { right });
-            let levels = style.levels_for(kind);
-            let mut on: Vec<&Level> = levels.iter().filter(|l| l.on).collect();
-            tradoor_core::sort::insertion_sort_by(&mut on, |p, q| p.value < q.value);
+            let on = d.fib_levels();
             if let Some(fill) = fill.filter(|_| style.fill_on == Some(true)) {
                 for pair in on.windows(2) {
-                    let y0 = o.1 + (b.1 - a.1) * pair[0].value as f32;
-                    let y1 = o.1 + (b.1 - a.1) * pair[1].value as f32;
-                    frame.rect(x0, y0.min(y1), x1 - x0, (y1 - y0).abs(), pair[0].color.unwrap_or(fill).with_alpha(fill.a));
+                    let (y0, y1) = (pair[0].1, pair[1].1);
+                    frame.rect(x0, y0.min(y1), x1 - x0, (y1 - y0).abs(), pair[0].0.color.unwrap_or(fill).with_alpha(fill.a));
                 }
             }
-            if !d.draft {
-                stroke(frame, a, b, 1.0, color.with_alpha(110), Dash::Dashed);
+            if fib.trend && !d.draft {
+                let tc = if style.color.is_some() { color } else { color.with_alpha(110) };
+                stroke(frame, a, b, fib.trend_width, tc, fib.trend_dash);
                 if kind == DrawingKind::FibExt {
-                    stroke(frame, b, o, 1.0, color.with_alpha(110), Dash::Dashed);
+                    stroke(frame, b, o, fib.trend_width, tc, fib.trend_dash);
                 }
             }
-            for level in on {
-                let y = o.1 + (b.1 - a.1) * level.value as f32;
-                let price = op + (prices[1] - prices[0]) * level.value;
+            let across = |h: u8| match h {
+                1 => ((x0 + x1) / 2.0, Align::Center),
+                2 => (x1 - 4.0, Align::Right),
+                _ => (x0 + 4.0, Align::Left),
+            };
+            let (lx, lalign) = across(fib.label_h);
+            let (dy, lbase) = match fib.label_v {
+                1 => (0.0, Baseline::Middle),
+                2 => (2.0, Baseline::Top),
+                _ => (-2.0, Baseline::Bottom),
+            };
+            let labels = style.level_labels.unwrap_or(true);
+            for (level, y, price) in &on {
                 let c = level.color.unwrap_or(if level.value == 0.0 || level.value == 1.0 { color } else { color.with_alpha(180) });
-                stroke(frame, (x0, y), (x1, y), width, c, if d.draft { Dash::Dashed } else { level.dash });
-                if style.level_labels.unwrap_or(true) {
-                    frame.text(x0 + 4.0, y - 2.0, format!("{}  ({})", trim_level(level.value), format_price(price, digits)), style.text_color.unwrap_or(c), Align::Left, Baseline::Bottom, font, None, Some(plot));
+                stroke(frame, (x0, *y), (x1, *y), width, c, if d.draft { Dash::Dashed } else { level.dash });
+                if !labels || !(fib.ratios || fib.prices) {
+                    continue;
                 }
+                let mut text = String::new();
+                if fib.ratios {
+                    text = trim_level(if fib.percent { level.value * 100.0 } else { level.value });
+                    if fib.percent {
+                        text.push('%');
+                    }
+                }
+                if fib.prices {
+                    let p = format_price(*price, digits);
+                    if text.is_empty() {
+                        text = p;
+                    } else {
+                        text.push_str("  (");
+                        text.push_str(&p);
+                        text.push(')');
+                    }
+                }
+                frame.text(lx, y + dy, text, style.text_color.unwrap_or(c), lalign, lbase, font, None, Some(plot));
+            }
+            if let (true, Some(text), Some(first), Some(last)) = (fib.text, d.shape.label.as_ref().filter(|t| !t.is_empty()), on.first(), on.last()) {
+                let (top, bottom) = (first.1.min(last.1), first.1.max(last.1));
+                let (tx, talign) = across(fib.text_h);
+                let (ty, tbase) = match fib.text_v {
+                    0 => (top - 4.0, Baseline::Bottom),
+                    2 => (bottom + 4.0, Baseline::Top),
+                    _ => ((top + bottom) / 2.0, Baseline::Middle),
+                };
+                label(frame, tx, ty, text.clone(), talign, tbase);
             }
         }
         (DrawingKind::FibTime, Some(b), _) => {
@@ -2026,7 +2155,7 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             if cursor.0 < x0 - 4.0 || cursor.0 > x1 + 4.0 {
                 return f32::INFINITY;
             }
-            style.levels_for(kind).iter().filter(|l| l.on).map(|l| (cursor.1 - (o.1 + (b.1 - a.1) * l.value as f32)).abs()).fold(f32::INFINITY, f32::min)
+            d.fib_levels().iter().map(|(_, y, _)| (cursor.1 - y).abs()).fold(f32::INFINITY, f32::min)
         }
         DrawingKind::Trendline if d.points.len() >= 2 => {
             let (p, q) = extend(d.points[0], d.points[1], plot, ext_left, ext_right);
@@ -2181,6 +2310,9 @@ mod tests {
         let levels = s.levels.unwrap();
         assert_eq!(levels.len(), 2);
         assert_eq!(levels[1], Level { value: 0.5, on: false, color: Some(Color::hex(0x00ff00)), dash: Dash::Dashed });
+        let f = DrawingStyle::from_pairs([("trendOn", "0"), ("trendDash", "dotted"), ("reverse", "1"), ("levelsAs", "percent"), ("labelH", "right"), ("labelV", "middle"), ("textV", "bottom"), ("logLevels", "1")]).fib;
+        assert_eq!((f.trend, f.trend_dash, f.reverse, f.percent, f.label_h, f.label_v, f.text_h, f.text_v, f.log), (false, Dash::Dotted, true, true, 2, 1, 1, 2, true));
+        assert_eq!(DrawingStyle::default().levels_for(DrawingKind::Fib).len(), 24);
         assert_eq!(trim_level(0.618), "0.618");
         assert_eq!(trim_level(1.0), "1");
     }

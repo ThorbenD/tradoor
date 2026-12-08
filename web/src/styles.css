@@ -1119,6 +1119,25 @@ table.venues tr.off td { color: var(--dim); }
 .dlevel .cb { display: inline-flex; width: 16px; }
 .dlevel .dinput.num { width: 78px; }
 .dlevel.off .dinput { opacity: 0.5; }
+.fiblevels { display: grid; grid-auto-flow: column; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.fiblevels .dlevel .dinput.num { width: 64px; }
+.dsettings .drow > .dcheck { flex: 0 0 104px; }
+.fibctl { flex: 1; }
+.onecolor .swatchbtn { background: linear-gradient(135deg, #f23645 50%, #089981 50%) !important; }
+.fibfill { width: 150px; accent-color: var(--primary); }
+.picker { position: relative; display: inline-flex; }
+.pickbtn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 74px; cursor: pointer; }
+.pickbtn.narrow { width: 36px; }
+.pickbtn.narrow + .pickmenu { left: auto; right: 0; min-width: 150px; }
+.pickbtn.wide { justify-content: space-between; width: 172px; text-align: left; }
+.pickbtn .caret { color: var(--muted); font-size: .625rem; }
+.pickbtn.open { border-color: var(--primary); }
+.lineart { display: inline-block; width: 40px; border-top: 1px solid var(--text); }
+.pickbtn.narrow .lineart { width: 16px; }
+.pickmenu { position: absolute; top: 30px; left: 0; z-index: 46; display: flex; flex-direction: column; gap: 2px; min-width: 100%; padding: 4px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 8px 28px #000a; }
+.pickmenu > button { display: flex; align-items: center; gap: 10px; padding: 8px 10px; color: var(--text); white-space: nowrap; }
+.pickmenu > button:hover, .pickmenu > button.cur { background: var(--surface-3); }
+.pickmenu .dcheck { padding: 2px 8px; white-space: nowrap; }
 .dsettings > footer { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
 .dtemplate { position: relative; }
 .dtemplate .menu.up { bottom: 30px; top: auto; left: 0; }
