@@ -546,6 +546,8 @@ const IS_CRAWLER = /bot\b|crawler|spider|slurp|facebookexternalhit|bingpreview|e
 
 export function App() {
   const [engineError, setEngineError] = createSignal<string | null>(null);
+  /** A Trade panel in the layout, a tab behind another included: nothing pops up over trading. */
+  const trading = () => Object.values(doc.panels).some((p) => p.type === 'trade');
   /** The top bar's two layout menus: the saved and recommended layouts, and the charts on screen. */
   const [topMenu, setTopMenu] = createSignal<'layouts' | 'grid' | null>(null);
   useDismiss(topMenu, () => setTopMenu(null));
@@ -689,11 +691,11 @@ export function App() {
         {(e) => <FormulaEditor id={e.id} seed={e.seed} panelId={e.panelId} />}
       </Show>
       {/* Offered once, and never over a dialog, the phone's menu or the journal. */}
-      <Show when={referralCard() && !promoVisible() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen()}>
+      <Show when={referralCard() && !promoVisible() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !trading()}>
         <ReferralCard />
       </Show>
       {/* A sponsor's card: one at a time with the support card, whichever came first staying. */}
-      <Show when={(!referralCard() || promoVisible()) && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && promo()} keyed>
+      <Show when={(!referralCard() || promoVisible()) && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !trading() && promo()} keyed>
         {(p) => <PromoCard promo={p} />}
       </Show>
       <Toasts />
