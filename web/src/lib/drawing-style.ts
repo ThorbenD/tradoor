@@ -174,4 +174,21 @@ export function defaultStyle(tool: string): Style {
 
 export const hiddenUnits = (style: Style): string[] => (typeof style.hideOn === 'string' && style.hideOn ? style.hideOn.split(',') : []);
 
-export const visibleOn = (style: Style, timeframe: string): boolean => !hiddenUnits(style).includes(timeframe.slice(-1));
+/** The longest timeframe of each unit the range rows offer; a range up to it has no top, so 90m or 2d stay in. */
+export const UNIT_MAX: Record<string, number> = { s: 59, m: 59, h: 24, d: 366, w: 52, M: 12 };
+
+/** The counts of a unit a drawing shows on (`tfRange`, as `h:1-4,m:15-30`): all where none is kept. */
+export function rangeOf(style: Style, unit: string): [number, number] {
+  const kept = typeof style.tfRange === 'string' ? style.tfRange.split(',').find((r) => r.startsWith(`${unit}:`)) : undefined;
+  const [from, to] = (kept?.slice(unit.length + 1).split('-') ?? []).map(Number);
+  return from && to ? [from, to] : [1, UNIT_MAX[unit] ?? 1];
+}
+
+/** Whether a drawing shows on a timeframe (`1h`, `3h`, `15m`): its unit ticked and its count in that unit's range. */
+export const visibleOn = (style: Style, timeframe: string): boolean => {
+  const unit = timeframe.slice(-1);
+  if (hiddenUnits(style).includes(unit)) return false;
+  const n = parseInt(timeframe, 10) || 1;
+  const [from, to] = rangeOf(style, unit);
+  return n >= from && (n <= to || to >= (UNIT_MAX[unit] ?? 1));
+};

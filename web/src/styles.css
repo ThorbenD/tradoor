@@ -1107,6 +1107,9 @@ table.venues tr.off td { color: var(--dim); }
 .dcheck { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--text); cursor: pointer; }
 .dsection { margin-top: 4px; color: var(--dim); font-size: .625rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .dnote { margin: 0; color: var(--dim); font-size: .6875rem; }
+.dvis { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.dvis > :first-child { flex: 0 0 110px; }
+.dvis-quick { display: flex; gap: 8px; margin-top: 8px; }
 .dinput { height: 26px; min-width: 0; width: 120px; padding: 0 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: .75rem; }
 .dinput.narrow { width: 74px; }
 .dinput.when { width: 172px; }

@@ -2,7 +2,7 @@
  *  the level tables (the same defaults the engine draws with), templates and
  *  visibility. Loaded with them, not with the chart. */
 import { readJson, writePref } from './prefs';
-import { forgetLook, hiddenUnits, lookOf, TEMPLATE_KEY, templates, type Style } from './drawing-style';
+import { forgetLook, hiddenUnits, lookOf, UNIT_MAX, TEMPLATE_KEY, templates, type Style } from './drawing-style';
 
 export interface Level {
   value: number;
@@ -194,12 +194,33 @@ export function deleteStyle(kind: string, name: string): void {
 
 /** Timeframe families a drawing can be hidden on, by the timeframe's unit letter. */
 export const VISIBILITY_UNITS: { unit: string; label: string }[] = [
+  { unit: 's', label: 'Seconds' },
   { unit: 'm', label: 'Minutes' },
   { unit: 'h', label: 'Hours' },
   { unit: 'd', label: 'Days' },
   { unit: 'w', label: 'Weeks' },
   { unit: 'M', label: 'Months' },
 ];
+
+/** A unit's range of counts kept: the whole of it drops the entry. */
+export function withRange(style: Style, unit: string, from: number, to: number): Style {
+  const max = UNIT_MAX[unit] ?? 1;
+  const [a, b] = [Math.max(1, Math.min(from, to)), Math.min(max, Math.max(from, to))];
+  const kept = (typeof style.tfRange === 'string' && style.tfRange ? style.tfRange.split(',') : []).filter((r) => !r.startsWith(`${unit}:`));
+  if (a > 1 || b < max) kept.push(`${unit}:${a}-${b}`);
+  return { ...style, tfRange: kept.join(',') };
+}
+
+/** Shown on this one timeframe alone: its unit at its count, every other unit off. */
+export function onlyOn(style: Style, timeframe: string): Style {
+  const unit = timeframe.slice(-1);
+  const n = parseInt(timeframe, 10) || 1;
+  const hidden = VISIBILITY_UNITS.map((u) => u.unit).filter((u) => u !== unit);
+  return { ...withRange({ ...style, tfRange: '' }, unit, n, n), hideOn: hidden.join(',') };
+}
+
+/** Shown on every timeframe again. */
+export const everywhere = (style: Style): Style => ({ ...style, hideOn: '', tfRange: '' });
 
 export function withHidden(style: Style, unit: string, hidden: boolean): Style {
   const set = new Set(hiddenUnits(style));

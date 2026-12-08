@@ -19,16 +19,19 @@ import {
   serializeLevels,
   serializeProfileLine,
   VISIBILITY_UNITS,
+  everywhere,
+  onlyOn,
   withHidden,
+  withRange,
   type Dash,
   type Level,
   type ProfileLine,
 } from '../lib/drawing-options';
-import { defaultStyle, factoryStyle, visibleOn, type Style } from '../lib/drawing-style';
+import { defaultStyle, factoryStyle, hiddenUnits, rangeOf, UNIT_MAX, type Style } from '../lib/drawing-style';
 import { useDismiss } from '../lib/dismiss';
 import { ColorField, joinColor, splitColor } from './ColorField';
 import { PositionTicket } from './PositionTicket';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { Check, SettingRow, Tabs } from './controls';
 
 export interface DrawingPatch {
@@ -54,6 +57,8 @@ export function DrawingSettings(props: {
   points(): DrawingPoint[] | undefined;
   /** The instrument's price decimals: one tick is 10^-precision. */
   precision: number;
+  /** The chart's timeframe now, for "Only on 1h". */
+  timeframe?: string;
   onPreview(patch: DrawingPatch): void;
   /** Saves the drawing; resolves once the server has it. */
   onCommit(patch: DrawingPatch): Promise<void> | void;
@@ -377,8 +382,33 @@ export function DrawingSettings(props: {
         <Show when={tab() === 'visibility'}>
           <p class="dnote">{tl('Show this drawing on timeframes in:')}</p>
           <For each={VISIBILITY_UNITS}>
-            {(u) => <Check label={tl(u.label)} checked={visibleOn(style(), `1${u.unit}`)} onChange={(v) => setStyle(withHidden(style(), u.unit, !v))} />}
+            {(u) => {
+              const on = () => !hiddenUnits(style()).includes(u.unit);
+              const range = () => rangeOf(style(), u.unit);
+              return (
+                <div class="dvis">
+                  <Check label={tl(u.label)} checked={on()} onChange={(v) => setStyle(withHidden(style(), u.unit, !v))} />
+                  <Show when={on()}>
+                    <NumberField value={range()[0]} min={1} max={UNIT_MAX[u.unit]!} onChange={(v) => setStyle(withRange(style(), u.unit, v, Math.max(v, range()[1])))} />
+                    <span class="dnote">–</span>
+                    <NumberField value={range()[1]} min={1} max={UNIT_MAX[u.unit]!} onChange={(v) => setStyle(withRange(style(), u.unit, Math.min(v, range()[0]), v))} />
+                  </Show>
+                </div>
+              );
+            }}
           </For>
+          <div class="dvis-quick">
+            <Show when={props.timeframe}>
+              {(tf) => (
+                <button class="dbtn" onClick={() => setStyle(onlyOn(style(), tf()))}>
+                  {tlf('Only on {0}', tf())}
+                </button>
+              )}
+            </Show>
+            <button class="dbtn" onClick={() => setStyle(everywhere(style()))}>
+              {tl('Every timeframe')}
+            </button>
+          </div>
         </Show>
       </div>
 
