@@ -1,8 +1,8 @@
 // Aggregated Volume
 // One coin's volume on each exchange you tick, added up: one bar for the
-// whole market, perpetuals, spot or both, in coins or dollars. Green where
-// buyers took more than sellers across them, red where sellers did, or one
-// colour. Coinbase is read in dollars, the rest in the chart's quote. Each is
+// whole market, perpetuals, spot or both, in coins or dollars. In the theme's
+// up colour where buyers took more than sellers across them, its down colour
+// where sellers did, or all in the up colour. Coinbase is read in dollars, the rest in the chart's quote. Each is
 // volume("bybit-perp") and the like: copy this to add any market there is.
 pane own
 input kind = "Perp" from "Perp", "Spot", "Both" "Markets"
@@ -49,4 +49,4 @@ fn all(signed) {
 
 total = all(false)
 flow = colour == "Delta" ? all(true) : 0
-histogram(total > 0 ? total : na, "Volume", colour == "Single" or flow >= 0 ? green : red)
+histogram(total > 0 ? total : na, "Volume", colour == "Single" or flow >= 0 ? upcolor : downcolor)

@@ -890,3 +890,14 @@ fn coinbase_premium_is_coinbase_in_dollars_over_binance_in_tether() {
     let eth = run(source("coinbasepremium"), &[2.0, 1.0], &bare, 2).unwrap();
     assert_eq!(eth.wanted, ["coinbase-spot:ETH@USD", "binance-perp:ETH@USDT"]);
 }
+
+#[test]
+fn upcolor_and_downcolor_are_the_themes_own() {
+    let out = check("histogram(close - open, \"H\", close >= open ? upcolor : downcolor)\nhistogram(close, \"Up\", upcolor)").unwrap();
+    let h = out.plots.iter().find(|p| p.title == "H").unwrap();
+    let colours = h.colors.as_ref().expect("bar by bar");
+    assert!(colours.iter().all(|c| *c == crate::compile::UPCOLOR || *c == crate::compile::DOWNCOLOR));
+    assert!(colours.contains(&crate::compile::UPCOLOR) && colours.contains(&crate::compile::DOWNCOLOR));
+    assert_eq!(out.plots.iter().find(|p| p.title == "Up").unwrap().color, Some(crate::compile::UPCOLOR));
+    fails("upcolor = 1\nplot(close, \"C\")", 1, "");
+}

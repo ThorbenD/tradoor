@@ -18,6 +18,7 @@ net = delta(market)
 shorts = (all + net) / 2
 longs = (all - net) / 2
 
-histogram(show == "Both" or show == "Shorts" ? shorts : na, "Shorts", green)
-histogram(show == "Both" or show == "Longs" ? -longs : na, "Longs", red)
-histogram(show == "Net" ? net : na, "Net", net >= 0 ? green : red)
+// No colour named: above zero in the theme's up colour, below in its down colour.
+histogram(show == "Both" or show == "Shorts" ? shorts : na, "Shorts")
+histogram(show == "Both" or show == "Longs" ? -longs : na, "Longs")
+histogram(show == "Net" ? net : na, "Net")

@@ -2428,7 +2428,7 @@ impl Chart {
         self.styles
             .of(owner, line.key)
             .color
-            .or_else(|| line.rgba.map(Color::rgba))
+            .or_else(|| line.rgba.filter(|c| *c > 2).map(Color::rgba))
             .or_else(|| line.color.and_then(|c| self.named_color(c)))
             .unwrap_or(self.theme.study_palette[(study_index + line_index) % self.theme.study_palette.len()])
     }
@@ -2843,7 +2843,8 @@ impl Chart {
                     _ if own.off => {}
                     (LineType::Histogram, _) => {
                         // A formula's histogram in the colour it names, or bar by bar; else above zero and below in the theme's.
-                        let own_colour = (study.kind == StudyKind::Formula).then(|| own.color.or_else(|| line.rgba.map(Color::rgba)).or_else(|| line.color.and_then(Color::parse))).flatten();
+                        // `upcolor` and `downcolor` (1 and 2) are the theme's own: as no colour at all.
+                        let own_colour = (study.kind == StudyKind::Formula).then(|| own.color.or_else(|| line.rgba.filter(|c| *c > 2).map(Color::rgba)).or_else(|| line.color.and_then(Color::parse))).flatten();
                         let bars = line.bar_rgba.as_deref().filter(|_| own.color.is_none());
                         self.paint_histogram(f, &pane.scale, &line.values, i0, i1, body, &study.id, own_colour, bars);
                     }
@@ -3495,6 +3496,8 @@ impl Chart {
             let x = f.snap(self.time.x(i as f64) as f32);
             let ink = match bars.and_then(|b| b.get(i).copied()) {
                 Some(0) => continue,
+                Some(1) => above,
+                Some(2) => below,
                 Some(c) => Color::rgba(c),
                 None if v >= 0.0 => above,
                 None => below,

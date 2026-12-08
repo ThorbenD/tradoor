@@ -245,7 +245,9 @@ const KEEPS: [(&str, usize, usize); 37] = [
 ];
 
 /// The colours a script names, as `0xRRGGBBAA`: the first twelve are the chart's own palette.
-pub const COLOURS: [(&str, u32); 19] = [
+/// `upcolor` and `downcolor` are the theme's, whatever it is: a histogram's bars in them
+/// are drawn as the chart's own (UPCOLOR and DOWNCOLOR stand for them).
+pub const COLOURS: [(&str, u32); 21] = [
     ("green", 0x26a6_9aff),
     ("lime", 0xaafd_35ff),
     ("red", 0xff4d_5fff),
@@ -265,7 +267,11 @@ pub const COLOURS: [(&str, u32); 19] = [
     ("navy", 0x311b_92ff),
     ("olive", 0x8080_00ff),
     ("fuchsia", 0xe040_fbff),
+    ("upcolor", UPCOLOR),
+    ("downcolor", DOWNCOLOR),
 ];
+pub const UPCOLOR: u32 = 1;
+pub const DOWNCOLOR: u32 = 2;
 
 /// What a line, a label and a box are drawn in where no colour is named.
 const BLUE: u32 = 0x2962_ffff;
