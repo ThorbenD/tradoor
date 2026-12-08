@@ -16,6 +16,7 @@ import type { ContractSize } from '../venues/kit';
 import * as kucoin from '../venues/kucoin/contracts';
 import * as mexc from '../venues/mexc/contracts';
 import * as hashkey from '../venues/hashkey/contracts';
+import * as poloniex from '../venues/poloniex/contracts';
 
 const hub = new OrderFlowHub();
 
@@ -396,6 +397,7 @@ const CONTRACT: Partial<Record<Venue, ContractSize>> = {
   'kucoin-perp': kucoin.contractSize,
   'mexc-perp': mexc.contractSize,
   'hashkey-perp': hashkey.contractSize,
+  'poloniex-perp': poloniex.contractSize,
 };
 
 /** The coins in one contract, as an exchange's answer says: 1 if it does not. */

@@ -28,7 +28,7 @@ use crate::dns::Doh;
 /// REST calls a chart makes, by host and exact path — or by a prefix ending
 /// in `/`, where the market is part of the path (Kraken Futures' charts).
 /// Hyperliquid's are POSTs and are not relayed.
-const REST: [(&str, &[&str]); 29] = [
+const REST: [(&str, &[&str]); 30] = [
     // `depth`: the order book a DOM lays the stream's changes over. `fundingRate` and the
     // others' funding histories: what a backtest pays on a perpetual.
     ("api.binance.com", &["/api/v3/klines", "/api/v3/ping", "/api/v3/depth"]),
@@ -70,6 +70,8 @@ const REST: [(&str, &[&str]); 29] = [
     // Answers no page. `detail`: the coins in a contract.
     ("contract.mexc.com", &["/api/v1/contract/kline/", "/api/v1/contract/detail"]),
     ("api.orderly.org", &["/v1/tv/history"]),
+    // Answers no page. `allInstruments`: the coins in a contract.
+    ("api.poloniex.com", &["/markets/", "/v3/market/candles", "/v3/market/allInstruments"]),
 ];
 /// The relayed calls that are POSTs, by host and path, and what their body
 /// must start with: Nado's candles, which refuse a page's own POST.
@@ -125,6 +127,8 @@ fn stream_url(venue: &str) -> Option<&'static str> {
         "hashkey-spot" | "hashkey-perp" => "wss://stream-glb.hashkey.com/quote/ws/v1",
         "mexc-perp" => "wss://contract.mexc.com/edge",
         "woofi-perp" => "wss://ws-evm.orderly.org/ws/stream/tradoor",
+        "poloniex-spot" => "wss://ws.poloniex.com/ws/public",
+        "poloniex-perp" => "wss://ws.poloniex.com/ws/v3/public",
         _ => return None,
     })
 }
@@ -361,6 +365,10 @@ mod tests {
         assert!(!allowed_post(&nado, br#"{"orders":{"sender":"0x"}}"#), "only candles");
         assert!(!allowed_post(&reqwest::Url::parse("https://api.prod.nado.xyz/gateway/v1/execute").unwrap(), br#"{"candlesticks":{}}"#));
         assert_eq!(stream_url("kucoin-perp"), Some("bullet:https://api-futures.kucoin.com/api/v1/bullet-public"));
+        assert!(ok("https://api.poloniex.com/markets/BTC_USDT/candles?interval=MINUTE_1&limit=500"));
+        assert!(ok("https://api.poloniex.com/v3/market/candles?symbol=BTC_USDT_PERP&interval=HOUR_1"));
+        assert!(!ok("https://api.poloniex.com/accounts/balances"), "nothing of an account's");
+        assert_eq!(stream_url("poloniex-perp"), Some("wss://ws.poloniex.com/ws/v3/public"));
         assert!(ok("https://open-api.bingx.com/openApi/spot/v2/market/kline?symbol=BTC-USDT&interval=1h&limit=1000"));
         assert!(!ok("https://open-api.bingx.com/openApi/swap/v2/user/balance"), "nothing of an account's");
         assert!(ok("https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=BTC-USDT-SWAP"));

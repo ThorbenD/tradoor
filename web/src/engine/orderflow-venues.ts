@@ -23,5 +23,6 @@ import * as hashkey from '../venues/hashkey/flow';
 import * as mexc from '../venues/mexc/flow';
 import * as woofi from '../venues/woofi/flow';
 import * as nado from '../venues/nado/flow';
+import * as poloniex from '../venues/poloniex/flow';
 
-export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, gate.FLOW, aster.FLOW, htx.FLOW, bitfinex.FLOW, deribit.FLOW, coinbase.FLOW, bitstamp.FLOW, bingx.FLOW, blofin.FLOW, bitunix.FLOW, upbit.FLOW, bithumb.FLOW, kucoin.FLOW, cryptocom.FLOW, hashkey.FLOW, mexc.FLOW, woofi.FLOW, nado.FLOW);
+export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, gate.FLOW, aster.FLOW, htx.FLOW, bitfinex.FLOW, deribit.FLOW, coinbase.FLOW, bitstamp.FLOW, bingx.FLOW, blofin.FLOW, bitunix.FLOW, upbit.FLOW, bithumb.FLOW, kucoin.FLOW, cryptocom.FLOW, hashkey.FLOW, mexc.FLOW, woofi.FLOW, nado.FLOW, poloniex.FLOW);

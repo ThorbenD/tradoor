@@ -29,6 +29,7 @@ pub enum Exchange {
     Mexc,
     Woofi,
     Nado,
+    Poloniex,
     /// Series this server works out itself — the crypto market's total
     /// capitalisation and its parts, and indices such as the VIX — rather
     /// than markets anyone trades.
@@ -91,11 +92,13 @@ pub enum Venue {
     MexcPerp,
     WoofiPerp,
     NadoPerp,
+    PoloniexSpot,
+    PoloniexPerp,
     Index,
 }
 
 impl Venue {
-    pub const ALL: [Venue; 40] = [
+    pub const ALL: [Venue; 42] = [
         Self::BinanceSpot,
         Self::BinancePerp,
         Self::BybitSpot,
@@ -135,6 +138,8 @@ impl Venue {
         Self::MexcPerp,
         Self::WoofiPerp,
         Self::NadoPerp,
+        Self::PoloniexSpot,
+        Self::PoloniexPerp,
         Self::Index,
     ];
 
@@ -179,6 +184,8 @@ impl Venue {
             Self::MexcPerp => "mexc-perp",
             Self::WoofiPerp => "woofi-perp",
             Self::NadoPerp => "nado-perp",
+            Self::PoloniexSpot => "poloniex-spot",
+            Self::PoloniexPerp => "poloniex-perp",
             Self::Index => "index",
         }
     }
@@ -224,6 +231,8 @@ impl Venue {
             Self::MexcPerp => "MEXC Perp",
             Self::WoofiPerp => "WOOFi Pro Perp",
             Self::NadoPerp => "Nado Perp",
+            Self::PoloniexSpot => "Poloniex Spot",
+            Self::PoloniexPerp => "Poloniex Perp",
             Self::Index => "Index",
         }
     }
@@ -255,6 +264,7 @@ impl Venue {
             Self::MexcPerp => Exchange::Mexc,
             Self::WoofiPerp => Exchange::Woofi,
             Self::NadoPerp => Exchange::Nado,
+            Self::PoloniexSpot | Self::PoloniexPerp => Exchange::Poloniex,
             Self::Index => Exchange::Index,
         }
     }
@@ -262,7 +272,7 @@ impl Venue {
     pub fn kind(self) -> Kind {
         match self {
             // An index is no perpetual: nothing is funded or liquidated on it.
-            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::UpbitSpot | Self::BithumbSpot | Self::KucoinSpot | Self::CryptocomSpot | Self::HashkeySpot | Self::Index => Kind::Spot,
+            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::UpbitSpot | Self::BithumbSpot | Self::KucoinSpot | Self::CryptocomSpot | Self::HashkeySpot | Self::PoloniexSpot | Self::Index => Kind::Spot,
             _ => Kind::Perp,
         }
     }

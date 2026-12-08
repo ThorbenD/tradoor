@@ -143,7 +143,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  */
 // Kraken Futures answers with an empty Access-Control-Allow-Origin, which no browser
 // accepts; Bitfinex's candles and Deribit's chart data with none at all; BingX and Bitunix refuse any page.
-const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com', 'fapi.bitunix.com', 'api.kucoin.com', 'api-futures.kucoin.com', 'contract.mexc.com']);
+const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com', 'fapi.bitunix.com', 'api.kucoin.com', 'api-futures.kucoin.com', 'contract.mexc.com', 'api.poloniex.com']);
 
 /**
  * A request that has not begun to answer by now is taken as refused: a

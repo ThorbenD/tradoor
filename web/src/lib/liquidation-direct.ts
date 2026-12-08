@@ -19,18 +19,20 @@ import * as aster from '../venues/aster/liquidations';
 import * as deribit from '../venues/deribit/liquidations';
 import * as kraken from '../venues/kraken/liquidations';
 import * as nado from '../venues/nado/liquidations';
+import * as poloniex from '../venues/poloniex/liquidations';
+import { contractSize as poloniexSize } from '../venues/poloniex/contracts';
 import type { Venue } from './markets';
 import { nativeOf } from './native';
 import { parseMarket } from './markets';
 
 /** Each exchange's liquidation socket, from its module (venues/). */
-const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, okx.LIQUIDATIONS, bitget.LIQUIDATIONS, gate.LIQUIDATIONS, htx.LIQUIDATIONS, bitfinex.LIQUIDATIONS, lighter.LIQUIDATIONS, aster.LIQUIDATIONS, deribit.LIQUIDATIONS, kraken.LIQUIDATIONS, nado.LIQUIDATIONS);
+const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, okx.LIQUIDATIONS, bitget.LIQUIDATIONS, gate.LIQUIDATIONS, htx.LIQUIDATIONS, bitfinex.LIQUIDATIONS, lighter.LIQUIDATIONS, aster.LIQUIDATIONS, deribit.LIQUIDATIONS, kraken.LIQUIDATIONS, nado.LIQUIDATIONS, poloniex.LIQUIDATIONS);
 
 /** The venues read here: Binance and Bybit stay on the streams the charts share. */
 export const DIRECT: ReadonlySet<string> = new Set(Object.keys(PROTOCOLS));
 
 /** Where a size is contracts, how many coins one is (each from its module). */
-const CONTRACTS: Record<string, ContractSize> = { 'okx-perp': okx.contractSize, 'gate-perp': gate.contractSize };
+const CONTRACTS: Record<string, ContractSize> = { 'okx-perp': okx.contractSize, 'gate-perp': gate.contractSize, 'poloniex-perp': poloniexSize };
 
 /** The coins in one contract, where a size is contracts: asked once a market. */
 const contracts = new Map<string, Promise<number>>();
@@ -40,7 +42,9 @@ function coinsPer(venue: string, native: string): Promise<number> {
   const key = `${venue}:${native}`;
   let size = contracts.get(key);
   if (!size) {
+    // Through the relay where the exchange answers no page.
     size = fetch(contract.url(native))
+      .catch(() => fetch(`/api/relay/rest?url=${encodeURIComponent(contract.url(native))}`))
       .then((r) => r.json())
       .then((b) => contract.read(b, native) || 0)
       .catch(() => 0)

@@ -31,6 +31,8 @@ const VENUES: readonly [string, string][] = [
   ['mexc-perp', 'USDT'],
   ['woofi-perp', 'USDC'],
   ['nado-perp', 'USDT'],
+  ['poloniex-spot', 'USDT'],
+  ['poloniex-perp', 'USDT'],
   ['bitfinex-spot', 'USD'],
   ['bitfinex-perp', 'USDT'],
   ['deribit-perp', 'USD'],

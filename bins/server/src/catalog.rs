@@ -1,7 +1,7 @@
 //! The market catalogue a symbol search offers: every tradable spot and
 //! perpetual market on Binance, Bybit, OKX, Bitget, Hyperliquid (trade.xyz's
 //! stocks and indices with its coins), Kraken, Lighter, Gate, Aster, HTX,
-//! Bitfinex, Bitstamp, BingX, KuCoin, Crypto.com, HashKey, BloFin, Bitunix, MEXC,
+//! Bitfinex, Bitstamp, BingX, KuCoin, Crypto.com, HashKey, Poloniex, BloFin, Bitunix, MEXC,
 //! WOOFi Pro and Nado (perpetuals alone), Deribit, Coinbase, Upbit and Bithumb
 //! (spot alone), with 24h stats, and each
 //! exchange's own name for it where that is not this app's — and the series
@@ -24,7 +24,7 @@ use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Mutex;
-use tradoor_venues::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, nado, okx, upbit, woofi, Exchange, Product, Venue};
+use tradoor_venues::{aster, binance, bingx, bitfinex, bitget, bithumb, bitstamp, bitunix, blofin, bybit, coinbase, cryptocom, deribit, gate, hashkey, htx, hyperliquid, kraken, kucoin, lighter, mexc, nado, okx, poloniex, upbit, woofi, Exchange, Product, Venue};
 
 const TTL: Duration = Duration::from_secs(30 * 60);
 /// How often `keep_fresh` reads the lists again: their prices and changes are what the
@@ -239,6 +239,14 @@ impl Catalog {
             Exchange::Woofi => {
                 let (info, futures) = self.pair(woofi::info_url(), woofi::futures_url()).await?;
                 woofi::parse_perps(&info, futures.as_deref()).map_err(err)
+            }
+            Exchange::Poloniex if venue == Venue::PoloniexSpot => {
+                let (list, tickers) = self.pair(poloniex::spot_symbols_url(), poloniex::spot_tickers_url()).await?;
+                poloniex::parse_spot(&list, tickers.as_deref()).map_err(err)
+            }
+            Exchange::Poloniex => {
+                let (list, tickers) = self.pair(poloniex::contracts_url(), poloniex::perp_tickers_url()).await?;
+                poloniex::parse_perps(&list, tickers.as_deref()).map_err(err)
             }
             Exchange::Nado => {
                 let (symbols, tickers) = self.pair(nado::symbols_url(), nado::tickers_url()).await?;

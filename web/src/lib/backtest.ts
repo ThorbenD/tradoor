@@ -56,6 +56,8 @@ const FEES: Record<string, [number, number]> = {
   'mexc-perp': [0.02, 0],
   'woofi-perp': [0.05, 0.03],
   'nado-perp': [0.035, 0.01],
+  'poloniex-spot': [0.2, 0.2],
+  'poloniex-perp': [0.075, 0.01],
 };
 
 /** The fees a market is tested with where the tester takes the exchange's: taker, maker, in percent. */

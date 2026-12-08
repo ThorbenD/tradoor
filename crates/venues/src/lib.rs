@@ -32,6 +32,7 @@ pub mod market;
 pub mod mexc;
 pub mod nado;
 pub mod okx;
+pub mod poloniex;
 pub mod upbit;
 pub mod woofi;
 

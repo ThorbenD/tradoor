@@ -64,7 +64,7 @@ Deno.test('without the catalogue the same symbol is tried everywhere', () => {
 
 Deno.test('every perpetual exchange is asked, in another dollar where it has not the chart\'s', () => {
   const list = liquidationVenues('binance-perp:BTCUSDT', CATALOG);
-  assertEquals(list.length, 12);
+  assertEquals(list.length, 13);
   const at = (venue: string) => list.find((v) => v.venue === venue)?.market;
   assertEquals(at('okx-perp'), 'okx-perp:BTCUSDT');
   assertEquals(at('kraken-perp'), 'kraken-perp:BTCUSD', 'Kraken quotes dollars');

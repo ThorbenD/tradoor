@@ -8,7 +8,7 @@ import { Dynamic, For } from 'solid-js/web';
 import type { ExchangeMark } from './exchange-marks';
 import { parseMarket, ratioLegs, venueLabel, type Venue } from './markets';
 
-export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin' | 'bitunix' | 'upbit' | 'bithumb' | 'kucoin' | 'cryptocom' | 'hashkey' | 'mexc' | 'woofi' | 'nado';
+export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin' | 'bitunix' | 'upbit' | 'bithumb' | 'kucoin' | 'cryptocom' | 'hashkey' | 'mexc' | 'woofi' | 'nado' | 'poloniex';
 
 interface LogoProps {
   size?: number;
@@ -82,6 +82,7 @@ export const EXCHANGES: Record<ExchangeId, ExchangeDef> = {
   mexc: { id: 'mexc', name: 'MEXC', live: true, Logo: logo('mexc') },
   woofi: { id: 'woofi', name: 'WOOFi Pro', live: true, Logo: logo('woofi') },
   nado: { id: 'nado', name: 'Nado', live: true, Logo: logo('nado') },
+  poloniex: { id: 'poloniex', name: 'Poloniex', live: true, Logo: logo('poloniex') },
 };
 
 export const ALL_EXCHANGES: readonly ExchangeDef[] = Object.values(EXCHANGES);

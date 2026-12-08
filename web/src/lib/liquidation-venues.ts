@@ -9,7 +9,7 @@ import { parseMarket, type Venue } from './markets';
 
 /** Perpetual venues the page streams liquidations from itself, when the
  *  server does not follow the ticker. The server's feed covers every other. */
-export const PERP_VENUES: readonly Venue[] = ['binance-perp', 'bybit-perp', 'okx-perp', 'bitget-perp', 'gate-perp', 'htx-perp', 'bitfinex-perp', 'lighter-perp', 'aster-perp', 'deribit-perp', 'kraken-perp', 'nado-perp'];
+export const PERP_VENUES: readonly Venue[] = ['binance-perp', 'bybit-perp', 'okx-perp', 'bitget-perp', 'gate-perp', 'htx-perp', 'bitfinex-perp', 'lighter-perp', 'aster-perp', 'deribit-perp', 'kraken-perp', 'nado-perp', 'poloniex-perp'];
 
 /** Those the server cannot read (Nado's socket wants a compression it lacks): the page listens to them beside its feed. */
 export const BROWSER_ONLY: ReadonlySet<string> = new Set(['nado-perp']);
