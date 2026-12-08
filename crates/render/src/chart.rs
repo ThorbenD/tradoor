@@ -2601,9 +2601,18 @@ impl Chart {
             if let Some(a) = prev
                 && c != 0
             {
-                stroke(f, &[a, p], width, Color::rgba(c), pattern);
+                stroke(f, &[a, p], width, self.ink(c), pattern);
             }
             prev = Some(p);
+        }
+    }
+
+    /// A script's colour bar by bar: `upcolor` and `downcolor` (1 and 2) are the theme's own.
+    fn ink(&self, c: u32) -> Color {
+        match c {
+            1 => self.theme.bull,
+            2 => self.theme.bear,
+            c => Color::rgba(c),
         }
     }
 
@@ -2853,7 +2862,7 @@ impl Chart {
                         let color = self.line_color(&study.id, line, index, li);
                         for (i, v) in line.values.iter().enumerate().take(far.saturating_add(1)).skip(i0) {
                             let Some(v) = v else { continue };
-                            let c = line.bar_rgba.as_ref().filter(|_| own.color.is_none()).and_then(|b| b.get(i).copied()).map_or(color, Color::rgba);
+                            let c = line.bar_rgba.as_ref().filter(|_| own.color.is_none()).and_then(|b| b.get(i).copied()).map_or(color, |c| self.ink(c));
                             if c.a > 0 {
                                 f.circle(self.time.x(i as f64) as f32, pane.scale.y(*v) as f32, own.width.unwrap_or(line.width).max(1.0) + 0.5, c);
                             }
@@ -5821,6 +5830,19 @@ mod tests {
         assert_eq!(c.formulas[1].stats, vec![("Error", "line 3: ema(value, length)".to_string())]);
         c.keep_formulas("fx-bad");
         assert!(c.formulas.iter().all(|s| s.id != "fx-abc:14"));
+    }
+
+    #[test]
+    fn a_line_in_upcolor_and_downcolor_is_drawn_in_the_theme_s() {
+        let mut c = chart();
+        let n = c.candles().len();
+        let mut values: Vec<f64> = (0..n).map(|i| 1.0 + (i % 3) as f64).collect();
+        values.extend((0..n).map(|i| if i % 2 == 0 { 1.0 } else { 2.0 }));
+        c.set_formula("fx-ls", "Long/Short", "pane\t1\nplot\tline\t-\t15\t0\t0\t1\tLong/Short\n", &values, false);
+        let (bull, bear) = (c.theme.bull, c.theme.bear);
+        let frame = c.render(1_800_000_000_000);
+        let has = |k: Color| frame.colors.chunks(4).any(|p| *p == [k.r, k.g, k.b, k.a]);
+        assert!(has(bull) && has(bear), "both of the theme's colours, not nothing");
     }
 
     #[test]
