@@ -203,12 +203,12 @@ pub static STUDIES: [StudyDefinition; 22] = [
 ];
 
 /// One bit per open interest venue, as web/src/engine/open-interest lists them: new ones only ever added at the end.
-pub const OI_VENUES: [&str; 12] = ["binance-usdt", "bybit-usdt", "okx-usdt", "deribit-usd", "hyperliquid-usd", "binance-usd", "bybit-usd", "okx-usd", "blofin-usdt", "binance-usdc", "bybit-usdc", "bitfinex-usdt"];
+pub const OI_VENUES: [&str; 15] = ["binance-usdt", "bybit-usdt", "okx-usdt", "deribit-usd", "hyperliquid-usd", "binance-usd", "bybit-usd", "okx-usd", "blofin-usdt", "binance-usdc", "bybit-usdc", "bitfinex-usdt", "kraken-usd", "htx-usdt", "htx-usd"];
 pub const OI_ALL_VENUES: u32 = (1 << OI_VENUES.len()) - 1;
 
-/// Every venue there was when a study was saved with them all (the first 8, then 9) is every venue now.
+/// Every venue there was when a study was saved with them all (the first 8, then 9, then 12) is every venue now.
 pub fn oi_venues(bits: u32) -> u32 {
-    if bits == 0xff || bits == 0x1ff { OI_ALL_VENUES } else { bits }
+    if bits == 0xff || bits == 0x1ff || bits == 0xfff { OI_ALL_VENUES } else { bits }
 }
 
 pub fn definition(kind: &str) -> Option<&'static StudyDefinition> {
@@ -1478,7 +1478,7 @@ mod tests {
         assert_eq!(line(&study, "close"), &vec![Some(10.0), Some(10.0), Some(20.0), Some(30.0)]);
         assert!(study.label.starts_with("Aggregated OI Coins Candles"));
         let label = |raw: &str| parse_studies(raw, 12)[0].label();
-        assert_eq!([label("oi:255:1"), label("oi:511"), label("oi:3")], ["Aggregated OI USD Candles", "Aggregated OI Coins Candles", "Aggregated OI Coins Candles · 2 venues"], "all of them when saved is all of them now");
+        assert_eq!([label("oi:255:1"), label("oi:511"), label("oi:4095"), label("oi:3")], ["Aggregated OI USD Candles", "Aggregated OI Coins Candles", "Aggregated OI Coins Candles", "Aggregated OI Coins Candles · 2 venues"], "all of them when saved is all of them now");
 
         // In dollars each bar is multiplied by its close; as a line there are no candles.
         let usd = compute_study_with(&parse_studies("oi:3:1:1", 12)[0], &candles, &inputs);

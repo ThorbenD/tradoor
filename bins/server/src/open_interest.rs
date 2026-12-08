@@ -67,11 +67,14 @@ pub enum OiVenue {
     BinanceUsdc,
     BybitUsdc,
     BitfinexUsdt,
+    KrakenUsd,
+    HtxUsdt,
+    HtxUsd,
 }
 
 impl OiVenue {
     /// Stablecoin-margined first, then the coin-margined contracts.
-    pub const ALL: [OiVenue; 12] = [Self::BinanceUsdt, Self::BinanceUsdc, Self::BybitUsdt, Self::BybitUsdc, Self::OkxUsdt, Self::Deribit, Self::Hyperliquid, Self::BlofinUsdt, Self::BitfinexUsdt, Self::BinanceUsd, Self::BybitUsd, Self::OkxUsd];
+    pub const ALL: [OiVenue; 15] = [Self::BinanceUsdt, Self::BinanceUsdc, Self::BybitUsdt, Self::BybitUsdc, Self::OkxUsdt, Self::Deribit, Self::Hyperliquid, Self::BlofinUsdt, Self::BitfinexUsdt, Self::KrakenUsd, Self::HtxUsdt, Self::BinanceUsd, Self::BybitUsd, Self::OkxUsd, Self::HtxUsd];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -87,6 +90,9 @@ impl OiVenue {
             Self::BinanceUsdc => "binance-usdc",
             Self::BybitUsdc => "bybit-usdc",
             Self::BitfinexUsdt => "bitfinex-usdt",
+            Self::KrakenUsd => "kraken-usd",
+            Self::HtxUsdt => "htx-usdt",
+            Self::HtxUsd => "htx-usd",
         }
     }
 
@@ -104,6 +110,9 @@ impl OiVenue {
             Self::BinanceUsdc => "Binance USDC Perp",
             Self::BybitUsdc => "Bybit USDC Perp",
             Self::BitfinexUsdt => "Bitfinex USDT Perp",
+            Self::KrakenUsd => "Kraken USD Perp",
+            Self::HtxUsdt => "HTX USDT Perp",
+            Self::HtxUsd => "HTX USD Perp",
         }
     }
 
@@ -170,6 +179,8 @@ pub(crate) const BYBIT: &str = "https://api.bybit.com";
 pub(crate) const OKX: &str = "https://www.okx.com";
 const BLOFIN: &str = "https://openapi.blofin.com";
 const BITFINEX: &str = "https://api-pub.bitfinex.com";
+const KRAKEN: &str = "https://futures.kraken.com";
+const HTX: &str = "https://api.hbdm.com";
 pub(crate) const DERIBIT: &str = "https://www.deribit.com";
 pub(crate) const HYPERLIQUID: &str = "https://api.hyperliquid.xyz/info";
 
@@ -207,6 +218,18 @@ pub fn parse_blofin(v: &Value) -> Option<f64> {
 /// a market it does not list is an empty list.
 pub fn parse_bitfinex(v: &Value) -> Option<f64> {
     num(&v[0][18])
+}
+
+/// Kraken's linear perpetual, in coins; a market it does not list is a
+/// `contractNotFound` error with no ticker.
+pub fn parse_kraken(v: &Value) -> Option<f64> {
+    num(&v["ticker"]["openInterest"])
+}
+
+/// HTX's `amount` is in coins on both its USDT and its coin-margined swaps; a
+/// market it does not list is an error with no data.
+pub fn parse_htx(v: &Value) -> Option<f64> {
+    num(&v["data"][0]["amount"])
 }
 
 /// Deribit's perpetual is counted in dollars.
@@ -314,6 +337,17 @@ async fn current(http: &Http, venue: OiVenue, coin: &Coin, hyperliquid: &Option<
             OiVenue::BinanceUsdt => parse_binance_current(&http.get(&format!("{BINANCE}/fapi/v1/openInterest?symbol={name}USDT")).await?),
             OiVenue::BinanceUsdc => parse_binance_current(&http.get(&format!("{BINANCE}/fapi/v1/openInterest?symbol={name}USDC")).await?),
             OiVenue::BitfinexUsdt => parse_bitfinex(&http.get(&format!("{BITFINEX}/v2/status/deriv?keys=t{bare}F0:USTF0")).await?).map(|c| c / coin.mult),
+            OiVenue::KrakenUsd => {
+                let base = if bare == "BTC" { "XBT" } else { bare.as_str() };
+                parse_kraken(&http.get(&format!("{KRAKEN}/derivatives/api/v3/tickers/PF_{base}USD")).await?).map(|c| c / coin.mult)
+            }
+            OiVenue::HtxUsdt => parse_htx(&http.get(&format!("{HTX}/linear-swap-api/v1/swap_open_interest?contract_code={bare}-USDT")).await?).map(|c| c / coin.mult),
+            OiVenue::HtxUsd => {
+                if coin.mult != 1.0 {
+                    return Ok(None);
+                }
+                parse_htx(&http.get(&format!("{HTX}/swap-api/v1/swap_open_interest?contract_code={bare}-USD")).await?)
+            }
             OiVenue::BybitUsdt | OiVenue::BybitUsdc => {
                 let symbol = if venue == OiVenue::BybitUsdt { format!("{name}USDT") } else { format!("{name}PERP") };
                 let v = http.get(&format!("{BYBIT}/v5/market/tickers?category=linear&symbol={symbol}")).await?;
@@ -876,6 +910,13 @@ mod tests {
         let v: Value = serde_json::from_str(r#"[["tBTCF0:USTF0",1796725860000,null,47557.57,47542,null,58185428.58,null,1796745600000,0.00018435,2891,null,0.00049571,null,null,47542.7069,null,null,10070.28257781,null,null,null,0.0005,0.0025]]"#).unwrap();
         assert_eq!(parse_bitfinex(&v), Some(10_070.282_577_81));
         assert_eq!(parse_bitfinex(&serde_json::from_str("[]").unwrap()), None);
+        // Kraken's and HTX's, captured 2026-12-08, and their answers for a market they do not list.
+        let v = serde_json::json!({"result": "success", "ticker": {"symbol": "PF_XBTUSD", "markPrice": 47505.9, "openInterest": 2302.0969}});
+        assert_eq!(parse_kraken(&v), Some(2302.0969));
+        assert_eq!(parse_kraken(&serde_json::json!({"result": "error", "error": "contractNotFound"})), None);
+        let v = serde_json::json!({"status": "ok", "data": [{"volume": 1099158, "amount": "1099.158", "symbol": "BTC", "contract_code": "BTC-USDT"}]});
+        assert_eq!(parse_htx(&v), Some(1099.158));
+        assert_eq!(parse_htx(&serde_json::json!({"status": "error", "err_code": 1014})), None);
         let v: Value = serde_json::from_str(r#"{"result":[{"instrument_name":"BTC-PERPETUAL","open_interest":851127620,"mark_price":86829.05}]}"#).unwrap();
         assert!((parse_deribit(&v).unwrap() - 9802.337).abs() < 0.01);
         let v: Value = serde_json::from_str(r#"[{"universe":[{"name":"BTC"},{"name":"kPEPE"}]},[{"openInterest":"46244.4424"},{"openInterest":"9"}]]"#).unwrap();

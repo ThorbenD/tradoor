@@ -5,7 +5,7 @@
  */
 
 /** The server's venues, in the order the study's `venues` bits count them. */
-export const OI_VENUES = ['binance-usdt', 'bybit-usdt', 'okx-usdt', 'deribit-usd', 'hyperliquid-usd', 'binance-usd', 'bybit-usd', 'okx-usd', 'blofin-usdt', 'binance-usdc', 'bybit-usdc', 'bitfinex-usdt'] as const;
+export const OI_VENUES = ['binance-usdt', 'bybit-usdt', 'okx-usdt', 'deribit-usd', 'hyperliquid-usd', 'binance-usd', 'bybit-usd', 'okx-usd', 'blofin-usdt', 'binance-usdc', 'bybit-usdc', 'bitfinex-usdt', 'kraken-usd', 'htx-usdt', 'htx-usd'] as const;
 export const OI_ALL = (1 << OI_VENUES.length) - 1;
 
 const MINUTE = 60_000;
@@ -35,8 +35,8 @@ interface Response {
 export function oiVenues(studies: string): number | null {
   for (const token of studies.split(',')) {
     const [kind, venues] = token.trim().split(':');
-    // Every venue there was when it was saved with them all (the first 8, then 9) is every venue now.
-    if (kind === 'oi') return [255, 511].includes(Number(venues)) ? OI_ALL : Number(venues ?? OI_ALL) || OI_ALL;
+    // Every venue there was when it was saved with them all (the first 8, then 9, then 12) is every venue now.
+    if (kind === 'oi') return [255, 511, 4095].includes(Number(venues)) ? OI_ALL : Number(venues ?? OI_ALL) || OI_ALL;
   }
   return null;
 }

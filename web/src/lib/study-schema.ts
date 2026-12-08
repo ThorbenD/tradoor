@@ -254,6 +254,9 @@ const OI_LABELS: Record<(typeof OI_VENUES)[number], string> = {
   'binance-usdc': 'Binance USDC Perp',
   'bybit-usdc': 'Bybit USDC Perp',
   'bitfinex-usdt': 'Bitfinex USDT Perp',
+  'kraken-usd': 'Kraken USD Perp',
+  'htx-usdt': 'HTX USDT Perp',
+  'htx-usd': 'HTX USD Perp',
 };
 
 const PARAMS: Record<string, Record<string, ParamUi>> = {
