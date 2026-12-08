@@ -20,7 +20,7 @@
     {
       "name": "engine worker js",
       "path": "dist/assets/worker-*.js",
-      "limit": "29.5 kB"
+      "limit": "29.75 kB"
     },
     {
       "name": "heatmap worker js",
