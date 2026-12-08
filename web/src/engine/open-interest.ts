@@ -11,8 +11,8 @@ export const OI_ALL = (1 << OI_VENUES.length) - 1;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const REFRESH_MS = 30_000;
-/** What the server keeps — hourly past its first month — and the most steps it answers with. */
-const KEPT_MS = 400 * 24 * HOUR;
+/** How far back to ask (the server keeps closed days for good), and the most steps it answers with. */
+const KEPT_MS = 20 * 365 * 24 * HOUR;
 const MAX_STEPS = 19_000;
 
 export interface OiSteps {
@@ -48,6 +48,7 @@ export function coinOf(symbol: string): string {
 
 /** Steps as long as a bar up to an hour; an hour divides every longer bar. */
 export function stepFor(barMs: number): number {
+  if (barMs >= 24 * HOUR) return 24 * HOUR;
   for (const step of [MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE]) if (barMs <= step) return step;
   return HOUR;
 }

@@ -1,13 +1,13 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { foldSteps, readServed, servedCoin, stepsOf } from './served.ts';
+import { foldSteps, readServed, servedCoin, stepFor, stepsOf } from './served.ts';
 
 const M = 60_000;
 const H = 60 * M;
 const NaN_ = Number.NaN;
 
 /** Folded into bars at `time`: six columns, as a script is given them. */
-function fold(kind: Parameters<typeof foldSteps>[0], got: Record<string, number[] | number | null>, time: number[]): number[][] {
+function fold(kind: Parameters<typeof foldSteps>[0], got: Record<string, (number | null)[] | number | null>, time: number[]): number[][] {
   const t = Float64Array.from(time);
   const out = new Float64Array(6 * t.length).fill(NaN_);
   foldSteps(kind, stepsOf(kind, got), t, out, 0);
@@ -20,6 +20,7 @@ Deno.test('names a script gives what the server records', () => {
   assertEquals(readServed('oi:1000PEPE'), { kind: 'oi', coin: '1000PEPE' });
   assertEquals(readServed('bybit-perp'), null);
   assertEquals(readServed('funding:eth'), null);
+  assertEquals([readServed('longshort'), readServed('longshort-okx:XAU')], [{ kind: 'longshort', coin: null }, { kind: 'longshort-okx', coin: 'XAU' }]);
   assertEquals([servedCoin('BTC', 'BTC-USD'), servedCoin(undefined, '1000PEPEUSDT')], ['BTC', '1000PEPE']);
 });
 
@@ -40,4 +41,18 @@ Deno.test('liquidations add up, shorts as the buyers, 0 once kept and NaN before
   assertEquals(buy, [NaN_, NaN_, 4, 0]);
   assertEquals(close, volume, 'a close, so a script reads its delta');
   assertEquals(fold('liquidations-usd', got, [2 * M])[4], [700]);
+});
+
+Deno.test('the long/short ratio averages the exchanges it has, one alone when named', () => {
+  const got = { time: [0, 5 * M], binance: [60, 75], bybit: [80, null], okx: [70, 75] };
+  const [o, , , c, v] = fold('longshort', got, [0, 5 * M]);
+  assertEquals([v[0], c[0], v[1], c[1]], [70, 70 / 30, 75, 3]);
+  assertEquals(o[1], 3);
+  const [, , , one] = fold('longshort-bybit', got, [0, 5 * M]);
+  assertEquals(one[0], 4);
+  assertEquals(Number.isNaN(one[1]), false, 'a missing reading carries the last');
+});
+
+Deno.test('steps: days for daily bars, never under five minutes for long/short', () => {
+  assertEquals([stepFor(M), stepFor(M, 'longshort'), stepFor(4 * H), stepFor(24 * H), stepFor(7 * 24 * H)], [M, 5 * M, H, 24 * H, 24 * H]);
 });

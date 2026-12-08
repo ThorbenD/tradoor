@@ -36,8 +36,11 @@ mod local;
 mod messenger;
 mod notify;
 mod liquidations;
+mod long_short;
 mod open_interest;
+mod archive;
 mod funding;
+mod history_import;
 mod presence;
 mod push;
 mod scripts;
@@ -79,11 +82,11 @@ struct Cli {
     binance_spot_rest: String,
     /// Tickers whose liquidations are kept for 24 hours, gathered from every
     /// perpetual exchange. An empty list turns the collection off.
-    #[arg(long, env = "TRADOOR_LIQUIDATIONS", default_value = "BTCUSDT,ETHUSDT,SOLUSDT", value_delimiter = ',')]
+    #[arg(long, env = "TRADOOR_LIQUIDATIONS", default_value = "BTCUSDT,ETHUSDT,SOLUSDT,XAUUSDT", value_delimiter = ',')]
     liquidations: Vec<String>,
     /// Coins whose open interest is recorded from the start; a chart asking for
     /// another adds it. An empty list turns the recording off.
-    #[arg(long, env = "TRADOOR_OPEN_INTEREST", default_value = "BTC,ETH,SOL", value_delimiter = ',')]
+    #[arg(long, env = "TRADOOR_OPEN_INTEREST", default_value = "BTC,ETH,SOL,XAU", value_delimiter = ',')]
     open_interest: Vec<String>,
     /// A Telegram bot's token (from @BotFather), for alerts sent to a chat.
     /// Without it the Telegram section of Settings says it is not set up.
@@ -150,6 +153,22 @@ enum Command {
         #[arg(long, default_value_t = 3000)]
         bars: usize,
     },
+    /// History from before the recording, once (see history_import.rs). Needs no database.
+    #[command(subcommand)]
+    ImportHistory(ImportStep),
+}
+
+#[derive(Subcommand)]
+enum ImportStep {
+    /// Fetch the coins' history into a folder; the API key in TRADOOR_HISTORY_KEY.
+    Fetch {
+        #[arg(long, value_delimiter = ',', default_value = "BTC,ETH,SOL,XAU")]
+        coins: Vec<String>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Add a fetched folder under the history this server keeps in --data-dir.
+    Merge { from: PathBuf },
 }
 
 /// Connections for the requests readers make, and how long one of their queries may run.
@@ -186,6 +205,11 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing_subscriber::fmt().with_target(false).init();
     let cli = Cli::parse();
+    match &cli.command {
+        Some(Command::ImportHistory(ImportStep::Fetch { coins, out })) => return history_import::fetch(coins, out).await,
+        Some(Command::ImportHistory(ImportStep::Merge { from })) => return history_import::merge(from, &cli.data_dir),
+        _ => {}
+    }
     if let Some(Command::SignalResearch { out, coins, bars }) = &cli.command {
         return research::run(cli.binance_spot_rest.clone(), out, *coins, *bars).await;
     }
@@ -205,7 +229,7 @@ async fn main() -> anyhow::Result<()> {
             }
             import::run(&pool, &file, &owner).await
         }
-        Command::SignalResearch { .. } => unreachable!("run before the database"),
+        Command::SignalResearch { .. } | Command::ImportHistory(_) => unreachable!("run before the database"),
         Command::Adopt { owner } => {
             if !api::valid_owner(&owner) {
                 anyhow::bail!("a browser id is 16 to 64 letters, digits and dashes — copy it from Settings");
@@ -233,6 +257,12 @@ async fn main() -> anyhow::Result<()> {
             let open_interest = if coins.is_empty() { None } else { Some(open_interest::Recorder::start(work.clone(), coins, &doh).await?) };
             let funding = match &open_interest {
                 Some(oi) => Some(funding::Recorder::start(work.clone(), oi.clone(), &doh)?),
+                None => None,
+            };
+            let archive = Arc::new(archive::Archive::new(&cli.data_dir));
+            archive::start(work.clone(), archive.clone());
+            let long_short = match &open_interest {
+                Some(oi) => Some(long_short::Recorder::start(work.clone(), oi.clone(), archive.clone(), &doh)?),
                 None => None,
             };
             let token = cli.telegram_token.trim().to_string();
@@ -293,6 +323,8 @@ async fn main() -> anyhow::Result<()> {
                 econ,
                 open_interest,
                 funding,
+                archive,
+                long_short,
                 flow,
                 telegram,
                 discord,

@@ -26,10 +26,11 @@ pub const DAY_MS: i64 = 86_400_000;
 const WINDOWS: [(&str, i64); 4] = [("1h", 3_600_000), ("4h", 14_400_000), ("12h", 43_200_000), ("24h", DAY_MS)];
 /// Seconds between reconnects, growing while an exchange stays unreachable.
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
-/// How long a minute's sums are kept, for the history a chart draws.
+/// How long a minute's sums stay in the database at most: closed days move to
+/// the metric files (archive.rs) within the hour, so this only bounds a stall.
 const MINUTES_KEPT_MS: i64 = 400 * DAY_MS;
 /// Steps a chart may ask the history in, and the most of them in one answer.
-const STEPS: [i64; 5] = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
+const STEPS: [i64; 6] = [60_000, 300_000, 900_000, 1_800_000, 3_600_000, DAY_MS];
 const MAX_BUCKETS: i64 = 20_000;
 /// Rows the panel's tape opens with.
 const RECENT_ROWS: i64 = 200;
@@ -922,32 +923,46 @@ pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParam
         return Err(ApiError::not_found(format!("liquidations are kept for {} only", kept.join(", "))));
     }
     if !STEPS.contains(&p.step) {
-        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000 or 3600000 ms"));
+        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
     let from = p.from - p.from.rem_euclid(p.step);
     if to <= from || (to - from) / p.step > MAX_BUCKETS {
         return Err(ApiError::bad_request(format!("from..to must span 1 to {MAX_BUCKETS} steps")));
     }
+    // Closed days from the files, the rest from the database.
+    let kind = &crate::archive::LIQUIDATIONS;
+    let closed = state.archive.closed(kind).unwrap_or(i64::MIN);
+    let mut out: Vec<(i64, Vec<f64>)> = Vec::new();
+    if from < closed {
+        let kept = state.archive.read(kind, &p.coin, from, to.min(closed), p.step);
+        out = crate::archive::buckets(&kept, p.step, 4, crate::archive::Fold::Sum);
+    }
     let client = state.pool.get().await?;
-    let since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
-    let rows = client
-        .query(
-            "SELECT (time / $4) * $4 AS b, SUM(long_qty), SUM(short_qty), SUM(long_usd), SUM(short_usd)
-             FROM liquidation_minute WHERE coin = $1 AND time >= $2 AND time < $3 GROUP BY b ORDER BY b",
-            &[&p.coin, &from, &to, &p.step],
-        )
-        .await?;
-    let col = |i: usize| rows.iter().map(|r| r.get::<_, f64>(i)).collect::<Vec<_>>();
+    let mut since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
+    if let Some(kept) = state.archive.since(kind, &p.coin) {
+        since = Some(since.map_or(kept, |s| s.min(kept)));
+    }
+    if to > closed {
+        let rows = client
+            .query(
+                "SELECT (time / $4) * $4 AS b, SUM(long_qty), SUM(short_qty), SUM(long_usd), SUM(short_usd)
+                 FROM liquidation_minute WHERE coin = $1 AND time >= $2 AND time < $3 GROUP BY b ORDER BY b",
+                &[&p.coin, &from.max(closed), &to, &p.step],
+            )
+            .await?;
+        out.extend(rows.iter().map(|r| (r.get::<_, i64>(0), (1..5).map(|i| r.get::<_, f64>(i)).collect())));
+    }
+    let col = |i: usize| out.iter().map(|r| r.1[i]).collect::<Vec<_>>();
     Ok(Json(json!({
         "coin": p.coin,
         "step": p.step,
         "since": since,
-        "time": rows.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>(),
-        "long": col(1),
-        "short": col(2),
-        "longUsd": col(3),
-        "shortUsd": col(4),
+        "time": out.iter().map(|r| r.0).collect::<Vec<_>>(),
+        "long": col(0),
+        "short": col(1),
+        "longUsd": col(2),
+        "shortUsd": col(3),
     })))
 }
 

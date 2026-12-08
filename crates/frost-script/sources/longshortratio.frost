@@ -1,0 +1,18 @@
+// Long/Short Ratio
+// Accounts long over accounts short on one coin's perpetuals: Binance, Bybit
+// and OKX averaged, or one of them. Above 1 more accounts hold longs, below 1
+// more hold shorts; or the share long, in percent. Recorded by the tradoor
+// server every five minutes: as a script, close("longshort") and
+// volume("longshort"), the percentage long; "longshort-binance", "-bybit" and
+// "-okx" read one exchange.
+pane own
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "XAU" "Coin"
+input exchange = "All" from "All", "Binance", "Bybit", "OKX" "Exchanges"
+input show = "Ratio" from "Ratio", "Long %" "Show"
+
+title("Long/Short Ratio · " + exchange + (show == "Ratio" ? "" : " · Long %") + (coin == "Chart" ? "" : " · " + coin))
+
+market = "longshort" + (exchange == "Binance" ? "-binance" : exchange == "Bybit" ? "-bybit" : exchange == "OKX" ? "-okx" : "") + (coin == "Chart" ? "" : ":" + coin)
+value = show == "Ratio" ? close(market) : volume(market)
+
+plot(value, "Long/Short", show == "Ratio" ? (value >= 1 ? upcolor : downcolor) : (value >= 50 ? upcolor : downcolor))

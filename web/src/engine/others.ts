@@ -109,7 +109,7 @@ export class OtherMarkets {
 
   private async load(name: string, h: Held): Promise<void> {
     // What the server records, in place of a market: see served.ts.
-    if (/^(oi|funding|liq)/.test(name)) {
+    if (/^(oi|funding|liq|longshort)/.test(name)) {
       const own = parseMarket(ratioLegs(this.chart)?.[0] ?? this.chart);
       const base = (await listing()).products.find((p) => p.market === `${own?.venue}:${own?.symbol}`)?.base;
       const served = serve(name, own ? servedCoin(base, own.symbol) : null, () => this.host.due());

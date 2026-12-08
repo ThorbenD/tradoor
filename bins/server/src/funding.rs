@@ -406,7 +406,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
     let recorder = state.funding.as_ref().ok_or_else(|| ApiError::not_found("funding is not being recorded on this server"))?;
     let coin = Coin::parse(&p.coin).ok_or_else(|| ApiError::bad_request("a coin is capital letters and digits, like BTC or 1000PEPE"))?;
     if !oi::STEPS.contains(&p.step) {
-        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000 or 3600000 ms"));
+        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
     let from = p.from - p.from.rem_euclid(p.step);
@@ -420,24 +420,35 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         }
         open_interest.track(&coin.name).await;
     }
+    // The database's rows, and before its first the files' (kept past its 400 days, and backfilled).
     let client = state.pool.get().await?;
-    let rows = client
-        .query(
-            "SELECT (time / $4) * $4 AS b, (array_agg(rate ORDER BY time))[1], MAX(rate), MIN(rate), (array_agg(rate ORDER BY time DESC))[1], AVG(rate)
-             FROM funding WHERE coin = $1 AND time >= $2 AND time < $3 GROUP BY b ORDER BY b",
-            &[&coin.name, &from, &to, &p.step],
-        )
-        .await?;
-    let col = |i: usize| rows.iter().map(|r| r.get::<_, f64>(i)).collect::<Vec<_>>();
+    let begins: i64 = client.query_one("SELECT MIN(time) FROM funding WHERE coin = $1", &[&coin.name]).await?.get::<_, Option<i64>>(0).unwrap_or(i64::MAX);
+    let begins = begins - begins.rem_euclid(p.step);
+    let mut out: Vec<(i64, [f64; 5])> = Vec::new();
+    if from < begins {
+        let kept = state.archive.read(&crate::archive::FUNDING, &coin.name, from, to.min(begins), p.step);
+        out = crate::archive::candles(&kept, 0, p.step);
+    }
+    if to > begins {
+        let rows = client
+            .query(
+                "SELECT (time / $4) * $4 AS b, (array_agg(rate ORDER BY time))[1], MAX(rate), MIN(rate), (array_agg(rate ORDER BY time DESC))[1], AVG(rate)
+                 FROM funding WHERE coin = $1 AND time >= $2 AND time < $3 GROUP BY b ORDER BY b",
+                &[&coin.name, &from.max(begins), &to, &p.step],
+            )
+            .await?;
+        out.extend(rows.iter().map(|r| (r.get::<_, i64>(0), [r.get(1), r.get(2), r.get(3), r.get(4), r.get(5)])));
+    }
+    let col = |i: usize| out.iter().map(|r| r.1[i]).collect::<Vec<_>>();
     Ok(Json(json!({
         "coin": coin.name,
         "step": p.step,
-        "time": rows.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>(),
-        "open": col(1),
-        "high": col(2),
-        "low": col(3),
-        "close": col(4),
-        "mean": col(5),
+        "time": out.iter().map(|r| r.0).collect::<Vec<_>>(),
+        "open": col(0),
+        "high": col(1),
+        "low": col(2),
+        "close": col(3),
+        "mean": col(4),
     })))
 }
 

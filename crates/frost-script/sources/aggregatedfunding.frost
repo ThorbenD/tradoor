@@ -6,7 +6,7 @@
 // up colour where longs pay, its down colour where shorts do. Recorded by the tradoor server: as a script,
 // close("funding") and volume("funding"), its average.
 pane own
-input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "ADA", "LINK", "AVAX" "Coin"
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "ADA", "LINK", "AVAX", "XAU" "Coin"
 input hours = 8 min 1 max 8760 "Rate per hours"
 input value = "Average" from "Average", "Close" "Each bar"
 

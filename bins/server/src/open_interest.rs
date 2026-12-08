@@ -47,7 +47,7 @@ pub(crate) const STALE_MS: i64 = 2 * 3_600_000;
 /// Coins a chart can start recording, beyond the configured ones.
 const MAX_COINS: usize = 40;
 /// Steps a chart may ask for; each divides the next, and an hour divides every bar.
-pub(crate) const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE];
+pub(crate) const STEPS: [i64; 6] = [MINUTE, FIVE_MINUTES, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE, DAY];
 /// The most candles one request answers with.
 pub(crate) const MAX_BUCKETS: i64 = 20_000;
 
@@ -802,7 +802,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
     let recorder = state.open_interest.as_ref().ok_or_else(|| ApiError::not_found("open interest is not being recorded on this server"))?;
     let coin = Coin::parse(&p.coin).ok_or_else(|| ApiError::bad_request("a coin is capital letters and digits, like BTC or 1000PEPE"))?;
     if !STEPS.contains(&p.step) {
-        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000 or 3600000 ms"));
+        return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
     let from = p.from - p.from.rem_euclid(p.step);
@@ -835,7 +835,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
             &[&coin.name, &ids, &from, &to, &p.step],
         )
         .await?;
-    let rows: Vec<(String, i64, Ohlc)> = rows.iter().map(|r| (r.get(0), r.get(1), Ohlc { open: r.get(2), high: r.get(3), low: r.get(4), close: r.get(5) })).collect();
+    let mut rows: Vec<(String, i64, Ohlc)> = rows.iter().map(|r| (r.get(0), r.get(1), Ohlc { open: r.get(2), high: r.get(3), low: r.get(4), close: r.get(5) })).collect();
     let seed: HashMap<String, (i64, f64)> = client
         .query(
             "SELECT DISTINCT ON (venue) venue, time, oi FROM open_interest
@@ -853,6 +853,22 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
+    // Before each venue's first row in the database, the files' (kept past its 400 days, and backfilled).
+    let begins = |v: &OiVenue| since.get(v.id()).map_or(i64::MAX, |t| t - t.rem_euclid(p.step));
+    let earliest = venues.iter().map(begins).max().unwrap_or(i64::MAX);
+    if from < earliest {
+        let read = state.archive.read(&crate::archive::OPEN_INTEREST, &coin.name, from, to.min(earliest), p.step);
+        for venue in &venues {
+            let Some(col) = OiVenue::ALL.iter().position(|v| v == venue) else { continue };
+            let until = begins(venue);
+            for (b, c) in crate::archive::candles(&read, col, p.step) {
+                if b < until {
+                    rows.push((venue.id().to_string(), b, Ohlc { open: c[0], high: c[1], low: c[2], close: c[3] }));
+                }
+            }
+        }
+        rows.sort_by_key(|r| r.1);
+    }
     let sums = aggregate(&rows, &seed);
 
     let health = recorder.health(&coin.name);

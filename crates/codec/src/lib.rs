@@ -14,7 +14,9 @@ pub mod heat;
 pub mod manifest;
 pub mod partition;
 pub mod period;
+pub mod series;
 pub mod varint;
 
 pub use partition::{summarize, CodecError, RawCandle, Summary, TickCandles};
 pub use period::{max_tier, Period, Tier};
+pub use series::Series;

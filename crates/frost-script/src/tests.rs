@@ -84,6 +84,7 @@ fn source(name: &str) -> &'static str {
         "aggregatedvolume" => include_str!("../sources/aggregatedvolume.frost"),
         "aggregatedliquidations" => include_str!("../sources/aggregatedliquidations.frost"),
         "aggregatedfunding" => include_str!("../sources/aggregatedfunding.frost"),
+        "longshortratio" => include_str!("../sources/longshortratio.frost"),
         "coinbasepremium" => include_str!("../sources/coinbasepremium.frost"),
         _ => panic!("no source {name}"),
     }
@@ -877,6 +878,23 @@ fn aggregated_funding_reads_the_average_or_the_close_in_any_hours() {
     let close_24 = run_given("aggregatedfunding", &[0.0, 24.0, 1.0], &bare, given);
     assert!(line(&close_24, "Funding").iter().all(|v| (v - 0.06).abs() < 1e-12));
     assert_eq!(close_24.title.as_deref(), Some("Aggregated Funding · 24h · Close"));
+}
+
+#[test]
+fn the_long_short_ratio_reads_all_three_or_one_exchange() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    let nan = vec![f64::NAN; n];
+    let given = |_: &str| [nan.clone(), nan.clone(), nan.clone(), vec![2.0; n], vec![66.0; n], nan.clone()];
+    let out = run_given("longshortratio", &[], &bare, given);
+    assert_eq!(out.title.as_deref(), Some("Long/Short Ratio · All"));
+    assert_eq!(line(&out, "Long/Short"), vec![2.0; n]);
+    let okx = run(source("longshortratio"), &[9.0, 3.0, 1.0], &bare, 2).unwrap();
+    assert_eq!(okx.wanted, ["longshort-okx:XAU"]);
+    let pct = run_given("longshortratio", &[9.0, 3.0, 1.0], &bare, given);
+    assert_eq!(line(&pct, "Long/Short"), vec![66.0; n]);
+    assert_eq!(pct.title.as_deref(), Some("Long/Short Ratio · OKX · Long % · XAU"));
 }
 
 #[test]

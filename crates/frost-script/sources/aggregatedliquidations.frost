@@ -6,7 +6,7 @@
 // is all of them, delta("liquidations-usd") shorts less longs; "liquidations"
 // counts coins.
 pane own
-input coin = "Chart" from "Chart", "BTC", "ETH", "SOL" "Coin"
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL", "XAU" "Coin"
 input unit = "Dollars" from "Dollars", "Coins" "Counted in"
 input show = "Both" from "Both", "Longs", "Shorts", "Net" "Show"
 
