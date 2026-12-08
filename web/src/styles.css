@@ -749,7 +749,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .canvasbox .pane-tools:hover { opacity: 1; }
 .pane-tools button { display: flex; padding: 2px 3px; color: var(--muted); }
 .pane-tools button:hover { color: var(--primary); }
-@media (hover: none) { .pane-tools { opacity: 0.8; } }
+/* Always shown on a touch screen: solid, so the legend under them does not show through. */
+@media (hover: none) { .pane-tools { opacity: 1; } }
 /* A narrow chart, a phone's: a row keeps its name and first figure, the symbol line its prices. */
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }

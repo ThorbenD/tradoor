@@ -538,10 +538,11 @@ impl ChartEngine {
         }
         set(&o, "axisX", f64::from(l.axis_x));
         let panes = Array::new();
-        for (group, top) in l.panes {
+        for (group, top, over) in l.panes {
             let p = obj();
             set(&p, "group", group);
             set(&p, "top", f64::from(top));
+            set(&p, "over", over);
             panes.push(&p);
         }
         set(&o, "panes", panes);

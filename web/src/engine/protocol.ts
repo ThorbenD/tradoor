@@ -33,7 +33,7 @@ export interface Legend {
   /** Where the page draws the tradoor mark over the price pane, and in what inks; null where it has no room. */
   mark: { x: number; y: number; accent: string; bear: string } | null;
   /** Each pane below the price pane, by its group, and the y of its top: where its own legend stands. */
-  panes: { group: string; top: number }[];
+  panes: { group: string; top: number; over: boolean }[];
 }
 
 /** A TPO profile under the pointer: when it runs, its neighbours' starts, how it

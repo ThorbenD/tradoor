@@ -246,8 +246,9 @@ pub struct Legend {
     /// live chart (`set_page_mark`).
     pub mark: Option<(f32, f32, Color, Color)>,
     /// Each pane below the price pane, by its group, and where its top stands:
-    /// for the page to list a pane's studies at its own top.
-    pub panes: Vec<(&'static str, f32)>,
+    /// for the page to list a pane's studies at its own top. True for a strip
+    /// under the candles, inside the price pane: no pane to move, fold or maximize.
+    pub panes: Vec<(&'static str, f32, bool)>,
 }
 
 /// One footprint row under the pointer: its bar, the prices it covers, what
@@ -1684,7 +1685,7 @@ impl Chart {
     }
 
     pub fn pane_weights(&self) -> String {
-        self.stacked().iter().map(|(g, _)| format!("{}:{}", g.as_str(), tradoor_core::format::fixed(self.weight(*g), 3))).collect::<Vec<_>>().join(",")
+        self.stacked().iter().map(|(g, ..)| format!("{}:{}", g.as_str(), tradoor_core::format::fixed(self.weight(*g), 3))).collect::<Vec<_>>().join(",")
     }
 
     pub fn set_drawings(&mut self, mut shapes: Vec<DrawingShape>) {
@@ -1958,7 +1959,7 @@ impl Chart {
 
     /// The stacked panes, top first, as the screen shows them.
     /// Each pane's group and top, top first, the overlays after: `panes` holds all but the price pane in screen order.
-    fn stacked(&self) -> Vec<(Group, f32)> {
+    fn stacked(&self) -> Vec<(Group, f32, bool)> {
         let mut out = Vec::with_capacity(self.panes.len());
         let at = self.panes.first().map_or(0.0, |p| p.plot.y);
         for pass in 0..3 {
@@ -1969,7 +1970,7 @@ impl Chart {
                     _ => p.over,
                 };
                 if here {
-                    out.push((p.group, p.plot.y));
+                    out.push((p.group, p.plot.y, p.over));
                 }
             }
         }
@@ -3831,7 +3832,7 @@ impl Chart {
                 .filter(|_| self.tool.is_none())
                 .and_then(|(k, bar)| tpo::hover(self.tpo_profiles.as_ref()?, &self.tpo_settings, k, self.bar(bar).map(|b| (bar, b.time)))),
             mark: mark_at(pane.plot, self.table_top().unwrap_or(pane.plot.bottom())).filter(|_| self.page_mark).map(|(x, y)| (self.page_x(x), y, self.theme.ribbon_fast, self.theme.bear)),
-            panes: self.stacked().into_iter().map(|(g, y)| (g.as_str(), y)).collect(),
+            panes: self.stacked().into_iter().map(|(g, y, over)| (g.as_str(), y, over)).collect(),
         }
     }
 

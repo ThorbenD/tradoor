@@ -1449,7 +1449,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         break;
       case 'paneWeights':
         // A separator dragged: what it shows now is the layout, folded panes and all.
-        patchPanel(id, { paneWeights: e.value, paneShut: undefined, paneMax: undefined });
+        // A pane a maximize hid comes back at its own height, not at nothing.
+        patchPanel(id, {
+          paneWeights: splitList(e.value)
+            .map((p) => (Number(p.split(':')[1]) > 0 ? p : `${p.split(':')[0]}:${new Map(savedWeights()).get(p.split(':')[0]!) ?? 1}`))
+            .join(','),
+          paneShut: undefined,
+          paneMax: undefined,
+        });
         break;
       case 'footprintTable':
         patchPanel(id, { footprintStatsRow: e.value });
@@ -1549,7 +1556,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** Where the price pane ends: the next pane's top, or the time axis. */
   const priceBottom = () => Math.min(...[...paneTops().values()].filter((t) => t > priceTop() + 1), (box?.clientHeight ?? 0) - 26);
   /** A pane shown at all: with one maximized, the others have no height, nor legends or buttons. */
-  const paneShown = (group: string) => !props.panel.paneMax || props.panel.paneMax === group || !paneStack().includes(props.panel.paneMax);
+  /** The strips drawn under the candles, inside the price pane: listed at their top, but no pane to move, fold or maximize. */
+  const strips = createMemo(() => (legend()?.panes ?? []).filter((p) => p.over).map((p) => p.group), [], { equals: (a, b) => a.join() === b.join() });
+  /** The pane maximized, where it still is one: a strip or a pane since gone maximizes nothing. */
+  const maxed = () => {
+    const max = props.panel.paneMax;
+    return max && paneStack().includes(max) && !strips().includes(max) ? max : undefined;
+  };
+  const paneShown = (group: string) => !maxed() || maxed() === group;
+  /** The panes that stack, top first: the strips under the candles left out. */
+  const stacking = () => paneStack().filter((g) => !strips().includes(g));
   /** The studies listed under the symbol: the price pane's, and those whose pane is not drawn. A pane's own are listed at its top. */
   const topStudies = () => studies().filter((s) => s.group === 'price' || !paneTops().has(s.group));
   const paneStudies = (group: string) => studies().filter((s) => s.group === group);
@@ -1565,23 +1581,25 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   const removePane = (group: string) => batch(() => paneStudies(group).forEach((s) => removeStudy(s.id)));
 
-  /** Each pane's share of the height as saved, in order down the chart: the engine's own defaults where none is. */
+  /** Each pane's share of the height as saved, in the saved order with any pane since after it: the engine's own defaults (3 and 1) where none is, or where a maximize left a 0. */
   const savedWeights = () => {
-    const saved = new Map(splitList(props.panel.paneWeights).map((p) => p.split(':') as [string, string]));
-    return (paneStack().length ? paneStack() : ['price']).map((g) => [g, Number(saved.get(g)) || (g === 'price' ? 3 : 1)] as const);
+    const saved = splitList(props.panel.paneWeights).map((p) => p.split(':') as [string, string]);
+    const order = [...saved.map(([g]) => g), ...stacking().filter((g) => !saved.some(([s]) => s === g))];
+    const weight = new Map(saved);
+    return order.map((g) => [g, Number(weight.get(g)) || (g === 'price' ? 3 : 1)] as const);
   };
   const shut = () => splitList(props.panel.paneShut ?? '');
-  /** What the engine is sent: every pane in order, a folded one as small as a pane goes, a maximized one alone. */
+  /** What the engine is sent: every pane in order, a folded one as small as a pane goes, a maximized one alone.
+   *  Always the whole list: the engine keeps a pane's last weight, so "restored" sent as nothing left the others at 0. */
   const paneWeightsSent = () => {
-    const max = props.panel.paneMax;
-    if (!max && !props.panel.paneShut) return props.panel.paneWeights;
+    const max = maxed();
     return savedWeights()
       .map(([g, w]) => `${g}:${max ? (g === max ? 50 : 0) : shut().includes(g) ? 0.1 : w}`)
       .join(',');
   };
   /** A pane up or down past the next, the price pane's too. */
   const movePane = (group: string, step: number) => {
-    const order = [...paneStack()];
+    const order = stacking();
     const at = order.indexOf(group);
     const to = at + step;
     if (at < 0 || to < 0 || to >= order.length) return;
@@ -2399,25 +2417,29 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                       </button>
                     )}
                   </Show>
-                  <Show when={paneStack().indexOf(group) > 0}>
-                    <button data-tip="Move pane up" aria-label={tl('Move pane up')} onClick={() => movePane(group, -1)}>
-                      <Icon name="up" size={15} />
-                    </button>
-                  </Show>
-                  <Show when={paneStack().indexOf(group) < paneStack().length - 1}>
-                    <button data-tip="Move pane down" aria-label={tl('Move pane down')} onClick={() => movePane(group, 1)}>
-                      <Icon name="down" size={15} />
-                    </button>
+                  <Show when={!strips().includes(group)}>
+                    <Show when={stacking().indexOf(group) > 0}>
+                      <button data-tip="Move pane up" aria-label={tl('Move pane up')} onClick={() => movePane(group, -1)}>
+                        <Icon name="up" size={15} />
+                      </button>
+                    </Show>
+                    <Show when={stacking().indexOf(group) < stacking().length - 1}>
+                      <button data-tip="Move pane down" aria-label={tl('Move pane down')} onClick={() => movePane(group, 1)}>
+                        <Icon name="down" size={15} />
+                      </button>
+                    </Show>
                   </Show>
                   <button data-tip="Remove this pane's indicators" aria-label={tl('Remove this pane\'s indicators')} onClick={() => removePane(group)}>
                     <Icon name="trash" size={15} />
                   </button>
-                  <button classList={{ on: shut().includes(group) }} data-tip={shut().includes(group) ? 'Open pane' : 'Collapse pane'} aria-label={tl(shut().includes(group) ? 'Open pane' : 'Collapse pane')} onClick={() => toggleShut(group)}>
-                    <Icon name="minimize" size={15} />
-                  </button>
-                  <button classList={{ on: props.panel.paneMax === group }} data-tip={props.panel.paneMax === group ? 'Restore panes' : 'Maximize pane'} aria-label={tl(props.panel.paneMax === group ? 'Restore panes' : 'Maximize pane')} onClick={() => toggleMax(group)}>
-                    <Icon name="maximize" size={15} />
-                  </button>
+                  <Show when={!strips().includes(group)}>
+                    <button classList={{ on: shut().includes(group) }} data-tip={shut().includes(group) ? 'Open pane' : 'Collapse pane'} aria-label={tl(shut().includes(group) ? 'Open pane' : 'Collapse pane')} onClick={() => toggleShut(group)}>
+                      <Icon name="minimize" size={15} />
+                    </button>
+                    <button classList={{ on: maxed() === group }} data-tip={maxed() === group ? 'Restore panes' : 'Maximize pane'} aria-label={tl(maxed() === group ? 'Restore panes' : 'Maximize pane')} onClick={() => toggleMax(group)}>
+                      <Icon name="maximize" size={15} />
+                    </button>
+                  </Show>
                 </div>
                 </Show>
               </>
