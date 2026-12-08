@@ -6,46 +6,15 @@
  * into coins by the reader (lib/orderflow).
  */
 import type { Venue } from '../lib/markets';
-import { chunks, Connection, num, relay, type BookMsg, type Json, type Protocol, type StreamListener, type StreamMsg } from './streams';
+import { book } from '../venues/kit';
+import { flowSocket as binance } from '../venues/binance';
+import { chunks, Connection, num, relay, type Json, type Protocol, type StreamListener, type StreamMsg } from './streams';
+
+export { binance, book };
 
 export type FlowKind = 'prints' | 'book';
 
-type Level = [number, number];
 
-/** `[[price, size], …]`, or `[{price, qty}, …]` as Kraken and Lighter send them. */
-function levels(rows: unknown): Level[] {
-  if (!Array.isArray(rows)) return [];
-  return rows.map((r): Level => (Array.isArray(r) ? [num(r[0]), num(r[1])] : [num((r as Json).price), num((r as Json).qty ?? (r as Json).size)]));
-}
-
-export const book = (reset: boolean, bids: unknown, asks: unknown, seq: Partial<Pick<BookMsg, 'first' | 'last' | 'prev'>> = {}): BookMsg => ({ kind: 'book', reset, bids: levels(bids), asks: levels(asks), ...seq });
-
-/**
- * Binance: aggregated trades, and the book's changes every 100ms — the book
- * itself comes from REST (lib/orderflow lines the two up). A futures change
- * names the one before it (`pu`); a spot change follows on from it (`U`).
- * Nothing at all is pushed for a quiet market, so the subscription list is
- * asked for now and then to show the socket is alive.
- */
-export function binance(urls: string[]): Protocol {
-  let id = 0;
-  return {
-    urls,
-    topic: (spec) => `${spec.symbol.toLowerCase()}@${spec.kind === 'book' ? 'depth@100ms' : 'aggTrade'}`,
-    frames: (op, topics) => chunks(topics, 100).map((params) => ({ method: op.toUpperCase(), params, id: ++id })),
-    read(m, emit) {
-      const s = typeof m.s === 'string' ? m.s.toLowerCase() : '';
-      if (m.e === 'aggTrade') {
-        // `m`: the buyer was the maker, so the taker sold.
-        emit(`${s}@aggTrade`, { kind: 'print', time: num(m.T), price: num(m.p), qty: num(m.q), buy: m.m === false });
-      } else if (m.e === 'depthUpdate') {
-        const first = num(m.U);
-        emit(`${s}@depth@100ms`, book(false, m.b, m.a, { first, last: num(m.u), prev: m.pu === undefined ? first - 1 : num(m.pu) }));
-      }
-    },
-    heartbeat: { method: 'LIST_SUBSCRIPTIONS', id: 0 },
-  };
-}
 
 /**
  * Bybit: the thousand best levels a side, a snapshot then changes every 200ms.
