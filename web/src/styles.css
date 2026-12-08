@@ -749,8 +749,16 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .canvasbox .pane-tools:hover { opacity: 1; }
 .pane-tools button { display: flex; padding: 2px 3px; color: var(--muted); }
 .pane-tools button:hover { color: var(--primary); }
-/* Always shown on a touch screen: solid, so the legend under them does not show through. */
-@media (hover: none) { .pane-tools { opacity: 1; } }
+.pane-tools .more { display: none; }
+/* On a touch screen, always shown and solid, but folded behind one button till tapped:
+   the pane's legend keeps the room, its rows wrapping short of the buttons. */
+@media (hover: none) {
+  .pane-tools { opacity: 1; }
+  .pane-tools .more { display: flex; }
+  .pane-tools:not(.open) > button:not(.more) { display: none; }
+  .legend.pane-legend { max-width: calc(100% - 110px); }
+  .legend.pane-legend .layer { flex-wrap: wrap; max-width: 100%; }
+}
 /* A narrow chart, a phone's: a row keeps its name and first figure, the symbol line its prices. */
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }

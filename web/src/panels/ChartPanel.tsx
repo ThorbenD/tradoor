@@ -300,6 +300,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   onCleanup(() => clearTimeout(legendTimer));
   const [studies, setStudies] = createSignal<StudyMeta[]>([]);
+  /** On a touch screen, the pane whose buttons are open: each folds behind one, so its legend keeps the room. */
+  const [toolsOpen, setToolsOpen] = createSignal<string | null>(null);
   const [status, setStatus] = createSignal<ChartStatus>({ loading: true, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false });
   const [cursor, setCursor] = createSignal('crosshair');
   // The tool armed is every chart's: picked on a rail, it draws on whichever chart is clicked next.
@@ -2409,7 +2411,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
                     <For each={paneStudies(group)}>{(s) => studyRow(s)}</For>
                   </div>
-                <div class="pane-tools" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
+                <div class="pane-tools" classList={{ open: toolsOpen() === group }} style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
+                  <button class="more" data-tip="Pane buttons" aria-label={tl('Pane buttons')} aria-expanded={toolsOpen() === group} onClick={() => setToolsOpen((g) => (g === group ? null : group))}>
+                    <Icon name={toolsOpen() === group ? 'close' : 'more'} size={15} />
+                  </button>
                   <Show when={paneMove(group)}>
                     {(m) => (
                       <button data-tip={m().tip} aria-label={m().tip} onClick={() => m().move()}>
