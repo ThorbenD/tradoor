@@ -202,9 +202,14 @@ pub static STUDIES: [StudyDefinition; 22] = [
     StudyDefinition { kind: StudyKind::OpenInterest, short: "Aggregated OI", group: Group::Oi, params: &[p("venues", OI_ALL_VENUES, 1, OI_ALL_VENUES), p("measure", 0, 0, 1), p("view", 0, 0, 1)] },
 ];
 
-/// One bit per open interest venue, in the server's order.
-pub const OI_VENUES: [&str; 8] = ["binance-usdt", "bybit-usdt", "okx-usdt", "deribit-usd", "hyperliquid-usd", "binance-usd", "bybit-usd", "okx-usd"];
+/// One bit per open interest venue, as web/src/engine/open-interest lists them: new ones only ever added at the end.
+pub const OI_VENUES: [&str; 12] = ["binance-usdt", "bybit-usdt", "okx-usdt", "deribit-usd", "hyperliquid-usd", "binance-usd", "bybit-usd", "okx-usd", "blofin-usdt", "binance-usdc", "bybit-usdc", "bitfinex-usdt"];
 pub const OI_ALL_VENUES: u32 = (1 << OI_VENUES.len()) - 1;
+
+/// Every venue there was when a study was saved with them all (the first 8, then 9) is every venue now.
+pub fn oi_venues(bits: u32) -> u32 {
+    if bits == 0xff || bits == 0x1ff { OI_ALL_VENUES } else { bits }
+}
 
 pub fn definition(kind: &str) -> Option<&'static StudyDefinition> {
     STUDIES.iter().find(|d| d.kind.as_str() == kind)
@@ -248,7 +253,7 @@ impl StudySpec {
     pub fn label(&self) -> String {
         let short = self.def().short;
         if self.kind == StudyKind::OpenInterest {
-            let venues = self.params.first().map_or(OI_ALL_VENUES, |v| *v as u32);
+            let venues = oi_venues(self.params.first().map_or(OI_ALL_VENUES, |v| *v as u32));
             let measure = if self.param(1) == 1 { "USD" } else { "Coins" };
             let view = if self.param(2) == 1 { "Line" } else { "Candles" };
             let count = if venues == OI_ALL_VENUES { String::new() } else { format!(" · {} venues", venues.count_ones()) };
@@ -1472,6 +1477,8 @@ mod tests {
         assert_eq!(study.candles, vec![Some([10.0, 15.0, 8.0, 10.0]), Some([10.0; 4]), Some([20.0, 21.0, 19.0, 20.0]), Some([30.0; 4])]);
         assert_eq!(line(&study, "close"), &vec![Some(10.0), Some(10.0), Some(20.0), Some(30.0)]);
         assert!(study.label.starts_with("Aggregated OI Coins Candles"));
+        let label = |raw: &str| parse_studies(raw, 12)[0].label();
+        assert_eq!([label("oi:255:1"), label("oi:511"), label("oi:3")], ["Aggregated OI USD Candles", "Aggregated OI Coins Candles", "Aggregated OI Coins Candles · 2 venues"], "all of them when saved is all of them now");
 
         // In dollars each bar is multiplied by its close; as a line there are no candles.
         let usd = compute_study_with(&parse_studies("oi:3:1:1", 12)[0], &candles, &inputs);

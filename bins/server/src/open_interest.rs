@@ -64,11 +64,14 @@ pub enum OiVenue {
     BybitUsd,
     OkxUsd,
     BlofinUsdt,
+    BinanceUsdc,
+    BybitUsdc,
+    BitfinexUsdt,
 }
 
 impl OiVenue {
     /// Stablecoin-margined first, then the coin-margined contracts.
-    pub const ALL: [OiVenue; 9] = [Self::BinanceUsdt, Self::BybitUsdt, Self::OkxUsdt, Self::Deribit, Self::Hyperliquid, Self::BlofinUsdt, Self::BinanceUsd, Self::BybitUsd, Self::OkxUsd];
+    pub const ALL: [OiVenue; 12] = [Self::BinanceUsdt, Self::BinanceUsdc, Self::BybitUsdt, Self::BybitUsdc, Self::OkxUsdt, Self::Deribit, Self::Hyperliquid, Self::BlofinUsdt, Self::BitfinexUsdt, Self::BinanceUsd, Self::BybitUsd, Self::OkxUsd];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -81,6 +84,9 @@ impl OiVenue {
             Self::BybitUsd => "bybit-usd",
             Self::OkxUsd => "okx-usd",
             Self::BlofinUsdt => "blofin-usdt",
+            Self::BinanceUsdc => "binance-usdc",
+            Self::BybitUsdc => "bybit-usdc",
+            Self::BitfinexUsdt => "bitfinex-usdt",
         }
     }
 
@@ -95,6 +101,9 @@ impl OiVenue {
             Self::BybitUsd => "Bybit USD Perp",
             Self::OkxUsd => "OKX USD Perp",
             Self::BlofinUsdt => "BloFin USDT Perp",
+            Self::BinanceUsdc => "Binance USDC Perp",
+            Self::BybitUsdc => "Bybit USDC Perp",
+            Self::BitfinexUsdt => "Bitfinex USDT Perp",
         }
     }
 
@@ -106,7 +115,7 @@ impl OiVenue {
     /// Binance's coin-margined history disagrees with its live figure by more
     /// than double, so it is recorded from now on only.
     pub fn has_history(self) -> bool {
-        matches!(self, Self::BinanceUsdt | Self::BybitUsdt | Self::OkxUsdt | Self::BybitUsd | Self::OkxUsd)
+        matches!(self, Self::BinanceUsdt | Self::BinanceUsdc | Self::BybitUsdt | Self::BybitUsdc | Self::OkxUsdt | Self::BybitUsd | Self::OkxUsd)
     }
 
     /// How far back the exchange keeps an HOURLY history, beyond its
@@ -114,7 +123,7 @@ impl OiVenue {
     /// nothing past its thirty days.
     pub fn hourly_reach(self) -> Option<i64> {
         match self {
-            Self::BybitUsdt | Self::BybitUsd => Some(365 * DAY),
+            Self::BybitUsdt | Self::BybitUsdc | Self::BybitUsd => Some(365 * DAY),
             Self::OkxUsdt | Self::OkxUsd => Some(55 * DAY),
             _ => None,
         }
@@ -160,6 +169,7 @@ const BINANCE_COIN: &str = "https://dapi.binance.com";
 pub(crate) const BYBIT: &str = "https://api.bybit.com";
 pub(crate) const OKX: &str = "https://www.okx.com";
 const BLOFIN: &str = "https://openapi.blofin.com";
+const BITFINEX: &str = "https://api-pub.bitfinex.com";
 pub(crate) const DERIBIT: &str = "https://www.deribit.com";
 pub(crate) const HYPERLIQUID: &str = "https://api.hyperliquid.xyz/info";
 
@@ -191,6 +201,12 @@ pub fn parse_okx_current(v: &Value) -> Option<f64> {
 /// BloFin's in coins; a market it does not list is a refused `instId`.
 pub fn parse_blofin(v: &Value) -> Option<f64> {
     num(&v["data"][0]["openInterestCurrency"])
+}
+
+/// Bitfinex's `status/deriv`: the open interest, in coins, is the nineteenth field;
+/// a market it does not list is an empty list.
+pub fn parse_bitfinex(v: &Value) -> Option<f64> {
+    num(&v[0][18])
 }
 
 /// Deribit's perpetual is counted in dollars.
@@ -296,8 +312,11 @@ async fn current(http: &Http, venue: OiVenue, coin: &Coin, hyperliquid: &Option<
     let result: Result<Option<f64>, String> = async {
         Ok(match venue {
             OiVenue::BinanceUsdt => parse_binance_current(&http.get(&format!("{BINANCE}/fapi/v1/openInterest?symbol={name}USDT")).await?),
-            OiVenue::BybitUsdt => {
-                let v = http.get(&format!("{BYBIT}/v5/market/tickers?category=linear&symbol={name}USDT")).await?;
+            OiVenue::BinanceUsdc => parse_binance_current(&http.get(&format!("{BINANCE}/fapi/v1/openInterest?symbol={name}USDC")).await?),
+            OiVenue::BitfinexUsdt => parse_bitfinex(&http.get(&format!("{BITFINEX}/v2/status/deriv?keys=t{bare}F0:USTF0")).await?).map(|c| c / coin.mult),
+            OiVenue::BybitUsdt | OiVenue::BybitUsdc => {
+                let symbol = if venue == OiVenue::BybitUsdt { format!("{name}USDT") } else { format!("{name}PERP") };
+                let v = http.get(&format!("{BYBIT}/v5/market/tickers?category=linear&symbol={symbol}")).await?;
                 if v["retCode"] != 0 {
                     return Ok(None);
                 }
@@ -360,13 +379,18 @@ async fn history(http: &Http, venue: OiVenue, coin: &Coin, from: i64, to: i64, h
             break;
         }
         let page = match venue {
-            OiVenue::BinanceUsdt => {
+            OiVenue::BinanceUsdt | OiVenue::BinanceUsdc => {
                 let start = (end - 500 * step).max(from);
                 let period = if hourly { "1h" } else { "5m" };
-                parse_binance_history(&http.get(&format!("{BINANCE}/futures/data/openInterestHist?symbol={name}USDT&period={period}&limit=500&startTime={start}&endTime={end}")).await?)
+                let quote = if venue == OiVenue::BinanceUsdt { "USDT" } else { "USDC" };
+                parse_binance_history(&http.get(&format!("{BINANCE}/futures/data/openInterestHist?symbol={name}{quote}&period={period}&limit=500&startTime={start}&endTime={end}")).await?)
             }
-            OiVenue::BybitUsdt | OiVenue::BybitUsd => {
-                let (category, symbol) = if venue == OiVenue::BybitUsdt { ("linear", format!("{name}USDT")) } else { ("inverse", format!("{bare}USD")) };
+            OiVenue::BybitUsdt | OiVenue::BybitUsdc | OiVenue::BybitUsd => {
+                let (category, symbol) = match venue {
+                    OiVenue::BybitUsdt => ("linear", format!("{name}USDT")),
+                    OiVenue::BybitUsdc => ("linear", format!("{name}PERP")),
+                    _ => ("inverse", format!("{bare}USD")),
+                };
                 let start = (end - 199 * step).max(from);
                 let oi = parse_bybit_history(&http.get(&format!("{BYBIT}/v5/market/open-interest?category={category}&symbol={symbol}&intervalTime={bybit_interval}&limit=200&startTime={start}&endTime={end}")).await?);
                 if venue == OiVenue::BybitUsd {
@@ -848,6 +872,10 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"code":"0","msg":"success","data":[{"instId":"PEPE-USDT","openInterest":"66101","openInterestCurrency":"661010000000","ts":"1795716240000"}]}"#).unwrap();
         assert_eq!(parse_blofin(&v), Some(661_010_000_000.0));
         assert_eq!(parse_blofin(&serde_json::from_str(r#"{"code":"152002","msg":"Parameter instId error."}"#).unwrap()), None);
+        // Bitfinex's, captured 2026-12-08: coins in the nineteenth field; an unlisted market answers [].
+        let v: Value = serde_json::from_str(r#"[["tBTCF0:USTF0",1796725860000,null,47557.57,47542,null,58185428.58,null,1796745600000,0.00018435,2891,null,0.00049571,null,null,47542.7069,null,null,10070.28257781,null,null,null,0.0005,0.0025]]"#).unwrap();
+        assert_eq!(parse_bitfinex(&v), Some(10_070.282_577_81));
+        assert_eq!(parse_bitfinex(&serde_json::from_str("[]").unwrap()), None);
         let v: Value = serde_json::from_str(r#"{"result":[{"instrument_name":"BTC-PERPETUAL","open_interest":851127620,"mark_price":86829.05}]}"#).unwrap();
         assert!((parse_deribit(&v).unwrap() - 9802.337).abs() < 0.01);
         let v: Value = serde_json::from_str(r#"[{"universe":[{"name":"BTC"},{"name":"kPEPE"}]},[{"openInterest":"46244.4424"},{"openInterest":"9"}]]"#).unwrap();
