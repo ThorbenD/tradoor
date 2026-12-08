@@ -932,14 +932,15 @@ pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParam
     }
     // Closed days from the files, the rest from the database.
     let kind = &crate::archive::LIQUIDATIONS;
-    let closed = state.archive.closed(kind).unwrap_or(i64::MIN);
+    let client = state.pool.get().await?;
+    let mut since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
+    // Before any day is closed, the files hold what came before the database's first day.
+    let closed = state.archive.closed(kind).unwrap_or_else(|| since.map_or(i64::MAX, |t| t - t.rem_euclid(DAY_MS)));
     let mut out: Vec<(i64, Vec<f64>)> = Vec::new();
     if from < closed {
         let kept = state.archive.read(kind, &p.coin, from, to.min(closed), p.step);
         out = crate::archive::buckets(&kept, p.step, 4, crate::archive::Fold::Sum);
     }
-    let client = state.pool.get().await?;
-    let mut since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
     if let Some(kept) = state.archive.since(kind, &p.coin) {
         since = Some(since.map_or(kept, |s| s.min(kept)));
     }

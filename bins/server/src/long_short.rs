@@ -246,15 +246,19 @@ pub async fn history(State(state): State<AppState>, Query(p): Query<Params>) -> 
         }
         open_interest.track(&coin.name).await;
     }
-    // Closed days from the files, the rest from the database.
-    let closed = state.archive.closed(&LONG_SHORT).unwrap_or(i64::MIN);
+    // Closed days from the files, the rest from the database; before any day is
+    // closed, the files hold what came before the database's first day.
+    let client = state.pool.get().await?;
+    let closed = match state.archive.closed(&LONG_SHORT) {
+        Some(c) => c,
+        None => client.query_one("SELECT MIN(time) FROM long_short WHERE coin = $1", &[&coin.name]).await?.get::<_, Option<i64>>(0).map_or(i64::MAX, |t| t - t.rem_euclid(DAY)),
+    };
     let mut out: Vec<(i64, Vec<f64>)> = Vec::new();
     if from < closed {
         let kept = state.archive.read(&LONG_SHORT, &coin.name, from, to.min(closed), p.step);
         out = archive::buckets(&kept, p.step, 3, archive::Fold::Mean);
     }
     if to > closed {
-        let client = state.pool.get().await?;
         let rows = client
             .query(
                 "SELECT (time / $4) * $4 AS b, AVG(binance), AVG(bybit), AVG(okx) FROM long_short
