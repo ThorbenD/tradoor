@@ -1,6 +1,7 @@
 //! WOOFi Pro: perpetuals on Orderly's order book (`PERP_BTC_USDC`, sized in
 //! coins), read from Orderly's public API. Its REST answers a page; its
-//! socket wants an account in its address, and any name serves for public data.
+//! socket wants an account in its address; any name served for public data
+//! until 2026-12-09, when it began closing on everyone without one.
 
 use std::collections::HashMap;
 
@@ -54,6 +55,31 @@ pub fn parse_perps(info: &str, futures: Option<&str>) -> Result<Vec<Product>, Ve
 
 pub use trades::TRADES;
 
+/// The market's latest trades, newest first. Orderly's socket turns everyone
+/// away that has no account of its own (2026-12-09, browsers too), so the
+/// server asks for these instead.
+pub fn recent_trades_url(native: &str, limit: usize) -> String {
+    format!("{REST}/v1/public/market_trades?symbol={native}&limit={limit}")
+}
+
+/// One trade from `recent_trades_url`: time (ms), price, size in coins, and
+/// whether the taker bought.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecentTrade {
+    pub at: i64,
+    pub price: f64,
+    pub qty: f64,
+    pub buy: bool,
+}
+
+pub fn parse_recent_trades(body: &str) -> Result<Vec<RecentTrade>, VenueError> {
+    let num = crate::feed::num;
+    Ok(rows(body)?
+        .iter()
+        .filter_map(|r| Some(RecentTrade { at: r["executed_timestamp"].as_i64()?, price: num(&r["executed_price"])?, qty: num(&r["executed_quantity"])?, buy: r["side"] == "BUY" }))
+        .collect())
+}
+
 /// Its public trade stream (see feed): addresses, frames, and the trade read from one.
 mod trades {
     use serde_json::Value;
@@ -102,6 +128,14 @@ mod tests {
         assert_eq!(p.iter().map(|p| p.market.as_str()).collect::<Vec<_>>(), ["woofi-perp:BTCUSDC", "woofi-perp:AAPLUSDC"]);
         assert_eq!((p[0].native.as_deref(), p[0].price_decimals, p[0].last_price, p[0].quote_volume_24h), (Some("PERP_BTC_USDC"), Some(1), Some(47452.4), Some(4547574.728837)));
         assert_eq!(p[1].native.as_deref(), Some("PERP_AAPL_USDC_mythos"));
+    }
+
+    #[test]
+    fn recent_trades_newest_first() {
+        let body = r#"{"success":true,"data":{"rows":[{"symbol":"PERP_BTC_USDC","side":"SELL","executed_price":47441.0,"executed_quantity":0.06805,"executed_timestamp":1796766522091},{"symbol":"PERP_BTC_USDC","side":"BUY","executed_price":47444.1,"executed_quantity":"0.12160","executed_timestamp":1796766488054}]},"timestamp":1796766540000}"#;
+        let t = parse_recent_trades(body).unwrap();
+        assert_eq!(t, [RecentTrade { at: 1796766522091, price: 47441.0, qty: 0.06805, buy: false }, RecentTrade { at: 1796766488054, price: 47444.1, qty: 0.1216, buy: true }]);
+        assert_eq!(recent_trades_url("PERP_BTC_USDC", 100), "https://api.orderly.org/v1/public/market_trades?symbol=PERP_BTC_USDC&limit=100");
     }
 
     #[test]

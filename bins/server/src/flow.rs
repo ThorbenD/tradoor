@@ -19,7 +19,7 @@
 //! followers was here in the last two weeks; then its streams are closed, so
 //! what the server reads stays what someone wants.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use tradoor_core::format::{format_price, format_turnover};
 use tradoor_store::now_ms;
-use tradoor_venues::{MarketRef, Venue};
+use tradoor_venues::{woofi, MarketRef, Venue};
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
@@ -127,6 +127,10 @@ const STEADY: Duration = Duration::from_secs(60);
 const SILENCE: Duration = Duration::from_secs(90);
 const NO_TRADES: Duration = Duration::from_secs(150);
 const PING: Duration = Duration::from_secs(15);
+/// How often WOOFi's latest trades are asked for, and how many each time:
+/// its busiest minutes stay well under a hundred trades in three seconds.
+const WOOFI_EVERY: Duration = Duration::from_secs(3);
+const WOOFI_PAGE: usize = 100;
 /// Crossings kept per reader.
 const EVENTS_KEPT: i64 = 500;
 /// A threshold below this is noise, and above it is nobody's alert.
@@ -501,6 +505,9 @@ fn contract_of(body: &Value, venue: Venue) -> Option<f64> {
 /// Keeps one exchange connected for as long as the server runs.
 async fn follow(market: String, flow: Arc<Flow>) {
     let Some(venue) = MarketRef::parse(&market).map(|m| m.venue) else { return };
+    if venue == Venue::WoofiPerp {
+        return poll_woofi(market, flow).await;
+    }
     let urls = trades::stream_urls(venue);
     if urls.is_empty() {
         return;
@@ -521,6 +528,46 @@ async fn follow(market: String, flow: Arc<Flow>) {
             (attempt, at) = (attempt + 1, at + 1);
         } else {
             attempt = 0;
+        }
+    }
+}
+
+/// WOOFi's latest trades, asked for every few seconds: Orderly's socket turns
+/// away whoever has no account there. A trade is counted once, by what the
+/// answer before held; the first answer only sets where counting starts.
+async fn poll_woofi(market: String, flow: Arc<Flow>) {
+    let symbol = MarketRef::parse(&market).map(|m| m.symbol).unwrap_or_default();
+    let mut seen: Option<HashSet<(i64, u64, u64, bool)>> = None;
+    let mut attempt = 0;
+    loop {
+        let theirs = flow.catalog.native_names(Venue::WoofiPerp, std::slice::from_ref(&symbol)).await.get(&symbol).cloned();
+        let read = async {
+            let theirs = theirs.ok_or_else(|| anyhow::anyhow!("no native name for {symbol}"))?;
+            let body = flow.http.get(woofi::recent_trades_url(&theirs, WOOFI_PAGE)).send().await?.error_for_status()?.text().await?;
+            anyhow::Ok(woofi::parse_recent_trades(&body)?)
+        };
+        match read.await {
+            Ok(rows) => {
+                attempt = 0;
+                let key = |t: &woofi::RecentTrade| (t.at, t.price.to_bits(), t.qty.to_bits(), t.buy);
+                let now = now_ms();
+                if let Some(before) = &seen {
+                    // Oldest first, so the minute's last price is the newest.
+                    for t in rows.iter().rev().filter(|t| !before.contains(&key(t))) {
+                        let print = Print { symbol: &symbol, price: t.price, qty: t.qty, buy: t.buy, at: t.at };
+                        flow.record(&market, &print, t.price * t.qty, now);
+                    }
+                } else {
+                    tracing::info!(venue = "woofi-perp", symbol = %symbol, "reading flow from recent trades");
+                }
+                seen = Some(rows.iter().map(key).collect());
+                sleep(WOOFI_EVERY).await;
+            }
+            Err(e) => {
+                tracing::warn!(venue = "woofi-perp", error = %e, "flow poll failed");
+                sleep(Duration::from_secs(RETRY_SECS[attempt.min(RETRY_SECS.len() - 1)])).await;
+                attempt += 1;
+            }
         }
     }
 }
