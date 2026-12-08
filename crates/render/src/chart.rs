@@ -2433,6 +2433,29 @@ impl Chart {
             .unwrap_or(self.theme.study_palette[(study_index + line_index) % self.theme.study_palette.len()])
     }
 
+    /// The colour a line's legend value and axis tag are shown in: what it is
+    /// drawn in at its last value. A script's line coloured bar by bar takes
+    /// that bar's, `upcolor` and `downcolor` the theme's; a histogram with no
+    /// colour named is the theme's up or down by the value's sign.
+    fn shown_color(&self, owner: &str, line: &tradoor_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
+        let own = self.styles.of(owner, line.key).color;
+        let named = line.rgba.filter(|c| *c > 2).is_some() || line.color.is_some();
+        if own.is_some() || named {
+            return self.line_color(owner, line, study_index, line_index);
+        }
+        let last = line.values.iter().enumerate().rev().find_map(|(i, v)| v.map(|v| (i, v)));
+        if let (Some(bars), Some((i, _))) = (line.bar_rgba.as_deref(), last)
+            && let Some(c) = bars.get(i).copied().filter(|c| *c != 0)
+        {
+            return self.ink(c).with_alpha(255);
+        }
+        match (line.kind, last) {
+            (LineType::Histogram, Some((_, v))) if v >= 0.0 => self.styles.color(owner, "histogram", self.theme.bull).with_alpha(255),
+            (LineType::Histogram, Some(_)) => self.styles.color(owner, "histogramDown", self.theme.bear).with_alpha(255),
+            _ => self.line_color(owner, line, study_index, line_index),
+        }
+    }
+
     /// A script's colour for candle `i`, where one colours them.
     fn bar_rgba(&self, i: usize) -> Option<Color> {
         self.formulas.iter().filter(|s| !self.hidden.contains(&s.id)).filter_map(|s| s.art.as_ref()?.bar_colors.get(i).copied()).filter(|c| *c != 0).last().map(Color::rgba)
@@ -3104,7 +3127,7 @@ impl Chart {
                         Some(_) if given.is_some() => given.unwrap_or(t.bull),
                         Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.bull),
                         Some(_) => self.styles.color(&study.id, "down", t.bear),
-                        None => self.line_color(&study.id, line, index, li),
+                        None => self.shown_color(&study.id, line, index, li),
                     };
                     let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
                     badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(study.group, v), bg: color, fg: color.contrast_text(), mark });
@@ -3870,7 +3893,7 @@ impl Chart {
                 label: s.label.clone(),
                 group: s.group.as_str(),
                 hidden,
-                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.line_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
+                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.shown_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
                 stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
             });
         }
@@ -5843,6 +5866,16 @@ mod tests {
         let frame = c.render(1_800_000_000_000);
         let has = |k: Color| frame.colors.chunks(4).any(|p| *p == [k.r, k.g, k.b, k.a]);
         assert!(has(bull) && has(bear), "both of the theme's colours, not nothing");
+        // Its legend and axis tag in the colour of its last bar, not a palette colour.
+        let last = if (n - 1) % 2 == 0 { bull } else { bear };
+        let meta = c.studies_meta().into_iter().find(|m| m.id == "fx-ls").expect("listed");
+        assert_eq!(meta.lines[0].2, last.with_alpha(255));
+        // A histogram with no colour named, by the sign of its last value.
+        let mut values: Vec<f64> = vec![1.0; n];
+        values[n - 1] = -1.0;
+        c.set_formula("fx-h", "H", "pane\t1\nplot\thistogram\t-\t15\t0\t0\t0\tH\n", &values, false);
+        let meta = c.studies_meta().into_iter().find(|m| m.id == "fx-h").expect("listed");
+        assert_eq!(meta.lines[0].2, bear.with_alpha(255));
     }
 
     #[test]
