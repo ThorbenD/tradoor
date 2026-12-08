@@ -29,6 +29,7 @@ mod footprint_lighter;
 mod seconds;
 mod ihsg;
 mod import;
+mod hl_liquidations;
 mod inflate;
 mod indices;
 mod journal;

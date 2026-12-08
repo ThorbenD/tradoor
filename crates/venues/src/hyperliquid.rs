@@ -149,6 +149,107 @@ mod trades {
     }
 }
 
+// ---------------------------------------------------------------- liquidations
+
+pub use liquidations::{fills_at, liquidation_hits, liquidation_subscribe, taker_orders, TakerOrder, LIQUIDATION_VENUE, LIQUIDATOR};
+
+/// Hyperliquid publishes no liquidation stream, but every account's fills are
+/// public and a liquidation is marked on the fills it made. A position closed
+/// on the book is a market order from the liquidated account, so it is the
+/// taker of the trades: the large takers on the trade stream are asked after.
+/// What the book cannot take, the liquidator vault takes over, and its fills
+/// stream as they happen.
+mod liquidations {
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+
+    use crate::feed::{num, Hit};
+
+    pub const LIQUIDATION_VENUE: &str = "hyperliquid-perp";
+
+    /// The liquidator vault, under HLP (its `childAddresses`).
+    pub const LIQUIDATOR: &str = "0x2e3d94f0562703b25c83308a05046ddaf9a8dd14";
+
+    /// The coins' trades and the vault's fills, on one socket.
+    pub fn liquidation_subscribe(coins: &[&str]) -> Vec<String> {
+        let mut frames: Vec<String> = coins.iter().map(|c| format!("{{\"method\":\"subscribe\",\"subscription\":{{\"type\":\"trades\",\"coin\":\"{c}\"}}}}")).collect();
+        frames.push(format!("{{\"method\":\"subscribe\",\"subscription\":{{\"type\":\"userFills\",\"user\":\"{LIQUIDATOR}\"}}}}"));
+        frames
+    }
+
+    /// One taker's order as the trade stream shows it: its fills share the
+    /// coin, the taker and the time.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct TakerOrder {
+        pub coin: String,
+        pub taker: String,
+        pub time: i64,
+        pub usd: f64,
+    }
+
+    /// A trade frame's fills summed by order; `users` is buyer then seller.
+    pub fn taker_orders(frame: &Value) -> Vec<TakerOrder> {
+        let mut out: Vec<TakerOrder> = Vec::new();
+        if frame["channel"] != "trades" {
+            return out;
+        }
+        for r in frame["data"].as_array().into_iter().flatten() {
+            let taker = &r["users"][if r["side"] == "B" { 0 } else { 1 }];
+            let (Some(coin), Some(taker), Some(time), Some(px), Some(sz)) = (r["coin"].as_str(), taker.as_str(), r["time"].as_i64(), num(&r["px"]), num(&r["sz"])) else { continue };
+            match out.iter_mut().find(|o| o.time == time && o.taker == taker && o.coin == coin) {
+                Some(o) => o.usd += px * sz,
+                None => out.push(TakerOrder { coin: coin.into(), taker: taker.into(), time, usd: px * sz }),
+            }
+        }
+        out
+    }
+
+    /// The info request for one account's fills at one moment.
+    pub fn fills_at(user: &str, time: i64) -> String {
+        format!("{{\"type\":\"userFillsByTime\",\"user\":\"{user}\",\"startTime\":{time},\"endTime\":{time}}}")
+    }
+
+    /// The liquidations among fills, one hit per coin and moment: size summed,
+    /// price averaged by size. `taker` keeps only fills that crossed the book
+    /// (the account's own close-out); the vault's are not. A list of fills, or
+    /// a `userFills` frame, whose first snapshot is history and passed over.
+    pub fn liquidation_hits(body: &Value, taker: bool) -> Vec<Hit> {
+        let fills = if body["channel"] == "userFills" {
+            if body["data"]["isSnapshot"] == true {
+                return Vec::new();
+            }
+            &body["data"]["fills"]
+        } else {
+            body
+        };
+        let mut sums: HashMap<(String, i64), (f64, f64, bool)> = HashMap::new();
+        let mut order = Vec::new();
+        for f in fills.as_array().into_iter().flatten() {
+            if f["liquidation"].is_null() || (taker && f["crossed"] != true) {
+                continue;
+            }
+            let (Some(coin), Some(time), Some(px), Some(sz)) = (f["coin"].as_str(), f["time"].as_i64(), num(&f["px"]), num(&f["sz"])) else { continue };
+            // "Close Long", "Liquidated Isolated Long": a long closed out.
+            let long = f["dir"].as_str().is_some_and(|d| d.ends_with("Long"));
+            let key = (coin.to_string(), time);
+            let e = sums.entry(key.clone()).or_insert_with(|| {
+                order.push(key);
+                (0.0, 0.0, long)
+            });
+            e.0 += sz;
+            e.1 += px * sz;
+        }
+        order
+            .into_iter()
+            .filter_map(|key| {
+                let (qty, cost, long) = sums[&key];
+                (qty > 0.0).then(|| Hit { venue: LIQUIDATION_VENUE, symbol: key.0, time: key.1, price: cost / qty, qty, long })
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,4 +289,36 @@ mod tests {
         assert_eq!(candle_interval(Interval::W1), None);
     }
 
+
+    // Captured 2026-12-09, trimmed: a long closed on the book in one order, and the vault's fills.
+    #[test]
+    fn liquidations_are_read_from_fills() {
+        let fills: Value = serde_json::from_str(r#"[
+            {"coin":"PURR","px":"0.04","sz":"100.0","side":"A","time":5,"dir":"Close Long","crossed":true,"liquidation":{"liquidatedUser":"0xdf","markPx":"0.056","method":"market"}},
+            {"coin":"PURR","px":"0.05","sz":"300.0","side":"A","time":5,"dir":"Close Long","crossed":true,"liquidation":{"liquidatedUser":"0xdf","markPx":"0.056","method":"market"}},
+            {"coin":"PURR","px":"0.05","sz":"9.0","side":"A","time":5,"dir":"Close Long","crossed":true},
+            {"coin":"PURR","px":"0.05","sz":"7.0","side":"A","time":5,"dir":"Liquidated Isolated Long","crossed":false,"liquidation":{"method":"backstop","markPx":"0.05"}}]"#).unwrap();
+        let hits = liquidation_hits(&fills, true);
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].symbol.as_str(), hits[0].time, hits[0].qty, hits[0].long), ("PURR", 5, 400.0, true));
+        assert!((hits[0].price - 0.0475).abs() < 1e-12);
+
+        let snapshot: Value = serde_json::from_str(r#"{"channel":"userFills","data":{"isSnapshot":true,"user":"0x2e","fills":[{"coin":"ZETA","px":"0.04","sz":"1","time":1,"dir":"Liquidated Isolated Long","crossed":false,"liquidation":{"method":"backstop"}}]}}"#).unwrap();
+        assert!(liquidation_hits(&snapshot, false).is_empty());
+        let vault: Value = serde_json::from_str(r#"{"channel":"userFills","data":{"user":"0x2e","fills":[{"coin":"SOL","px":"60.0","sz":"10","time":2,"dir":"Liquidated Isolated Short","crossed":false,"liquidation":{"method":"backstop"}}]}}"#).unwrap();
+        let hits = liquidation_hits(&vault, false);
+        assert_eq!((hits[0].symbol.as_str(), hits[0].price, hits[0].qty, hits[0].long), ("SOL", 60.0, 10.0, false));
+    }
+
+    #[test]
+    fn a_trade_frame_sums_by_taker_order() {
+        let frame: Value = serde_json::from_str(r#"{"channel":"trades","data":[
+            {"coin":"BTC","side":"A","px":"100.0","sz":"1","time":9,"users":["0xbuyer1","0xseller"]},
+            {"coin":"BTC","side":"A","px":"99.0","sz":"2","time":9,"users":["0xbuyer2","0xseller"]},
+            {"coin":"BTC","side":"B","px":"101.0","sz":"1","time":9,"users":["0xtaker","0xmaker"]}]}"#).unwrap();
+        let orders = taker_orders(&frame);
+        assert_eq!(orders, [TakerOrder { coin: "BTC".into(), taker: "0xseller".into(), time: 9, usd: 298.0 }, TakerOrder { coin: "BTC".into(), taker: "0xtaker".into(), time: 9, usd: 101.0 }]);
+        assert_eq!(fills_at("0xa", 9), r#"{"type":"userFillsByTime","user":"0xa","startTime":9,"endTime":9}"#);
+        assert_eq!(liquidation_subscribe(&["BTC"]).len(), 2);
+    }
 }

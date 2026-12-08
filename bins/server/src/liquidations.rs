@@ -76,7 +76,7 @@ impl Collector {
     /// runs on the runtime for as long as the server does.
     pub fn start(pool: deadpool_postgres::Pool, tickers: Vec<String>, doh: Arc<crate::dns::Doh>) -> Arc<Self> {
         let started = now_ms();
-        let states = LIQUIDATION_FEEDS.iter().map(|v| VenueState { venue: v.id, state: "connecting", since: started, error: None }).collect();
+        let states = LIQUIDATION_FEEDS.iter().map(|v| v.id).chain([tradoor_venues::hyperliquid::LIQUIDATION_VENUE]).map(|venue| VenueState { venue, state: "connecting", since: started, error: None }).collect();
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build().ok();
         let collector = Arc::new(Self { tickers, started, states: Mutex::new(states), doh: Some(doh), http, live: broadcast::channel(1024).0, answers: Default::default() });
         let (tx, rx) = mpsc::channel(8_192);
@@ -84,6 +84,7 @@ impl Collector {
         for venue in LIQUIDATION_FEEDS {
             tokio::spawn(follow(venue, venue.url.to_string(), collector.clone(), tx.clone()));
         }
+        tokio::spawn(crate::hl_liquidations::follow(collector.clone(), tx.clone()));
         tracing::info!(tickers = ?collector.tickers, "collecting liquidations");
         collector
     }
@@ -92,7 +93,20 @@ impl Collector {
         self.states.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
-    fn set(&self, venue: &str, state: &'static str, error: Option<String>) {
+    /// The client for the lookups some exchanges need.
+    pub(crate) fn http(&self) -> Option<&reqwest::Client> {
+        self.http.as_ref()
+    }
+
+    /// A socket, through the server's own name lookups where it has them.
+    pub(crate) async fn connect_ws(&self, url: &str) -> anyhow::Result<crate::dns::Socket> {
+        match &self.doh {
+            Some(doh) => doh.connect_ws(url).await,
+            None => crate::dns::connect_plain(url).await,
+        }
+    }
+
+    pub(crate) fn set(&self, venue: &str, state: &'static str, error: Option<String>) {
         let Ok(mut states) = self.states.lock() else { return };
         if let Some(s) = states.iter_mut().find(|s| s.venue == venue) {
             if s.state != state {
@@ -130,12 +144,7 @@ async fn follow(venue: &'static LiquidationFeed, url: String, collector: Arc<Col
 /// One connection. `Ok(true)` when the exchange ended it and it is worth
 /// reconnecting; `Ok(false)` when the writer has gone and so should we.
 async fn session(venue: &LiquidationFeed, url: &str, collector: &Collector, tx: &Tx) -> anyhow::Result<bool> {
-    let connect = async {
-        match &collector.doh {
-            Some(doh) => doh.connect_ws(url).await,
-            None => crate::dns::connect_plain(url).await,
-        }
-    };
+    let connect = collector.connect_ws(url);
     let lookup = prepare(venue, collector).await?;
     let mut ws = tokio::time::timeout(Duration::from_secs(15), connect).await.map_err(|_| anyhow::anyhow!("connecting timed out"))??;
     for frame in (venue.subscribe)(&collector.tickers, &lookup) {

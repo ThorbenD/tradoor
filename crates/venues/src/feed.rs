@@ -187,8 +187,9 @@ impl LiquidationFeed {
 }
 
 /// Every exchange with a public feed of its liquidations, Deribit and Kraken
-/// through trade feeds that mark them. Hyperliquid publishes none. Where a feed
-/// carries every market, the hits are matched to the followed tickers by coin.
+/// through trade feeds that mark them. Hyperliquid publishes none; the server
+/// reads its liquidations from its accounts' fills (hl_liquidations). Where a
+/// feed carries every market, the hits are matched to the followed tickers by coin.
 pub const LIQUIDATION_FEEDS: [&LiquidationFeed; 13] = [
     &binance::LIQUIDATIONS,
     &bybit::LIQUIDATIONS,
