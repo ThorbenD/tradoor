@@ -2508,8 +2508,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={sharePick()}>
             {(q) => (
-              <div class="share-pick" classList={{ tp: q().side === 'tp', sl: q().side === 'sl' }} style={{ left: `${Math.max(plotLeft() + 4, Math.min(q().x - 70, plotRight() - 190))}px`, top: `${(exitDrag()?.y ?? 0) > (exitDrag()?.from ?? 0) ? q().y - 33 : q().y + 7}px` }}>
+              <div class="share-pick" onPointerDown={(e) => e.stopPropagation()} classList={{ tp: q().side === 'tp', sl: q().side === 'sl' }} style={{ left: `${Math.max(plotLeft() + 4, Math.min(q().x - 70, plotRight() - 190))}px`, top: `${(exitDrag()?.y ?? 0) > (exitDrag()?.from ?? 0) ? q().y - 33 : q().y + 7}px` }}>
                 {/* On the far side of the line from the band's words, so both read. */}
+                {/* Its press stays its own (above): the chart under it would take the pointer to pan, and no click would land. */}
                 <b>{q().side === 'tp' ? tl('Take profit') : tl('Stop')}</b>
                 <For each={[0.25, 0.5, 0.75, 1]}>
                   {(n, i) => (
