@@ -586,6 +586,8 @@ pub struct DrawingStyle {
     pub part: f32,
     /// A position's tag (`compact`) at the line's right end, pointed left: mirrored.
     pub flip: bool,
+    /// With `compact`: a lighter tag, a TP's or SL's: a faint box of the line's colour, its words in that colour.
+    pub faint: bool,
     /// A position's figures stay up; otherwise they show on hover or selection.
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
@@ -684,6 +686,7 @@ impl DrawingStyle {
             }
             "compact" => self.compact = flag(),
             "flip" => self.flip = flag(),
+            "faint" => self.faint = flag(),
             "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
@@ -1584,11 +1587,22 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
             let tag = (style.compact && kind == DrawingKind::Horizontal).then(|| d.shape.label.as_ref().filter(|t| !t.is_empty())).flatten();
             let tip = tag.map(|text| {
-                let (w, h) = (text.chars().count() as f32 * font * 0.6 + 14.0, font + 8.0);
-                let (bg, top) = (style.text_bg.unwrap_or(color), a.1 - h / 2.0);
+                let pad = if style.faint { 5.0 } else { 7.0 };
+                let (w, h) = (text.chars().count() as f32 * font * 0.6 + pad * 2.0, font + if style.faint { 5.0 } else { 8.0 });
+                let (bg, ink) = if style.faint { (color.faded(56), color) } else { (style.text_bg.unwrap_or(color), text_color) };
+                let top = a.1 - h / 2.0;
                 let x0 = if style.flip { right - 12.0 - w } else { left + 12.0 };
+                if style.faint {
+                    // Over the chart's own colour first: what is under it (a ribbon, candles) does not show through.
+                    frame.rect(x0, top, w, h, theme.background);
+                    let under = if style.flip { (x0, top, x0 - h / 2.0) } else { (x0 + w, top, x0 + w + h / 2.0) };
+                    frame.triangle((under.0, under.1), (under.2, a.1), (under.0, under.1 + h), theme.background);
+                }
                 frame.rect(x0, top, w, h, bg);
-                frame.text(x0 + 7.0, a.1, text.clone(), text_color, Align::Left, Baseline::Middle, font, None, Some(plot));
+                frame.text(x0 + pad, a.1, text.clone(), ink, Align::Left, Baseline::Middle, font, None, Some(plot));
+                if let Some(t) = frame.texts.last_mut() {
+                    t.bold = true;
+                }
                 if style.flip {
                     frame.triangle((x0, top), (x0 - h / 2.0, a.1), (x0, top + h), bg);
                     x0 - h / 2.0
