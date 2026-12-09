@@ -33,8 +33,8 @@ const POLL: Duration = Duration::from_secs(15);
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 /// Rows a minute apart are kept a week, then only those on five minutes for
-/// the month, then only those on the hour — plenty for the longer charts that
-/// reach back, at a fraction of the rows.
+/// the month, then only those on the hour until archive.rs files them (past
+/// KEEP_MS): the table stays five weeks deep, the files hold the rest.
 pub(crate) const KEEP_MINUTES_MS: i64 = 7 * DAY;
 pub(crate) const KEEP_MS: i64 = 35 * DAY;
 pub(crate) const KEEP_HOURLY_MS: i64 = 400 * DAY;

@@ -356,8 +356,45 @@ pub fn start(pool: deadpool_postgres::Pool, archive: std::sync::Arc<Archive>) {
                     tracing::error!(kind = source.kind.name, error = %e, "closing days into the metric files");
                 }
             }
+            if let Err(e) = file_old_open_interest(&pool, &archive).await {
+                tracing::error!(error = %e, "filing old open interest");
+            }
         }
     });
+}
+
+/// Open interest's hourly rows past the database's five weeks, into the files and out of
+/// the table: a day recorded here is in them already, a backfilled one goes in under it.
+/// The chart reads the files before a venue's first row, the liquidation map the table.
+async fn file_old_open_interest(pool: &deadpool_postgres::Pool, archive: &Archive) -> anyhow::Result<()> {
+    let client = pool.get().await?;
+    let before = crate::liquidations::now_ms() - crate::open_interest::KEEP_MS;
+    let before = before - before.rem_euclid(DAY);
+    // A coin at a time: the first run carries a year of every coin's hours.
+    let coins: Vec<String> = client.query("SELECT DISTINCT coin FROM open_interest WHERE time < $1", &[&before]).await?.iter().map(|r| r.get(0)).collect();
+    let width = OPEN_INTEREST.scales.len();
+    let mut moved = 0;
+    for coin in &coins {
+        let rows = client.query("SELECT time, venue, oi FROM open_interest WHERE coin = $1 AND time < $2 AND time % 3600000 = 0 ORDER BY time", &[coin, &before]).await?;
+        let mut series = Series::empty(HOUR, OPEN_INTEREST.scales);
+        for r in &rows {
+            let time: i64 = r.get(0);
+            let venue: String = r.get(1);
+            let Some(col) = crate::open_interest::OiVenue::ALL.iter().position(|v| v.id() == venue) else { continue };
+            if series.time.last() != Some(&time) {
+                series.push(time, &vec![f64::NAN; width]);
+            }
+            let at = series.len() - 1;
+            series.cols[col][at] = r.get(2);
+        }
+        archive.add(&OPEN_INTEREST, coin, HOUR, &series)?;
+        moved += client.execute("DELETE FROM open_interest WHERE coin = $1 AND time < $2", &[coin, &before]).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    if moved > 0 {
+        tracing::info!(rows = moved, coins = coins.len(), "open interest past five weeks moved into the metric files");
+    }
+    Ok(())
 }
 
 async fn close(pool: &deadpool_postgres::Pool, archive: &Archive, source: &Source) -> anyhow::Result<()> {
@@ -477,6 +514,36 @@ pub fn candles(rows: &[(i64, i64, Vec<f64>)], col: usize, step: i64) -> Vec<(i64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Old hourly open interest into the files and out of the table, newer rows left; needs
+    /// DATABASE_URL with the schema applied. `cargo test -p tradoor-server -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs a Postgres at DATABASE_URL"]
+    async fn old_open_interest_is_filed_then_dropped() {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        let pool = deadpool_postgres::Config { url: Some(url), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap();
+        let client = pool.get().await.unwrap();
+        const C: &str = "ZZTEST";
+        client.execute("DELETE FROM open_interest WHERE coin = $1", &[&C]).await.unwrap();
+        let now = crate::liquidations::now_ms();
+        let hour = |ago_days: i64| { let t = now - ago_days * DAY; t - t.rem_euclid(HOUR) };
+        for (t, venue, oi) in [(hour(60), "binance-usdt", 10.0), (hour(60), "bybit-usdt", 20.0), (hour(50), "binance-usdt", 11.0), (hour(3), "binance-usdt", 12.0)] {
+            client.execute("INSERT INTO open_interest (coin, venue, time, oi) VALUES ($1, $2, $3, $4)", &[&C, &venue, &t, &oi]).await.unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("tradoor-oi-files-{}", std::process::id()));
+        let archive = Archive::new(&dir);
+        file_old_open_interest(&pool, &archive).await.unwrap();
+
+        let left: Vec<i64> = client.query("SELECT time FROM open_interest WHERE coin = $1", &[&C]).await.unwrap().iter().map(|r| r.get(0)).collect();
+        client.execute("DELETE FROM open_interest WHERE coin = $1", &[&C]).await.unwrap();
+        let filed = archive.read(&OPEN_INTEREST, C, 0, i64::MAX, HOUR);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(left, [hour(3)], "the recent row stays in the table");
+        let at = |t: i64| filed.iter().find(|r| r.0 == t && r.1 == HOUR).map(|r| r.2.clone()).expect("filed");
+        let (binance, bybit) = (0, crate::open_interest::OiVenue::ALL.iter().position(|v| *v == crate::open_interest::OiVenue::BybitUsdt).unwrap());
+        assert_eq!((at(hour(60))[binance], at(hour(60))[bybit]), (10.0, 20.0));
+        assert_eq!(at(hour(50))[binance], 11.0);
+    }
 
     #[test]
     fn periods_are_days_months_and_years() {

@@ -725,9 +725,15 @@ mod measure {
         let url = std::env::var("DATABASE_URL").unwrap();
         let (client, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
         tokio::spawn(conn);
-        let venues_filter = std::env::var("LIQ_VENUES").unwrap_or_default();
-        let liq_sql = "SELECT time, long, usd FROM liquidation WHERE ticker = 'BTCUSDT' AND ($1 = '' OR venue = ANY(string_to_array($1, ','))) ORDER BY time";
-        let prints: Vec<(i64, bool, f64)> = client.query(liq_sql, &[&venues_filter]).await.unwrap().iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect();
+        // Each minute's liquidations on every exchange, long and short in dollars: the closed days
+        // from the metric files (LIQ_DATA_DIR, "data" when absent), the open one from the database.
+        let archive = crate::archive::Archive::new(std::path::Path::new(&std::env::var("LIQ_DATA_DIR").unwrap_or_else(|_| "data".into())));
+        let kind = &crate::archive::LIQUIDATIONS;
+        let mut sums: Vec<(i64, f64, f64)> = archive.read(kind, "BTC", 0, i64::MAX, MINUTE).into_iter().filter(|r| r.1 == MINUTE).map(|(t, _, v)| (t, v[2], v[3])).collect();
+        let filed = sums.last().map_or(0, |r| r.0 + MINUTE);
+        let open = client.query("SELECT time, long_usd, short_usd FROM liquidation_minute WHERE coin = 'BTC' AND time >= $1 ORDER BY time", &[&filed]).await.unwrap();
+        sums.extend(open.iter().map(|r| (r.get(0), r.get(1), r.get(2))));
+        let prints: Vec<(i64, bool, f64)> = sums.iter().flat_map(|&(t, l, s)| [(t, true, l), (t, false, s)]).filter(|p| p.2 > 0.0).collect();
         let first_print = prints.first().unwrap().0;
         let last_print = prints.last().unwrap().0;
         let oi_end: i64 = client.query_one("SELECT MAX(time) FROM open_interest WHERE coin = 'BTC' AND venue = 'binance-usdt'", &[]).await.unwrap().get(0);
