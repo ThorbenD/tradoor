@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use tradoor_store::now_ms;
-use tradoor_venues::{MarketRef, Venue};
+use tradoor_venues::{woofi, MarketRef, Venue};
 
 use crate::alerts;
 use crate::catalog::Catalog;
@@ -46,6 +46,9 @@ const MAX_SYMBOLS: usize = 200;
 /// price now: Gate's perpetuals open with the last hundred seconds or so, and a
 /// level met and left in that time has not been met.
 const STALE_MS: i64 = 15_000;
+/// How often WOOFi's latest trades are asked for, and how many.
+const POLL: Duration = Duration::from_secs(3);
+const POLL_PAGE: usize = 100;
 
 /// An alert as the watcher needs it: who it belongs to, and when it fires.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +186,7 @@ async fn follow(venue: Venue, pool: deadpool_postgres::Pool, doh: Arc<Doh>, cata
     if urls.is_empty() {
         return;
     }
+    let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build().unwrap_or_default();
     let (mut attempt, mut at) = (0, 0);
     loop {
         let url = urls[at % urls.len()];
@@ -194,7 +198,12 @@ async fn follow(venue: Venue, pool: deadpool_postgres::Pool, doh: Arc<Doh>, cata
             }
             continue;
         }
-        match session(venue, url, &symbols, &pool, &doh, &catalog, notify.as_ref(), &mut alerts).await {
+        let ended = if venue == Venue::WoofiPerp {
+            poll_session(venue, &symbols, &pool, &http, &catalog, notify.as_ref(), &mut alerts).await
+        } else {
+            session(venue, url, &symbols, &pool, &doh, &catalog, notify.as_ref(), &mut alerts).await
+        };
+        match ended {
             Ok(()) => attempt = 0,
             Err(e) => {
                 tracing::warn!(venue = venue.id(), url, error = %e, "alert stream lost");
@@ -263,57 +272,16 @@ async fn session(
                     if stale(at, now) {
                         continue;
                     }
-                    let Some(market) = markets.get_mut(theirs.as_str()) else { continue };
-                    let prev = market.last.replace(price);
-                    // An alert firing every time that fired is armed again once the price has gone back.
-                    if market.alerts.iter().any(|a| a.repeat && !a.armed) {
-                        let back: Vec<i64> = market.alerts.iter_mut().filter(|a| a.repeat && !a.armed && rearms(&a.condition, a.price, price)).map(|a| {
-                            a.armed = true;
-                            a.id
-                        }).collect();
-                        for id in back {
-                            if let Err(e) = rearm(pool, id).await {
-                                tracing::warn!(alert = id, error = %e, "arming an alert again");
-                            }
-                        }
-                    }
-                    // Between the nearest levels nothing can fire: most trades end here.
-                    if !market.may_fire(prev, price) {
-                        continue;
-                    }
-                    market.fresh = false;
-                    let due: Vec<Watched> = market.alerts.iter().filter(|a| a.armed && (a.repeat || !fired.contains(&a.id)) && fires(&a.condition, a.price, prev, price)).cloned().collect();
-                    for alert in due {
-                        // Once: done for this session. Every time: unarmed until the price goes back.
-                        if alert.repeat {
-                            if let Some(a) = market.alerts.iter_mut().find(|a| a.id == alert.id) {
-                                a.armed = false;
-                            }
-                        } else {
-                            fired.insert(alert.id);
-                        }
-                        if let Err(e) = trigger(pool, notify, &alert, price, prev).await {
-                            tracing::warn!(alert = alert.id, error = %e, "recording an alert trigger");
-                        }
+                    if let Some(market) = markets.get_mut(theirs.as_str()) {
+                        traded_at(market, &mut fired, pool, notify, price).await;
                     }
                 }
             }
             changed = alerts.changed() => {
                 changed?;
-                let list = alerts.borrow_and_update().clone();
-                let now_wanted = symbols_of(venue, &list);
-                // A market newly wanted needs a subscription, so the socket starts
-                // over; one no longer wanted only goes quiet here, until they are
-                // more than the markets still wanted.
-                let added = now_wanted.iter().any(|s| !symbols.contains(s));
-                let unused = symbols.iter().filter(|s| !now_wanted.contains(s)).count();
-                if added || unused > now_wanted.len() {
+                if !alerts_changed(venue, symbols, &ours, alerts, &mut markets, &mut fired) {
                     return Ok(());
                 }
-                markets.refill(venue, &ours, &list);
-                // An alert that is gone from the list has stopped: forget it, so
-                // the same id made active again is watched afresh.
-                fired.retain(|id| list.iter().any(|a| a.id == *id));
             }
             _ = ping.tick() => {
                 if let Some(frame) = trades::ping(venue) {
@@ -322,6 +290,113 @@ async fn session(
             }
             () = sleep_until(heard + SILENCE) => anyhow::bail!("nothing heard for {} seconds", SILENCE.as_secs()),
             () = sleep_until(traded + NO_TRADES) => anyhow::bail!("no trade in {} seconds", NO_TRADES.as_secs()),
+        }
+    }
+}
+
+/// One trade's price on a market with alerts: arms again what has gone back,
+/// fires what it reaches.
+async fn traded_at(market: &mut Market, fired: &mut HashSet<i64>, pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>, price: f64) {
+    let prev = market.last.replace(price);
+    // An alert firing every time that fired is armed again once the price has gone back.
+    if market.alerts.iter().any(|a| a.repeat && !a.armed) {
+        let back: Vec<i64> = market
+            .alerts
+            .iter_mut()
+            .filter(|a| a.repeat && !a.armed && rearms(&a.condition, a.price, price))
+            .map(|a| {
+                a.armed = true;
+                a.id
+            })
+            .collect();
+        for id in back {
+            if let Err(e) = rearm(pool, id).await {
+                tracing::warn!(alert = id, error = %e, "arming an alert again");
+            }
+        }
+    }
+    // Between the nearest levels nothing can fire: most trades end here.
+    if !market.may_fire(prev, price) {
+        return;
+    }
+    market.fresh = false;
+    let due: Vec<Watched> = market.alerts.iter().filter(|a| a.armed && (a.repeat || !fired.contains(&a.id)) && fires(&a.condition, a.price, prev, price)).cloned().collect();
+    for alert in due {
+        // Once: done for this session. Every time: unarmed until the price goes back.
+        if alert.repeat {
+            if let Some(a) = market.alerts.iter_mut().find(|a| a.id == alert.id) {
+                a.armed = false;
+            }
+        } else {
+            fired.insert(alert.id);
+        }
+        if let Err(e) = trigger(pool, notify, &alert, price, prev).await {
+            tracing::warn!(alert = alert.id, error = %e, "recording an alert trigger");
+        }
+    }
+}
+
+/// The alerts changed. False when the session has to start over: a market
+/// newly wanted needs asking for; one no longer wanted only goes quiet here,
+/// until they are more than the markets still wanted.
+fn alerts_changed(venue: Venue, symbols: &[String], ours: &HashMap<String, String>, alerts: &mut watch::Receiver<Arc<Vec<Watched>>>, markets: &mut Markets, fired: &mut HashSet<i64>) -> bool {
+    let list = alerts.borrow_and_update().clone();
+    let now_wanted = symbols_of(venue, &list);
+    let added = now_wanted.iter().any(|s| !symbols.contains(s));
+    let unused = symbols.iter().filter(|s| !now_wanted.contains(s)).count();
+    if added || unused > now_wanted.len() {
+        return false;
+    }
+    markets.refill(venue, ours, &list);
+    // An alert that is gone from the list has stopped: forget it, so the same
+    // id made active again is watched afresh.
+    fired.retain(|id| list.iter().any(|a| a.id == *id));
+    true
+}
+
+/// WOOFi's alerts, from its latest trades asked for every few seconds:
+/// Orderly's socket turns away whoever has no account there. A trade is
+/// looked at once; the first answer only sets where that starts.
+async fn poll_session(
+    venue: Venue,
+    symbols: &[String],
+    pool: &deadpool_postgres::Pool,
+    http: &reqwest::Client,
+    catalog: &Catalog,
+    notify: Option<&Arc<Notifier>>,
+    alerts: &mut watch::Receiver<Arc<Vec<Watched>>>,
+) -> anyhow::Result<()> {
+    let native = catalog.native_names(venue, symbols).await;
+    let ours: HashMap<String, String> = native.iter().map(|(ours, theirs)| (theirs.clone(), ours.clone())).collect();
+    let asked: Vec<String> = symbols.iter().map(|s| native.get(s).cloned().unwrap_or_else(|| s.clone())).collect();
+    tracing::info!(venue = venue.id(), markets = symbols.len(), "watching alert prices from recent trades");
+    let mut markets = Markets::of(venue, &ours, &alerts.borrow_and_update());
+    let mut fired: HashSet<i64> = HashSet::new();
+    let mut seen: HashMap<String, HashSet<(i64, u64, u64, bool)>> = HashMap::new();
+    let mut every = tokio::time::interval(POLL);
+    loop {
+        tokio::select! {
+            _ = every.tick() => {
+                for theirs in &asked {
+                    let body = http.get(woofi::recent_trades_url(theirs, POLL_PAGE)).send().await?.error_for_status()?.text().await?;
+                    let rows = woofi::parse_recent_trades(&body)?;
+                    let key = |t: &woofi::RecentTrade| (t.at, t.price.to_bits(), t.qty.to_bits(), t.buy);
+                    let now = now_ms();
+                    if let (Some(before), Some(market)) = (seen.get(theirs), markets.get_mut(theirs)) {
+                        // Oldest first, as a socket would have sent them.
+                        for t in rows.iter().rev().filter(|t| !before.contains(&key(t)) && !stale(t.at, now)) {
+                            traded_at(market, &mut fired, pool, notify, t.price).await;
+                        }
+                    }
+                    seen.insert(theirs.clone(), rows.iter().map(key).collect());
+                }
+            }
+            changed = alerts.changed() => {
+                changed?;
+                if !alerts_changed(venue, symbols, &ours, alerts, &mut markets, &mut fired) {
+                    return Ok(());
+                }
+            }
         }
     }
 }
