@@ -1,0 +1,40 @@
+/**
+ * The order system's fills on one chart: each its own mark, stacked up its bar
+ * (the chart's right-click menu, "Stack every fill"), or one mark a bar and a
+ * side with how many, at their average price. Done per chart, as the bars are
+ * its timeframe's: the order system sends each fill alone (trade/chart-live).
+ */
+/** A shape as the chart takes it (app/ui `ShownTrades` parts), what this reads of it. */
+type Shape = { kind: string; points: { time: number; price: number }[]; label?: string | null; style: Record<string, string | number | boolean | undefined> };
+
+/** Fills on one bar and one side as one mark: a box with B or S, or their average price, and their count. */
+export function collapseFills<T extends Shape>(list: readonly T[], barMs: number): T[] {
+  if (!(barMs > 0)) return [...list];
+  const groups = new Map<string, T[]>();
+  const out: (T | string)[] = [];
+  for (const s of list) {
+    const side = s.style.fill;
+    const at = s.points[0];
+    if ((side !== 'b' && side !== 's') || !at) {
+      out.push(s);
+      continue;
+    }
+    const key = `${s.style.account ?? ''}|${side}|${Math.floor(at.time / barMs)}`;
+    const group = groups.get(key);
+    if (group) group.push(s);
+    else groups.set(key, [s]), out.push(key);
+  }
+  return out.map((x) => (typeof x === 'string' ? merged(groups.get(x)!) : x));
+}
+
+function merged<T extends Shape>(list: T[]): T {
+  const first = list[0]!;
+  if (list.length === 1) return first;
+  const size = list.reduce((sum, s) => sum + Number(s.style.size ?? 0), 0);
+  const avg = size > 0 ? list.reduce((sum, s) => sum + s.points[0]!.price * Number(s.style.size ?? 0), 0) / size : first.points[0]!.price;
+  // A price label keeps the price's own decimals; B and S stay B and S.
+  const quote = typeof first.label === 'string' && /\d/.test(first.label);
+  const digits = quote ? (first.label!.split('.')[1]?.length ?? 0) : 0;
+  const name = quote ? avg.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : first.style.fill === 'b' ? 'B' : 'S';
+  return { ...first, points: [{ time: first.points[0]!.time, price: avg }], label: `${name} ×${list.length}`, style: { ...first.style, badge: true } };
+}

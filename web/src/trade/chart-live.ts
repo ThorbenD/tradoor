@@ -48,15 +48,6 @@ export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | '
 export type Draft = { account: AccountRef; coin: string; lines: DraftLine[]; move?: (field: string, price: number) => void };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
 
-/** Fills on one side within the same minute (a ladder swept at once) stand as one badge with their
- *  count; a click opens them into a column of their own, another closes it. By group key. */
-const [openFills, setOpenFills] = createSignal<ReadonlySet<string>>(new Set());
-export function toggleFills(key: string): void {
-  const next = new Set(openFills());
-  if (!next.delete(key)) next.add(key);
-  setOpenFills(next);
-}
-
 /** A form's preview, by the form's own key; null takes it away. */
 export function setDraft(key: string, d: Draft | null): void {
   // Untracked: a form's effect calls this, and must not run again on its own write.
@@ -145,7 +136,7 @@ export function startChartLive(): void {
     let lastShape = '';
     createEffect(() => {
       // Read here so the effect runs again on any of them.
-      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), openFills(), ...THEMED.map((k) => doc.theme[k])];
+      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), ...THEMED.map((k) => doc.theme[k])];
       void inputs;
       // A preview being set up, or a line that is new, gone or moved (an order placed, moved, filled or
       // cancelled, a position opened or closed), goes to the chart at once, drawn on its next frame as a
@@ -339,26 +330,12 @@ function shapesOf(
   const { fills, hide, noFills } = chartPrefs();
   const amt = (sz: number) => (hide ? HIDDEN : coins(sz, dec));
   const ahead = c.now + AHEAD;
-  // Fills first, so the lines are drawn over them: a minute's fills on one side one mark with its count until opened.
-  const groups = new Map<string, Fill[]>();
+  // Fills first, so the lines are drawn over them: each one alone, with its side, size and account, for
+  // each chart to stack them up their bar or make them one mark a bar (lib/fill-marks, its right-click menu).
   // Off from the chart's right-click menu: none at all.
   for (const f of noFills ? [] : recent.filter((x) => x.coin === coin).slice(0, FILLS)) {
-    const key = `${a.id}|${coin}|${f.buy ? 'b' : 's'}|${Math.floor(f.time / 60_000)}`;
-    groups.set(key, [...(groups.get(key) ?? []), f]);
-  }
-  for (const [key, list] of groups) {
-    const f = list[0]!;
-    const color = f.buy ? c.bull : c.bear;
-    // One shape for fills on the chart, never an arrow beside a box: arrows are each a fill, a column on a
-    // busy bar; a box (B S, or the price) is a minute's fills with their count, at their average, until clicked open.
-    if (list.length === 1 || fills === 'arrows') for (const g of list) out.push(arrow(g.time, g.price, g.buy, color, fills));
-    else if (!openFills().has(key)) {
-      const size = list.reduce((sum, g) => sum + g.size, 0);
-      const avg = size > 0 ? list.reduce((sum, g) => sum + g.price * g.size, 0) / size : f.price;
-      const mark = arrow(f.time, avg, f.buy, color, fills);
-      out.push(handle({ ...mark, label: `${mark.label} ×${list.length}` }, { live: 'fills', fills: key }));
-    }
-    else for (const g of list) out.push(handle(arrow(g.time, g.price, g.buy, color, fills), { live: 'fills', fills: key }));
+    const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
+    out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id } });
   }
 
   const p = s.positions.find((x) => x.coin === coin && x.size !== 0);

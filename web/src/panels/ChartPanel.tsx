@@ -50,6 +50,7 @@ import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
+import { collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
@@ -693,7 +694,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const clock = () => (isRatio(market()) || replayPicking() ? null : (overClock() ?? (tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null)));
   // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
   // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
-  const liveList = () => (liveShapes()[market()] ?? []).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+  /** The order system's shapes on this chart: its fills one mark a bar and a side unless stacked (the right-click menu). */
+  const liveList = () => {
+    const list = liveShapes()[market()] ?? [];
+    return (chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()))).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+  };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
   /** The price at a height on the chart: the crosshair's when it is there already (the pointer at rest), at
@@ -1546,11 +1551,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         break;
       }
       case 'selection': {
-        // A group of fills clicked opens or closes; it is not picked as a drawing is.
         const s = e.id !== null && e.id <= -2_000_000 && e.id > -3_000_000 ? liveShape(e.id)?.style : undefined;
-        if (s?.live === 'fills') void import('../trade/chart-live').then((m) => (m.toggleFills(String(s.fills)), setSelected(null)));
         // An order's line is held and moved, never picked as a drawing is: no anchor dot on it.
-        else if (s?.live) setSelected(null);
+        if (s?.live) setSelected(null);
         else setSelected(e.id);
         break;
       }
@@ -2839,9 +2842,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   {tl('Add indicator…')}
                 </button>
-                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade')}>
+                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
                   <hr />
-                  {/* With a Trade panel open: its fills (arrows, B S boxes) shown or not on the charts. */}
+                  {/* With a Trade panel open, or fills on this chart: the fills (arrows, B S boxes) shown or not on the charts. */}
                   <button
                     onClick={() => {
                       setChartPrefs({ noFills: !chartPrefs().noFills });
@@ -2850,6 +2853,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   >
                     {chartPrefs().noFills ? tl('Show fills') : tl('Hide fills')}<span class="dim">{tl('arrows and boxes')}</span>
                   </button>
+                  {/* Fills on this chart: each its own mark up its bar, or one mark a bar and a side with their count. */}
+                  <Show when={!chartPrefs().noFills && (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
+                    <button
+                      onClick={() => {
+                        setChartPrefs({ stackFills: !chartPrefs().stackFills });
+                        setMenu(null);
+                      }}
+                    >
+                      {chartPrefs().stackFills ? tl('One mark per candle') : tl('Stack every fill')}
+                      <span class="dim">{chartPrefs().stackFills ? tl('fills on a candle as one, with their count') : tl('each fill its own mark, up its candle')}</span>
+                    </button>
+                  </Show>
                 </Show>
                 <hr />
                 <button

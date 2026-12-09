@@ -273,10 +273,12 @@ export interface ChartPrefs {
   /** The band a TP or SL dragged shades: across the chart, half of it or a quarter, from its left or its right. */
   band: 'full' | 'half' | 'quarter';
   bandSide: 'left' | 'right';
+  /** Every fill its own mark up its bar, not one mark a bar and a side (the chart's right-click menu). */
+  stackFills: boolean;
 }
 const readChart = (): ChartPrefs => {
   const j = readJson(CHART_KEY) as Partial<ChartPrefs> | null;
-  return { fills: j?.fills === 'badges' || j?.fills === 'quote' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'right' ? 'right' : 'left' };
+  return { fills: j?.fills === 'badges' || j?.fills === 'quote' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'right' ? 'right' : 'left', stackFills: j?.stackFills === true };
 };
 const [chartLook, setChartLook] = createSignal<ChartPrefs>(readChart());
 /** How the order system draws on the chart. */

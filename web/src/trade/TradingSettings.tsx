@@ -206,8 +206,8 @@ function ChartLook() {
         </div>
       </div>
       <div>
-        <h3>{tl('TP and SL band')}</h3>
-        <p class="dim">{tl('The shaded band from the entry while a take profit or a stop is dragged: across the chart, or half or a quarter of it at one side.')}</p>
+        <h3>{tl('Order lines')}</h3>
+        <p class="dim">{tl('The position, orders, previews and the band a dragged take profit or stop shades: across the chart, or half or a quarter of it at one side.')}</p>
         <div class="om-seg om-fillmarks">
           <For each={BANDS}>
             {(b) => (

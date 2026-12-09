@@ -125,8 +125,7 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
  * moved. The caller draws the lines afresh after, so a refusal leaves them be.
  */
 export async function dropLine(s: Style | undefined, at: number | undefined): Promise<void> {
-  // A fill's badge is clicked to open or close its group, never moved.
-  if (!s || !s.live || s.live === 'fills' || !(at && at > 0)) return;
+  if (!s || !s.live || !(at && at > 0)) return;
   // A preview: its form's field moves; nothing is sent.
   if (s.live === 'draft') return s.field ? moveDraft(String(s.draft), String(s.field), at) : undefined;
   const account = String(s.account);
