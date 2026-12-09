@@ -23,6 +23,8 @@ import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
+import { CHART_THEME, readableOn } from '../lib/theme';
+import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
 import { coins, pct, price, usd } from './format';
@@ -82,6 +84,9 @@ export function moveDraft(key: string, field: string, price: number): void {
   drafts()[key]?.move?.(field, price);
 }
 
+/** The theme's colours the lines are drawn from: a theme picked draws them again. */
+const THEMED = ['background', 'text', 'bull', 'bear', 'ui.primary', 'ui.bull', 'ui.bear', 'ui.bg'];
+
 let started = false;
 
 export function startChartLive(): void {
@@ -140,7 +145,7 @@ export function startChartLive(): void {
     let lastShape = '';
     createEffect(() => {
       // Read here so the effect runs again on any of them.
-      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), openFills()];
+      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), openFills(), ...THEMED.map((k) => doc.theme[k])];
       void inputs;
       // A preview being set up, or a line that is new, gone or moved (an order placed, moved, filled or
       // cancelled, a position opened or closed), goes to the chart at once, drawn on its next frame as a
@@ -177,6 +182,9 @@ function lineKey(): string {
   for (const a of trade.algos()) key += `a${a.id},${a.status}|`;
   return key;
 }
+
+/** One of the chart's own colours, as the workspace has it. */
+const chartColor = (name: string): string => String(doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? '');
 
 const css = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
@@ -269,10 +277,14 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   const out: Record<string, Shape[]> = {};
   if (!index.size) return out;
   const now = Date.now();
-  const bull = css('--bull', '#089981');
-  const bear = css('--bear', '#f23645');
-  const warn = css('--warn', '#ffc247');
-  const accent = css('--primary', '#aafd35');
+  // The page's colours, on the chart's background: one lost on it (a white accent on a white chart, a pale
+  // amber on a paper one) gives way to one that reads there.
+  const ground = chartColor('background');
+  const onChart = (color: string, ...instead: string[]) => [color, ...instead].find((c) => /^#[0-9a-f]{6}/i.test(c) && readableOn(c, ground)) ?? chartColor('text');
+  const bull = onChart(css('--bull', '#089981'), chartColor('bull'));
+  const bear = onChart(css('--bear', '#f23645'), chartColor('bear'));
+  const warn = onChart(css('--warn', '#ffc247'), '#b86e00');
+  const accent = onChart(css('--primary', '#aafd35'));
   const page = css('--bg', '');
   back = /^#[0-9a-f]{6}$/i.test(page) ? `${page}d9` : '';
   const accounts = trade.accounts();

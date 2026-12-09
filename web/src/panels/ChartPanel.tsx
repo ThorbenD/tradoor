@@ -711,11 +711,22 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const [grabbing, setGrabbing] = createSignal(false);
   /** The order system's entry line under the pointer, or under the TP / SL buttons the pointer is on. */
   const [overEntry, setOverEntry] = createSignal<{ id: number; y: number } | null>(null);
+  /** The entry line last under the pointer: its TP / SL buttons stay while the pointer is in a band about the
+   *  line (they sit at its left, above it; heading there off the line took them away before it got there). */
+  const [nearEntry, setNearEntry] = createSignal<{ id: number; y: number } | null>(null);
+  const ENTRY_BAND = 30;
   const hoveredEntry = () => {
     const h = overEntry() ?? legend()?.live ?? null;
-    const s = h && liveShape(h.id)?.style;
-    return h && s?.live === 'entry' ? h : null;
+    if (h && liveShape(h.id)?.style.live === 'entry') return h;
+    const n = nearEntry();
+    const cy = legend()?.cursor?.y;
+    return n && cy !== undefined && Math.abs(cy - n.y) <= ENTRY_BAND && liveShape(n.id)?.style.live === 'entry' ? n : null;
   };
+  createEffect(() => {
+    const h = overEntry() ?? legend()?.live ?? null;
+    if (h && liveShape(h.id)?.style.live === 'entry') setNearEntry({ id: h.id, y: h.y });
+    else if (!legend()?.cursor && !overEntry()) setNearEntry(null);
+  });
   /** A TP or SL dragged out of the entry line: where it is, and the price there. */
   const [exitDrag, setExitDrag] = createSignal<{ side: 'tp' | 'sl'; y: number; from: number; text: string } | null>(null);
   const dragging = () => exitDrag() !== null;
@@ -2131,7 +2142,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           ref={box}
           class="canvasbox"
           classList={{ 'replay-picking': replayPicking(), 'price-picking': !!pricePick() }}
-          style={{ cursor: grabbing() ? 'grabbing' : overLiveLine() ? 'grab' : pricePick() ? 'crosshair' : cursor() }}
+          style={{ cursor: grabbing() || dragging() ? 'ns-resize' : overLiveLine() ? 'grab' : pricePick() ? 'crosshair' : cursor() }}
           onPointerDown={(e) => {
             if (e.button === 2) return;
             held = true;

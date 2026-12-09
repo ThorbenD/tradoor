@@ -25,6 +25,21 @@ const words = (side: 'tp' | 'sl', px: number | null, s: Style): string => {
   return `${side.toUpperCase()} ${px.toPrecision(6)} · ${tl(pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${sign}$${Math.abs(pnl).toLocaleString('en-US', { maximumFractionDigits: 2 })}${roe}`;
 };
 
+/**
+ * The price at a height, worked out on the page from three heights the engine priced as the drag began:
+ * a line dragged says its price as the pointer moves, not a round trip to the worker behind it. A linear
+ * scale or a log one, whichever the three fit; null where they could not be had.
+ */
+async function scaleOf(priceAt: (y: number) => Promise<number | null>): Promise<((y: number) => number) | null> {
+  const [a, b, c] = await Promise.all([priceAt(0), priceAt(100), priceAt(200)]);
+  if (!a || !b || !c || a === b) return null;
+  const linear = Math.abs(c - (2 * b - a)) <= Math.abs(b - a) * 1e-3;
+  if (linear) return (y) => a + ((b - a) * y) / 100;
+  if (!(a > 0 && b > 0)) return null;
+  const [la, lb] = [Math.log(a), Math.log(b)];
+  return (y) => Math.exp(la + ((lb - la) * y) / 100);
+}
+
 const said = (coin: unknown, what: string, no: string | null, at: number) =>
   toast(no ? { tone: 'warn', title: tlf('{0} not changed', coin), body: no } : { tone: 'info', title: tlf('{0} {1} set', coin, tl(what)), body: tlf('at {0}', at.toPrecision(6)) });
 
@@ -48,9 +63,12 @@ export async function dragOrder(o: { style: Style; from: number; top: number; pr
     return `${String(s.name)} ${px.toPrecision(6)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from where it was')}`;
   };
   o.show({ side: s.exit ? side : 'tp', y: o.from, from: start, text: say(Number(s.at) || null) });
+  let scale: ((y: number) => number) | null = null;
+  void scaleOf(o.priceAt).then((f) => (scale = f));
   let asked = 0;
   const move = (m: PointerEvent) => {
     const y = m.clientY - o.top;
+    if (scale) return o.show((g) => g && { ...g, y, text: say(scale!(y)) });
     o.show((g) => g && { ...g, y });
     const n = ++asked;
     void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: say(p) }));
@@ -71,9 +89,12 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
   const s = o.style;
   const mark = Number(s.mark);
   o.show({ side: o.side, y: o.from, from: o.from, text: words(o.side, null, s) });
+  let scale: ((y: number) => number) | null = null;
+  void scaleOf(o.priceAt).then((f) => (scale = f));
   let asked = 0;
   const move = (m: PointerEvent) => {
     const y = m.clientY - o.top;
+    if (scale) return o.show((g) => g && { ...g, y, text: words(o.side, scale!(y), s) });
     o.show((g) => g && { ...g, y });
     const n = ++asked;
     void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: words(o.side, p, s) }));
