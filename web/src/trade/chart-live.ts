@@ -403,7 +403,9 @@ function shapesOf(
     else lines.set(key, { at, name, tone, exit, tp, size: o.size, oids: [String(o.oid)] });
   }
   for (const l of lines.values()) {
-    const shape = level(l.at, `${l.name} ${amt(l.size)}${l.oids.length > 1 ? ` ×${l.oids.length}` : ''}${c.who}`, l.tone, 'dashed');
+    // A take profit or stop for part of the position says which part.
+    const part = l.exit && p && l.size > 0 && l.size < Math.abs(p.size) * 0.999 ? ` ${Math.round((l.size / Math.abs(p.size)) * 100)}%` : '';
+    const shape = level(l.at, `${l.name}${part} ${amt(l.size)}${l.oids.length > 1 ? ` ×${l.oids.length}` : ''}${c.who}`, l.tone, 'dashed');
     // A closing order knows its position: dragged, it says what the position makes or loses where it is.
     const of: Record<string, string | number> = l.exit && p ? { exit: l.tp ? 'tp' : 'sl', entry: p.entry, size: p.size, margin: p.margin, long: p.size > 0 ? 1 : 0 } : {};
     // A TP or SL: a lighter tag like the position's, at the same end, its line from the tag's point.

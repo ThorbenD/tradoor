@@ -40,7 +40,9 @@ export interface Conn {
   cancel(orders: { coin: string; oid: number }[]): Promise<string | null>;
   move(order: OpenOrder, price: number): Promise<string | null>;
   leverage(coin: string, leverage: number, cross: boolean): Promise<string | null>;
-  exits(coin: string, tp: number | null, sl: number | null): Promise<string | null>;
+  /** The position's take profit or stop (or both): for all of it, replacing the one there; or, with a `share`
+   *  under 1, a part of it besides the others (one of each at a time). */
+  exits(coin: string, tp: number | null, sl: number | null, share?: number): Promise<string | null>;
   /** USD added to an isolated position's margin; absent where tradoor cannot do it on that exchange. */
   margin?(coin: string, usd: number): Promise<string | null>;
   flatten(coin: string | null, guards: Guards): Promise<string | null>;
@@ -138,3 +140,13 @@ export function throttle(ms: number, run: () => void): () => void {
     }, ms) as unknown as number;
   };
 }
+
+/** A partial exit's size: `share` of the position, no more than what the other partial exits of its kind leave,
+ *  rounded down by `round`. Zero where they already cover it. */
+export function partialSize(position: number, share: number, taken: number, round: (size: number) => number): number {
+  const left = Math.max(0, Math.abs(position) - taken);
+  return Math.max(0, round(Math.min(Math.abs(position) * share, left)));
+}
+
+/** A closing order for less than the position: a partial take profit or stop, one of several. */
+export const isPartial = (o: { size: number; positionTpsl: boolean }, position: number): boolean => !o.positionTpsl && o.size < Math.abs(position) * 0.999;

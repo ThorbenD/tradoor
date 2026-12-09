@@ -13,7 +13,7 @@
 import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
 import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
-import { emptyState, Follows, guard, num, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export const LIGHTER: Record<Network, { http: string; ws: string; chain: number; app: string }> = {
   mainnet: { http: 'https://mainnet.zklighter.elliot.ai', ws: 'wss://mainnet.zklighter.elliot.ai/stream', chain: 304, app: 'https://app.lighter.xyz' },
@@ -627,13 +627,25 @@ export class LighterConn implements Conn {
     return this.send(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, async (sign) => [await sign({ op: 'leverage', market: m.id, fraction: Math.round(10_000 / l), marginMode: cross ? 0 : 1 })]);
   }
 
-  async exits(coin: string, tp: number | null, sl: number | null): Promise<string | null> {
+  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const m = this.market(coin);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
     if (!m || !p) return `No ${coin} position`;
     const buy = p.size < 0;
+    if (share < 1) {
+      // A part of the position: a reduce-only trigger of its own beside the others.
+      const at = tp ?? sl;
+      if (at === null) return null;
+      const isTp = tp !== null;
+      const taken = this.state.orders.filter((o) => o.coin === coin && o.reduceOnly && o.trigger !== null && isPartial({ ...o, positionTpsl: false }, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const size = partialSize(p.size, share, taken, (x) => this.base(m, x) / 10 ** m.sizeDec);
+      if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
+      const order = { market: m.id, clientOrder: clientIndex(), base: this.base(m, size), ask: buy ? 0 : 1, reduce: 1, price: this.px(m, triggerLimit(buy, at)), type: isTp ? TYPE.takeProfit : TYPE.stopLoss, tif: TIF.ioc, trigger: this.px(m, at), expiry: until() };
+      return this.send(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, async (sign) => [await sign({ op: 'order', order })]);
+    }
     const base = this.base(m, Math.abs(p.size));
-    const old = this.state.orders.filter((o) => o.coin === coin && o.positionTpsl && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
+    // The whole position's replaces the whole one there; the partial ones stay.
+    const old = this.state.orders.filter((o) => o.coin === coin && o.positionTpsl && !isPartial({ ...o, positionTpsl: false }, p.size) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
     // One expiry for both: one-cancels-the-other is refused when theirs differ.
     const at = until();
     const exit = (isTp: boolean, price: number) => ({ market: m.id, clientOrder: clientIndex(), base, ask: buy ? 0 : 1, reduce: 1, price: this.px(m, triggerLimit(buy, price)), type: isTp ? TYPE.takeProfit : TYPE.stopLoss, tif: TIF.ioc, trigger: this.px(m, price), expiry: at });

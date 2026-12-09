@@ -8,7 +8,7 @@
 import { actions, API, assetsOf, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
 import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import type { Signer } from '../signer';
-import { emptyState, Follows, guard, num, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export class HlHub implements Hub {
   markets = new Map<string, MarketInfo>();
@@ -562,13 +562,24 @@ export class HlConn implements Conn {
     return this.send(actions.margin(asset.asset, usd), `Margin ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)} ${coin}`);
   }
 
-  async exits(coin: string, tp: number | null, sl: number | null): Promise<string | null> {
+  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const asset = this.asset(coin);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
     if (!asset || !p) return `No ${coin} position`;
     const buy = p.size < 0;
+    if (share < 1) {
+      // A part of the position: an order of its own beside the others, reduce-only, so it never turns the position.
+      const at = tp ?? sl;
+      if (at === null) return null;
+      const kind = tp !== null ? 'tp' : 'sl';
+      const taken = this.state.orders.filter((o) => o.coin === coin && isExit(o) && isPartial(o, p.size) && (kind === 'tp') === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const size = partialSize(p.size, share, taken, (x) => roundSize(x, asset.szDecimals));
+      if (!(size > 0)) return kind === 'tp' ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
+      return this.send(actions.order([orderWire({ asset, buy, price: triggerLimit(buy, at), size, reduceOnly: true, trigger: { price: at, market: true, tpsl: kind } })], 'na'), `${coin} ${kind.toUpperCase()} ${Math.round(share * 100)}% at ${at}`);
+    }
     const size = Math.abs(p.size);
-    const old = this.state.orders.filter((o) => o.coin === coin && isExit(o) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
+    // The whole position's: it replaces the whole one there; the partial ones stay.
+    const old = this.state.orders.filter((o) => o.coin === coin && isExit(o) && !isPartial(o, p.size) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
     if (old.length) {
       const no = await this.send(actions.cancel(old.map((o) => ({ asset: asset.asset, oid: o.oid }))), `Cancel ${coin}'s exits`);
       if (no) return no;

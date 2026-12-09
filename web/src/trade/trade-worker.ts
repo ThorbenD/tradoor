@@ -343,7 +343,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'leverage':
       return act(m.account, (c) => c.leverage(m.coin, m.leverage, m.cross));
     case 'exits':
-      return act(m.account, (c) => c.exits(m.coin, m.tp, m.sl));
+      return act(m.account, (c) => c.exits(m.coin, m.tp, m.sl, m.share));
     case 'margin':
       return act(m.account, (c) => (c.margin ? c.margin(m.coin, m.usd) : Promise.resolve('Adding margin is not available on this exchange in tradoor yet')));
     case 'flatten': {

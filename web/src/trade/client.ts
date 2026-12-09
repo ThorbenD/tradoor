@@ -221,7 +221,7 @@ export const order = (account: string, req: Omit<OrderRequest, 'guards'>) => err
 export const cancel = (account: string, orders: { coin: string; oid: number }[]) => err(ask((id) => ({ t: 'cancel', id, account, orders })));
 export const move = (account: string, o: OpenOrder, price: number) => err(ask((id) => ({ t: 'move', id, account, order: o, price })));
 export const leverage = (account: string, coin: string, lev: number, cross: boolean) => err(ask((id) => ({ t: 'leverage', id, account, coin, leverage: lev, cross })));
-export const exits = (account: string, coin: string, tp: number | null, sl: number | null) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl })));
+export const exits = (account: string, coin: string, tp: number | null, sl: number | null, share = 1) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl, share })));
 export const addMargin = (account: string, coin: string, usd: number) => err(ask((id) => ({ t: 'margin', id, account, coin, usd })));
 /** One account's coin, one account, or with `account` null the kill switch: every account. */
 export const flatten = (account: string | null, coin: string | null) => err(ask((id) => ({ t: 'flatten', id, account, coin, guards: guards() })));

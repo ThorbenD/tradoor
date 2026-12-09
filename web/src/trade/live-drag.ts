@@ -87,7 +87,7 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
 }
 
 /** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go. */
-export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void }): void {
+export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void; share(x: number, y: number): Promise<number | null> }): void {
   const s = o.style;
   const mark = Number(s.mark);
   o.show({ side: o.side, y: o.from, from: o.from, text: words(o.side, null, s) });
@@ -106,14 +106,17 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
     removeEventListener('pointerup', up);
     const y = u.clientY - o.top;
     const at = await o.priceAt(y);
+    const gains = at ? (s.long ? at > mark : at < mark) : false;
+    const tp = o.side === 'tp';
+    // How much of the position it closes, picked where it was let go (the band stays till then); none, nothing sent.
+    const share = at && Math.abs(y - o.from) >= 4 && tp === gains ? await o.share(u.clientX, y) : null;
     o.show(null);
     o.done();
     if (!at || Math.abs(y - o.from) < 4) return;
     // A take profit goes where the position gains, a stop where it loses.
-    const gains = s.long ? at > mark : at < mark;
-    const tp = o.side === 'tp';
     if (tp !== gains) return void toast({ tone: 'warn', title: tl(tp ? 'Not a take profit there' : 'Not a stop there'), body: tlf(tp === !!s.long ? "A {0}'s {1} goes above the price" : "A {0}'s {1} goes below the price", tl(s.long ? 'long' : 'short'), tl(tp ? 'take profit' : 'stop')) });
-    said(s.coin, tp ? 'take profit' : 'stop', await exits(String(s.account), String(s.coin), tp ? at : null, tp ? null : at), at);
+    if (share === null) return;
+    said(s.coin, tp ? 'take profit' : 'stop', await exits(String(s.account), String(s.coin), tp ? at : null, tp ? null : at, share), at);
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);

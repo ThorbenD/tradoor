@@ -742,12 +742,33 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     return { left: plotLeft() + (bandSide === 'right' ? axisX() - w : 0), w };
   };
   const bandAt = () => ({ left: `${bandSpan().left}px`, width: `${bandSpan().w}px` });
+  /** A TP or SL let go: how much of the position it closes, picked from buttons where it was let go. */
+  const [sharePick, setSharePick] = createSignal<{ x: number; y: number; side: 'tp' | 'sl'; pick(share: number | null): void } | null>(null);
+  const askShare = (side: 'tp' | 'sl') => (x: number, y: number) =>
+    new Promise<number | null>((resolve) => {
+      const left = box.getBoundingClientRect().left;
+      const done = (share: number | null) => {
+        removeEventListener('keydown', key, true);
+        removeEventListener('pointerdown', away, true);
+        setSharePick(null);
+        resolve(share);
+      };
+      // 1 to 4 or Enter (all of it) pick from the keyboard; Escape or a press elsewhere sends nothing.
+      const key = (k: KeyboardEvent) => {
+        const n = { '1': 0.25, '2': 0.5, '3': 0.75, '4': 1, Enter: 1 }[k.key];
+        if (n || k.key === 'Escape') k.preventDefault(), k.stopPropagation(), done(n ?? null);
+      };
+      const away = (p: PointerEvent) => (p.target instanceof Element && p.target.closest('.share-pick') ? undefined : done(null));
+      addEventListener('keydown', key, true);
+      addEventListener('pointerdown', away, true);
+      setSharePick({ x: x - left, y, side, pick: done });
+    });
   const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl', h: { id: number; y: number }) => {
     e.preventDefault();
     e.stopPropagation();
     const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
-    if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null) }));
+    if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null), share: askShare(side) }));
   };
   const hoveredAlert = () => {
     const h = overAlert() ?? legend()?.alert ?? null;
@@ -2482,6 +2503,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             {(d) => (
               <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from, right: chartPrefs().bandSide === 'left' }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, ...bandAt() }}>
                 <span>{tl(d().text)}</span>
+              </div>
+            )}
+          </Show>
+          <Show when={sharePick()}>
+            {(q) => (
+              <div class="share-pick" classList={{ tp: q().side === 'tp', sl: q().side === 'sl' }} style={{ left: `${Math.max(plotLeft() + 4, Math.min(q().x - 70, plotRight() - 190))}px`, top: `${(exitDrag()?.y ?? 0) > (exitDrag()?.from ?? 0) ? q().y - 33 : q().y + 7}px` }}>
+                {/* On the far side of the line from the band's words, so both read. */}
+                <b>{q().side === 'tp' ? tl('Take profit') : tl('Stop')}</b>
+                <For each={[0.25, 0.5, 0.75, 1]}>
+                  {(n, i) => (
+                    <button classList={{ all: n === 1 }} data-tip={tlf('Key {0}', i() + 1)} onClick={() => q().pick(n)}>
+                      {n === 1 ? tl('All') : `${n * 100}%`}
+                    </button>
+                  )}
+                </For>
               </div>
             )}
           </Show>
