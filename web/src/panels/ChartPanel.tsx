@@ -730,6 +730,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** A TP or SL dragged out of the entry line: where it is, and the price there. */
   const [exitDrag, setExitDrag] = createSignal<{ side: 'tp' | 'sl'; y: number; from: number; text: string } | null>(null);
   const dragging = () => exitDrag() !== null;
+  /** The band's left and width, as Settings › Trading › Chart has it: the whole plot, half or a quarter, at its left or right. */
+  const bandAt = () => {
+    const { band, bandSide } = chartPrefs();
+    const w = axisX() * (band === 'half' ? 0.5 : band === 'quarter' ? 0.25 : 1);
+    return { left: `${plotLeft() + (bandSide === 'right' ? axisX() - w : 0)}px`, width: `${w}px` };
+  };
   const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl', h: { id: number; y: number }) => {
     e.preventDefault();
     e.stopPropagation();
@@ -2470,7 +2476,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={exitDrag()}>
             {(d) => (
-              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, left: `${plotLeft()}px`, width: `${axisX()}px` }}>
+              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from, right: chartPrefs().band !== 'full' && chartPrefs().bandSide === 'right' }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, ...bandAt() }}>
                 <span>{tl(d().text)}</span>
               </div>
             )}

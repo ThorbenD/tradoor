@@ -181,6 +181,15 @@ function ChartLook() {
     { id: 'badges', label: 'B  S', tip: 'A B or an S in a box of its colour' },
     { id: 'quote', label: 'Price', tip: 'The price it filled at, in a box of its colour' },
   ];
+  const BANDS = [
+    { id: 'full', label: 'Full width' },
+    { id: 'half', label: '1/2' },
+    { id: 'quarter', label: '1/4' },
+  ] as const;
+  const SIDES = [
+    { id: 'left', label: 'Left' },
+    { id: 'right', label: 'Right' },
+  ] as const;
   return (
     <div class="om-closing">
       <div>
@@ -191,6 +200,28 @@ function ChartLook() {
             {(f) => (
               <button classList={{ on: chartPrefs().fills === f.id }} data-tip={tl(f.tip)} onClick={() => setChartPrefs({ fills: f.id })}>
                 {tl(f.label)}
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
+      <div>
+        <h3>{tl('TP and SL band')}</h3>
+        <p class="dim">{tl('The shaded band from the entry while a take profit or a stop is dragged: across the chart, or half or a quarter of it at one side.')}</p>
+        <div class="om-seg om-fillmarks">
+          <For each={BANDS}>
+            {(b) => (
+              <button classList={{ on: chartPrefs().band === b.id }} onClick={() => setChartPrefs({ band: b.id })}>
+                {tl(b.label)}
+              </button>
+            )}
+          </For>
+        </div>
+        <div class="om-seg om-fillmarks" style={{ 'margin-top': '6px' }}>
+          <For each={SIDES}>
+            {(b) => (
+              <button classList={{ on: chartPrefs().bandSide === b.id }} disabled={chartPrefs().band === 'full'} onClick={() => setChartPrefs({ bandSide: b.id })}>
+                {tl(b.label)}
               </button>
             )}
           </For>

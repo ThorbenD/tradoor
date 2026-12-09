@@ -1006,6 +1006,8 @@ table.venues tr.off td { color: var(--dim); }
 .live-ghost.sl { color: var(--bear); }
 .live-ghost span { position: absolute; left: 8px; top: -18px; padding: 1px 6px; border-radius: 3px; background: currentColor; font-size: .625rem; font-weight: 700; }
 .live-ghost span { color: var(--bg); }
+.live-ghost span { white-space: nowrap; }
+.live-ghost.right span { left: auto; right: 8px; }
 .live-ghost.tp span { background: var(--bull); }
 .live-ghost.sl span { background: var(--bear); }
 .canvasbox.price-picking { outline: 1px dashed color-mix(in oklab, var(--primary) 60%, transparent); outline-offset: -1px; }
