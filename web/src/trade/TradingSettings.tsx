@@ -6,10 +6,11 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
-import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setProtectPrefs, start, trade, type FillMarks, type ProtectPrefs } from './client';
+import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
 import { VENUE_NAME, type Venue } from './protocol';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
+import { toast } from '../lib/toasts';
 import './trade.css';
 
 const TABS = [
@@ -17,6 +18,7 @@ const TABS = [
   { id: 'keys', label: 'Keys' },
   { id: 'guards', label: 'Guards' },
   { id: 'closing', label: 'Closing' },
+  { id: 'journal', label: 'Journal' },
   { id: 'chart', label: 'Chart' },
   { id: 'protect', label: 'Protection' },
 ] as const;
@@ -117,6 +119,9 @@ export default function TradingSettings() {
       </Show>
       <Show when={tab() === 'closing'}>
         <Closing />
+      </Show>
+      <Show when={tab() === 'journal'}>
+        <JournalBox />
       </Show>
       <Show when={tab() === 'chart'}>
         <ChartLook />
@@ -233,6 +238,39 @@ function ChartLook() {
         {tl('Hide amounts')}
       </label>
       <p class="dim">{tl('Balances, sizes and P&L show as ★★★ on the chart and in the Trade and Positions panels: for a stream or a screenshot. Prices stay. The eye in those panels turns it on and off.')}</p>
+    </div>
+  );
+}
+
+/** The trades kept in the journal as they fill, or not; and taking all of them out. */
+function JournalBox() {
+  const [sure, setSure] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const wipe = async () => {
+    if (!sure()) return void setSure(true);
+    setBusy(true);
+    try {
+      const { journalApi } = await import('../journal/model');
+      const r = await journalApi.removeSynced();
+      toast({ tone: 'info', title: tl('Journal'), body: tlf('{0} exchange trades deleted', r.deleted) });
+    } catch (e) {
+      toast({ tone: 'warn', title: tl('Not deleted'), body: e instanceof Error ? e.message : String(e) });
+    }
+    setBusy(false);
+    setSure(false);
+  };
+  return (
+    <div class="om-closing">
+      <label class="om-check">
+        <input type="checkbox" checked={journalSync()} onChange={(e) => setJournalSync(e.currentTarget.checked)} />
+        {tl('Keep my trades in the journal')}
+      </label>
+      <p class="dim">{tl('Each position from open to close becomes a journal trade, from the exchange fills. Needs a signed-in account. Off, nothing new is written; what is there stays.')}</p>
+      <p class="dim">{tl('A trade deleted in the journal stays deleted: it is not written again.')}</p>
+      <button class="tb" classList={{ danger: sure() }} disabled={busy()} onClick={() => void wipe()} onPointerLeave={() => setSure(false)}>
+        {sure() ? tl('Delete them all for good') : tl('Delete every exchange trade from the journal')}
+      </button>
+      <p class="dim">{tl('Trades written by hand stay.')}</p>
     </div>
   );
 }

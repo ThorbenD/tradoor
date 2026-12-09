@@ -286,6 +286,15 @@ export const trade = { accounts, states, links, books, markets, down, activity, 
 
 // How a position closes from the positions list: the parts offered (as percentages of it) and
 // whether a close asks first. Kept in this browser.
+const JOURNAL_KEY = 'journalSync';
+const [journaling, setJournaling] = createSignal(readJson(JOURNAL_KEY) !== false);
+/** The trading accounts' trades written to the journal as they fill: on unless turned off. */
+export const journalSync = journaling;
+export function setJournalSync(on: boolean): void {
+  setJournaling(on);
+  writePref(JOURNAL_KEY, JSON.stringify(on));
+}
+
 const CLOSE_KEY = 'closePrefs';
 export const DEFAULT_PARTS = [10, 25, 50, 75, 100];
 

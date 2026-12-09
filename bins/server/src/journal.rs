@@ -901,10 +901,15 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
     let client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     let now = now_ms();
+    // The ones taken out of the journal stay out.
+    let skip: std::collections::HashSet<String> = client.query("SELECT source FROM journal_skip WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect();
     let mut written = 0;
     for t in list {
         let b = t.as_object().ok_or_else(|| ApiError::bad_request("each trade must be a JSON object"))?;
         let source = short_text(b, "source")?.filter(|s| !s.is_empty() && s.len() <= 200).ok_or_else(|| ApiError::bad_request("source is required"))?;
+        if skip.contains(&source) {
+            continue;
+        }
         let market = b.get("market").and_then(Value::as_str).and_then(MarketRef::parse).ok_or_else(|| ApiError::bad_request("market must be venue:SYMBOL"))?.to_string();
         let side = b.get("side").and_then(Value::as_str).and_then(Side::of).ok_or_else(|| ApiError::bad_request("side must be long or short"))?;
         let need = |key: &str| finite(b, key)?.filter(|v| *v > 0.0).ok_or_else(|| ApiError::bad_request(format!("{key} must be a positive number")));
@@ -1100,14 +1105,34 @@ async fn replan(client: &tokio_postgres::Client, owner: &str, id: i64, drawing_i
 }
 
 /// `DELETE /api/journal/{id}`: gone from the journal; its drawing, if it has one, stays on the chart.
+/// One from an exchange stays gone: the sync, sending it again, is told to leave it out.
 pub async fn delete_one(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
     account_only(&client, &owner).await?;
-    match client.execute("DELETE FROM journal_trade WHERE id = $1 AND owner = $2", &[&id, &owner]).await? {
-        0 => Err(ApiError::not_found(format!("trade {id} not found"))),
-        _ => Ok(Json(json!({ "id": id }))),
+    let Some(row) = client.query_opt("DELETE FROM journal_trade WHERE id = $1 AND owner = $2 RETURNING source", &[&id, &owner]).await? else {
+        return Err(ApiError::not_found(format!("trade {id} not found")));
+    };
+    if let Some(source) = row.get::<_, Option<String>>(0) {
+        client.execute("INSERT INTO journal_skip (owner, source, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", &[&owner, &source, &now_ms()]).await?;
     }
+    Ok(Json(json!({ "id": id })))
+}
+
+/// `DELETE /api/journal/synced`: every trade the exchanges' fills wrote, gone and left out from then on;
+/// the ones written by hand stay.
+pub async fn delete_synced(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let client = state.pool.get().await?;
+    account_only(&client, &owner).await?;
+    let gone = client
+        .query(
+            "WITH gone AS (DELETE FROM journal_trade WHERE owner = $1 AND source IS NOT NULL RETURNING source)
+             INSERT INTO journal_skip (owner, source, at) SELECT $1, source, $2 FROM gone ON CONFLICT DO NOTHING RETURNING source",
+            &[&owner, &now_ms()],
+        )
+        .await?;
+    Ok(Json(json!({ "deleted": gone.len() })))
 }
 
 /// An ISO week: `2026-W42`.

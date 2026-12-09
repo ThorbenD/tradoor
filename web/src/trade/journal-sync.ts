@@ -9,7 +9,7 @@
 import { createEffect, createRoot } from 'solid-js';
 import { catalog, json } from '../lib/api';
 import { session } from '../lib/owner';
-import { trade } from './client';
+import { journalSync, trade } from './client';
 import type { AccountRef } from './protocol';
 import { type Trip, tripsOf } from './trips';
 
@@ -24,14 +24,14 @@ export function startJournalSync(): void {
     let pending: ReturnType<typeof setTimeout> | undefined;
     createEffect(() => {
       // Read here so the effect runs again when any of them changes.
-      void [trade.accounts(), trade.states()];
+      void [trade.accounts(), trade.states(), journalSync()];
       clearTimeout(pending);
       pending = setTimeout(() => void push(), 5_000);
     });
   });
 
   async function push(): Promise<void> {
-    if (!session()) return;
+    if (!session() || !journalSync()) return;
     const products = await markets;
     const marketOf = (a: AccountRef, coin: string) => {
       const list = products.filter((p) => p.venue === `${a.venue}-perp`);

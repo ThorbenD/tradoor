@@ -117,6 +117,8 @@ export const journalApi = {
   create: (t: NewTrade) => json<{ trade: Trade }>('/api/journal', { method: 'POST', body: t }).then((r) => r.trade),
   update: (id: number, patch: TradePatch) => json<{ trade: Trade }>(`/api/journal/${id}`, { method: 'PATCH', body: patch }).then((r) => r.trade),
   remove: (id: number) => json<{ id: number }>(`/api/journal/${id}`, { method: 'DELETE' }),
+  /** Every trade the exchanges' fills wrote, gone and left out from then on. */
+  removeSynced: () => json<{ deleted: number }>('/api/journal/synced', { method: 'DELETE' }),
   reviews: () => json<{ reviews: Review[] }>('/api/journal/reviews').then((r) => r.reviews),
   saveReview: (week: string, answers: Review['answers']) => json<{ week: string; savedAt: number }>(`/api/journal/reviews/${week}`, { method: 'PUT', body: { answers } }),
 };
