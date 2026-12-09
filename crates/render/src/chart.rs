@@ -3545,7 +3545,9 @@ impl Chart {
     fn paint_study_candles(&self, f: &mut Frame, scale: &PriceScale, bars: &[Option<[f64; 4]>], i0: usize, i1: usize, body: f32, owner: &str, art: Option<&tradoor_core::studies::FormulaArt>) {
         let t = &self.theme;
         let wick = (1.0 / f.dpr).max(1.0);
-        let (up, down) = (self.styles.color(owner, "up", t.bull), self.styles.color(owner, "down", t.bear));
+        // The candles' colours, but one lost on the chart (white candles on white) a soft grey instead.
+        let seen = |c: Color| if c.readable_on(t.background) == c { c } else if t.background.r as u16 + t.background.g as u16 + t.background.b as u16 > 384 { Color::hex(0xb2b5be) } else { Color::hex(0x5d606b) };
+        let (up, down) = (self.styles.color(owner, "up", seen(t.bull)), self.styles.color(owner, "down", seen(t.bear)));
         let given = |list: Option<&Vec<u32>>, i: usize| list.filter(|l| !l.is_empty()).map(|l| l.get(i).copied().unwrap_or(0));
         let (ohlc, bodies, wicks, borders) = match art {
             Some(a) => (a.ohlc, Some(&a.candle_colors), Some(&a.wick_colors), Some(&a.border_colors)),
@@ -4979,6 +4981,25 @@ mod tests {
         assert_eq!(ticked.lines.last().map(|l| l.values.clone()), c.studies[0].lines.last().map(|l| l.values.clone()));
         // The steps from the forming bar's open on, 500 to 519, in dollars at its last price.
         assert_eq!(c.studies[0].candles.last().copied().flatten(), Some([1500.0 * 132.5, 1529.0 * 132.5, 990.0 * 132.5, 1524.0 * 132.5]));
+    }
+
+    #[test]
+    fn study_candles_lost_on_the_chart_turn_grey() {
+        let mut c = chart();
+        for (key, value) in [("background", "#FFFFFF"), ("bull", "#FFFFFF"), ("bear", "#000000")] {
+            assert!(c.theme.set(key, value));
+        }
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        let bars = candles(300);
+        let first = bars[0].open_time;
+        // Rising and falling by turns.
+        let steps: Vec<(i64, [f64; 4])> = (0..300).map(|i| (first + i * HOUR, if i % 2 == 0 { [1000.0, 1012.0, 995.0, 1010.0] } else { [1010.0, 1015.0, 990.0, 1000.0] })).collect();
+        c.set_open_interest(steps);
+        c.set_studies("oi:255:1:0");
+        let frame = c.render(1_800_000_000_000).clone();
+        let rgb = |color: Color| frame.colors.chunks(4).filter(|p| p[..3] == [color.r, color.g, color.b]).count();
+        assert!(rgb(Color::hex(0xb2b5be)) > 0, "white rising candles drawn grey");
+        assert!(rgb(Color::hex(0x000000)) > 0, "black falling candles stay black");
     }
 
     #[test]
