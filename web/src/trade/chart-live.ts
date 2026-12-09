@@ -287,6 +287,19 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   const accent = onChart(css('--primary', '#aafd35'));
   const page = css('--bg', '');
   back = /^#[0-9a-f]{6}$/i.test(page) ? `${page}d9` : '';
+  // The previews first, dashed and named so: nothing of them is on the exchange yet, so what is (an order
+  // placed, the position) draws over them, its line and its price on the axis.
+  const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
+  for (const [key, d] of Object.entries(drafts())) {
+    const markets = index.get(`${d.account.venue}-perp|${d.coin}|${d.account.network}`) ?? index.get(`${d.account.venue}-perp|${d.coin}|mainnet`);
+    if (!markets) continue;
+    const list = d.lines.filter((l) => l.price > 0).map((l) => {
+      const shape = level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1);
+      if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
+      return handle(l.box ? solid(shape) : shape, { live: 'draft', draft: key, field: l.field ?? '' });
+    });
+    for (const m of markets) (out[m] ??= []).push(...list);
+  }
   const accounts = trade.accounts();
   const algos = trade.algos().filter(live);
   for (const a of accounts) {
@@ -305,18 +318,6 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
       const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net });
       for (const m of markets) (out[m] ??= []).push(...list);
     }
-  }
-  // The previews, dashed and named so: nothing of them is on the exchange yet.
-  const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
-  for (const [key, d] of Object.entries(drafts())) {
-    const markets = index.get(`${d.account.venue}-perp|${d.coin}|${d.account.network}`) ?? index.get(`${d.account.venue}-perp|${d.coin}|mainnet`);
-    if (!markets) continue;
-    const list = d.lines.filter((l) => l.price > 0).map((l) => {
-      const shape = level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1);
-      if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
-      return handle(l.box ? solid(shape) : shape, { live: 'draft', draft: key, field: l.field ?? '' });
-    });
-    for (const m of markets) (out[m] ??= []).push(...list);
   }
   return out;
 }
