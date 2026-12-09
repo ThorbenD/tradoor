@@ -561,6 +561,8 @@ pub struct DrawingStyle {
     pub at_bar: bool,
     /// An arrow mark drawn as its label in a box of its colour (a fill's B or S, or its price) instead of an arrow.
     pub badge: bool,
+    /// A fill's mark at its bar (`at_bar`) as a solid triangle pointing at it, no stem.
+    pub tri: bool,
     // Positions.
     pub profit_fill: Option<Color>,
     pub stop_fill: Option<Color>,
@@ -653,6 +655,7 @@ impl DrawingStyle {
             "logLevels" => self.fib.log = flag(),
             "axis" => self.axis = value.bytes().next(),
             "atBar" => self.at_bar = flag(),
+            "tri" => self.tri = flag(),
             "badge" => self.badge = flag(),
             "profitFill" => self.profit_fill = color(),
             "stopFill" => self.stop_fill = color(),
@@ -1538,6 +1541,10 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                             if let Some(t) = frame.texts.last_mut() {
                                 t.bold = true;
                             }
+                        }
+                        _ if style.tri => {
+                            let s = if up { 1.0 } else { -1.0 };
+                            frame.triangle((x, y + 2.0 * s), (x - 6.5, y + 12.0 * s), (x + 6.5, y + 12.0 * s), c);
                         }
                         _ => {
                             let s = if up { 1.0 } else { -1.0 };

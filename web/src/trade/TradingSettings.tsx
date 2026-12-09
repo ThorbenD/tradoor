@@ -177,7 +177,8 @@ function Protection() {
 /** How the order system draws on the chart: its fills, and whether amounts show. */
 function ChartLook() {
   const FILLS: { id: FillMarks; label: string; tip: string }[] = [
-    { id: 'arrows', label: '▲ ▼ Arrows', tip: 'A slim arrow under the bar for a buy, over it for a sell' },
+    { id: 'arrows', label: '↑ ↓ Arrows', tip: 'A slim arrow under the bar for a buy, over it for a sell' },
+    { id: 'triangles', label: '▲ ▼ Triangles', tip: 'A solid triangle under the bar for a buy, over it for a sell' },
     { id: 'badges', label: 'B  S', tip: 'A B or an S in a box of its colour' },
     { id: 'quote', label: 'Price', tip: 'The price it filled at, in a box of its colour' },
   ];

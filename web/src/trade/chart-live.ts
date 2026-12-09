@@ -207,7 +207,7 @@ const arrow = (time: number, at: number, buy: boolean, color: string, marks: Fil
   kind: buy ? 'markup' : 'markdown',
   points: [{ time, price: at }],
   label: marks === 'badges' ? (buy ? 'B' : 'S') : marks === 'quote' ? price(at) : null,
-  style: { color, atBar: true, ...(marks === 'arrows' ? {} : { badge: true }) },
+  style: { color, atBar: true, ...(marks === 'arrows' ? {} : marks === 'triangles' ? { tri: true } : { badge: true }) },
 });
 
 /** A line's name in a box of the line's own colour, its words black or white: a limit order's, as a position's. */

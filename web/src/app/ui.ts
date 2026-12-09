@@ -265,7 +265,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 // amounts (sizes, P&L) shown or hidden, for a screen that is shared; fills off altogether (`noFills`,
 // from the chart's right-click menu). Kept in this browser.
 const CHART_KEY = 'tradeChart';
-export type FillMarks = 'arrows' | 'badges' | 'quote';
+export type FillMarks = 'arrows' | 'triangles' | 'badges' | 'quote';
 export interface ChartPrefs {
   fills: FillMarks;
   hide: boolean;
@@ -278,7 +278,7 @@ export interface ChartPrefs {
 }
 const readChart = (): ChartPrefs => {
   const j = readJson(CHART_KEY) as Partial<ChartPrefs> | null;
-  return { fills: j?.fills === 'badges' || j?.fills === 'quote' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'right' ? 'right' : 'left', stackFills: j?.stackFills === true };
+  return { fills: j?.fills === 'badges' || j?.fills === 'quote' || j?.fills === 'triangles' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'right' ? 'right' : 'left', stackFills: j?.stackFills === true };
 };
 const [chartLook, setChartLook] = createSignal<ChartPrefs>(readChart());
 /** How the order system draws on the chart. */
