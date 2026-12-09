@@ -1,5 +1,5 @@
 //! Liquidations for a few tickers, collected on every perpetual exchange and
-//! kept for a day, so the panel's 1H to 24H totals are whole the moment it opens.
+//! kept for a day (BTC and ETH five weeks), so the panel's 1H to 24H totals are whole the moment it opens.
 //!
 //! One WebSocket per exchange carries every ticker. Hits go down a channel to a
 //! single writer, which inserts them in batches and trims the table to 24 hours.
@@ -27,6 +27,10 @@ use crate::api::{ApiError, ApiResult, AppState};
 pub const DAY_MS: i64 = 86_400_000;
 /// The totals the panel shows, shortest first.
 const WINDOWS: [(&str, i64); 4] = [("1h", 3_600_000), ("4h", 14_400_000), ("12h", 43_200_000), ("24h", DAY_MS)];
+/// BTC's and ETH's hits are kept five weeks rather than a day, so the
+/// liquidation map can be scored against weeks of real liquidations.
+const KEPT_LONGER: &str = "^(BTC|ETH)USD";
+const LONGER_MS: i64 = 35 * DAY_MS;
 /// Seconds between reconnects, growing while an exchange stays unreachable.
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
 /// How long a minute's sums stay in the database at most: closed days move to
@@ -233,7 +237,7 @@ async fn write(pool: deadpool_postgres::Pool, mut rx: mpsc::Receiver<(String, Hi
             },
             _ = flush.tick() => insert(&pool, &mut batch).await,
             _ = trim.tick() => {
-                if let Err(e) = trim_to_a_day(&pool).await {
+                if let Err(e) = trim_old(&pool).await {
                     tracing::error!(error = %e, "trimming liquidations");
                 }
             }
@@ -329,12 +333,16 @@ async fn add_minutes(pool: &deadpool_postgres::Pool, sums: &[((String, i64), Min
     Ok(())
 }
 
-async fn trim_to_a_day(pool: &deadpool_postgres::Pool) -> Result<(), String> {
+async fn trim_old(pool: &deadpool_postgres::Pool) -> Result<(), String> {
     let client = pool.get().await.map_err(|e| e.to_string())?;
-    let gone = client.execute("DELETE FROM liquidation WHERE time < $1", &[&(now_ms() - DAY_MS)]).await.map_err(|e| e.to_string())?;
-    client.execute("DELETE FROM liquidation_minute WHERE time < $1", &[&(now_ms() - MINUTES_KEPT_MS)]).await.map_err(|e| e.to_string())?;
+    let now = now_ms();
+    let gone = client
+        .execute("DELETE FROM liquidation WHERE time < $1 AND (time < $2 OR ticker !~ $3)", &[&(now - DAY_MS), &(now - LONGER_MS), &KEPT_LONGER])
+        .await
+        .map_err(|e| e.to_string())?;
+    client.execute("DELETE FROM liquidation_minute WHERE time < $1", &[&(now - MINUTES_KEPT_MS)]).await.map_err(|e| e.to_string())?;
     if gone > 0 {
-        tracing::debug!(rows = gone, "trimmed liquidations older than a day");
+        tracing::debug!(rows = gone, "trimmed liquidations past their keeping");
     }
     Ok(())
 }
@@ -646,10 +654,20 @@ mod tests {
         assert_eq!(before[2].long_usd, 210.0, "12h");
         assert_eq!(before[3].long_usd, 210.0, "24h leaves out the day-old hit");
 
-        trim_to_a_day(&pool).await.unwrap();
+        trim_old(&pool).await.unwrap();
         let left: i64 = client.query_one("SELECT COUNT(*) FROM liquidation WHERE ticker = $1", &[&T]).await.unwrap().get(0);
         client.execute("DELETE FROM liquidation WHERE ticker = $1", &[&T]).await.unwrap();
         assert_eq!(left, 3, "the trim removed only what is older than a day");
+
+        // BTC's are kept five weeks: two days old stays, six weeks old goes.
+        const B: &str = "BTCUSDT";
+        let old = |ago: i64| (B.to_string(), Hit { venue: "binance-perp", symbol: B.into(), time: now - ago, price: 1.0, qty: 1.0, long: true });
+        let mut batch = vec![old(2 * DAY_MS), old(42 * DAY_MS)];
+        insert(&pool, &mut batch).await;
+        trim_old(&pool).await.unwrap();
+        let kept: Vec<i64> = client.query("SELECT time FROM liquidation WHERE ticker = $1 AND time < $2", &[&B, &(now - DAY_MS)]).await.unwrap().iter().map(|r| r.get(0)).collect();
+        client.execute("DELETE FROM liquidation WHERE ticker = $1 AND time < $2 AND price = 1", &[&B, &(now - DAY_MS)]).await.unwrap();
+        assert_eq!(kept, [now - 2 * DAY_MS], "BTC two days back kept, six weeks back gone");
     }
 
     /// A whole session against a stand-in exchange: it subscribes, passes on a
