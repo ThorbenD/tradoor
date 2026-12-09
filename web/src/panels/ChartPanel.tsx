@@ -1024,9 +1024,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // The rail's eye can hide every indicator at once: only what is sent, the workspace keeps its own.
   createEffect(() => send({ t: 'hidden', id: sid, value: [props.panel.hidden, 'ema200', ...(chartView().hideIndicators ? [props.panel.studies, ...LAYERS.map((l) => l.id), 'bt', 'bt-trades'] : [])].filter(Boolean).join(',') }));
   // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
-  // An order preview on this chart stands where the crosshair's level line would: that line steps aside until it is gone.
-  const previewing = createMemo(() => !chartView().hidePositions && (liveShapes()[market()] ?? []).some((d) => d.style.live === 'draft'));
-  createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme), previewing() ? 'chart/hcross=1' : ''].filter(Boolean).join(';') }));
+  // The crosshair keeps its level line with an order preview on the chart: it shows the price under the pointer.
+  createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
   // 1: logarithmic, 2: upside down, 4: on the left.
   createEffect(() => send({ t: 'log', id: sid, value: +props.panel.log | (props.panel.invert ? 2 : 0) | (props.panel.axisLeft ? 4 : 0) }));
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
