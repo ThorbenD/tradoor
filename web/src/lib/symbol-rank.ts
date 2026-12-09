@@ -38,8 +38,13 @@ const ALIASES: Record<string, string> = { SPX: 'SP500', US500: 'SP500', SPX500: 
 /** Common symbol prefixes that name no exchange of ours: `CRYPTOCAP:TOTAL2`, `TVC:VIX`. */
 const PREFIXES = new Set(['CRYPTO', 'INDEX', 'CRYPTOCAP', 'TVC', 'CBOE', 'SP', 'NASDAQ', 'IDX']);
 
-/** A coin under every name it trades as: Binance's 1000SHIB is Bybit's SHIB1000. */
-const coinOf = (base: string): string => base.replace(/^1(?:000)+(?=[A-Z])/, '').replace(/(?<=[A-Z])1(?:000)+$/, '');
+/** A coin under every name it trades as: Binance's 1000SHIB is Bybit's SHIB1000. Each name worked out once: the search asks for every market's on each keystroke. */
+const coins = new Map<string, string>();
+const coinOf = (base: string): string => {
+  let coin = coins.get(base);
+  if (coin === undefined) coins.set(base, (coin = base.replace(/^1(?:000)+(?=[A-Z])/, '').replace(/(?<=[A-Z])1(?:000)+$/, '')));
+  return coin;
+};
 
 /** Each coin's dollar turnover a day, every exchange and kind together — how much it is traded, not where. */
 export function popularity(products: readonly Product[]): Map<string, number> {
@@ -128,14 +133,19 @@ export function rank(
     const way = sort === 'gainers' ? -1 : 1;
     return movers.sort((a, b) => way * (a.changePct! - b.changePct!));
   }
+  // Each coin's turnover looked up once, not in every comparison: the name's
+  // two regexes in the sort made each keystroke over 25,000 markets ~100 ms.
   const coinPop = (p: Product) => pop.get(coinOf(p.base)) ?? 0;
   if (!needle) {
     // Coins show once each, the busiest market; the other groups are short
     // enough to list every exchange's, a name's markets together.
     const listed = scored.map((s) => s[2]).filter((p) => !stable(p));
     return (category === 'all' || category === 'crypto' ? perCoin(listed) : listed)
-      .sort((a, b) => coinPop(b) - coinPop(a) || (b.quoteVolume24h ?? 0) - (a.quoteVolume24h ?? 0));
+      .map((p) => [coinPop(p), p.quoteVolume24h ?? 0, p] as const)
+      .sort((a, b) => b[0] - a[0] || b[1] - a[1])
+      .map((s) => s[2]);
   }
-  scored.sort((a, b) => b[0] - a[0] || coinPop(b[2]) - coinPop(a[2]) || b[1] - a[1]);
-  return scored.map((s) => s[2]);
+  const keyed = scored.map(([score, turnover, p]) => [score, coinPop(p), turnover, p] as const);
+  keyed.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+  return keyed.map((s) => s[3]);
 }

@@ -2,14 +2,15 @@
  * Hints in the built page for what its first screen needs beyond the entry's
  * own imports, so the browser fetches them alongside it rather than once it
  * has run: the chart engine's worker and its WebAssembly, the other
- * exchanges' streams (the watchlist's indices and index perpetuals), and the
- * panels the default layout opens. Every deploy renames them, so a returning
+ * exchanges' streams (the watchlist's indices and index perpetuals), the
+ * panels the default layout opens, and the symbol search, which typing a
+ * ticker opens and must not wait for. Every deploy renames them, so a returning
  * visitor loads them afresh after each, and the wait is that of the slowest
  * rather than of them in a row.
  */
 import type { HtmlTagDescriptor, Plugin } from 'vite';
 
-const MODULES = /^assets\/(worker|streams-more|WatchlistPanel|ValuesPanel|LiquidationsPanel|common)-[\w-]+\.js$/;
+const MODULES = /^assets\/(worker|streams-more|WatchlistPanel|ValuesPanel|LiquidationsPanel|common|SymbolSearch|controls)-[\w-]+\.js$/;
 const WASM = /^assets\/tradoor_wasm_bg-[\w-]+\.wasm$/;
 
 export function preload(): Plugin {

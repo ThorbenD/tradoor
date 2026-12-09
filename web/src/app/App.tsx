@@ -253,7 +253,22 @@ function onKeyDown(e: KeyboardEvent): void {
     return;
   }
   // Dialogs own the keyboard while open; modifiers belong to the browser.
-  if (overlay() || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+  const open = overlay();
+  if (open) {
+    // Letters typed while the symbol search is still coming join its query: its
+    // box takes them once it is there, and before that the first letter's search
+    // opens with them (it reads `initial` as it is made), so "eth" is never just "E".
+    if (open.kind === 'symbol' && e.key.length === 1) {
+      const box = document.querySelector<HTMLInputElement>('.dialog input.q');
+      if (box) box.focus();
+      else {
+        e.preventDefault();
+        open.initial += e.key.toUpperCase();
+      }
+    }
+    return;
+  }
   if (e.key === '?') {
     e.preventDefault();
     setOverlay({ kind: 'help' });
