@@ -264,7 +264,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
 /// a browser can tell it from the network's; one slower than SLOW_MS is logged.
 async fn server_timing(req: Request, next: Next) -> Response {
     const SLOW_MS: f64 = 300.0;
-    let path = req.uri().path().to_string();
+    let path = route_name(req.uri().path());
     let started = std::time::Instant::now();
     let mut res = next.run(req).await;
     let ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -275,6 +275,13 @@ async fn server_timing(req: Request, next: Next) -> Response {
         tracing::warn!(path, ms = ms as u64, status = res.status().as_u16(), "slow answer");
     }
     res
+}
+
+/// A path as safe to log: its first two lowercase words, never what follows.
+/// Paths carry sign-in codes, Discord states, merge offers and chat ids.
+fn route_name(path: &str) -> String {
+    let words: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).take_while(|s| s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')).take(2).collect();
+    format!("/{}", words.join("/"))
 }
 
 /// Headers every answer carries, whoever serves the page: nginx sets the same
@@ -357,6 +364,17 @@ async fn history(State(state): State<AppState>) -> ApiResult<Json<serde_json::Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_paths_keep_no_codes_or_ids() {
+        assert_eq!(route_name("/account/signin/abcdefgh"), "/account/signin");
+        assert_eq!(route_name("/discord/collect/secretstate"), "/discord/collect");
+        assert_eq!(route_name("/account/merge/offer-xyz"), "/account/merge");
+        assert_eq!(route_name("/telegram/123456789"), "/telegram");
+        assert_eq!(route_name("/liquidations/BTCUSDT/live"), "/liquidations");
+        assert_eq!(route_name("/footprint/history"), "/footprint/history");
+        assert_eq!(route_name("/"), "/");
+    }
 
     #[test]
     fn a_log_carries_the_head_of_a_browser_id_and_no_more() {
