@@ -437,3 +437,5 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-side-pill { margin: 0 5px 0 6px; padding: 0 4px; border-radius: 2px; background: color-mix(in srgb, var(--side) 20%, transparent); color: var(--side); font-size: .5625rem; letter-spacing: .04em; text-transform: uppercase; }
 .om-liq { color: var(--text); }
 .om-table tr.om-lit td { background: color-mix(in srgb, var(--primary) 18%, transparent); transition: background .4s; }
+.om-fillrow { cursor: pointer; }
+.om-fillrow:hover td { background: var(--hover, #ffffff0a); }

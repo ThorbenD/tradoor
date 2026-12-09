@@ -6,7 +6,7 @@
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import { watchPixels } from '../lib/pixel-size';
-import { chartPrefs, setChartPrefs, setFillFocus, positionsPanels, ladderPress, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
+import { chartPrefs, setChartPrefs, setFillFocus, positionsPanels, fillOnChart, ladderPress, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
@@ -694,10 +694,22 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const clock = () => (isRatio(market()) || replayPicking() ? null : (overClock() ?? (tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null)));
   // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
   // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
+  /** A fill picked in the Trades tab, for this chart on its market: its bar in the middle, marked a few seconds. */
+  const pickedFill = () => {
+    const f = fillOnChart();
+    return f && f.chart === id && f.market === market() ? f : null;
+  };
+  /** The line down its bar, a few seconds after the bar comes into view; its arrow stays. */
+  const [fillLine, setFillLine] = createSignal(false);
   /** The order system's shapes on this chart: its fills one mark a bar and a side unless stacked (the right-click menu). */
   const liveList = () => {
     const list = liveShapes()[market()] ?? [];
-    return (chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()))).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+    const shown = chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()));
+    // A fill picked in Trades: a line down its bar, in its arrow's colour, a moment.
+    const f = fillLine() ? pickedFill() : null;
+    const mark = f && shown.find((s) => String(s.style.tid ?? '').split(',').includes(f.tid));
+    const line: ShownTrades['parts'] = f ? [{ kind: 'vertical', points: [{ time: f.time, price: mark?.points[0]?.price ?? 0 }], label: null, style: { color: String(mark?.style.color ?? '#888888'), width: 2, dash: 'dashed' } }] : [];
+    return [...shown, ...line].map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
@@ -1232,6 +1244,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   );
 
   // ---------------------------------------------------------------- journal trades shown
+
+  let framedFill: ReturnType<typeof fillOnChart> = null;
+  let fillLineOff: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(fillLineOff));
+  createEffect(() => {
+    const f = pickedFill();
+    const st = status();
+    if (!f || f === framedFill || st.loading || st.bars === 0 || st.market !== f.market || st.timeframe !== timeframe()) return;
+    framedFill = f;
+    const bar = tfMs(timeframe());
+    send({ t: 'span', id: sid, from: f.time - 40 * bar, to: f.time + 40 * bar });
+    setFillLine(true);
+    clearTimeout(fillLineOff);
+    fillLineOff = setTimeout(() => setFillLine(false), 4_000);
+  });
 
   /** The journal's trades drawn where they went, on this chart when it is on their market's candles. */
   const traded = () => {

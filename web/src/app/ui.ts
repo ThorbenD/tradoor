@@ -293,3 +293,5 @@ export function setChartPrefs(p: Partial<ChartPrefs>): void {
 export const [fillFocus, setFillFocus] = createSignal<{ account: string; tids: string[]; at: number } | null>(null);
 /** How many Positions panels are open: a fill's mark clicked with none says where its trades would show. */
 export const [positionsPanels, setPositionsPanels] = createSignal(0);
+/** A fill picked in the Trades tab: the chart it goes to brings its bar into view and marks it a moment. */
+export const [fillOnChart, setFillOnChart] = createSignal<{ chart: string; market: string; time: number; tid: string } | null>(null);

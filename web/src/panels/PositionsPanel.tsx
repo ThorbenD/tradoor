@@ -21,7 +21,7 @@ import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { fillFocus, pickPrice, setPositionsPanels } from '../app/ui';
+import { fillFocus, pickPrice, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 /** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
@@ -634,6 +634,16 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
   );
 }
 
+/** A trade's fill on the chart: its market on the chart last used, its bar brought into view and marked. */
+async function showFill(a: AccountRef, f: Fill): Promise<void> {
+  const chart = targetChart();
+  const m = await venueMarket(a, f.coin);
+  if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
+  if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', f.coin), body: tlf('tradoor has no market for {0} on this exchange', f.coin) });
+  setPanelMarket(chart.id, m);
+  setFillOnChart({ chart: chart.id, market: m, time: f.time, tid: String(f.tid) });
+}
+
 function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string> }) {
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No trades yet.')}</p>}>
@@ -656,7 +666,7 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; li
         <tbody>
           <For each={props.list}>
             {(r) => (
-              <tr classList={{ 'om-lit': props.lit.has(`${r.a.id}|${r.item.tid}`) }}>
+              <tr class="om-fillrow" classList={{ 'om-lit': props.lit.has(`${r.a.id}|${r.item.tid}`) }} data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.item)}>
                 <td class="num dim">{formatDateTime(r.item.time)}</td>
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.item.coin} />

@@ -20,7 +20,7 @@
  * system; the chart only takes the shapes (app/ui `liveShapes`).
  */
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
-import { ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
+import { fillOnChart, ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
 import { CHART_THEME } from '../lib/theme';
@@ -171,7 +171,8 @@ function lineKey(): string {
     key += `f${s.fills.length},${s.fills[0]?.tid ?? ''}|`;
   }
   for (const a of trade.algos()) key += `a${a.id},${a.status}|`;
-  return key;
+  // A fill picked in Trades is drawn however old.
+  return `${key}t${fillOnChart()?.tid ?? ''}`;
 }
 
 /** One of the chart's own colours, as the workspace has it. */
@@ -338,8 +339,10 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const who = accounts.filter((x) => x.venue === a.venue).length > 1 ? ` · ${a.label}` : '';
     const net = a.network === 'testnet' ? ' · testnet' : '';
     const mine = algos.filter((x) => x.spec.account === a.id);
-    const recent = s.fills.filter((f) => now - f.time < DAY);
-    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
+    // The last day's, and one picked in the Trades tab however old: it is looked for on the chart.
+    const picked = fillOnChart();
+    const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid);
+    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => String(f.tid) === picked?.tid).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
       const markets = index.get(`${venue}|${coin}|${a.network}`) ?? index.get(`${venue}|${coin}|mainnet`);
       if (!markets) continue;
@@ -366,7 +369,9 @@ function shapesOf(
   // Fills first, so the lines are drawn over them: each one alone, with its side, size and account, for
   // each chart to stack them up their bar or make them one mark a bar (lib/fill-marks, its right-click menu).
   // Off from the chart's right-click menu: none at all.
-  for (const f of noFills ? [] : recent.filter((x) => x.coin === coin).slice(0, FILLS)) {
+  const picked = fillOnChart()?.tid;
+  const mine = recent.filter((x) => x.coin === coin);
+  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => String(x.tid) === picked)]) {
     const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
     out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id, tid: String(f.tid), coin, n: 1 } });
   }
