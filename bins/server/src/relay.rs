@@ -7,8 +7,8 @@
 //! the handful of REST calls charts make, and the public market streams. Both
 //! are allow-listed: this is a way to the exchanges' market data, not a proxy.
 
-use std::collections::VecDeque;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -138,6 +138,25 @@ pub struct Relay {
     http: reqwest::Client,
     /// Streams relayed at once; past this, a browser keeps retrying its own route.
     streams: Semaphore,
+    /// Recent answers by call, handed to everyone who asks the same within ANSWER_FOR.
+    answers: Mutex<HashMap<String, Kept>>,
+    /// One lock per call in flight: the same call asked at once goes to the exchange once.
+    flights: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// How long an exchange's answer is handed out again. A chart opening asks
+/// the same candles as everyone opening it with it; two seconds is less than
+/// any chart waits between its own refreshes.
+const ANSWER_FOR: Duration = Duration::from_secs(2);
+/// Calls kept at most.
+const ANSWERS_KEPT: usize = 2_000;
+
+#[derive(Clone)]
+struct Kept {
+    at: Instant,
+    status: StatusCode,
+    content_type: Option<String>,
+    body: axum::body::Bytes,
 }
 
 impl Relay {
@@ -149,7 +168,7 @@ impl Relay {
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Arc::new(Self { doh, http, streams: Semaphore::new(500) }))
+        Ok(Arc::new(Self { doh, http, streams: Semaphore::new(500), answers: Mutex::new(HashMap::new()), flights: Mutex::new(HashMap::new()) }))
     }
 }
 
@@ -188,6 +207,20 @@ pub async fn rest_post(State(state): State<AppState>, Query(q): Query<RestQuery>
 }
 
 async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::Bytes>) -> Result<Response, ApiError> {
+    let relay = &state.relay;
+    let key = match &post {
+        Some(body) => format!("POST {url} {}", String::from_utf8_lossy(body)),
+        None => url.to_string(),
+    };
+    if let Some(kept) = relay.recent(&key) {
+        return Ok(answer(kept));
+    }
+    // Whoever asks the same while this call is out waits for its answer.
+    let flight = relay.flights.lock().map(|mut f| f.entry(key.clone()).or_default().clone()).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "relay".into()))?;
+    let _turn = flight.lock().await;
+    if let Some(kept) = relay.recent(&key) {
+        return Ok(answer(kept));
+    }
     // Everyone's relayed calls to one exchange together stay well under what it would ban this server for.
     let rate = match url.host_str() {
         Some("api-pub.bitfinex.com") => limits::RELAY_BITFINEX,
@@ -199,8 +232,8 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
     }
     let request = match post {
         // Nado's archive refuses a call whose Accept-Encoding names no compression; this names one and takes none.
-        Some(body) => state.relay.http.post(url).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT_ENCODING, "gzip;q=0, identity").body(body),
-        None => state.relay.http.get(url),
+        Some(body) => relay.http.post(url).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT_ENCODING, "gzip;q=0, identity").body(body),
+        None => relay.http.get(url),
     };
     let upstream = request.send().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}")))?;
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -209,14 +242,46 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
     if bytes.len() > MAX_BODY {
         return Err(ApiError(StatusCode::BAD_GATEWAY, "the exchange's answer was too large to relay".into()));
     }
-    let mut res = Response::new(Body::from(bytes));
-    *res.status_mut() = status;
+    let kept = Kept { at: Instant::now(), status, content_type, body: bytes };
+    if status == StatusCode::OK {
+        relay.keep(key, kept.clone());
+    }
+    Ok(answer(kept))
+}
+
+impl Relay {
+    fn recent(&self, key: &str) -> Option<Kept> {
+        let answers = self.answers.lock().ok()?;
+        answers.get(key).filter(|k| k.at.elapsed() < ANSWER_FOR).cloned()
+    }
+
+    fn keep(&self, key: String, kept: Kept) {
+        if let Ok(mut answers) = self.answers.lock() {
+            if answers.len() >= ANSWERS_KEPT {
+                answers.retain(|_, k| k.at.elapsed() < ANSWER_FOR);
+            }
+            if answers.len() < ANSWERS_KEPT {
+                answers.insert(key, kept);
+            }
+        }
+        // Locks no call holds or waits on any more.
+        if let Ok(mut flights) = self.flights.lock() {
+            if flights.len() > 64 {
+                flights.retain(|_, f| Arc::strong_count(f) > 1);
+            }
+        }
+    }
+}
+
+fn answer(kept: Kept) -> Response {
+    let mut res = Response::new(Body::from(kept.body));
+    *res.status_mut() = kept.status;
     let headers = res.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some(ct) = content_type.and_then(|ct| HeaderValue::from_str(&ct).ok()) {
+    if let Some(ct) = kept.content_type.and_then(|ct| HeaderValue::from_str(&ct).ok()) {
         headers.insert(header::CONTENT_TYPE, ct);
     }
-    Ok(res)
+    res
 }
 
 #[derive(Deserialize)]

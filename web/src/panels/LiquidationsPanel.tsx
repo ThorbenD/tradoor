@@ -17,8 +17,9 @@ import type { LiquidationsPanelState } from '../workspace/model';
 import { marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
 import { tl, tlf } from '../lib/i18n';
+import { everyVisible } from '../lib/visible-poll';
 
-/** How often the totals are asked for again. */
+/** How often the totals are asked for again, while the page is on screen. */
 const POLL_MS = 5_000;
 
 const STATUS_LABEL: Record<VenueStatus, string> = {
@@ -72,10 +73,10 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
       }
     };
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    const stop = everyVisible(() => void load(), POLL_MS);
     onCleanup(() => {
       current = false;
-      clearInterval(timer);
+      stop();
     });
   });
 

@@ -30,6 +30,7 @@ import { toast } from '../lib/toasts';
 import type { FlowPanelState, FlowSortKey } from '../workspace/model';
 import { patchPanel } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { everyVisible } from '../lib/visible-poll';
 
 /** How often the flow is asked for again: the server weighs it this often too. */
 const POLL_MS = 5_000;
@@ -97,8 +98,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
     }
   };
   createEffect(on(coin, () => void load()));
-  const timer = setInterval(() => void load(), POLL_MS);
-  onCleanup(() => clearInterval(timer));
+  onCleanup(everyVisible(() => void load(), POLL_MS));
 
   /** The coin shown: the one chosen, or BTC once that one has lapsed. */
   const shown = () => state()?.coin ?? coin();
