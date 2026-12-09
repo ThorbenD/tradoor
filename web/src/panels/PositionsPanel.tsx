@@ -182,20 +182,16 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
   const keys = createMemo(() => [...byKey().keys()]);
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No open positions.')}</p>}>
-      <table>
+      <table class="om-positions">
         <thead>
           <tr>
             <Show when={props.many}>
               <th>{tl('Account')}</th>
             </Show>
-            <th>{tl('Coin')}</th>
-            <th class="num">{tl('Size')}</th>
-            <th class="num">{tl('Value')}</th>
-            <th class="num">{tl('Entry')}</th>
-            <th class="num">{tl('Mark')}</th>
+            <th>{tl('Position')}</th>
             <th class="num">{tl('PnL')}</th>
-            <th class="num">{tl('Liq.')}</th>
-            <th class="num">{tl('Margin')}</th>
+            <th class="num">{tl('Entry')} · {tl('Mark')}</th>
+            <th class="num">{tl('Liquidation')}</th>
             <th class="num">TP / SL</th>
             <th />
           </tr>
@@ -240,6 +236,11 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   };
   /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
   const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
+  /** The mark on the side the position gains (true) or loses (false); null at the entry or unknown. */
+  const gaining = () => {
+    const m = mark(a(), p().coin);
+    return m === null || m === p().entry ? null : m > p().entry === p().size > 0;
+  };
   const exitAt = at;
   /** Where closing makes nothing: the entry moved by the taker fee paid in and again out. */
   const breakEven = () => {
@@ -289,39 +290,43 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   return (
     <tr>
       <Who a={a()} many={props.many} />
+      {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
-        {' '}
+        <span class="om-side-pill">{tl(p().size > 0 ? 'Long' : 'Short')}</span>
         <span class="dim">{p().leverage}×</span>
+        <span class="om-sub num">
+          {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin} · {usd(p().value)} · {usd(p().margin)} {p().cross ? tl('cross') : tl('iso')}
+        </span>
       </Coin>
-      <td class="num" classList={{ bull: p().size > 0, bear: p().size < 0 }}>
-        {p().size > 0 ? '' : '−'}
-        {coins(p().size, dec(a(), p().coin))}
+      <td class="num om-pnl" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
+        <b>{usd(p().pnl, true)}</b>
+        <span class="om-sub">{pct(p().roe)}</span>
       </td>
-      <td class="num">{usd(p().value)}</td>
-      <td class="num">{price(p().entry)}</td>
-      <td class="num">{price(mark(a(), p().coin))}</td>
-      <td class="num" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
-        {usd(p().pnl, true)} <span class="dim">{pct(p().roe)}</span>
+      <td class="num">
+        {price(p().entry)}
+        <span class="om-sub" classList={{ bull: gaining() === true, bear: gaining() === false }}>
+          {price(mark(a(), p().coin))}
+        </span>
       </td>
       <td class="num om-liq" data-tip={p().liquidation ? 'Liquidation, as the exchange gives it' : 'Liquidation, estimated from the leverage'}>
         {p().liquidation ? '' : '≈ '}
         {price(liqOf(a(), p()))}
-        <Show when={protectPrefs().on && a().mode === 'trade' && liqOf(a(), p())}>
+        <Show when={liqOf(a(), p())}>
           {(liq) => {
             const d = () => distance(markOf(p()), liq());
+            const guarded = () => protectPrefs().on && a().mode === 'trade';
             return (
-              <span class="om-shield" classList={{ warn: d() < protectPrefs().warn / 100, bad: d() < protectPrefs().act / 100 }} data-tip={tlf('Protected from liquidation: a guard stop {0}% before it, a warning at {1}%, action at {2}% (Settings › Trading › Protection)', protectPrefs().buffer, protectPrefs().warn, protectPrefs().act)}>
-                <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
-                  <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-                </svg>
-                {(d() * 100).toFixed(1)}%
+              <span class="om-sub" classList={{ 'om-shield': guarded(), warn: guarded() && d() < protectPrefs().warn / 100, bad: guarded() && d() < protectPrefs().act / 100 }} data-tip={guarded() ? tlf('Protected from liquidation: a guard stop {0}% before it, a warning at {1}%, action at {2}% (Settings › Trading › Protection)', protectPrefs().buffer, protectPrefs().warn, protectPrefs().act) : undefined}>
+                <Show when={guarded()}>
+                  <svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true">
+                    <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+                  </svg>
+                </Show>
+                {tlf('{0}% away', (d() * 100).toFixed(1))}
               </span>
             );
           }}
         </Show>
-      </td>
-      <td class="num">
-        {usd(p().margin)} <span class="dim">{p().cross ? tl('cross') : tl('iso')}</span>
       </td>
       <td class="om-tpsl-cell">
         {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
