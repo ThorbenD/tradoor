@@ -8,6 +8,7 @@
  */
 import { DEFAULT_MARKET, isChartMarket, isMarket, VENUES, type Venue } from '../lib/markets';
 import { readStyles, type StudyStyles } from '../lib/study-style';
+import { parseView } from '../lib/chart-view';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
@@ -92,6 +93,8 @@ export interface ChartPanelState extends PanelBase {
   axisLeft?: boolean;
   /** `price:3,pct:1`. */
   paneWeights: string;
+  /** Zoom and right offset, `spacing,right` (see chart-view.ts): the chart opens at them again. */
+  view?: string;
   /** TPO period — see TPO_SPLITS — drawn in place of candles; empty, candles. */
   tpo: string;
   /** Volume by price in place of the candles, where the server records it. */
@@ -494,6 +497,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     // Every setting and every exchange of Aggregate: some 300 characters, with room.
     if (typeof raw.heatSettings === 'string' && raw.heatSettings.length <= 2_000) p.heatSettings = raw.heatSettings;
     p.paneWeights = str(raw.paneWeights, '');
+    p.view = parseView(raw.view as string | undefined) ? (raw.view as string) : undefined;
     // A TPO panel from before TPO was a chart style keeps its weekly split, as
     // does a chart saved while TPO was an on/off switch.
     if (raw.type === 'chart') p.tpo = TPO_SPLITS.some((t) => t.value === raw.tpo) ? (raw.tpo as string) : raw.tpo === true ? '1w' : '';

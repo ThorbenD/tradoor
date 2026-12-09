@@ -35,6 +35,8 @@ const CHART_BARS = 1_500;
 const LIVE_MS = 100;
 /** And on a footprint chart, whose cells come no oftener than twice a second, four times. */
 const FOOTPRINT_LIVE_MS = 250;
+/** A zoom or scroll is told the page (and saved) once it has rested this long. */
+const VIEW_SAVE_MS = 800;
 /**
  * A chart of 15 minutes or shorter keeps an open world: its engine holds only
  * the bars about the view — the newest few thousand, back to the week's open
@@ -160,6 +162,8 @@ const hub = new StreamHub();
 const theme = new Map<string, string>();
 /** The reader's time zone, minutes east of UTC; charts write intraday times in it. */
 let utcOffset = 0;
+/** The reader's default zoom (pixels a bar) and right offset (bars), which a double-click on the time axis goes to; NaN: none. */
+let viewDefault: [number, number] = [Number.NaN, Number.NaN];
 const slots = new Map<string, Slot>();
 /** The exchanges' marks, as the page sent them. */
 let marks: { index: number; box: number; spec: string }[] = [];
@@ -298,6 +302,12 @@ class Slot {
   private fresh = false;
   /** The chart opened with no bars, and its view has not been set on any yet. */
   private unviewed = false;
+  /** The zoom and right offset the panel saved, for the first bars to open at. */
+  private restore: [number, number] | null = null;
+  /** The zoom and right offset last told the page, and the wait before telling it again. */
+  private viewSent = '';
+  private viewDue = '';
+  private viewTimer: ReturnType<typeof setTimeout> | undefined;
   /** The closed bars of the market chosen are drawn: until they are, the
    *  forming bar waits, for the chart on screen is still the last market's. */
   private candlesIn = false;
@@ -402,6 +412,7 @@ class Slot {
     this.engine.set_page_mark(true);
     for (const [key, value] of theme) this.engine.set_theme_value(key, value);
     this.engine.set_utc_offset(utcOffset);
+    this.engine.set_view_default(...viewDefault);
     // Every exchange's mark, once: a liquidation names the one it came from.
     for (const m of marks) this.engine.set_mark(m.index, m.box, m.spec);
   }
@@ -677,6 +688,7 @@ class Slot {
     this.gpuListening.abort();
     clearInterval(this.demo);
     clearTimeout(this.gpuTimer);
+    clearTimeout(this.viewTimer);
     clearTimeout(this.priceTimer);
     this.watchLiquidations([]);
     this.openInterest.stop();
@@ -968,6 +980,35 @@ class Slot {
     this.refold();
   }
 
+  /** At the newest bars: at the saved zoom and offset when the panel kept one, else the usual opening. */
+  private openView(): void {
+    this.engine.reset_view();
+    if (this.restore) this.engine.set_view(...this.restore);
+    this.restore = null;
+  }
+
+  /** The panel's saved view: taken now if the bars are drawn, else held for them. */
+  setView(spacing: number, right: number): void {
+    if (this.candlesIn && !this.fresh && !this.unviewed) this.engine.set_view(spacing, right);
+    else this.restore = [spacing, right];
+  }
+
+  /** After a drawn frame: a zoom or offset of its own, settled, goes to the page to be saved. */
+  private noteView(): void {
+    if (this.fresh || this.unviewed || this.restore || !this.candlesIn) return;
+    const view = `${this.engine.bar_spacing().toFixed(3)},${this.engine.right_room().toFixed(2)}`;
+    // Live ticks draw ten times a second: only a view that moved starts the wait again.
+    if (view === this.viewSent || view === this.viewDue) return;
+    this.viewDue = view;
+    clearTimeout(this.viewTimer);
+    this.viewTimer = setTimeout(() => {
+      this.viewDue = '';
+      if (this.freed || view === this.viewSent) return;
+      this.viewSent = view;
+      post({ t: 'event', id: this.id, event: { type: 'view', value: view } });
+    }, VIEW_SAVE_MS);
+  }
+
   private pushCandles(): void {
     const all = this.replayAt === null ? this.closed : sliceCols(this.closed, 0, this.replayEnd());
     const k = all.time.length > this.window ? sliceCols(all, all.time.length - this.window) : all;
@@ -979,11 +1020,11 @@ class Slot {
       this.fresh = false;
       this.engine.set_loading(false);
       this.unviewed = k.time.length === 0;
-      if (!this.unviewed) this.engine.reset_view();
+      if (!this.unviewed) this.openView();
     } else if (this.unviewed && k.time.length > 0) {
       // Seconds built from trades open with none: the view goes to the first that close.
       this.unviewed = false;
-      this.engine.reset_view();
+      this.openView();
     }
     // A bar longer than a day opens before the week, month or year it sits in,
     // so key levels read the daily bars it was folded from where there are any.
@@ -1405,6 +1446,7 @@ class Slot {
     }
     this.narrow();
     if (this.engine.draw(now)) {
+      this.noteView();
       const legend = this.engine.legend();
       if (!same(legend, this.legendSent)) {
         this.legendSent = legend;
@@ -1654,6 +1696,11 @@ function handle(msg: ToWorker): void {
     void answer(msg.req, msg.name, msg.args);
     return;
   }
+  if (msg.t === 'viewDefault') {
+    viewDefault = [msg.spacing, msg.right];
+    for (const slot of slots.values()) slot.engine.set_view_default(msg.spacing, msg.right);
+    return;
+  }
   if (msg.t === 'timeZone') {
     utcOffset = msg.offsetMinutes;
     for (const slot of slots.values()) slot.engine.set_utc_offset(utcOffset);
@@ -1845,7 +1892,15 @@ function handle(msg: ToWorker): void {
       break;
     case 'wheel':
       slot.engine.wheel(msg.x, msg.y, msg.dx, msg.dy);
+      // Alt held: every chart takes the zoom, each keeping its own offset from its newest bar.
+      if (msg.all) {
+        const spacing = slot.engine.bar_spacing();
+        for (const other of slots.values()) if (other !== slot) other.engine.set_view(spacing, other.engine.right_room());
+      }
       slot.afterInput();
+      break;
+    case 'view':
+      slot.setView(msg.spacing, msg.right);
       break;
   }
 }

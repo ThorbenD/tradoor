@@ -33,6 +33,7 @@ import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from '../lib/format';
 import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readJson, readPref, writePref } from '../lib/prefs';
+import { parseView, VIEW_DEFAULT_KEY } from '../lib/chart-view';
 import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 /** Loaded once a watermark is turned on: most charts never need it. */
 const Watermark = lazy(() => import('../components/Watermark'));
@@ -178,6 +179,13 @@ const TOOL_STEPS: Record<string, string> = {
 const WHEEL_NOTCH = 40;
 /** The share of a notch still to come that each frame takes: about a fifth of a second a notch. */
 const WHEEL_GLIDE = 0.35;
+
+/** The reader's default view goes to the worker once, with the first chart. */
+let viewDefaultSent = false;
+function sendViewDefault(raw: string | null): void {
+  const view = parseView(raw);
+  send({ t: 'viewDefault', spacing: view?.[0] ?? Number.NaN, right: view?.[1] ?? Number.NaN });
+}
 /** A finger's way with any tool but the brush: the crosshair pinned by a tap, moved by sliding, a tap for each point. */
 const TOUCH_STEPS = 'Tap for the crosshair, slide anywhere to aim it, tap to place each point';
 
@@ -763,6 +771,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         const feed = chart.feed.transferControlToOffscreen();
         send({ t: 'create', id: sid, gl, text, feed, width: rect.width, height: rect.height, dpr: devicePixelRatio, flat: forceFlatRenderer() }, [gl, text, feed]);
         chart.created = true;
+        if (!viewDefaultSent) {
+          viewDefaultSent = true;
+          sendViewDefault(readPref(VIEW_DEFAULT_KEY));
+        }
+        const saved = parseView(props.panel.view);
+        if (saved) send({ t: 'view', id: sid, spacing: saved[0], right: saved[1] });
         if (paused()) send({ t: 'visible', id: sid, value: false });
       } catch (e) {
         setStatus((s) => ({ ...s, loading: false, error: tlf('this browser cannot draw off the main thread ({0})', errorText(e)) }));
@@ -778,13 +792,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
      * a few frames: each takes a share of what is left, so it eases out and adds up
      * to the notch. A trackpad's small deltas go straight through either way.
      */
-    const glide = { x: 0, y: 0, dx: 0, dy: 0, frame: 0 };
+    const glide = { x: 0, y: 0, dx: 0, dy: 0, all: false, frame: 0 };
     const glideStep = () => {
       const take = (v: number) => (Math.abs(v) < 1 ? v : v * WHEEL_GLIDE);
       const [dx, dy] = [take(glide.dx), take(glide.dy)];
       glide.dx -= dx;
       glide.dy -= dy;
-      send({ t: 'wheel', id: sid, x: glide.x, y: glide.y, dx, dy });
+      send({ t: 'wheel', id: sid, x: glide.x, y: glide.y, dx, dy, all: glide.all });
       glide.frame = glide.dx !== 0 || glide.dy !== 0 ? requestAnimationFrame(glideStep) : 0;
     };
     const onWheel = (e: WheelEvent) => {
@@ -792,11 +806,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       const p = local(e);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1;
       const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
+      // Alt: every chart takes this one's zoom.
+      const all = e.altKey;
       if (!smoothZoom() || (Math.abs(dx) < WHEEL_NOTCH && Math.abs(dy) < WHEEL_NOTCH && glide.frame === 0)) {
-        send({ t: 'wheel', id: sid, x: p.x, y: p.y, dx, dy });
+        send({ t: 'wheel', id: sid, x: p.x, y: p.y, dx, dy, all });
         return;
       }
-      Object.assign(glide, { x: p.x, y: p.y, dx: glide.dx + dx, dy: glide.dy + dy });
+      Object.assign(glide, { x: p.x, y: p.y, dx: glide.dx + dx, dy: glide.dy + dy, all });
       if (glide.frame === 0) glide.frame = requestAnimationFrame(glideStep);
     };
     box.addEventListener('wheel', onWheel, { passive: false });
@@ -1459,6 +1475,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           paneShut: undefined,
           paneMax: undefined,
         });
+        break;
+      case 'view':
+        patchPanel(id, { view: e.value });
         break;
       case 'footprintTable':
         patchPanel(id, { footprintStatsRow: e.value });
@@ -2613,6 +2632,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   }}
                 >
                   {tl('Reset chart view')}<span class="dim">Alt+R</span>
+                </button>
+                <button
+                  data-tip="A double-click on the time axis goes back to it"
+                  disabled={!parseView(props.panel.view)}
+                  onClick={() => {
+                    writePref(VIEW_DEFAULT_KEY, props.panel.view ?? '');
+                    sendViewDefault(props.panel.view ?? null);
+                    toast({ tone: 'info', title: tl('Default view set'), body: tl('Double-click the time axis to go back to it') }, 3_000);
+                    setMenu(null);
+                  }}
+                >
+                  {tl('Set zoom and offset as default')}
                 </button>
                 <Show when={!autoScale()}>
                   <button

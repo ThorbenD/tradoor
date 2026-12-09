@@ -590,6 +590,11 @@ pub struct Chart {
     replay: bool,
     /// A bar's time, and where on the plot the next layout puts it back.
     view_pin: Option<(i64, f64)>,
+    /// Pixels a column and columns right of the newest bar the next opening
+    /// takes in place of a screenful of bars: a saved or default view.
+    view_wanted: Option<(f64, f64)>,
+    /// The reader's own default view, which a double-click on the time axis goes to.
+    view_default: Option<(f64, f64)>,
     /// Whether those columns stand in for the candles.
     footprint_shown: bool,
     /// How a level reads, and what else a column carries.
@@ -710,6 +715,8 @@ impl Chart {
             footprint_fitted: true,
             replay: false,
             view_pin: None,
+            view_wanted: None,
+            view_default: None,
             footprint_shown: false,
             footprint_options: footprint::Options::default(),
             footprint_table_row: footprint::TABLE_ROW,
@@ -1840,9 +1847,36 @@ impl Chart {
         self.touch();
     }
 
+    /// Pixels a column: the zoom, the same however wide the plot.
+    pub fn bar_spacing(&self) -> f64 {
+        self.time.bar_spacing
+    }
+
+    /// Zoom and right offset as saved; held for the opening while there are no bars.
+    pub fn set_view(&mut self, spacing: f64, right: f64) {
+        if !(spacing > 0.0 && right.is_finite()) {
+            return;
+        }
+        self.span = None;
+        if self.view_ready && self.time.bars > 0 {
+            self.time.bar_spacing = spacing.within(self.time.min_spacing, self.time.max_spacing());
+            self.time.right_offset = right;
+            self.time.clamp();
+        } else {
+            self.view_wanted = Some((spacing, right));
+        }
+        self.touch();
+    }
+
+    /// The view a double-click on the time axis goes to; none for the opening one.
+    pub fn set_view_default(&mut self, view: Option<(f64, f64)>) {
+        self.view_default = view.filter(|(s, r)| *s > 0.0 && r.is_finite());
+    }
+
     pub fn reset_view(&mut self) {
         self.span = None;
         self.view_ready = false;
+        self.view_wanted = None;
         let was = self.auto_scale();
         for (group, state) in self.pane_state.iter_mut() {
             *state = PaneState { weight: state.weight, ..PaneState::default_for(*group) };
@@ -2105,8 +2139,17 @@ impl Chart {
         self.time.bar_spacing = self.time.bar_spacing.max(self.time.min_spacing);
         let opening = !self.view_ready && self.time.bars > 0;
         if opening {
-            let (bars, margin) = self.opening_bars();
-            self.time.show_last(bars, margin);
+            match self.view_wanted.take().filter(|_| self.tpo().is_none()) {
+                Some((spacing, right)) => {
+                    self.time.bar_spacing = spacing.within(self.time.min_spacing, self.time.max_spacing());
+                    self.time.right_offset = right;
+                    self.time.clamp();
+                }
+                None => {
+                    let (bars, margin) = self.opening_bars();
+                    self.time.show_last(bars, margin);
+                }
+            }
             self.view_ready = true;
             // New bars or a reset view: a price range set by hand for the old
             // view would leave the new candles off screen.
@@ -4691,7 +4734,10 @@ impl Chart {
                         self.note_auto(was);
                     }
                 }
-                Zone::TimeAxis => self.view_ready = false,
+                Zone::TimeAxis => {
+                    self.view_ready = false;
+                    self.view_wanted = self.view_default;
+                }
                 // Reopens a note's text; other kinds have nothing to type.
                 Zone::Plot(0) => {
                     if let Some(id) = self.drawing_at(x, y) {
@@ -6351,6 +6397,32 @@ mod tests {
         c.time.bar_spacing = MIN_BAR_SPACING;
         c.render(1_800_000_000_000);
         assert!((c.time.width / c.time.bar_spacing - MAX_SHOWN_SHORT_BARS).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_saved_view_opens_at_its_zoom_whatever_the_width_and_a_default_on_the_time_axis() {
+        let now = 1_800_000_000_000;
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1_200.0, 600.0, 1.0);
+        c.set_view(12.0, 5.0);
+        c.set_candles(candles(2_000));
+        c.render(now);
+        assert_eq!((c.time.bar_spacing, c.time.right_offset), (12.0, 5.0), "a saved view is what the chart opens on");
+        c.resize(600.0, 600.0, 1.0);
+        c.render(now);
+        assert_eq!(c.time.bar_spacing, 12.0, "candles keep their width when the plot narrows");
+
+        c.set_view_default(Some((20.0, 8.0)));
+        c.wheel(300.0, 200.0, 0.0, 300.0);
+        c.render(now);
+        let y = (1..600).rev().map(|y| y as f32).find(|y| c.zone(100.0, *y) == Zone::TimeAxis).expect("a time axis");
+        c.double_click(100.0, y);
+        c.render(now);
+        assert_eq!((c.time.bar_spacing, c.time.right_offset), (20.0, 8.0), "a double-click on the time axis goes to the default");
+
+        c.reset_view();
+        c.render(now);
+        assert_ne!(c.time.bar_spacing, 20.0, "Reset view is the app's own opening");
     }
 
     #[test]

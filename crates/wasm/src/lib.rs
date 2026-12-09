@@ -324,6 +324,19 @@ impl ChartEngine {
         self.chart.reset_view();
     }
 
+    pub fn bar_spacing(&self) -> f64 {
+        self.chart.bar_spacing()
+    }
+
+    pub fn set_view(&mut self, spacing: f64, right: f64) {
+        self.chart.set_view(spacing, right);
+    }
+
+    /// NaN: none, a double-click opens the usual way.
+    pub fn set_view_default(&mut self, spacing: f64, right: f64) {
+        self.chart.set_view_default(Some((spacing, right)));
+    }
+
     pub fn set_auto_scale(&mut self) {
         self.chart.set_auto_scale();
     }

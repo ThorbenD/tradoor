@@ -46,6 +46,8 @@ const SECTIONS: { id: string; title: string; rows: Row[]; trading?: boolean }[] 
       { what: 'Reset the chart view', keys: k('Alt R') },
       { what: 'Price scale upside down, and back', keys: k('Alt I') },
       { what: 'Zoom time', mouse: 'wheel' },
+      { what: 'Zoom time on every chart at once', mouse: 'Alt + wheel' },
+      { what: 'Back to your default zoom and offset (set in the chart menu)', mouse: 'double-click the time axis' },
       { what: 'Pan time; up or down moves the price', mouse: 'drag' },
       { what: 'Scale the price', mouse: 'wheel or drag the price axis' },
       { what: 'Auto scale that pane again', mouse: 'double-click the price axis' },

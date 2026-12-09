@@ -113,6 +113,8 @@ export type ChartEvent =
   | { type: 'toolFinished' }
   | { type: 'needHistory'; before: number }
   | { type: 'paneWeights'; value: string }
+  /** The zoom and right offset settled on, `spacing,right`, for the panel to keep. */
+  | { type: 'view'; value: string }
   | { type: 'footprintTable'; value: number }
   /** Scrolled near the oldest footprint bar held, which opens at `before`: older ones are wanted. */
   | { type: 'footprintOlder'; before: number }
@@ -373,7 +375,12 @@ export type ToWorker =
   | { t: 'span'; id: string; from: number; to: number }
   /** `shift`: held, so lines being drawn stay level. `ctrl` (or Cmd): a weak magnet while held. */
   | { t: 'pointer'; id: string; kind: PointerKind; x: number; y: number; button: number; shift?: boolean; ctrl?: boolean; touch?: boolean }
-  | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number }
+  /** `all`: Alt held, every chart takes the zoom. */
+  | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number; all?: boolean }
+  /** The zoom (pixels a bar) and right offset (bars) the panel saved, for its chart to open at. */
+  | { t: 'view'; id: string; spacing: number; right: number }
+  /** The reader's default view, which a double-click on the time axis goes to; NaN: none. */
+  | { t: 'viewDefault'; spacing: number; right: number }
   | { t: 'theme'; key: string; value: string }
   /** A heatmap under the chart: the port its worker hears the view on (null: gone), and the background to draw (see-through while it is on). */
   | { t: 'heat'; id: string; port?: MessagePort | null; bg: string }
