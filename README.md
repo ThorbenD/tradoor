@@ -27,6 +27,10 @@
 </p>
 
 <p align="center">
+  <a href="https://trendshift.io/repositories/324109?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-324109" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/324109/daily?language=Rust" alt="tradoor-terminal%2Ftradoor | Trendshift" width="250" height="55"/></a>
+</p>
+
+<p align="center">
   <a href="#features">Features</a> ·
   <a href="#frost-script">Frost Script</a> ·
   <a href="#run-it">Run it</a> ·
