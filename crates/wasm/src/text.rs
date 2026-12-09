@@ -173,7 +173,10 @@ impl TextLayer {
                 });
                 baseline = Some(t.baseline);
             }
-            let (x, y) = (f64::from(t.x), f64::from(t.y));
+            // On whole device pixels: a line's height on the price scale is seldom whole, and words set between
+            // two rows of pixels come out soft, smeared over both.
+            let snap = |v: f32| f64::from((v * frame.dpr).round() / frame.dpr);
+            let (x, y) = (snap(t.x), snap(t.y));
             if let Some(bg) = t.background {
                 let width = ctx.measure_text(&t.text).map_or(0.0, |m| m.width());
                 let left = match t.align {
