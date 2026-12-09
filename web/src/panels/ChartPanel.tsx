@@ -2175,7 +2175,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (ls?.live === 'order' && lh) {
               setGrabbing(true);
               const top = box.getBoundingClientRect().top;
-              void import('../trade/live-drag').then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag })));
+              void import('../trade/live-drag').then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag })));
             }
             replayPress = local(e);
             box.setPointerCapture(e.pointerId);

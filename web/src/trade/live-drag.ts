@@ -48,7 +48,7 @@ const said = (coin: unknown, what: string, no: string | null, at: number) =>
  * a band from the position's entry, or from where the line was, to the pointer, saying where it would go:
  * for a TP or SL what the position makes or loses there, for another order how far it moves.
  */
-export async function dragOrder(o: { style: Style; from: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
+export async function dragOrder(o: { style: Style; from: number; press: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
   const s = o.style;
   const side = s.exit === 'tp' ? 'tp' : 'sl';
   // The entry's height, from two prices on the scale: a TP's or SL's band starts at the position's entry.
@@ -67,7 +67,9 @@ export async function dragOrder(o: { style: Style; from: number; top: number; pr
   void scaleOf(o.priceAt).then((f) => (scale = f));
   let asked = 0;
   const move = (m: PointerEvent) => {
-    const y = m.clientY - o.top;
+    // Where the line is, not the pointer: the engine moves it by as much as the pointer moved, so a line
+    // held a few pixels off its middle stays that far from it, and the band and its price with the line.
+    const y = o.from + (m.clientY - o.top - o.press);
     if (scale) return o.show((g) => g && { ...g, y, text: say(scale!(y)) });
     o.show((g) => g && { ...g, y });
     const n = ++asked;
