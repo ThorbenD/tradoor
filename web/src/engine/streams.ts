@@ -110,6 +110,8 @@ export interface Protocol {
   reply?(msg: Json): unknown;
   /** Text from a binary frame. */
   inflate?(data: Blob): Promise<string>;
+  /** A stand-in for the socket, for an exchange read by asking over and over. */
+  socket?(url: string): WebSocket;
 }
 
 export { chunks, num, relay };
@@ -348,7 +350,7 @@ export class Connection {
   private connect(): void {
     this.retryTimer = undefined;
     this.url = nextUrl(this.proto.urls, this.urlIndex);
-    const ws = new WebSocket(this.url);
+    const ws = this.proto.socket?.(this.url) ?? new WebSocket(this.url);
     this.ws = ws;
     this.heard = false;
     this.lastHeard = Date.now();

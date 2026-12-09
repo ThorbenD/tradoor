@@ -51,6 +51,7 @@ export interface TradeSocket {
   heartbeat?: unknown;
   reply?(msg: Json): unknown;
   open?: unknown[];
+  socket?: Protocol['socket'];
 }
 
 /** Who follows what on one socket, so a market shared by two topics is asked for once. */
@@ -105,6 +106,7 @@ export function tradeCandles(socket: TradeSocket, last: (symbol: string, interva
     heartbeat: socket.heartbeat,
     reply: socket.reply,
     open: socket.open,
+    socket: socket.socket,
   };
 }
 
@@ -128,5 +130,6 @@ export function tradeFlow(socket: TradeSocket): Protocol {
     heartbeat: socket.heartbeat,
     reply: socket.reply,
     open: socket.open,
+    socket: socket.socket,
   };
 }
