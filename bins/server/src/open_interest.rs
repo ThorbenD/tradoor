@@ -847,11 +847,17 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         .iter()
         .map(|r| (r.get(0), (r.get::<_, i64>(1) - r.get::<_, i64>(1).rem_euclid(p.step), r.get(2))))
         .collect();
+    // Each venue's first row from the key's own order, one index probe a venue: a
+    // GROUP BY read every row of the coin, ~0.2 s for BTC on every 30 s poll.
+    let all: Vec<&str> = OiVenue::ALL.iter().map(|v| v.id()).collect();
     let since: HashMap<String, i64> = client
-        .query("SELECT venue, MIN(time) FROM open_interest WHERE coin = $1 GROUP BY venue", &[&coin.name])
+        .query(
+            "SELECT v, (SELECT time FROM open_interest WHERE coin = $1 AND venue = v ORDER BY time LIMIT 1) FROM UNNEST($2::text[]) AS v",
+            &[&coin.name, &all],
+        )
         .await?
         .iter()
-        .map(|r| (r.get(0), r.get(1)))
+        .filter_map(|r| Some((r.get(0), r.get::<_, Option<i64>>(1)?)))
         .collect();
     // Before each venue's first row in the database, the files' (kept past its 400 days, and backfilled).
     let begins = |v: &OiVenue| since.get(v.id()).map_or(i64::MAX, |t| t - t.rem_euclid(p.step));
