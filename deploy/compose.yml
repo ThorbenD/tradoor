@@ -10,6 +10,12 @@ x-app: &app
   depends_on:
     postgres:
       condition: service_healthy
+  # Docker's default of 1,024 open files: every visitor's stream and every
+  # exchange socket takes one, and a quiet day already held 572.
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
   environment:
     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     # glibc keeps a malloc pool per busy thread, up to 16 on two cores; two is plenty.
