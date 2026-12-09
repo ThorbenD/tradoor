@@ -436,6 +436,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .form h3:first-child { margin-top: 0; }
 /* Settings: its sections down the side, the open one beside them in cards. */
 .dialog.settings { max-width: 760px; height: min(600px, 86vh); }
+.dialog.settings > header.grab { cursor: move; user-select: none; touch-action: none; }
 .set { display: grid; grid-template-columns: 150px minmax(0, 1fr); flex: 1; min-height: 0; }
 .set-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 6px; border-right: 1px solid var(--border); background: var(--surface-2); }
 .set-nav button { display: flex; align-items: center; gap: 9px; padding: 7px 10px; font-size: .75rem; color: var(--muted); text-align: left; }

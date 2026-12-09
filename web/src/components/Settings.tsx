@@ -20,6 +20,7 @@ import { LANGS, useLang } from '../lib/i18n-load';
 import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, type SizedUse, type SoundPrefs, type SoundUse } from '../lib/sound-logic';
 import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
 import { playSound, SOUND_NAMES } from '../lib/sounds';
+import { pointerDrag } from '../lib/drag';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -1345,13 +1346,38 @@ const TradingSettings = lazy(() => import('../trade/TradingSettings'));
 /** Trading accounts are for those signed in with Telegram; a local build, with no bot to sign in through, opens them as is. */
 const tradingOpen = () => import.meta.env.DEV || !!session();
 
+/** Where the dialog was dragged to, from its place: kept while the page is open, so it opens there again. */
+const [moved, setMoved] = createSignal({ x: 0, y: 0 });
+/** Phones show it full screen, with nowhere to move it to (styles.css). */
+const PHONE = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
+
 export function Settings(props: { onClose(): void }) {
+  let box!: HTMLDivElement;
+  // Dragged by its title bar; its bar never leaves the window, so it can always be found again.
+  const drag = (e: PointerEvent) => {
+    if (e.button !== 0 || (e.target as Element).closest('button') || matchMedia(PHONE).matches) return;
+    e.preventDefault();
+    const from = { x: e.clientX - moved().x, y: e.clientY - moved().y };
+    const r = box.getBoundingClientRect();
+    const home = { left: r.left - moved().x, top: r.top - moved().y };
+    stopDrag = pointerDrag((m) => {
+      const x = Math.min(Math.max(m.clientX - from.x, 80 - home.left - r.width), innerWidth - 80 - home.left);
+      const y = Math.min(Math.max(m.clientY - from.y, -home.top), innerHeight - 28 - home.top);
+      setMoved({ x, y });
+    });
+  };
+  let stopDrag: (() => void) | undefined;
+  onCleanup(() => stopDrag?.());
   return (
     <div class="backdrop" onPointerDown={() => props.onClose()}>
       <div
         class="dialog settings"
+        style={{ translate: matchMedia(PHONE).matches ? undefined : `${moved().x}px ${moved().y}px` }}
         tabIndex={-1}
-        ref={(el) => queueMicrotask(() => el.focus())}
+        ref={(el) => {
+          box = el;
+          queueMicrotask(() => el.focus());
+        }}
         onPointerDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return;
@@ -1359,7 +1385,7 @@ export function Settings(props: { onClose(): void }) {
           props.onClose();
         }}
       >
-        <header>
+        <header class="grab" onPointerDown={drag} onDblClick={(e) => !(e.target as Element).closest('button') && setMoved({ x: 0, y: 0 })}>
           <span class="title caps">{tl('Settings')}</span>
           <span class="spacer" />
           <button class="x" onClick={() => props.onClose()}>
