@@ -1,13 +1,13 @@
 /**
  * The order system's fills on one chart: each its own mark, stacked up its bar
  * (the chart's right-click menu, "Stack every fill"), or one mark a bar and a
- * side with how many, at their average price. Done per chart, as the bars are
+ * side, at their average price, drawn as one fill is. Done per chart, as the bars are
  * its timeframe's: the order system sends each fill alone (trade/chart-live).
  */
 /** A shape as the chart takes it (app/ui `ShownTrades` parts), what this reads of it. */
 type Shape = { kind: string; points: { time: number; price: number }[]; label?: string | null; style: Record<string, string | number | boolean | undefined> };
 
-/** Fills on one bar and one side as one mark: a box with B or S, or their average price, and their count. */
+/** Fills on one bar and one side as one mark, as one fill is drawn: B or S, or their average price. */
 export function collapseFills<T extends Shape>(list: readonly T[], barMs: number): T[] {
   if (!(barMs > 0)) return [...list];
   const groups = new Map<string, T[]>();
@@ -36,5 +36,5 @@ function merged<T extends Shape>(list: T[]): T {
   const quote = typeof first.label === 'string' && /\d/.test(first.label);
   const digits = quote ? (first.label!.split('.')[1]?.length ?? 0) : 0;
   const name = quote ? avg.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : first.style.fill === 'b' ? 'B' : 'S';
-  return { ...first, points: [{ time: first.points[0]!.time, price: avg }], label: `${name} ×${list.length}`, style: { ...first.style, badge: true } };
+  return { ...first, points: [{ time: first.points[0]!.time, price: avg }], label: name };
 }
