@@ -10,10 +10,11 @@ import { lastOf, watchDay } from '../lib/day-feed';
 import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { ExchangeLogo, exchangeOfVenue, LIVE_EXCHANGES, type ExchangeId } from '../lib/exchanges';
 import { isChartMarket, isMarket, ratioOf, symbolOf, venueLabel } from '../lib/markets';
-import { CATEGORIES, inCategory, popularity, rank, type Category, type Kind, type Sort } from '../lib/symbol-rank';
+import { categoriesOf, inCategory, popularity, rank, type Category, type Kind, type Sort } from '../lib/symbol-rank';
 import { tl, tlf } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { Tabs } from './controls';
+import { idle } from '../app/ui';
 
 const EXCHANGE_IDS = LIVE_EXCHANGES.map((e) => e.id);
 
@@ -55,8 +56,12 @@ function ratio(products: readonly Product[], query: string): [Product, Product] 
 
 const lastRatio = ([a, b]: [Product, Product]): number | null => (a.lastPrice && b.lastPrice ? a.lastPrice / b.lastPrice : null);
 
-/** Rows drawn at a time: more join as the list is scrolled near its end. */
-const PAGE = 100;
+// Made ready at idle (app/ui `ready`): the catalogue's popularity and its coins' names worked out
+// then, and the ranking run once, so the first open is as quick as the next.
+void catalog().then((c) => idle(() => rank(c.products, 'B', 'all', null, 'popular', popularity(c.products), EXCHANGE_IDS)), () => {});
+
+/** Rows drawn at a time, twice what the list shows: more join as it is scrolled near its end. */
+const PAGE = 50;
 
 /** How long a result stays highlighted before its candles are fetched. */
 const WARM_MS = 200;
@@ -88,10 +93,11 @@ export function SymbolSearch(props: {
   const pop = createMemo(() => popularity(products()));
   const rows = createMemo(() => rank(products(), query(), kind(), exchange(), sort(), pop(), EXCHANGE_IDS, category()));
   /** The groups the catalogue has markets in: a group with none is no tab. */
-  const categories = createMemo(() => CATEGORIES.filter((c) => c.id === 'all' || products().some((p) => inCategory(p, c.id))));
-  /** Each exchange's markets in the group and kind picked: an exchange with none is greyed out. */
+  const categories = createMemo(() => categoriesOf(products()));
+  /** Each exchange's markets in the group and kind picked: an exchange with none is greyed out. Counted only while the list of exchanges is open. */
   const counts = createMemo(() => {
     const out = new Map<string, number>();
+    if (!venuesOpen()) return out;
     for (const p of products()) {
       if ((kind() !== 'all' && p.kind !== kind()) || !inCategory(p, category())) continue;
       const id = exchangeOfVenue(p.venue).id;

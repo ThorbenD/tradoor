@@ -16,6 +16,13 @@ export type Overlay =
   | { kind: 'note'; initial?: string; save(label: string): void };
 
 export const [overlay, setOverlay] = createSignal<Overlay | null>(null);
+
+/** Dialogs whose code is made ready once the page has come up and gone quiet, each in an idle moment of its
+ *  own, so the first open draws at once (their files are prefetched: preload.ts). */
+export const ready = (...dialogs: { preload(): unknown }[]): void =>
+  addEventListener('load', () => setTimeout(() => dialogs.forEach((d) => idle(() => d.preload())), 3000), { once: true });
+/** In a quiet moment, or within two seconds: a page drawing charts all the time may have none. */
+export const idle = (run: () => void): unknown => ('requestIdleCallback' in self ? requestIdleCallback(run, { timeout: 2000 }) : setTimeout(run, 50));
 export const closeOverlay = (): void => void setOverlay(null);
 
 /** The study or layer whose settings are open, on which chart. They stay beside the chart rather than over it, so a change is seen as it lands. */

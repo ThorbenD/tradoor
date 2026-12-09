@@ -7,7 +7,6 @@ import { drawFavs, FavBar, favsOnChart } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import type { Command } from '../components/CommandPalette';
-import { NoteInput } from '../components/NoteInput';
 import { lastPrice, onEngineFailure, send } from '../engine/client';
 import { api } from '../lib/api';
 import { deviceZone, formatClock, LOCAL_ZONE, offsetMinutes, timeZone, zoneLabel } from '../lib/timezone';
@@ -53,7 +52,7 @@ import {
   toggleMaximized,
   update,
 } from '../workspace/store';
-import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
+import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
@@ -73,6 +72,8 @@ const ReferralCard = lazy(() => import('../components/Referrals').then((m) => ({
 const PromoCard = lazy(() => import('../components/PromoCard').then((m) => ({ default: m.PromoCard })));
 const Journal = lazy(() => import('../journal/Journal').then((m) => ({ default: m.Journal })));
 const Training = lazy(() => import('../training/Training').then((m) => ({ default: m.Training })));
+const NoteInput = lazy(() => import('../components/NoteInput').then((m) => ({ default: m.NoteInput })));
+ready(SymbolSearch, Settings, CommandPalette, IndicatorPicker, Help, LayoutPicker, LayoutsMenu, TpoSettings, NoteInput);
 
 
 function addNear(type: PanelType, zone: DropZone): void {

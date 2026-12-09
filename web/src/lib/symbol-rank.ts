@@ -19,6 +19,17 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'commodity', label: 'Commodities' },
 ];
 export const inCategory = (p: Product, c: Category): boolean => c === 'all' || (c === 'crypto' ? !p.class : p.class === c);
+
+/** The groups a catalogue has markets in, worked out once a catalogue: a group with none is no tab. */
+const grouped = new WeakMap<readonly Product[], typeof CATEGORIES>();
+export function categoriesOf(products: readonly Product[]): typeof CATEGORIES {
+  let held = grouped.get(products);
+  if (!held) {
+    const has = new Set(products.map((p) => p.class ?? 'crypto'));
+    grouped.set(products, (held = CATEGORIES.filter((c) => c.id === 'all' || has.has(c.id))));
+  }
+  return held;
+}
 /** The list's order: the coins most traded, or the day's biggest moves up or down. */
 export type Sort = 'popular' | 'gainers' | 'losers';
 /** A mover that trades less than this a day is noise, not news. */
@@ -46,9 +57,15 @@ const coinOf = (base: string): string => {
   return coin;
 };
 
+/** Each catalogue's popularity, worked out once: every open of the search asks again. */
+const popular = new WeakMap<readonly Product[], Map<string, number>>();
+
 /** Each coin's dollar turnover a day, every exchange and kind together — how much it is traded, not where. */
 export function popularity(products: readonly Product[]): Map<string, number> {
+  const held = popular.get(products);
+  if (held) return held;
   const out = new Map<string, number>();
+  popular.set(products, out);
   for (const p of products) {
     if (!DOLLARS.has(p.quote) || !p.quoteVolume24h) continue;
     const coin = coinOf(p.base);
