@@ -246,6 +246,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .layer(middleware::from_fn_with_state(state.clone(), session::middleware))
         .layer(middleware::from_fn_with_state(state.clone(), limits::middleware))
         .layer(CompressionLayer::new())
+        .layer(middleware::from_fn(server_timing))
         .with_state(state);
 
     let data = Router::new().fallback_service(ServeDir::new(data_dir)).layer(middleware::from_fn(cache_partitions));
@@ -257,6 +258,23 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         app = app.fallback_service(ServeDir::new(&web).precompressed_br().precompressed_gzip().fallback(index));
     }
     app.layer(middleware::from_fn(security_headers)).layer(TraceLayer::new_for_http())
+}
+
+/// The server's own time on each API answer, as `Server-Timing: app;dur=…`, so
+/// a browser can tell it from the network's; one slower than SLOW_MS is logged.
+async fn server_timing(req: Request, next: Next) -> Response {
+    const SLOW_MS: f64 = 300.0;
+    let path = req.uri().path().to_string();
+    let started = std::time::Instant::now();
+    let mut res = next.run(req).await;
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(value) = HeaderValue::from_str(&format!("app;dur={ms:.1}")) {
+        res.headers_mut().insert("server-timing", value);
+    }
+    if ms > SLOW_MS {
+        tracing::warn!(path, ms = ms as u64, status = res.status().as_u16(), "slow answer");
+    }
+    res
 }
 
 /// Headers every answer carries, whoever serves the page: nginx sets the same
