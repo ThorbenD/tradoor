@@ -39,6 +39,7 @@ const STUDIES: Record<string, Described> = {
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
   volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Exact where the exchange reports its buyers, as Binance does. Any other bar is estimated from where it closed in its range, and the legend says how many are.' },
   cvd: { name: 'Cumulative Volume Delta', category: 'Flow and positioning', keywords: 'cvd delta cumulative taker buyers sellers orderflow divergence', about: 'What market buyers took less what market sellers did, added up bar by bar in a pane of its own, as a line or as candles of each bar’s move. It can start again from zero each session, week, month, quarter or year, and carry an EMA of itself. Exact where the exchange reports its buyers, as Binance does; elsewhere, and on the forming bar until it closes, each bar is estimated from where it closed in its range, and the legend says which.' },
+  liqmap: { name: 'Liquidation Levels', category: 'Flow and positioning', keywords: 'liquidation map heatmap levels liq clusters leverage longs shorts', about: 'Where the positions opened over the last day, week or month would be liquidated, estimated by the tradoor server from each rise in open interest on Binance, Bybit, OKX, Deribit, Hyperliquid and BloFin, spread over a mix of leverage from 5× to 100×. A level goes once price trades through it. Longs below the price, shorts above, against the edge of the pane; the Liquidation Map panel shows each exchange’s share.' },
   oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the tradoor server.' },
   sessions: { name: 'Trading Sessions', category: 'Time and cycles', keywords: 'asia london new york ny killzone range', about: 'Each day’s Asia, London and New York sessions boxed from high to low, with London and New York following their summer time. Needs bars of an hour or less.' },
   moon: { name: 'Moon Phases', category: 'Time and cycles', keywords: 'full new lunar', about: 'A disc over the bar a full moon falls in, a ring under the bar a new moon does.' },
@@ -207,7 +208,7 @@ export function anotherId(def: StudyDefinition, active: readonly string[], start
     return null;
   }
   const first = def.params[0];
-  if (!first || def.kind === 'oi' || def.kind === 'vpvr') return null;
+  if (!first || def.kind === 'oi' || def.kind === 'vpvr' || def.kind === 'liqmap') return null;
   const rest = start.slice(1);
   const values = def.kind === 'vwap' ? [1, 2, 3] : def.kind === 'volumedelta' ? [0, 1] : def.kind === 'cvd' ? [0, 1, 2, 3, 5, 4] : def.kind === 'ema' || def.kind === 'sma' ? ANOTHER_AVERAGE : [2, 3, 4, 5, 6, 7, 8].map((k) => first.default * k);
   for (const v of values) {
@@ -222,7 +223,7 @@ export function instanceLabel(id: string): string {
   const [kind, ...params] = id.split(':');
   // A script's settings run to a score of numbers that say nothing read in a row.
   if (kind === 'supertrend') return params.slice(0, 2).join(' ');
-  return params.length === 0 || kind!.startsWith('fx-') || ['vwap', 'vwaplevels', 'oi', 'vpvr', 'volumedelta', 'cvd'].includes(kind!) ? 'On chart' : params.join(' ');
+  return params.length === 0 || kind!.startsWith('fx-') || ['vwap', 'vwaplevels', 'oi', 'vpvr', 'liqmap', 'volumedelta', 'cvd'].includes(kind!) ? 'On chart' : params.join(' ');
 }
 
 // ---------------------------------------------------------------- inputs
@@ -269,6 +270,12 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     method: { label: 'ATR calculation', options: ['Wilder (RMA)', 'Simple average'], hint: 'Wilder’s smoothing of true range, as ATR has it, or a plain average of it' },
   },
   ichimoku: { conversion: { label: 'Conversion length' }, base: { label: 'Base length' }, span: { label: 'Leading span B length' }, shift: { label: 'Displacement', hint: 'How far the spans run ahead and price runs behind, counted the usual way: 26 moves them 25 bars' } },
+  liqmap: {
+    window: { label: 'Positions opened over', options: ['12 hours', '1 day', '3 days', '7 days', '14 days', '30 days'] },
+    width: { label: 'Width, % of pane' },
+    side: { label: 'Side', options: ['Right', 'Left'] },
+    lev: { label: 'Leverage', options: ['All (5–100×)', '5–10×', '20–25×', '50–100×'], hint: 'The part of the assumed leverage mix to draw' },
+  },
   vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
   cvd: {
@@ -359,7 +366,7 @@ export function toHex(css: string): string {
 }
 
 /** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
-const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'sessions', 'moon', 'flow']);
+const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
 
 /** Its Style rows and, where it has values on the axis, one to keep them off it. */
 export const withScaleRow = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, { key: 'scale', label: 'Labels on price scale', onlyToggle: true }]);
@@ -389,6 +396,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });
   if (kind === 'vpvr') out.push({ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true }, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
+  if (kind === 'liqmap') out.push({ key: 'long', label: 'Longs liquidated', theme: 'bear', noWidth: true }, { key: 'short', label: 'Shorts liquidated', theme: 'bull', noWidth: true });
   if (kind === 'swingmap') out.push({ key: 'labels', label: 'Swing labels', onlyToggle: true }, { key: 'stats', label: 'Averages in the legend', onlyToggle: true });
   if (kind === 'flow') out.push({ key: 'bought', label: 'Bought', theme: 'bull', noWidth: true }, { key: 'sold', label: 'Sold', theme: 'bear', noWidth: true });
   if (kind === 'cvd') {

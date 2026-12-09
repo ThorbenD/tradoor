@@ -21,6 +21,7 @@ import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, F
 import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
+import { liqQuery } from './liq-levels';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
 import { onWake } from './reach';
 import { LevelFeed } from './vwap-levels';
@@ -341,6 +342,9 @@ class Slot {
     this.engine.set_open_interest(steps.time, steps.open, steps.high, steps.low, steps.close);
     this.metaDirty = true;
   });
+  /** The liquidation levels study's request, and its timer: the server works the ladder out once a minute. */
+  private liqUrl = '';
+  private liqTimer: ReturnType<typeof setInterval> | undefined;
   private liquidationOff: (() => void)[] = [];
   /** VWAP levels' own bars, followed for the market while the study is on. */
   private levels: LevelFeed | null = null;
@@ -649,6 +653,21 @@ class Slot {
       barMs = 0;
     }
     this.openInterest.follow(ref ? coinOf(ref.symbol) : '', barMs, first, ref && barMs > 0 ? oiVenues(this.studies) : null);
+    const url = liqQuery(this.studies, ref?.symbol ?? '');
+    if (url === this.liqUrl) return;
+    this.liqUrl = url;
+    clearInterval(this.liqTimer);
+    // The glue copies any array of numbers into the engine's memory: no typed arrays to make first.
+    const set = (g?: { low: number; step: number; long: Float64Array[]; short: Float64Array[] }) => {
+      const none = new Float64Array();
+      this.engine.set_liq_levels(g?.low ?? 0, g?.step ?? 0, g?.long[0] ?? none, g?.short[0] ?? none);
+      this.metaDirty = true;
+    };
+    if (!url) return set();
+    // The server away: the levels stay as they were until the next minute's answer.
+    const load = () => void fetch(url).then((r) => r.json()).then((g) => !this.freed && url === this.liqUrl && set(g), () => {});
+    load();
+    this.liqTimer = setInterval(load, 60_000);
   }
 
   destroy(): void {
@@ -661,6 +680,7 @@ class Slot {
     clearTimeout(this.priceTimer);
     this.watchLiquidations([]);
     this.openInterest.stop();
+    clearInterval(this.liqTimer);
     this.levels?.stop();
     this.detach();
     this.engine.free();

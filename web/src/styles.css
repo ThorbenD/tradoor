@@ -911,6 +911,22 @@ table.tape tr.big td { font-weight: 700; background: color-mix(in oklab, current
 .liq-totals .split { display: block; height: 2px; margin-top: 3px; background: var(--bull); }
 .liq-totals .split .long { display: block; height: 100%; background: var(--bear); }
 
+/* The liquidation map: a canvas under a row of exchange keys; see panels/LiqMapPanel. */
+.liqmap-totals { display: flex; gap: 8px; font-size: .6875rem; font-weight: 700; }
+.liqmap-legend { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 3px 6px; border-bottom: 1px solid var(--border); font-size: .625rem; }
+.liqmap-key { display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.liqmap-key:hover { border-color: var(--border); }
+.liqmap-key i, .liqmap-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.liqmap-key.off { opacity: .35; }
+.liqmap-curves { display: flex; gap: 10px; }
+.liqmap-plot { position: relative; flex: 1; min-height: 120px; overflow: hidden; cursor: crosshair; }
+.liqmap-plot canvas { display: block; }
+.liqmap-plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.liqmap-tip { position: absolute; z-index: 2; min-width: 170px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); font-size: .625rem; line-height: 1.6; pointer-events: none; box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+.liqmap-tip .row { display: flex; align-items: center; gap: 5px; }
+.liqmap-tip .row .num, .liqmap-tip > div > .num { margin-left: auto; padding-left: 10px; }
+.liqmap-tip > div { display: flex; gap: 6px; }
+
 /* Each exchange behind the tape and whether its socket is up: logos in the
    toolbar, the table on hover. */
 .liq { position: relative; }

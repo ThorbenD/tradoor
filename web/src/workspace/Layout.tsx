@@ -26,6 +26,7 @@ const Trading = lazy(() => import('../panels/trading'));
 const WatchlistPanel = lazy(() => import('../panels/WatchlistPanel').then((m) => ({ default: m.WatchlistPanel })));
 const ValuesPanel = lazy(() => import('../panels/ValuesPanel').then((m) => ({ default: m.ValuesPanel })));
 const AlertsPanel = lazy(() => import('../panels/AlertsPanel').then((m) => ({ default: m.AlertsPanel })));
+const LiqMapPanel = lazy(() => import('../panels/LiqMapPanel').then((m) => ({ default: m.LiqMapPanel })));
 const LiquidationsPanel = lazy(() => import('../panels/LiquidationsPanel').then((m) => ({ default: m.LiquidationsPanel })));
 const FlowPanel = lazy(() => import('../panels/FlowPanel').then((m) => ({ default: m.FlowPanel })));
 const SignalsPanel = lazy(() => import('../panels/SignalsPanel').then((m) => ({ default: m.SignalsPanel })));
@@ -43,7 +44,7 @@ export function panelTitle(p: Panel): string {
   if (p.type === 'signals') return tl('Signal');
   if (p.type === 'econ' || p.type === 'positions') return tl(PANEL_TITLE[p.type]);
   // Every trade and the book now: no timeframe to them.
-  if (p.type === 'dom' || p.type === 'tape' || p.type === 'trade') return `${tl(PANEL_TITLE[p.type])} · ${symbolOf(marketOf(p))}`;
+  if (p.type === 'dom' || p.type === 'tape' || p.type === 'trade' || p.type === 'liqmap') return `${tl(PANEL_TITLE[p.type])} · ${symbolOf(marketOf(p))}`;
   const label = `${symbolOf(marketOf(p))} ${tfLabel(timeframeOf(p))}`;
   if (p.type === 'chart') return p.tpo ? `TPO · ${label}` : label;
   return `${tl(PANEL_TITLE[p.type])} · ${label}`;
@@ -371,6 +372,8 @@ export function PanelView(props: { panel: Panel }) {
       return <ValuesPanel panel={p} />;
     case 'liquidations':
       return <LiquidationsPanel panel={p} />;
+    case 'liqmap':
+      return <LiqMapPanel panel={p} />;
     case 'flow':
       return <FlowPanel panel={p} />;
     case 'signals':

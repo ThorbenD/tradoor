@@ -48,7 +48,7 @@ const MARK: f32 = 34.0;
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -312,6 +312,16 @@ impl VisibleProfile {
             _ => None,
         }
     }
+}
+
+/// The server's estimated liquidations by price: dollars a row, rows `step`
+/// apart from `low`, all exchanges summed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiqLadder {
+    pub low: f64,
+    pub step: f64,
+    pub long: Vec<f64>,
+    pub short: Vec<f64>,
 }
 
 /// What the reader changed of how a study or layer draws, per chart: a plot's
@@ -599,6 +609,8 @@ pub struct Chart {
     profile_levels: std::cell::Cell<Option<[Option<f64>; 3]>>,
     /// Summed open interest from the server, as `(time, [o, h, l, c])` steps.
     open_interest: Vec<(i64, [f64; 4])>,
+    /// The liquidation levels study's ladder, from the server.
+    liq_levels: LiqLadder,
     studies: Vec<ComputedStudy>,
     /// The reader's formulas, worked out by the page's formula module and drawn as studies are.
     formulas: Vec<ComputedStudy>,
@@ -712,6 +724,7 @@ impl Chart {
             days: Vec::new(),
             level_bars: [Vec::new(), Vec::new()],
             open_interest: Vec::new(),
+            liq_levels: LiqLadder::default(),
             studies: Vec::new(),
             formulas: Vec::new(),
             hidden: Hidden::default(),
@@ -995,6 +1008,12 @@ impl Chart {
                 *kept = tail;
             }
         }
+    }
+
+    /// The liquidation levels study's ladder.
+    pub fn set_liq_levels(&mut self, ladder: LiqLadder) {
+        self.liq_levels = ladder;
+        self.touch();
     }
 
     /// Summed open interest, `(time, [open, high, low, close])` steps oldest first.
@@ -2869,6 +2888,9 @@ impl Chart {
             if study.kind == StudyKind::VisibleProfile {
                 self.paint_visible_profile(f, &pane, study);
             }
+            if study.kind == StudyKind::LiqLevels {
+                self.paint_liq_levels(f, &pane, study);
+            }
             let mut tags = Vec::new();
             for (li, line) in study.lines.iter().enumerate() {
                 let own = self.styles.of(&study.id, line.key);
@@ -3461,6 +3483,57 @@ impl Chart {
             for key in ["vah", "val"] {
                 let y = pane.scale.y(p.level(key).unwrap_or(0.0)) as f32;
                 f.dashed_line(0.0, y, pane.plot.w, y, edges.width.unwrap_or(1.0), edges.color.unwrap_or(t.text), 4.0, 4.0);
+            }
+        }
+    }
+
+    /// The server's liquidation ladder against an edge of the pane, folded into
+    /// rows three pixels tall: longs in the bear colour, shorts in the bull, the
+    /// larger clusters stronger and longer.
+    fn paint_liq_levels(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy) {
+        const ROW_PX: f32 = 3.0;
+        let l = &self.liq_levels;
+        let n = l.long.len().min(l.short.len());
+        if n == 0 || !(l.step > 0.0) || pane.plot.h < ROW_PX {
+            return;
+        }
+        let rows = (pane.plot.h / ROW_PX) as usize + 1;
+        let (mut long, mut short) = (vec![0.0; rows], vec![0.0; rows]);
+        // Only the server's rows on screen: from the pane's top price down to its bottom.
+        let (top, bottom) = (pane.scale.price(0.0), pane.scale.price(pane.plot.h as f64));
+        let row_of = |price: f64| (price - l.low) / l.step;
+        let (r0, r1) = (row_of(bottom.min(top)).floor().max(0.0) as usize, (row_of(bottom.max(top)).ceil().max(0.0) as usize).min(n));
+        for r in r0..r1 {
+            let y = pane.scale.y(l.low + l.step * (r as f64 + 0.5)) as f32;
+            if !(0.0..pane.plot.h).contains(&y) {
+                continue;
+            }
+            let bin = (y / ROW_PX) as usize;
+            long[bin] += l.long[r];
+            short[bin] += l.short[r];
+        }
+        let largest = long.iter().chain(&short).fold(0.0f64, |m, v| m.max(*v));
+        if largest <= 0.0 {
+            return;
+        }
+        let t = &self.theme;
+        let id = study.id.as_str();
+        let room = pane.plot.w * study.params.get(1).map_or(25.0, |w| *w as f32) / 100.0;
+        let left_side = study.params.get(2).is_some_and(|s| *s == 1.0);
+        let (lo, sh) = (self.styles.of(id, "long"), self.styles.of(id, "short"));
+        let (long_ink, short_ink) = (lo.color.unwrap_or(t.bear), sh.color.unwrap_or(t.bull));
+        for bin in 0..rows {
+            let mut along = 0.0;
+            for (v, ink, off) in [(long[bin], long_ink, lo.off), (short[bin], short_ink, sh.off)] {
+                if off || v <= 0.0 {
+                    continue;
+                }
+                let share = v / largest;
+                let len = (room * share as f32).max(1.0);
+                let alpha = (0x30 as f64 + 0xb0 as f64 * share.sqrt()) as u8;
+                let x = if left_side { along } else { pane.plot.w - along - len };
+                f.rect(x, bin as f32 * ROW_PX, len, ROW_PX - 0.5, ink.faded(alpha));
+                along += len;
             }
         }
     }
@@ -5085,6 +5158,36 @@ mod tests {
         c.pointer_move(500.0, 200.0);
         let legend = c.legend();
         assert!(legend.values.iter().any(|(id, v)| id == "vpvr:10:70:30:0:poc" && v != "—"));
+    }
+
+    #[test]
+    fn liquidation_levels_sit_against_the_edge_longs_below_shorts_above() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        c.set_studies("liqmap:1:25:0:0");
+        assert_eq!(c.studies[0].label, "Liq Levels 1d");
+        c.set_styles("liqmap:1:25:0:0/long=#00aaff,,;liqmap:1:25:0:0/short=#ff00aa,,");
+        c.render(1_800_000_000_000);
+        // A ladder over the pane's prices: a long cluster a quarter up, a short one three quarters up.
+        let scale = &c.panes[0].scale;
+        let (bottom, top) = (scale.price(c.panes[0].plot.h as f64), scale.price(0.0));
+        let step = (top - bottom) / 100.0;
+        let (mut long, mut short) = (vec![0.0; 100], vec![0.0; 100]);
+        long[25] = 2e6;
+        long[24] = 1e6;
+        short[75] = 4e6;
+        c.set_liq_levels(LiqLadder { low: bottom, step, long, short });
+        let frame = c.render(1_800_000_000_001).clone();
+        let w = c.panes[0].plot.w;
+        let at = |rgb: [u8; 3]| -> Vec<(f32, f32)> {
+            frame.positions.chunks(2).zip(frame.colors.chunks(4)).filter(|(_, p)| p[..3] == rgb).map(|(xy, _)| (xy[0], xy[1])).collect()
+        };
+        let (longs, shorts) = (at([0x00, 0xaa, 0xff]), at([0xff, 0x00, 0xaa]));
+        assert!(!longs.is_empty() && !shorts.is_empty());
+        assert!(longs.iter().chain(&shorts).all(|(x, _)| *x >= w * 0.74 && *x <= w + 0.01), "no wider than its share of the pane");
+        assert!(longs.iter().map(|p| p.1).fold(f32::INFINITY, f32::min) > shorts.iter().map(|p| p.1).fold(0.0, f32::max), "longs below the shorts");
+        // The largest cluster reaches the full width.
+        assert!(shorts.iter().any(|(x, _)| (*x - w * 0.75).abs() < 1.0));
     }
 
     #[test]

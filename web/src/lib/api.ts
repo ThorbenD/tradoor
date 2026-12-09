@@ -739,6 +739,23 @@ function sharedJson<T>(path: string, ms: number): Promise<T> {
   return answer;
 }
 
+/** Estimated liquidations by price, per exchange; see bins/server/src/liq_map.rs. */
+export interface LiqMap {
+  coin: string;
+  window: string;
+  at: number;
+  from: number;
+  price: number;
+  /** Row `i` spans `low + i·step` to the next. */
+  low: number;
+  step: number;
+  leverage: number[];
+  venues: { id: string; label: string; since: number | null }[];
+  /** Dollars per row, one list per exchange (one in all when merged). */
+  long: number[][];
+  short: number[][];
+}
+
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
   here: () => json<{ online: number; dev?: number }>('/api/presence', { method: 'POST' }),
@@ -804,6 +821,8 @@ export const api = {
   discordMute: (userId: string, muted: boolean) => json<{ changed: boolean }>(`/api/discord/${userId}`, { method: 'PATCH', body: { muted } }),
   discordUnlink: (userId: string) => send(`/api/discord/${userId}`, { method: 'DELETE' }),
   // Under the Liquidations panel's 5 s poll, so it stays as fresh; others asking meanwhile share its answer.
+  liqMap: (q: { coin: string; window: string; span: number; rows: number; lev: number; merge?: boolean }) =>
+    sharedJson<LiqMap>(`/api/liq-map?coin=${encodeURIComponent(q.coin)}&window=${q.window}&span=${q.span}&rows=${q.rows}&lev=${q.lev}${q.merge ? '&merge=1' : ''}`, 20_000),
   liquidations: (ticker: string) => sharedJson<LiquidationStats>(`/api/liquidations/${encodeURIComponent(ticker)}`, 4_000),
   signals: () => json<SignalsState>('/api/signals'),
   signalStats: () => json<SignalStats>('/api/signals/stats'),

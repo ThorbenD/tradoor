@@ -149,6 +149,7 @@ export const UNWRITTEN: Record<string, string> = {
   vpvr: 'It reads the bars on screen, which change as you scroll and zoom. A script works out each bar from the bars before it.',
   oi: 'It is drawn by the chart itself, from the open interest the tradoor server records. A script reads the same with close("oi"), or open, high and low of it; "oi:ETH" another coin’s.',
   vwaplevels: 'It reads hourly and daily bars the chart loads beside its own, back to the start of last year, so a minute chart has the year’s levels. A script is given the chart’s own bars alone.',
+  liqmap: 'It reads the server’s estimate of where open positions would be liquidated, worked out from every exchange’s open interest. A script is given the candles alone.',
 };
 
 /** To start from in the editor: the built-ins, and tradoor's own scripts. */

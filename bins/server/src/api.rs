@@ -34,6 +34,8 @@ pub struct AppState {
     pub liquidations: Option<Arc<liquidations::Collector>>,
     /// Absent when no coin's open interest is being recorded.
     pub open_interest: Option<Arc<open_interest::Recorder>>,
+    /// Where open positions would be liquidated; with open interest only.
+    pub liq_map: Option<Arc<crate::liq_map::LiqMap>>,
     /// Absent when open interest is not recorded: funding is weighed by it.
     pub funding: Option<Arc<crate::funding::Recorder>>,
     /// Recorded metrics kept for good in files.
@@ -219,6 +221,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/liquidations/{ticker}", get(liquidations::stats))
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))
+        .route("/liq-map", get(crate::liq_map::ladder))
         .route("/funding", get(crate::funding::candles))
         .route("/liquidation-history", get(liquidations::history))
         .route("/long-short", get(crate::long_short::history))

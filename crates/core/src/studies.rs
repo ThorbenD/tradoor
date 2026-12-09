@@ -27,6 +27,8 @@ pub enum StudyKind {
     /// Cumulative volume delta: a running sum of each bar's, started again as its anchor turns over.
     Cvd,
     VisibleProfile,
+    /// The server's estimated liquidations by price, against an edge of the price pane.
+    LiqLevels,
     KeyLevels,
     Avwap,
     Vwap,
@@ -56,6 +58,7 @@ impl StudyKind {
             Self::VolumeDelta => "volumedelta",
             Self::Cvd => "cvd",
             Self::VisibleProfile => "vpvr",
+            Self::LiqLevels => "liqmap",
             Self::KeyLevels => "keylevels",
             Self::Avwap => "avwap",
             Self::Vwap => "vwap",
@@ -163,7 +166,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 22] = [
+pub static STUDIES: [StudyDefinition; 23] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -197,10 +200,15 @@ pub static STUDIES: [StudyDefinition; 22] = [
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
     // `side` 0 against the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 200), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1)] },
+    // `window` a place in 12h, 1d, 3d, 7d, 14d, 30d; `lev` 0 every assumed leverage, 1 5–10×, 2 20–25×, 3 50–100×; `side` 0 the right edge, 1 the left.
+    StudyDefinition { kind: StudyKind::LiqLevels, short: "Liq Levels", group: Group::Price, params: &[p("window", 1, 0, 5), p("width", 25, 5, 90), p("side", 0, 0, 1), p("lev", 0, 0, 3)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
     // `venues` is a bit per venue in the server's order; `measure` 0 coins, 1 dollars; `view` 0 candles, 1 line.
     StudyDefinition { kind: StudyKind::OpenInterest, short: "Aggregated OI", group: Group::Oi, params: &[p("venues", OI_ALL_VENUES, 1, OI_ALL_VENUES), p("measure", 0, 0, 1), p("view", 0, 0, 1)] },
 ];
+
+/// The liquidation map's windows, as the server names them.
+pub const LIQ_WINDOWS: [&str; 6] = ["12h", "1d", "3d", "7d", "14d", "30d"];
 
 /// One bit per open interest venue, as web/src/engine/open-interest lists them: new ones only ever added at the end.
 pub const OI_VENUES: [&str; 15] = ["binance-usdt", "bybit-usdt", "okx-usdt", "deribit-usd", "hyperliquid-usd", "binance-usd", "bybit-usd", "okx-usd", "blofin-usdt", "binance-usdc", "bybit-usdc", "bitfinex-usdt", "kraken-usd", "htx-usdt", "htx-usd"];
@@ -275,6 +283,9 @@ impl StudySpec {
         }
         if self.kind == StudyKind::VisibleProfile {
             return format!("{short} {}", self.param(0));
+        }
+        if self.kind == StudyKind::LiqLevels {
+            return format!("{short} {}", LIQ_WINDOWS[self.param(0).min(5)]);
         }
         // Its length and multiplier: the source and the ATR's working are in its settings.
         if self.kind == StudyKind::Supertrend {
@@ -630,6 +641,8 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         StudyKind::Cvd => (study.lines, study.candles, study.stats) = cvd(candles, spec),
         // The bars on screen are the chart's to know: it works the rows out as it
         // draws them, and these only carry the levels for the legend.
+        // The levels come from the server and are the chart's to draw.
+        StudyKind::LiqLevels => {}
         StudyKind::VisibleProfile => {
             let level = |key, label, color| StudyLine { style: LineStyle::None, color: Some(color), badge: false, ..StudyLine::line(key, label, Vec::new()) };
             study.lines = vec![level("poc", "POC", "#e6f5d3"), level("vah", "VAH", "#7c847d"), level("val", "VAL", "#7c847d")];

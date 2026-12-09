@@ -163,7 +163,7 @@ pub async fn middleware(State(state): State<AppState>, req: Request, next: Next)
             Some(RELAY_REST)
         } else if path.starts_with("/relay/ws") {
             Some(RELAY_OPENS)
-        } else if path.starts_with("/open-interest") {
+        } else if path.starts_with("/open-interest") || path.starts_with("/liq-map") {
             Some(OPEN_INTEREST)
         } else if matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) {
             Some(WRITES)

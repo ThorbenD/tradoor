@@ -34,6 +34,7 @@ mod inflate;
 mod indices;
 mod journal;
 mod limits;
+mod liq_map;
 mod local;
 mod messenger;
 mod notify;
@@ -321,7 +322,9 @@ async fn main() -> anyhow::Result<()> {
             let training = training::Live::new();
             training::start(work.clone(), doh.clone(), training.clone());
             let presence = presence::Presence::start(&cli.admin_key, work.clone());
+            let liq_map = if open_interest.is_some() { Some(liq_map::LiqMap::new(&doh, DataDir::new(&cli.data_dir))?) } else { None };
             let state = api::AppState {
+                liq_map,
                 econ,
                 open_interest,
                 funding,

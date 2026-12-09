@@ -183,6 +183,11 @@ impl ChartEngine {
         self.chart.set_studies(raw);
     }
 
+    /// The liquidation levels study's ladder from the server: dollars a row, `step` apart from `low`.
+    pub fn set_liq_levels(&mut self, low: f64, step: f64, long: &[f64], short: &[f64]) {
+        self.chart.set_liq_levels(tradoor_render::chart::LiqLadder { low, step, long: long.to_vec(), short: short.to_vec() });
+    }
+
     /// Summed open interest from the server: candles of one step, oldest first.
     pub fn set_open_interest(&mut self, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64]) {
         let n = time.len().min(open.len()).min(high.len()).min(low.len()).min(close.len());
