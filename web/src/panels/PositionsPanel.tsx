@@ -220,8 +220,19 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   /** The partial ones, each its own small line in the card with its share. */
   const partials = (side: 'tp' | 'sl') => exitOrders().filter((o) => partial(o) && (side === 'tp') === /take profit/i.test(o.kind));
   /** How much of the position each box closes: a quarter, half, three quarters or all of it. */
-  const [tpShare, setTpShare] = createSignal(1);
-  const [slShare, setSlShare] = createSignal(1);
+  const [share, setShare] = createSignal(1);
+  /** The size bar dragged or clicked: its share, to the nearest 5%, at least 5%. */
+  const dragShare = (e: PointerEvent) => {
+    const bar = e.currentTarget as HTMLElement;
+    const r = bar.getBoundingClientRect();
+    const set = (x: number) => setShare(Math.max(0.05, Math.min(1, Math.round(((x - r.left) / r.width) * 20) / 20)));
+    set(e.clientX);
+    bar.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => set(m.clientX);
+    const up = () => (bar.removeEventListener('pointermove', move), bar.removeEventListener('pointerup', up));
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+  };
   /** The TP / SL card, open under its cell: where it goes on the screen. */
   const [editing, setEditing] = createSignal<{ top?: number; bottom?: number; right: number } | null>(null);
   const [tp, setTp] = createSignal('');
@@ -233,8 +244,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     setTp(tpNow() ? String(tpNow()) : '');
     setSl(slNow() ? String(slNow()) : '');
     setFocused(null);
-    setTpShare(1);
-    setSlShare(1);
+    setShare(1);
     // Under the cell where it fits, else over it: near the screen's foot its buttons fell off the bottom.
     const right = Math.max(8, innerWidth - r.right);
     setEditing(innerHeight - r.bottom >= 360 ? { top: r.bottom + 4, right } : { bottom: Math.max(8, innerHeight - r.top + 4), right });
@@ -242,6 +252,11 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
   const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
   const exitAt = at;
+  /** Where closing makes nothing: the entry moved by the taker fee paid in and again out. */
+  const breakEven = () => {
+    const f = a().venue === 'hyperliquid' ? 0.00045 : 0;
+    return p().size > 0 ? (p().entry * (1 + f)) / (1 - f) : (p().entry * (1 - f)) / (1 + f);
+  };
   /** An estimate, in the colour of what it does. */
   const Est = (q: { at: number }) => {
     const e = () => at(q.at);
@@ -262,8 +277,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     if (!(px > 0)) return side === 'tp' ? tl('No take profit') : tl('No stop');
     if (wrong(side, px)) return tlf(side === 'tp' ? "A {0}'s take profit goes {1} the price now ({2})" : "A {0}'s stop goes {1} the price now ({2})", tl(p().size > 0 ? 'long' : 'short'), tl((side === 'tp') === (p().size > 0) ? 'above' : 'below'), price(mark(a(), p().coin) ?? 0));
     const e = at(px);
-    const of = share < 1 ? ` · ${coins(Math.abs(p().size) * share, dec(a(), p().coin))} ${tl('of')} ${coins(Math.abs(p().size), dec(a(), p().coin))}` : '';
-    return `${usd(e.pnl * share, true)}${e.roe !== null ? ` (${pct(e.roe * share)})` : ''}${of}`;
+    return `${usd(e.pnl * share, true)}${e.roe !== null ? ` (${pct(e.roe * share)})` : ''}`;
   };
   const [busy, setBusy] = createSignal(false);
   const [card, setCard] = createSignal(false);
@@ -353,8 +367,21 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                     {price(p().entry)} → {price(mark(a(), p().coin))}
                   </span>
                 </div>
-                <For each={[['tp', 'TP', tp, setTp, tpShare, setTpShare], ['sl', 'SL', sl, setSl, slShare, setSlShare]] as const}>
-                  {([side, name, value, set, share, setShare]) => (
+                {/* How much of the position both close: all of it replaces the ones for all of it, a part is added beside the others. */}
+                <div class="om-tpsl-size">
+                  <span class="dim">{tl('Size')}</span>
+                  <span class="num">
+                    <b>{share() === 1 ? tl('All') : `${Math.round(share() * 100)}%`}</b> · {coins(Math.abs(p().size) * share(), dec(a(), p().coin))} {p().coin}
+                  </span>
+                  <div class="om-tpsl-bar" onPointerDown={dragShare} onDblClick={() => setShare(1)}>
+                    <i style={{ width: `${share() * 100}%` }} />
+                    <s style={{ left: '25%' }} />
+                    <s style={{ left: '50%' }} />
+                    <s style={{ left: '75%' }} />
+                  </div>
+                </div>
+                <For each={[['tp', 'TP', tp, setTp], ['sl', 'SL', sl, setSl]] as const}>
+                  {([side, name, value, set]) => (
                     <div class="om-tpsl-field" classList={{ [side]: true, picking: focused() === side }}>
                       <b>{name}</b>
                       <input
@@ -366,17 +393,18 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                         {...pickPrice((v) => set(String(Number(v.toPrecision(6)))))}
                         onFocus={() => (setFocused(side), pickPrice((v) => set(String(Number(v.toPrecision(6))))).onFocus())}
                       />
-                      {/* How much of the position it closes; All replaces the one for all of it, a part is added beside the others. */}
-                      <span class="om-tpsl-share">
-                        <For each={[0.25, 0.5, 0.75, 1]}>
-                          {(n) => (
-                            <button classList={{ on: share() === n }} onClick={() => setShare(n)}>
-                              {n === 1 ? tl('All') : n * 100}
-                            </button>
-                          )}
-                        </For>
+                      <span class="om-tpsl-line">
+                        {/* The stop moved to where the position came in: at the entry, or where closing makes nothing after fees. */}
+                        <Show when={side === 'sl'}>
+                          <button class="om-tpsl-quick" data-tip="Stop at the entry price" onClick={() => set(String(p().entry))}>
+                            {tl('Entry')}
+                          </button>
+                          <button class="om-tpsl-quick" data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => set(String(Number(breakEven().toPrecision(6))))}>
+                            B/E
+                          </button>
+                        </Show>
+                        <span class="om-tpsl-est num">{value() ? guess(side, Number(value()), share()) : ''}</span>
                       </span>
-                      <span class="om-tpsl-est num">{value() ? guess(side, Number(value()), share()) : ''}</span>
                       <For each={partials(side)}>
                         {(o) => (
                           <span class="om-tpsl-part num">
@@ -403,10 +431,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                       const t = Number(tp()) > 0 ? Number(tp()) : null;
                       const s = Number(sl()) > 0 ? Number(sl()) : null;
                       // Both for all of it go together; a part goes on its own, and a part placed clears its box for the next.
-                      const no =
-                        tpShare() === slShare() && tpShare() === 1
-                          ? await exits(a().id, p().coin, t, s)
-                          : ((t !== null ? await exits(a().id, p().coin, t, null, tpShare()) : null) ?? (s !== null ? await exits(a().id, p().coin, null, s, slShare()) : null));
+                      const no = share() === 1 ? await exits(a().id, p().coin, t, s) : ((t !== null ? await exits(a().id, p().coin, t, null, share()) : null) ?? (s !== null ? await exits(a().id, p().coin, null, s, share()) : null));
                       setBusy(false);
                       if (no) return void toast({ tone: 'warn', title: tlf('{0} not changed', p().coin), body: no }, 10_000);
                       setEditing(null);
