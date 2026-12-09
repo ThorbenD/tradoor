@@ -1229,9 +1229,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             if bottom_y < v.plot.y || top_y > v.plot.bottom() {
                 continue;
             }
-            let height = bottom_y - top_y;
-            let gap = if height >= 3.0 { f.snap((height * BLOCK_GAP).within(hair, MAX_GAP)).max(hair) } else { 0.0 };
-            let h = (height - gap).max(hair);
+            let (top_y, h) = row_block(f, top_y, bottom_y);
             let mid = p.grid_low + (row.index as f64 + 0.5) * p.row_size;
             let role = if s.poc && row.index == poc_row {
                 Role::Poc
@@ -1459,6 +1457,17 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     tags
 }
 
+/// A row's block on whole device pixels: the top snapped and every block of
+/// the same height, so rows that fall between pixels do not come out a pixel
+/// taller or shorter than their neighbours, the odd pixel going to the gap.
+fn row_block(f: &Frame, top: f32, bottom: f32) -> (f32, f32) {
+    let dpr = f.dpr;
+    let hair = 1.0 / dpr;
+    let height = bottom - top;
+    let gap = if height >= 3.0 { f.snap((height * BLOCK_GAP).within(hair, MAX_GAP)).max(hair) } else { 0.0 };
+    (f.snap(top), (((height - gap) * dpr).floor() / dpr).max(hair))
+}
+
 /// x where a level traded back into by bar `i` stops: that bar's own column in
 /// an expanded profile, else the left edge of the profile it is in, where its
 /// blocks start whichever bar printed them.
@@ -1506,8 +1515,7 @@ fn paint_volume(f: &mut Frame, v: &View, p: &Profiles, s: &Settings, profile: &P
             continue;
         }
         let height = bottom - top;
-        let gap = if height >= 3.0 { (height * BLOCK_GAP).within(hair, MAX_GAP) } else { 0.0 };
-        let h = (height - gap).max(hair);
+        let (top, h) = row_block(f, top, bottom);
         // From the anchor outwards: right to left against the slot's end, or left to right.
         let mut bar = |from: f32, w: f32, color: Color| {
             let x = if under { anchor + from } else { anchor - from - w };
