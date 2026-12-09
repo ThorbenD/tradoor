@@ -1568,8 +1568,18 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
         (DrawingKind::Horizontal | DrawingKind::Cross | DrawingKind::Vertical, _, _) => {
             // A level over part of the plot: its line and words there only.
             let (left, right) = if kind == DrawingKind::Horizontal { span(style.part, plot) } else { (plot.x, plot.right()) };
+            // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
+            let tag = (style.compact && kind == DrawingKind::Horizontal).then(|| d.shape.label.as_ref().filter(|t| !t.is_empty())).flatten();
+            let tip = tag.map(|text| {
+                let (w, h) = (text.chars().count() as f32 * font * 0.6 + 14.0, font + 8.0);
+                let (x0, top) = (left + 12.0, a.1 - h / 2.0);
+                frame.rect(x0, top, w, h, style.text_bg.unwrap_or(color));
+                frame.triangle((x0 + w, top), (x0 + w + h / 2.0, a.1), (x0 + w, top + h), style.text_bg.unwrap_or(color));
+                frame.text(x0 + 7.0, a.1, text.clone(), text_color, Align::Left, Baseline::Middle, font, None, Some(plot));
+                x0 + w + h / 2.0
+            });
             if kind != DrawingKind::Vertical {
-                stroke(frame, (left, a.1), (right, a.1), width, color, dash);
+                stroke(frame, (tip.unwrap_or(left), a.1), (right, a.1), width, color, dash);
             }
             if kind != DrawingKind::Horizontal {
                 stroke(frame, (a.0, plot.y), (a.0, plot.bottom()), width, color, dash);
@@ -1583,7 +1593,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 if let Some(text) = &d.shape.label {
                     // A position's label (compact) sits in a box of its own.
                     match (style.compact, kind == DrawingKind::Horizontal) {
-                        (true, true) => frame.boxed(left + 12.0, a.1 - 4.0, text.clone(), text_color, Align::Left, Baseline::Bottom, font, style.text_bg.unwrap_or(color), Some(plot)),
+                        (true, true) => {}
                         _ => label(frame, left + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom),
                     }
                 }

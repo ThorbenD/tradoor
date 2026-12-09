@@ -13,8 +13,12 @@ import { closePrefs, flatten } from './client';
 
 type Shape = Pick<DrawingShape, 'points' | 'label' | 'style'>;
 
-/** A chart label's width as the engine draws it: monospace, a character about 0.57 of its size (0.55 to 0.6 across faces), at the chart's text size less one. */
-const labelWidth = (text: string): number => text.length * (Number(doc.theme.fontPx ?? 11) - 1) * 0.57;
+/** The position's tag as the engine draws it (crates/render drawings, `compact`): monospace at the chart's text size
+ *  less one, 0.6 of it a character, 7 px either side, and a point half its height long at its right. */
+const tagWidth = (text: string): number => {
+  const font = Number(doc.theme.fontPx ?? 11) - 1;
+  return text.length * font * 0.6 + 14 + (font + 8) / 2;
+};
 
 export default function LiveEntry(props: {
   shape: Shape | undefined;
@@ -26,8 +30,8 @@ export default function LiveEntry(props: {
   onLeave: () => void;
   onDrag: (e: PointerEvent, side: 'tp' | 'sl') => void;
 }) {
-  // The box starts 12 px into the plot with 7 px of padding and outline each side: the handles go just after it.
-  const left = () => props.plotLeft + 12 + labelWidth(props.shape?.label ?? '') + 13;
+  // The tag starts 12 px into the plot: the handles go just after its point.
+  const left = () => props.plotLeft + 12 + tagWidth(props.shape?.label ?? '') + 6;
   const [asking, setAsking] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -44,7 +48,7 @@ export default function LiveEntry(props: {
     toast(no ? { tone: 'warn', title: tlf('{0} not closed', s.coin), body: no } : { tone: 'info', title: tlf('{0} closed', s.coin), body: tl('At the market') });
   };
   return (
-    <div class="live-entry" classList={{ short: props.shape?.style?.long === 0 }} style={{ left: `${left()}px`, top: `${props.y - 21}px` }} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave}>
+    <div class="live-entry" classList={{ short: props.shape?.style?.long === 0 }} style={{ left: `${left()}px`, top: `${props.y - 10}px` }} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave}>
       <button class="tp" data-tip="Drag up or down to where the take profit goes" onPointerDown={(e) => props.onDrag(e, 'tp')}>
         TP
       </button>
