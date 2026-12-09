@@ -263,7 +263,9 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   // Every level across the share of the chart Settings › Trading › Chart gives them, at its side.
   const { band, bandSide } = chartPrefs();
   const part = band === 'half' ? 0.5 : band === 'quarter' ? 0.25 : 0;
-  const at = (s: Shape): Shape => (part && s.kind === 'horizontal' ? { ...s, style: { ...s.style, part: bandSide === 'right' ? -part : part } } : s);
+  // The position's tag sits at the end toward the chart's middle: a full line's at its side, a part's mirrored.
+  const flip = part ? bandSide === 'left' : bandSide === 'right';
+  const at = (s: Shape): Shape => (s.kind !== 'horizontal' ? s : { ...s, style: { ...s.style, ...(part ? { part: bandSide === 'right' ? -part : part } : {}), ...(s.style.compact && flip ? { flip: true } : {}) } });
   for (const m of Object.keys(out)) out[m] = withIds(out[m]!.map(at));
   return out;
 }

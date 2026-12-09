@@ -207,7 +207,7 @@ function ChartLook() {
       </div>
       <div>
         <h3>{tl('Order lines')}</h3>
-        <p class="dim">{tl('The position, orders, previews and the band a dragged take profit or stop shades: across the chart, or half or a quarter of it at one side.')}</p>
+        <p class="dim">{tl('The position, orders, previews and the band a dragged take profit or stop shades: across the chart with the position tag at one end, or half or a quarter of it at one side, the tag toward the middle.')}</p>
         <div class="om-seg om-fillmarks">
           <For each={BANDS}>
             {(b) => (
@@ -220,7 +220,7 @@ function ChartLook() {
         <div class="om-seg om-fillmarks" style={{ 'margin-top': '6px' }}>
           <For each={SIDES}>
             {(b) => (
-              <button classList={{ on: chartPrefs().bandSide === b.id }} disabled={chartPrefs().band === 'full'} onClick={() => setChartPrefs({ bandSide: b.id })}>
+              <button classList={{ on: chartPrefs().bandSide === b.id }} onClick={() => setChartPrefs({ bandSide: b.id })}>
                 {tl(b.label)}
               </button>
             )}

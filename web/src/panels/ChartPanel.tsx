@@ -2471,6 +2471,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 market={market()}
                 y={h().y}
                 plotLeft={bandSpan().left}
+                plotRight={bandSpan().left + bandSpan().w}
                 onEnter={() => setOverEntry(h())}
                 onLeave={() => dragging() || setOverEntry(null)}
                 onDrag={(e, side) => startExitDrag(e, side, h())}

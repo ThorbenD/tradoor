@@ -20,18 +20,30 @@ const tagWidth = (text: string): number => {
   return text.length * font * 0.6 + 14 + (font + 8) / 2;
 };
 
+/** The TP, SL and close buttons' width, about. */
+const HANDLES = 90;
+
 export default function LiveEntry(props: {
   shape: Shape | undefined;
   market: string;
   y: number;
-  /** The plot's left edge, where the position's box starts. */
+  /** The line's span on the plot: the tag starts 12 px in from its left, or ends 12 px in from its right when flipped. */
   plotLeft: number;
+  plotRight: number;
   onEnter: () => void;
   onLeave: () => void;
   onDrag: (e: PointerEvent, side: 'tp' | 'sl') => void;
 }) {
-  // The tag starts 12 px into the plot: the handles go just after its point.
-  const left = () => props.plotLeft + 12 + tagWidth(props.shape?.label ?? '') + 6;
+  // The handles go just past the tag's point: after it, or before it when the tag is mirrored at the right.
+  // Where the line leaves no room for them (a short span on a narrow chart), they go on the tag's other side.
+  const before = () => {
+    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '') - 6 >= HANDLES;
+    return (props.shape?.style?.flip === true) === room;
+  };
+  const left = () => {
+    const tag = 12 + tagWidth(props.shape?.label ?? '') + 6;
+    return props.shape?.style?.flip === true ? (before() ? props.plotRight - tag : props.plotRight - 6) : before() ? props.plotLeft + 6 : props.plotLeft + tag;
+  };
   const [asking, setAsking] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -48,7 +60,7 @@ export default function LiveEntry(props: {
     toast(no ? { tone: 'warn', title: tlf('{0} not closed', s.coin), body: no } : { tone: 'info', title: tlf('{0} closed', s.coin), body: tl('At the market') });
   };
   return (
-    <div class="live-entry" classList={{ short: props.shape?.style?.long === 0 }} style={{ left: `${left()}px`, top: `${props.y - 10}px` }} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave}>
+    <div class="live-entry" classList={{ short: props.shape?.style?.long === 0 }} style={{ left: `${left()}px`, top: `${props.y - 10}px`, transform: before() ? 'translateX(-100%)' : undefined }} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave}>
       <button class="tp" data-tip="Drag up or down to where the take profit goes" onPointerDown={(e) => props.onDrag(e, 'tp')}>
         TP
       </button>

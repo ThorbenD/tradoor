@@ -580,6 +580,8 @@ pub struct DrawingStyle {
     /// A level drawn over part of the plot only: its share of the width, from the left, or from the
     /// right where below zero (the order system's lines, as Settings › Trading › Chart has them). 0: all.
     pub part: f32,
+    /// A position's tag (`compact`) at the line's right end, pointed left: mirrored.
+    pub flip: bool,
     /// A position's figures stay up; otherwise they show on hover or selection.
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
@@ -675,6 +677,7 @@ impl DrawingStyle {
                     .collect()
             }
             "compact" => self.compact = flag(),
+            "flip" => self.flip = flag(),
             "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
@@ -1572,14 +1575,25 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             let tag = (style.compact && kind == DrawingKind::Horizontal).then(|| d.shape.label.as_ref().filter(|t| !t.is_empty())).flatten();
             let tip = tag.map(|text| {
                 let (w, h) = (text.chars().count() as f32 * font * 0.6 + 14.0, font + 8.0);
-                let (x0, top) = (left + 12.0, a.1 - h / 2.0);
-                frame.rect(x0, top, w, h, style.text_bg.unwrap_or(color));
-                frame.triangle((x0 + w, top), (x0 + w + h / 2.0, a.1), (x0 + w, top + h), style.text_bg.unwrap_or(color));
+                let (bg, top) = (style.text_bg.unwrap_or(color), a.1 - h / 2.0);
+                let x0 = if style.flip { right - 12.0 - w } else { left + 12.0 };
+                frame.rect(x0, top, w, h, bg);
                 frame.text(x0 + 7.0, a.1, text.clone(), text_color, Align::Left, Baseline::Middle, font, None, Some(plot));
-                x0 + w + h / 2.0
+                if style.flip {
+                    frame.triangle((x0, top), (x0 - h / 2.0, a.1), (x0, top + h), bg);
+                    x0 - h / 2.0
+                } else {
+                    frame.triangle((x0 + w, top), (x0 + w + h / 2.0, a.1), (x0 + w, top + h), bg);
+                    x0 + w + h / 2.0
+                }
             });
             if kind != DrawingKind::Vertical {
-                stroke(frame, (tip.unwrap_or(left), a.1), (right, a.1), width, color, dash);
+                let (from, to) = match tip {
+                    Some(x) if style.flip => (left, x),
+                    Some(x) => (x, right),
+                    None => (left, right),
+                };
+                stroke(frame, (from, a.1), (to, a.1), width, color, dash);
             }
             if kind != DrawingKind::Horizontal {
                 stroke(frame, (a.0, plot.y), (a.0, plot.bottom()), width, color, dash);
