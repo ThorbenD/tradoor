@@ -180,11 +180,17 @@ const WHEEL_NOTCH = 40;
 /** The share of a notch still to come that each frame takes: about a fifth of a second a notch. */
 const WHEEL_GLIDE = 0.35;
 
-/** The reader's default view goes to the worker once, with the first chart. */
+/** The reader's default view, set from the chart menu; it goes to the worker once, with the first chart, and again when it changes. */
+const [viewDefault, setViewDefault] = createSignal(parseView(readPref(VIEW_DEFAULT_KEY)) ? readPref(VIEW_DEFAULT_KEY) : null);
 let viewDefaultSent = false;
 function sendViewDefault(raw: string | null): void {
   const view = parseView(raw);
   send({ t: 'viewDefault', spacing: view?.[0] ?? Number.NaN, right: view?.[1] ?? Number.NaN });
+}
+function keepViewDefault(raw: string | null): void {
+  writePref(VIEW_DEFAULT_KEY, raw ?? '');
+  setViewDefault(raw);
+  sendViewDefault(raw);
 }
 /** A finger's way with any tool but the brush: the crosshair pinned by a tap, moved by sliding, a tap for each point. */
 const TOUCH_STEPS = 'Tap for the crosshair, slide anywhere to aim it, tap to place each point';
@@ -773,7 +779,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         chart.created = true;
         if (!viewDefaultSent) {
           viewDefaultSent = true;
-          sendViewDefault(readPref(VIEW_DEFAULT_KEY));
+          sendViewDefault(viewDefault());
         }
         const saved = parseView(props.panel.view);
         if (saved) send({ t: 'view', id: sid, spacing: saved[0], right: saved[1] });
@@ -2637,14 +2643,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   data-tip="A double-click on the time axis goes back to it"
                   disabled={!parseView(props.panel.view)}
                   onClick={() => {
-                    writePref(VIEW_DEFAULT_KEY, props.panel.view ?? '');
-                    sendViewDefault(props.panel.view ?? null);
+                    keepViewDefault(props.panel.view ?? null);
                     toast({ tone: 'info', title: tl('Default view set'), body: tl('Double-click the time axis to go back to it') }, 3_000);
                     setMenu(null);
                   }}
                 >
                   {tl('Set zoom and offset as default')}
                 </button>
+                <Show when={viewDefault()}>
+                  <button
+                    onClick={() => {
+                      keepViewDefault(null);
+                      setMenu(null);
+                    }}
+                  >
+                    {tl('Clear default view')}
+                  </button>
+                </Show>
                 <Show when={!autoScale()}>
                   <button
                     onClick={() => {
