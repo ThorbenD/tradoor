@@ -713,6 +713,34 @@ pub struct Ohlc {
     pub close: f64,
 }
 
+/// Readings `(venue, time, oi)` in any order folded into each venue's candle per
+/// `step`, by bucket then venue. Done here, not in SQL: Postgres sorted a month
+/// of a coin's minutes to find each hour's first and last, three times the read.
+pub fn buckets(readings: impl IntoIterator<Item = (String, i64, f64)>, step: i64) -> Vec<(String, i64, Ohlc)> {
+    // Per (venue, bucket): the candle and the times of its open and close.
+    let mut at: HashMap<(String, i64), (Ohlc, i64, i64)> = HashMap::new();
+    for (venue, time, oi) in readings {
+        let b = time - time.rem_euclid(step);
+        at.entry((venue, b))
+            .and_modify(|(c, first, last)| {
+                c.high = c.high.max(oi);
+                c.low = c.low.min(oi);
+                if time < *first {
+                    *first = time;
+                    c.open = oi;
+                }
+                if time > *last {
+                    *last = time;
+                    c.close = oi;
+                }
+            })
+            .or_insert((Ohlc { open: oi, high: oi, low: oi, close: oi }, time, time));
+    }
+    let mut rows: Vec<(String, i64, Ohlc)> = at.into_iter().map(|((venue, b), (c, _, _))| (venue, b, c)).collect();
+    rows.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    rows
+}
+
 /// The venues' candles summed bucket by bucket. A venue with no reading in a
 /// bucket carries its last close forward, for as long as that is recent.
 ///
@@ -824,18 +852,20 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         return Err(ApiError::not_found(format!("no exchange lists a {} perpetual", coin.name)));
     };
 
+    // Charts opening a coin at once ask the same question (from is floored to the
+    // hour, and to is now): one answer serves them all for a few seconds.
+    let key = (coin.name.clone(), p.step, from, ids.join(","));
+    if p.to.is_none() {
+        if let Some(answer) = recent(&key) {
+            return Ok(Json(answer));
+        }
+    }
+
     let client = state.pool.get().await?;
-    let rows = client
-        .query(
-            "SELECT venue, (time / $5) * $5 AS b,
-                    (array_agg(oi ORDER BY time))[1], MAX(oi), MIN(oi), (array_agg(oi ORDER BY time DESC))[1]
-             FROM open_interest
-             WHERE coin = $1 AND venue = ANY($2) AND time >= $3 AND time < $4
-             GROUP BY venue, b ORDER BY b",
-            &[&coin.name, &ids, &from, &to, &p.step],
-        )
+    let readings = client
+        .query("SELECT venue, time, oi FROM open_interest WHERE coin = $1 AND venue = ANY($2) AND time >= $3 AND time < $4", &[&coin.name, &ids, &from, &to])
         .await?;
-    let mut rows: Vec<(String, i64, Ohlc)> = rows.iter().map(|r| (r.get(0), r.get(1), Ohlc { open: r.get(2), high: r.get(3), low: r.get(4), close: r.get(5) })).collect();
+    let mut rows = buckets(readings.iter().map(|r| (r.get(0), r.get(1), r.get(2))), p.step);
     let seed: HashMap<String, (i64, f64)> = client
         .query(
             "SELECT DISTINCT ON (venue) venue, time, oi FROM open_interest
@@ -878,7 +908,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
     let sums = aggregate(&rows, &seed);
 
     let health = recorder.health(&coin.name);
-    Ok(Json(json!({
+    let answer = json!({
         "coin": coin.name,
         "step": p.step,
         "tracked": tracked,
@@ -897,12 +927,63 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         "high": sums.iter().map(|s| s.1.high).collect::<Vec<_>>(),
         "low": sums.iter().map(|s| s.1.low).collect::<Vec<_>>(),
         "close": sums.iter().map(|s| s.1.close).collect::<Vec<_>>(),
-    })))
+    });
+    if p.to.is_none() {
+        keep(key, answer.clone());
+    }
+    Ok(Json(answer))
+}
+
+/// How long an answer to "from … until now" is handed out again: the readings
+/// come every few seconds, and a chart asks again every thirty.
+const ANSWER_FOR: Duration = Duration::from_secs(10);
+
+type AnswerKey = (String, i64, i64, String);
+static ANSWERS: Mutex<Option<HashMap<AnswerKey, (std::time::Instant, Value)>>> = Mutex::new(None);
+
+fn recent(key: &AnswerKey) -> Option<Value> {
+    let answers = ANSWERS.lock().ok()?;
+    let (at, answer) = answers.as_ref()?.get(key)?;
+    (at.elapsed() < ANSWER_FOR).then(|| answer.clone())
+}
+
+fn keep(key: AnswerKey, answer: Value) {
+    let Ok(mut answers) = ANSWERS.lock() else { return };
+    let answers = answers.get_or_insert_with(HashMap::new);
+    answers.retain(|_, (at, _)| at.elapsed() < ANSWER_FOR);
+    if answers.len() < 1_000 {
+        answers.insert(key, (std::time::Instant::now(), answer));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buckets_take_first_and_last_by_time_not_order() {
+        let h = 3_600_000;
+        let got = buckets(
+            vec![
+                ("okx-usdt".to_string(), h + 120_000, 5.0),
+                ("binance-usdt".to_string(), h + 60_000, 7.0),
+                ("okx-usdt".to_string(), h, 3.0),
+                ("okx-usdt".to_string(), h + 60_000, 9.0),
+                ("okx-usdt".to_string(), 2 * h, 4.0),
+                ("binance-usdt".to_string(), h + 59_999, 6.0),
+            ],
+            h,
+        );
+        let o = |open, high, low, close| Ohlc { open, high, low, close };
+        assert_eq!(
+            got,
+            vec![
+                ("binance-usdt".to_string(), h, o(6.0, 7.0, 6.0, 7.0)),
+                ("okx-usdt".to_string(), h, o(3.0, 9.0, 3.0, 5.0)),
+                ("okx-usdt".to_string(), 2 * h, o(4.0, 4.0, 4.0, 4.0)),
+            ]
+        );
+    }
 
     #[test]
     fn coins_and_multipliers() {
