@@ -23,7 +23,7 @@ import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
-import { CHART_THEME, readableOn } from '../lib/theme';
+import { CHART_THEME } from '../lib/theme';
 import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
@@ -207,17 +207,44 @@ const arrow = (time: number, at: number, buy: boolean, color: string, marks: Fil
   kind: buy ? 'markup' : 'markdown',
   points: [{ time, price: at }],
   label: marks === 'badges' ? (buy ? 'B' : 'S') : marks === 'quote' ? price(at) : null,
-  style: { color, atBar: true, ...(marks === 'arrows' ? {} : marks === 'triangles' ? { tri: true } : { badge: true }) },
+  style: { color, atBar: true, ...(marks === 'arrows' ? {} : marks === 'triangles' ? { tri: true } : { badge: true, textColor: ink(color) }) },
 });
 
 /** A line's name in a box of the line's own colour, its words black or white: a limit order's, as a position's. */
 const solid = (s: Shape): Shape => ({ ...s, style: { ...s.style, textBg: String(s.style.color), textColor: ink(String(s.style.color)) } });
 
 /** Black or white, whichever reads on a colour (#rrggbb): the words in a position's box. */
-const ink = (color: string): string => {
-  if (!/^#[0-9a-f]{6}$/i.test(color)) return '#000000';
-  const [r, g, b] = [0, 1, 2].map((i) => parseInt(color.slice(1 + i * 2, 3 + i * 2), 16) / 255);
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.4 ? '#000000' : '#ffffff';
+const ink = (color: string): string => (!/^#[0-9a-f]{6}/i.test(color) || contrast('#000000', color) >= contrast('#ffffff', color) ? '#000000' : '#ffffff');
+
+/** The least a line and its name keep against the chart (WCAG's for graphics), and a tag's small words against their box. */
+const LINE = 3;
+const WORDS = 4;
+const rgbOf = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hexOf = (c: number[]): string => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+/** WCAG's relative luminance and contrast ratio, 1 to 21. */
+const luminance = (hex: string): number => {
+  const [r, g, b] = rgbOf(hex).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+const contrast = (a: string, b: string): number => {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x! + 0.05) / (y! + 0.05);
+};
+/** `top` at `alpha` (0–255) over `under`: what a see-through fill shows. */
+const over = (top: string, alpha: number, under: string): string => {
+  const [t, u] = [rgbOf(top), rgbOf(under)];
+  return hexOf(t.map((v, i) => u[i]! + (v - u[i]!) * alpha / 255));
+};
+/** A colour as itself where it reads on `ground`, else taken toward black on a light ground (white on a dark one)
+ *  only as far as it must: an amber on white becomes a brown, still the warning's colour. */
+const legible = (color: string, ground: string, min: number): string => {
+  const to = contrast('#000000', ground) >= contrast('#ffffff', ground) ? [0, 0, 0] : [255, 255, 255];
+  const from = rgbOf(color);
+  for (let t = 0; t <= 1; t += 0.05) {
+    const c = hexOf(from.map((v, i) => v + (to[i]! - v) * t));
+    if (contrast(c, ground) >= min) return c;
+  }
+  return hexOf(to);
 };
 
 /** A position's line: dotted, its side, size and P&L in a box of its colour at the left, its price a tag on the axis (`compact`). */
@@ -263,10 +290,10 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   // Every level across the share of the chart Settings › Trading › Chart gives them, at its side.
   const { band, bandSide } = chartPrefs();
   const part = band === 'half' ? 0.5 : band === 'quarter' ? 0.25 : 0;
-  // The position's tag sits at the end toward the chart's middle: a full line's at its side, a part's mirrored;
-  // every other line's name at that end too.
+  // The position's tag (and TP's, SL's) sits at the end toward the chart's middle: a full line's at its side, a
+  // part's mirrored; every other line's name at the other end, clear of the tags (and of the legend, top left).
   const flip = part ? bandSide === 'left' : bandSide === 'right';
-  const at = (s: Shape): Shape => (s.kind !== 'horizontal' ? s : { ...s, style: { ...s.style, ...(part ? { part: bandSide === 'right' ? -part : part } : {}), ...(s.style.compact && flip ? { flip: true } : {}), ...(s.style.labelRight && !flip ? { labelLeft: true } : {}) } });
+  const at = (s: Shape): Shape => (s.kind !== 'horizontal' ? s : { ...s, style: { ...s.style, ...(part ? { part: bandSide === 'right' ? -part : part } : {}), ...(s.style.compact && flip ? { flip: true } : {}), ...(s.style.labelRight && flip ? { labelLeft: true } : {}) } });
   for (const m of Object.keys(out)) out[m] = withIds(out[m]!.map(at));
   return out;
 }
@@ -278,13 +305,16 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   // The page's colours, on the chart's background: one lost on it (a white accent on a white chart, a pale
   // amber on a paper one) gives way to one that reads there.
   const ground = chartColor('background');
-  const onChart = (color: string, ...instead: string[]) => [color, ...instead].find((c) => /^#[0-9a-f]{6}/i.test(c) && readableOn(c, ground)) ?? chartColor('text');
+  const onChart = (color: string, ...instead: string[]) => {
+    const ok = [color, ...instead].filter((c) => /^#[0-9a-f]{6}/i.test(c));
+    return ok.find((c) => contrast(c, ground) >= LINE) ?? legible(ok[0] ?? chartColor('text'), ground, LINE);
+  };
   const bull = onChart(css('--bull', '#089981'), chartColor('bull'));
   const bear = onChart(css('--bear', '#f23645'), chartColor('bear'));
   const warn = onChart(css('--warn', '#ffc247'), '#b86e00');
-  const accent = onChart(css('--primary', '#aafd35'));
-  const page = css('--bg', '');
-  back = /^#[0-9a-f]{6}$/i.test(page) ? `${page}d9` : '';
+  const accent = onChart(css('--primary', '#aafd35'), chartColor('text'));
+  // A line's name sits in a box of the chart's own colour (not the page's: a dark page round a white chart).
+  back = /^#[0-9a-f]{6}/i.test(ground) ? `${ground.slice(0, 7)}d9` : '';
   // The previews first, dashed and named so: nothing of them is on the exchange yet, so what is (an order
   // placed, the position) draws over them, its line and its price on the axis.
   const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
@@ -313,7 +343,7 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     for (const coin of coinSet) {
       const markets = index.get(`${venue}|${coin}|${a.network}`) ?? index.get(`${venue}|${coin}|mainnet`);
       if (!markets) continue;
-      const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net });
+      const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net, ground });
       for (const m of markets) (out[m] ??= []).push(...list);
     }
   }
@@ -326,7 +356,7 @@ function shapesOf(
   s: NonNullable<ReturnType<typeof trade.states>[string]>,
   recent: Fill[],
   algos: AlgoState[],
-  c: { now: number; bull: string; bear: string; warn: string; accent: string; who: string; net: string },
+  c: { now: number; bull: string; bear: string; warn: string; accent: string; who: string; net: string; ground: string },
 ): Shape[] {
   const out: Shape[] = [];
   const dec = trade.markets()[placeOf(a)]?.get(coin)?.szDecimals ?? 4;
@@ -377,7 +407,7 @@ function shapesOf(
     // A closing order knows its position: dragged, it says what the position makes or loses where it is.
     const of: Record<string, string | number> = l.exit && p ? { exit: l.tp ? 'tp' : 'sl', entry: p.entry, size: p.size, margin: p.margin, long: p.size > 0 ? 1 : 0 } : {};
     // A TP or SL: a lighter tag like the position's, at the same end, its line from the tag's point.
-    const tag = l.exit && (l.name === 'TP' || l.name === 'SL') ? { ...shape, style: { ...shape.style, labelRight: false, compact: true, faint: true } } : null;
+    const tag = l.exit && (l.name === 'TP' || l.name === 'SL') ? { ...shape, style: { ...shape.style, labelRight: false, compact: true, faint: true, textColor: legible(l.tone, over(l.tone, 56, c.ground), WORDS) } } : null;
     out.push(handle(tag ?? (l.exit ? shape : solid(shape)), { live: 'order', account: a.id, coin, oid: l.oids.join(','), name: l.name, at: l.at, ...of }));
   }
 

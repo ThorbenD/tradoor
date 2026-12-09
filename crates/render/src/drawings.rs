@@ -1540,7 +1540,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                             let (edge, top) = (y + 5.0 * s, if up { y + 5.0 } else { y - 5.0 - h });
                             frame.rect(x - w / 2.0, top, w, h, c);
                             frame.triangle((x - w / 2.0, edge), (x + w / 2.0, edge), (x, y), c);
-                            frame.text(x, top + h / 2.0, text.clone(), c.contrast_text(), Align::Center, Baseline::Middle, font, None, Some(plot));
+                            frame.text(x, top + h / 2.0, text.clone(), style.text_color.unwrap_or(c.contrast_text()), Align::Center, Baseline::Middle, font, None, Some(plot));
                             if let Some(t) = frame.texts.last_mut() {
                                 t.bold = true;
                             }
@@ -1589,7 +1589,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             let tip = tag.map(|text| {
                 let pad = if style.faint { 5.0 } else { 7.0 };
                 let (w, h) = (text.chars().count() as f32 * font * 0.6 + pad * 2.0, font + if style.faint { 5.0 } else { 8.0 });
-                let (bg, ink) = if style.faint { (color.faded(56), color) } else { (style.text_bg.unwrap_or(color), text_color) };
+                let (bg, ink) = if style.faint { (color.faded(56), style.text_color.unwrap_or(color)) } else { (style.text_bg.unwrap_or(color), text_color) };
                 let top = a.1 - h / 2.0;
                 let x0 = if style.flip { right - 12.0 - w } else { left + 12.0 };
                 if style.faint {
