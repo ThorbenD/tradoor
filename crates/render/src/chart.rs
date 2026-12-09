@@ -2763,7 +2763,7 @@ impl Chart {
                 // Standing on the overlays, where a script lies along the foot.
                 let floor = price.plot.bottom() - price.plot.h * self.overlays().iter().map(|o| o.1).sum::<f32>();
                 let (top, h) = (floor - price.plot.h * share, price.plot.h * share);
-                let (up, down) = (self.styles.color("volume", "up", t.bull.with_alpha(t.volume_alpha)), self.styles.color("volume", "down", t.bear.with_alpha(t.volume_alpha)));
+                let (up, down) = (self.styles.color("volume", "up", t.study_up.with_alpha(t.volume_alpha)), self.styles.color("volume", "down", t.study_down.with_alpha(t.volume_alpha)));
                 for i in i0..=i1 {
                     let Some(b) = self.bar(i) else { continue };
                     let y = top + h * (1.0 - (b.volume / max_vol) as f32);
@@ -2954,8 +2954,8 @@ impl Chart {
                 let c = &self.candles[i];
                 let x = self.time.x(i as f64) as f32;
                 let color = own.color.unwrap_or(match m.tone {
-                    Tone::Bull => t.bull,
-                    Tone::Bear => t.bear,
+                    Tone::Bull => t.study_up,
+                    Tone::Bear => t.study_down,
                     Tone::Neutral => t.text,
                     Tone::Ink(ink) => self.named_color(ink).unwrap_or(t.text),
                     Tone::Rgba(v) => Color::rgba(v),
@@ -3000,7 +3000,7 @@ impl Chart {
                 if own.off {
                     continue;
                 }
-                let base = own.color.unwrap_or(if mark.usd > 0.0 { t.bull } else { t.bear });
+                let base = own.color.unwrap_or(if mark.usd > 0.0 { t.study_up } else { t.study_down });
                 let on = hovered == Some(i);
                 let r = self.flow_radius(mark);
                 // A clear body and a crisp edge: a faint disc alone sank into the candles under it.
@@ -3147,9 +3147,9 @@ impl Chart {
                     // Candles take the colour of the last one, as the price badge does.
                     let given = study.art.as_ref().and_then(|a| a.candle_colors.iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
                     let color = match study.candles.iter().rev().flatten().next() {
-                        Some(_) if given.is_some() => given.unwrap_or(t.bull),
-                        Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.bull),
-                        Some(_) => self.styles.color(&study.id, "down", t.bear),
+                        Some(_) if given.is_some() => given.unwrap_or(t.study_up),
+                        Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
+                        Some(_) => self.styles.color(&study.id, "down", t.study_down),
                         None => self.shown_color(&study.id, line, index, li),
                     };
                     let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
@@ -3521,7 +3521,8 @@ impl Chart {
         let room = pane.plot.w * study.params.get(1).map_or(25.0, |w| *w as f32) / 100.0;
         let left_side = study.params.get(2).is_some_and(|s| *s == 1.0);
         let (lo, sh) = (self.styles.of(id, "long"), self.styles.of(id, "short"));
-        let (long_ink, short_ink) = (lo.color.unwrap_or(t.bear), sh.color.unwrap_or(t.bull));
+        // The page's up and down, not the candles': those can be white on a white chart.
+        let (long_ink, short_ink) = (lo.color.unwrap_or(t.study_down), sh.color.unwrap_or(t.study_up));
         for bin in 0..rows {
             let mut along = 0.0;
             for (v, ink, off) in [(long[bin], long_ink, lo.off), (short[bin], short_ink, sh.off)] {

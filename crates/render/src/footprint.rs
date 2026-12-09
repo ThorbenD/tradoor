@@ -310,18 +310,18 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
             // A number reads in black or white, whichever stands out more from
             // the colour its cell actually shows — the fill over the background.
             let ink = |color: Color, fill: u8| color.with_alpha(fill).over(t.background).ink();
-            let side = if buy >= sell { t.bull } else { t.bear };
+            let side = if buy >= sell { t.study_up } else { t.study_down };
             let middle = top + drawn / 2.0;
             match mode {
                 Mode::Split => {
-                    f.rect(s.cells, top, half - 0.5, drawn, t.bear.with_alpha(alpha(*sell)));
-                    f.rect(s.cells + half + 0.5, top, half - 0.5, drawn, t.bull.with_alpha(alpha(*buy)));
+                    f.rect(s.cells, top, half - 0.5, drawn, t.study_down.with_alpha(alpha(*sell)));
+                    f.rect(s.cells + half + 0.5, top, half - 0.5, drawn, t.study_up.with_alpha(alpha(*buy)));
                     let (sold, bought) = (short(*sell), short(*buy));
                     if let Some(size) = fit(&sold, half - pad) {
-                        f.text(s.cells + half - pad, middle, sold, ink(t.bear, alpha(*sell)), Align::Right, Baseline::Middle, size, None, Some(above));
+                        f.text(s.cells + half - pad, middle, sold, ink(t.study_down, alpha(*sell)), Align::Right, Baseline::Middle, size, None, Some(above));
                     }
                     if let Some(size) = fit(&bought, half - pad) {
-                        f.text(s.cells + half + pad, middle, bought, ink(t.bull, alpha(*buy)), Align::Left, Baseline::Middle, size, None, Some(above));
+                        f.text(s.cells + half + pad, middle, bought, ink(t.study_up, alpha(*buy)), Align::Left, Baseline::Middle, size, None, Some(above));
                     }
                 }
                 Mode::Cluster => {
@@ -343,7 +343,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                         Mode::Ladder => running,
                         _ => buy - sell,
                     };
-                    let color = if mode == Mode::Total { side } else if value >= 0.0 { t.bull } else { t.bear };
+                    let color = if mode == Mode::Total { side } else if value >= 0.0 { t.study_up } else { t.study_down };
                     f.rect(s.cells, top, s.cells_width, drawn, color.with_alpha(alpha(value.abs())));
                     let text = if mode == Mode::Total { short(value) } else { signed(value) };
                     if let Some(size) = fit(&text, s.cells_width) {
@@ -372,10 +372,10 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                 }
                 let (bought_x, sold_x, w) = if mode == Mode::Split { (s.cells + half, s.cells, half) } else { (s.cells, s.cells, s.cells_width) };
                 if bought_into {
-                    f.stroke_rect(bought_x, top, w, drawn, 1.0, t.bull);
+                    f.stroke_rect(bought_x, top, w, drawn, 1.0, t.study_up);
                 }
                 if sold_into {
-                    f.stroke_rect(sold_x, top, w, drawn, 1.0, t.bear);
+                    f.stroke_rect(sold_x, top, w, drawn, 1.0, t.study_down);
                 }
             }
         }
@@ -383,11 +383,11 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         // Three imbalances in a row or more: a band of one-sided aggression,
         // which is what an order-flow reader is actually looking for. Marked
         // beside the cells so the run reads as one thing.
-        for (side, runs) in [(t.bull, stacked(&bought_runs)), (t.bear, stacked(&sold_runs))] {
+        for (side, runs) in [(t.study_up, stacked(&bought_runs)), (t.study_down, stacked(&sold_runs))] {
             for (from, to) in runs {
                 let top = top_of(bar.levels[to].0);
                 let bottom = top_of(bar.levels[from].0) + drawn_at(bar.levels[from].0);
-                let at_x = if side == t.bull { s.cells + s.cells_width + 1.0 } else { s.cells - 2.0 };
+                let at_x = if side == t.study_up { s.cells + s.cells_width + 1.0 } else { s.cells - 2.0 };
                 f.rect(at_x, top, 2.0, bottom - top, side);
             }
         }
@@ -429,7 +429,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                 continue;
             }
             let w = (room * ((buy + sell) / loudest) as f32).max(1.0);
-            let color = if buy >= sell { t.bull } else { t.bear };
+            let color = if buy >= sell { t.study_up } else { t.study_down };
             f.rect(view.plot.right() - w, top, w, drawn, color.with_alpha(90));
             // What traded there, written from the right as the bar grows.
             let text = short(buy + sell);
@@ -510,7 +510,7 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
             let (left, width) = cell(*x);
             let v = values[r];
             let strength = if loudest > 0.0 { (v.abs() / loudest).within(0.0, 1.0).sqrt() } else { 0.0 };
-            let color = if r == 0 { t.text } else if v >= 0.0 { t.bull } else { t.bear };
+            let color = if r == 0 { t.text } else if v >= 0.0 { t.study_up } else { t.study_down };
             let alpha = (if r == 0 { 12.0 + 60.0 * strength } else { 25.0 + 160.0 * strength }) as u8;
             f.rect(left, y, width, row, color.with_alpha(alpha));
             let text = match r {

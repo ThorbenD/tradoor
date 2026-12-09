@@ -1384,8 +1384,8 @@ fn paint_profile(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, c
         let reach = (x1 - x0) * p.width;
         let delta = p.volume == ProfileVolume::Delta;
         let most = pr.rows.iter().map(|r| if delta { (r.2 - r.3).abs() } else { r.2 + r.3 }).fold(0.0, f64::max);
-        let (up, down) = (p.up.unwrap_or(theme.bull.with_alpha(90)), p.down.unwrap_or(theme.bear.with_alpha(90)));
-        let (va_up, va_down) = (p.va_up.unwrap_or(theme.bull.with_alpha(190)), p.va_down.unwrap_or(theme.bear.with_alpha(190)));
+        let (up, down) = (p.up.unwrap_or(theme.study_up.with_alpha(90)), p.down.unwrap_or(theme.study_down.with_alpha(90)));
+        let (va_up, va_down) = (p.va_up.unwrap_or(theme.study_up.with_alpha(190)), p.va_down.unwrap_or(theme.study_down.with_alpha(190)));
         let size = font.min(11.0);
         for (i, &(t, b, buy, sell)) in pr.rows.iter().enumerate().filter(|_| most > 0.0) {
             let (cu, cd) = if i >= pr.va.0 && i <= pr.va.1 { (va_up, va_down) } else { (up, down) };
@@ -1508,13 +1508,13 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             match kind {
                 // A fill's arrow at its bar: slim, a fine stem under a small head, out of the candles' way.
                 DrawingKind::MarkUp | DrawingKind::MarkDown if style.at_bar => {
-                    let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.bull } else { theme.bear });
+                    let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
                     let s = if kind == DrawingKind::MarkUp { 1.0 } else { -1.0 };
                     frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
                     stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
                 }
                 DrawingKind::MarkUp | DrawingKind::MarkDown => {
-                    let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.bull } else { theme.bear });
+                    let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
                     let s = if kind == DrawingKind::MarkUp { 1.0 } else { -1.0 };
                     frame.triangle((x, y), (x - 8.0, y + 10.0 * s), (x + 8.0, y + 10.0 * s), c);
                     frame.rect(x - 3.0, if s > 0.0 { y + 10.0 } else { y - 22.0 }, 6.0, 12.0, c);
@@ -1817,7 +1817,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             for pair in d.series.chunks(2) {
                 if let [(x, high, low), (_, open, close)] = pair {
                     let up = close <= open;
-                    let tone = if up { theme.bull } else { theme.bear }.with_alpha(120);
+                    let tone = if up { theme.study_up } else { theme.study_down }.with_alpha(120);
                     frame.rect(x - 0.5, *high, 1.0, (low - high).max(1.0), tone);
                     frame.rect(x - body / 2.0, open.min(*close), body, (open - close).abs().max(1.0), tone);
                 }

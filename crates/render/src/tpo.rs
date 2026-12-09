@@ -604,8 +604,8 @@ impl Settings {
         let or = |set: Option<Color>, theme: Color| set.unwrap_or(theme);
         Colors {
             outside: or(self.profile_color, t.tpo_outside),
-            start: or(self.start_color, t.bull),
-            end: or(self.end_color, t.bear),
+            start: or(self.start_color, t.study_up),
+            end: or(self.end_color, t.study_down),
             poc: or(self.poc_color, t.tpo_poc),
             poc_ray: or(self.poc_ray_color, t.tpo_poc),
             va: or(self.va_color, t.tpo),
@@ -616,8 +616,8 @@ impl Settings {
             single_ray: or(self.single_ray_color, t.tpo.with_alpha(0x5c)),
             poor: or(self.poor_color, t.tpo_poc),
             ib: or(self.ib_color, t.tpo_poc),
-            vp_buy: or(self.vp_buy, t.bull),
-            vp_sell: or(self.vp_sell, t.bear),
+            vp_buy: or(self.vp_buy, t.study_up),
+            vp_sell: or(self.vp_sell, t.study_down),
             // The value area's colour, see-through, so the volume reads apart from the blocks.
             vp: or(self.vp_color, t.tpo.with_alpha(0x8c)),
             vp_va: or(self.vp_va_color, t.tpo_outside),
@@ -1265,8 +1265,8 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                     BlockMode::HeatMap if role != Role::Poc => mix(s.heat_low, s.heat_high, count / max_count),
                     BlockMode::HeatMap => base,
                     BlockMode::Candle if role != Role::Poc => match v.bars.get(profile.first + profile.offsets[period]) {
-                        Some(b) if b.close < b.open => t.bear,
-                        _ => t.bull,
+                        Some(b) if b.close < b.open => t.study_down,
+                        _ => t.study_up,
                     },
                     BlockMode::Candle => base,
                 }
@@ -1383,8 +1383,8 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
         // ---- runs of single prints named beside their blocks
         let mut named: Vec<(&str, Band, Color)> = Vec::new();
         if s.tails {
-            named.extend(profile.tails[0].map(|b| ("BT", b, t.bull)));
-            named.extend(profile.tails[1].map(|b| ("ST", b, t.bear)));
+            named.extend(profile.tails[0].map(|b| ("BT", b, t.study_up)));
+            named.extend(profile.tails[1].map(|b| ("ST", b, t.study_down)));
         }
         if s.singles && s.sp_labels {
             named.extend(profile.singles.iter().map(|b| ("SP", *b, c.va)));
@@ -1428,7 +1428,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                 lines.push((format!("{} shape", profile.shape), t.text));
             }
             if s.stats && s.stat_range {
-                lines.push((format!("R/F {:+} · Range {}", profile.rotation, price(session.high - session.low)), if profile.rotation < 0 { t.bear } else { t.text.with_alpha(0xb0) }));
+                lines.push((format!("R/F {:+} · Range {}", profile.rotation, price(session.high - session.low)), if profile.rotation < 0 { t.study_down } else { t.text.with_alpha(0xb0) }));
             }
             if let (true, true, Some(side)) = (s.stats, s.stat_open, profile.open_vs) {
                 lines.push((format!("Open {} pVA", ["below", "inside", "above"][(side + 1) as usize]), t.text.with_alpha(0xb0)));
