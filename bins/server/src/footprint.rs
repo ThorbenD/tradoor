@@ -19,7 +19,8 @@ use std::time::Duration;
 use axum::extract::{Query, State};
 use axum::Json;
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use axum::response::IntoResponse;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
@@ -344,7 +345,7 @@ pub struct Ask {
 
 /// `GET /api/footprint?market=&from=&to=`: the minutes in that span, each as
 /// its levels — price, coins bought, coins sold.
-pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiResult<Json<Value>> {
+pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiResult<axum::response::Response> {
     let Some(tick) = tick_of(&ask.market) else {
         return Err(ApiError::bad_request("this server does not record that market's footprint"));
     };
@@ -359,31 +360,50 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
             &[&ask.market, &from, &to],
         )
         .await?;
-    // The settled days from their files, the database's rows over them.
-    let mut minutes: std::collections::BTreeMap<i64, (i64, Vec<u8>, i64)> = std::collections::BTreeMap::new();
+    let kept: Vec<(i64, i64, Vec<u8>, i64)> = rows.iter().map(|r| (r.get(0), r.get(1), r.get::<_, &[u8]>(2).to_vec(), r.get(3))).collect();
+    drop(client);
+    // Reading the day files and writing a day of levels is a few tens of
+    // milliseconds of work: off the threads that answer everyone else.
+    let market = ask.market;
+    let body = tokio::task::spawn_blocking(move || answer(&market, tick, from, to, kept))
+        .await
+        .map_err(|e| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+#[derive(Serialize)]
+struct Answer<'a> {
+    market: &'a str,
+    tick: f64,
+    bars: Vec<WireBar>,
+}
+
+#[derive(Serialize)]
+struct WireBar {
+    at: i64,
+    trades: i64,
+    /// Price first, then what was bought and sold at it.
+    levels: Vec<[f64; 3]>,
+}
+
+/// The settled days from their files, the database's rows over them, as the JSON answer.
+fn answer(market: &str, tick: f64, from: i64, to: i64, kept: Vec<(i64, i64, Vec<u8>, i64)>) -> Vec<u8> {
+    let mut minutes: BTreeMap<i64, (i64, Vec<u8>, i64)> = BTreeMap::new();
     if let Some(s) = crate::settled::get() {
-        for (at, bytes) in s.footprint_minutes.read(&ask.market, from, to) {
+        for (at, bytes) in s.footprint_minutes.read(market, from, to) {
             if let Some((_, base, trades, levels)) = crate::settled::unpack_minute(&bytes) {
                 minutes.insert(at, (base, levels.to_vec(), trades));
             }
         }
     }
-    for r in &rows {
-        minutes.insert(r.get(0), (r.get(1), r.get::<_, &[u8]>(2).to_vec(), r.get(3)));
+    for (at, base, levels, trades) in kept {
+        minutes.insert(at, (base, levels, trades));
     }
-    let bars: Vec<Value> = minutes
-        .iter()
-        .map(|(at, (base, bytes, trades))| {
-            let levels = unpack(*base, bytes);
-            json!({
-                "at": at,
-                "trades": trades,
-                // Price first, then what was bought and sold at it.
-                "levels": levels.iter().map(|(level, buy, sell)| json!([*level as f64 * tick, buy, sell])).collect::<Vec<_>>(),
-            })
-        })
+    let bars = minutes
+        .into_iter()
+        .map(|(at, (base, bytes, trades))| WireBar { at, trades, levels: unpack(base, &bytes).into_iter().map(|(level, buy, sell)| [level as f64 * tick, buy, sell]).collect() })
         .collect();
-    Ok(Json(json!({ "market": ask.market, "tick": tick, "bars": bars })))
+    serde_json::to_vec(&Answer { market, tick, bars }).unwrap_or_default()
 }
 
 #[cfg(test)]

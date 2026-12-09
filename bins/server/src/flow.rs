@@ -794,6 +794,27 @@ pub struct StateQuery {
     coin: Option<String>,
 }
 
+/// How long one reading of a coin's day sums is handed out again.
+const SUMS_FOR: Duration = Duration::from_secs(5);
+
+type DaySums = HashMap<String, [f64; 6]>;
+static SUMS: Mutex<Option<HashMap<String, (std::time::Instant, DaySums)>>> = Mutex::new(None);
+
+fn recent_sums(coin: &str) -> Option<DaySums> {
+    let kept = SUMS.lock().ok()?;
+    let (at, sums) = kept.as_ref()?.get(coin)?;
+    (at.elapsed() < SUMS_FOR).then(|| sums.clone())
+}
+
+fn keep_sums(coin: &str, sums: &DaySums) {
+    let Ok(mut kept) = SUMS.lock() else { return };
+    let kept = kept.get_or_insert_with(HashMap::new);
+    kept.retain(|_, (at, _)| at.elapsed() < SUMS_FOR);
+    if kept.len() < 1_000 {
+        kept.insert(coin.to_string(), (std::time::Instant::now(), sums.clone()));
+    }
+}
+
 /// `GET /api/flow?coin=ETH`: one coin's flow on every market it is followed on,
 /// now and over the last day, this reader's settings and the crossings they
 /// were told about there, and the coins this reader follows. A coin that is
@@ -816,20 +837,33 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     let theirs = permanent(&asked) || mine.iter().any(|(coin, _)| *coin == asked);
     let coin = if theirs && !flow.markets_of(&asked).is_empty() { asked } else { ALWAYS.to_string() };
     let wanted = flow.markets_of(&coin);
-    let sums = client
-        .query(
-            "SELECT market,
-                    sum(buy_usd - sell_usd) FILTER (WHERE minute >= $1) AS m5,
-                    sum(buy_usd - sell_usd) FILTER (WHERE minute >= $2) AS m15,
-                    sum(buy_usd - sell_usd) FILTER (WHERE minute >= $3) AS h1,
-                    sum(buy_usd - sell_usd) FILTER (WHERE minute >= $4) AS h4,
-                    sum(buy_usd - sell_usd) FILTER (WHERE minute >= $5) AS h12,
-                    sum(buy_usd - sell_usd) AS day
-             FROM flow_minute WHERE minute >= $6 AND market = ANY($7) GROUP BY market",
-            &[&(now - 5 * 60_000), &(now - 15 * 60_000), &(now - 3_600_000), &(now - 4 * 3_600_000), &(now - 12 * 3_600_000), &(now - 24 * 3_600_000), &wanted],
-        )
-        .await?;
-    let sum = |market: &str, at: usize| sums.iter().find(|r| r.get::<_, String>(0) == market).and_then(|r| r.get::<_, Option<f64>>(at)).unwrap_or(0.0);
+    // The day's sums are everyone's: every open Flow panel asks every five
+    // seconds, and each sum reads a day of minutes on every market of the coin.
+    let sums = match recent_sums(&coin) {
+        Some(sums) => sums,
+        None => {
+            let sums = client
+                .query(
+                    "SELECT market,
+                            sum(buy_usd - sell_usd) FILTER (WHERE minute >= $1) AS m5,
+                            sum(buy_usd - sell_usd) FILTER (WHERE minute >= $2) AS m15,
+                            sum(buy_usd - sell_usd) FILTER (WHERE minute >= $3) AS h1,
+                            sum(buy_usd - sell_usd) FILTER (WHERE minute >= $4) AS h4,
+                            sum(buy_usd - sell_usd) FILTER (WHERE minute >= $5) AS h12,
+                            sum(buy_usd - sell_usd) AS day
+                     FROM flow_minute WHERE minute >= $6 AND market = ANY($7) GROUP BY market",
+                    &[&(now - 5 * 60_000), &(now - 15 * 60_000), &(now - 3_600_000), &(now - 4 * 3_600_000), &(now - 12 * 3_600_000), &(now - 24 * 3_600_000), &wanted],
+                )
+                .await?;
+            let sums: HashMap<String, [f64; 6]> = sums
+                .iter()
+                .map(|r| (r.get::<_, String>(0), [1, 2, 3, 4, 5, 6].map(|at| r.get::<_, Option<f64>>(at).unwrap_or(0.0))))
+                .collect();
+            keep_sums(&coin, &sums);
+            sums
+        }
+    };
+    let sum = |market: &str, at: usize| sums.get(market).map_or(0.0, |s| s[at - 1]);
     let watches = client.query("SELECT market, threshold_usd, notify FROM flow_watch WHERE owner = $1 AND market = ANY($2)", &[&owner, &wanted]).await?;
     let events = client
         .query(
