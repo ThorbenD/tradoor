@@ -2480,7 +2480,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={exitDrag()}>
             {(d) => (
-              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from, right: (chartPrefs().band === 'full') === (chartPrefs().bandSide === 'right') }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, ...bandAt() }}>
+              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl', down: d().y > d().from, right: chartPrefs().bandSide === 'left' }} style={{ top: `${Math.min(d().y, d().from)}px`, height: `${Math.abs(d().y - d().from)}px`, ...bandAt() }}>
                 <span>{tl(d().text)}</span>
               </div>
             )}
