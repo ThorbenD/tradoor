@@ -1165,8 +1165,13 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     let dpr = f.dpr;
     let hair = 1.0 / dpr;
     let col = v.column;
-    let gap_x = (col * BLOCK_GAP).within(hair, MAX_GAP);
-    let block = f.snap((col - gap_x).max(hair)).max(hair);
+    // One gap across and down, off the smaller side of a block's slot, so the
+    // blocks keep their shape; none either way once rows are too thin for it,
+    // and the profile reads as rows rather than a comb of columns.
+    let pitch = ((v.y)(p.grid_low) - (v.y)(p.grid_low + p.row_size)).abs();
+    let slot = col.min(pitch);
+    let gap = if slot * dpr >= 3.0 { f.snap((slot * BLOCK_GAP).within(hair, MAX_GAP)).max(hair) } else { 0.0 };
+    let block = (((col - gap) * dpr).floor() / dpr).max(hair);
     let merged = col * dpr < 1.5;
     let label_size = t.font_px - 2.0;
     let glyph = v.char_width * label_size / t.font_px;
@@ -1229,7 +1234,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
             if bottom_y < v.plot.y || top_y > v.plot.bottom() {
                 continue;
             }
-            let (top_y, h) = row_block(f, top_y, bottom_y);
+            let (top_y, h) = row_block(f, top_y, bottom_y, gap);
             let mid = p.grid_low + (row.index as f64 + 0.5) * p.row_size;
             let role = if s.poc && row.index == poc_row {
                 Role::Poc
@@ -1286,10 +1291,14 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                 let size = (h * 0.7).min(block * 0.7 * t.font_px / v.char_width.max(1.0)).min(MAX_LETTER);
                 let letters = s.letters && size >= MIN_LETTER;
                 for (j, period) in row.periods.iter().enumerate() {
-                    let x = f.snap(x_of(j, *period) + (col - block) / 2.0);
+                    // Both edges on whole pixels and the gap taken off the right one,
+                    // so every gap is the same width and a block takes the odd pixel.
+                    let left = x_of(j, *period);
+                    let x = f.snap(left);
                     if x > plot_w {
                         break;
                     }
+                    let block = (f.snap(left + col) - x - gap).max(hair);
                     if x + block >= 0.0 {
                         let color = color_of(*period);
                         f.rect(x, top_y, block, h, color);
@@ -1457,15 +1466,12 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     tags
 }
 
-/// A row's block on whole device pixels: the top snapped and every block of
-/// the same height, so rows that fall between pixels do not come out a pixel
-/// taller or shorter than their neighbours, the odd pixel going to the gap.
-fn row_block(f: &Frame, top: f32, bottom: f32) -> (f32, f32) {
-    let dpr = f.dpr;
-    let hair = 1.0 / dpr;
-    let height = bottom - top;
-    let gap = if height >= 3.0 { f.snap((height * BLOCK_GAP).within(hair, MAX_GAP)).max(hair) } else { 0.0 };
-    (f.snap(top), (((height - gap) * dpr).floor() / dpr).max(hair))
+/// A row's block on whole device pixels: both edges snapped and the gap taken
+/// off the bottom, so every gap between rows is the same width, the odd pixel
+/// of a row that falls between pixels going to the block.
+fn row_block(f: &Frame, top: f32, bottom: f32, gap: f32) -> (f32, f32) {
+    let top = f.snap(top);
+    (top, (f.snap(bottom) - top - gap).max(1.0 / f.dpr))
 }
 
 /// x where a level traded back into by bar `i` stops: that bar's own column in
@@ -1515,7 +1521,8 @@ fn paint_volume(f: &mut Frame, v: &View, p: &Profiles, s: &Settings, profile: &P
             continue;
         }
         let height = bottom - top;
-        let (top, h) = row_block(f, top, bottom);
+        let gap = if height * f.dpr >= 3.0 { f.snap((height * BLOCK_GAP).within(hair, MAX_GAP)).max(hair) } else { 0.0 };
+        let (top, h) = row_block(f, top, bottom, gap);
         // From the anchor outwards: right to left against the slot's end, or left to right.
         let mut bar = |from: f32, w: f32, color: Color| {
             let x = if under { anchor + from } else { anchor - from - w };
@@ -1640,6 +1647,41 @@ mod tests {
         assert_eq!(s.sessions, vec![Session { start: 480, end: 990, color: Color::hex(0xff0000) }]);
         assert_eq!(Settings::parse(""), Settings::default());
         assert_eq!(Settings::default().sessions.len(), 4, "four sessions to start from");
+    }
+
+    #[test]
+    fn blocks_between_pixels_keep_every_gap_the_same_width() {
+        // A column and a row that fall between pixels, at one and two device pixels a CSS one.
+        for dpr in [1.0, 2.0] {
+            let bars = day();
+            let s = Settings { row_ticks: 10, ..Settings::default() };
+            let p = build_day(&bars, &s, &Edits::default());
+            let theme = Theme::default();
+            let (col, pitch) = (7.3_f32, 5.37_f32);
+            let edge = |b: f64| 3.7 + b as f32 * col;
+            let y = |price: f64| (130.0 - price) as f32 * pitch;
+            let v = View { plot: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1000.0 }, column: col, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
+            let mut f = Frame::default();
+            f.begin(3000.0, 1000.0, dpr, theme.background);
+            paint(&mut f, &v, &p, &s);
+            // Each block is two triangles, twelve numbers: its corners read off the first.
+            let blocks: Vec<(f32, f32, f32, f32)> = f.positions.chunks(12).filter(|q| q.len() == 12).map(|q| (q[0], q[1], q[2] - q[0], q[5] - q[1])).filter(|&(_, _, w, h)| w > 3.0 && w <= col && h > 2.0 && h <= pitch).collect();
+            assert!(blocks.len() > 30, "the day's blocks are drawn: {}", blocks.len());
+            let mut gaps_x = Vec::new();
+            let mut gaps_y = Vec::new();
+            for &(x, y, w, h) in &blocks {
+                for &(x2, y2, _, _) in &blocks {
+                    if y2 == y && x2 > x && x2 - x < col * 1.5 {
+                        gaps_x.push(x2 - x - w);
+                    }
+                    if x2 == x && y2 > y && y2 - y < pitch * 1.5 {
+                        gaps_y.push(y2 - y - h);
+                    }
+                }
+            }
+            assert!(!gaps_x.is_empty() && !gaps_y.is_empty());
+            assert!(gaps_x.iter().chain(&gaps_y).all(|g| (g - gaps_x[0]).abs() < 1e-3), "one gap at dpr {dpr}: {gaps_x:?} {gaps_y:?}");
+        }
     }
 
     /// A day of hourly brackets: a thin run up, a fat middle, a thin run down.
