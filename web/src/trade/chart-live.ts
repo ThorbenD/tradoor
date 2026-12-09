@@ -269,7 +269,11 @@ const withIds = (list: Shape[]): Shape[] => {
 
 function build(index: Map<string, string[]>): Record<string, Shape[]> {
   const out = drawn(index);
-  for (const m of Object.keys(out)) out[m] = withIds(out[m]!);
+  // Every level across the share of the chart Settings › Trading › Chart gives them, at its side.
+  const { band, bandSide } = chartPrefs();
+  const part = band === 'half' ? 0.5 : band === 'quarter' ? 0.25 : 0;
+  const at = (s: Shape): Shape => (part && s.kind === 'horizontal' ? { ...s, style: { ...s.style, part: bandSide === 'right' ? -part : part } } : s);
+  for (const m of Object.keys(out)) out[m] = withIds(out[m]!.map(at));
   return out;
 }
 

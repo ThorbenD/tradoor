@@ -731,11 +731,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const [exitDrag, setExitDrag] = createSignal<{ side: 'tp' | 'sl'; y: number; from: number; text: string } | null>(null);
   const dragging = () => exitDrag() !== null;
   /** The band's left and width, as Settings › Trading › Chart has it: the whole plot, half or a quarter, at its left or right. */
-  const bandAt = () => {
+  const bandSpan = () => {
     const { band, bandSide } = chartPrefs();
     const w = axisX() * (band === 'half' ? 0.5 : band === 'quarter' ? 0.25 : 1);
-    return { left: `${plotLeft() + (bandSide === 'right' ? axisX() - w : 0)}px`, width: `${w}px` };
+    return { left: plotLeft() + (bandSide === 'right' ? axisX() - w : 0), w };
   };
+  const bandAt = () => ({ left: `${bandSpan().left}px`, width: `${bandSpan().w}px` });
   const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl', h: { id: number; y: number }) => {
     e.preventDefault();
     e.stopPropagation();
@@ -2466,7 +2467,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 shape={liveShape(h().id)}
                 market={market()}
                 y={h().y}
-                plotLeft={plotLeft()}
+                plotLeft={bandSpan().left}
                 onEnter={() => setOverEntry(h())}
                 onLeave={() => dragging() || setOverEntry(null)}
                 onDrag={(e, side) => startExitDrag(e, side, h())}

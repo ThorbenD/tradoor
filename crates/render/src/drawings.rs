@@ -577,6 +577,9 @@ pub struct DrawingStyle {
     /// each a price and a percent of the entry's size.
     pub legs: Vec<(u8, f64, f64)>,
     pub compact: bool,
+    /// A level drawn over part of the plot only: its share of the width, from the left, or from the
+    /// right where below zero (the order system's lines, as Settings › Trading › Chart has them). 0: all.
+    pub part: f32,
     /// A position's figures stay up; otherwise they show on hover or selection.
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
@@ -672,6 +675,7 @@ impl DrawingStyle {
                     .collect()
             }
             "compact" => self.compact = flag(),
+            "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
             "source" => self.source = num().map_or(0, |v| v.within(0.0, 7.0) as u8),
@@ -1562,8 +1566,10 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
         }
         // A level, a time, or both through one point.
         (DrawingKind::Horizontal | DrawingKind::Cross | DrawingKind::Vertical, _, _) => {
+            // A level over part of the plot: its line and words there only.
+            let (left, right) = if kind == DrawingKind::Horizontal { span(style.part, plot) } else { (plot.x, plot.right()) };
             if kind != DrawingKind::Vertical {
-                stroke(frame, (plot.x, a.1), (plot.right(), a.1), width, color, dash);
+                stroke(frame, (left, a.1), (right, a.1), width, color, dash);
             }
             if kind != DrawingKind::Horizontal {
                 stroke(frame, (a.0, plot.y), (a.0, plot.bottom()), width, color, dash);
@@ -1571,19 +1577,19 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             if style.label_right && kind == DrawingKind::Horizontal {
                 // A trading line's name at its right end, by the price axis; its price is a tag on the axis.
                 if let Some(text) = d.shape.label.as_ref().filter(|t| !t.is_empty()) {
-                    label(frame, plot.right() - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
+                    label(frame, right - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
                 }
             } else {
                 if let Some(text) = &d.shape.label {
                     // A position's label (compact) sits in a box of its own.
                     match (style.compact, kind == DrawingKind::Horizontal) {
-                        (true, true) => frame.boxed(plot.x + 12.0, a.1 - 4.0, text.clone(), text_color, Align::Left, Baseline::Bottom, font, style.text_bg.unwrap_or(color), Some(plot)),
-                        _ => label(frame, plot.x + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom),
+                        (true, true) => frame.boxed(left + 12.0, a.1 - 4.0, text.clone(), text_color, Align::Left, Baseline::Bottom, font, style.text_bg.unwrap_or(color), Some(plot)),
+                        _ => label(frame, left + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom),
                     }
                 }
                 // A compact level (a position's) has its price as a tag on the axis instead.
                 if style.price_labels && !style.compact {
-                    frame.text(plot.right() - 4.0, a.1 - 2.0, fp(prices[0]), text_color, Align::Right, Baseline::Bottom, font, None, Some(plot));
+                    frame.text(right - 4.0, a.1 - 2.0, fp(prices[0]), text_color, Align::Right, Baseline::Bottom, font, None, Some(plot));
                 }
             }
         }
@@ -2122,6 +2128,16 @@ fn run_to(entry: f64, end: f64, qty: f64, legs: &[(u8, f64, f64)], dir: f64) -> 
 
 /// How far the pointer is from a drawing, in pixels — zero inside a filled
 /// shape that is picked by its body.
+/// A level's left and right ends on the plot: all of it, or its share from the left (`part` above zero) or the right.
+fn span(part: f32, plot: Rect) -> (f32, f32) {
+    let w = plot.w * part.abs();
+    match part {
+        p if p > 0.0 && p < 1.0 => (plot.x, plot.x + w),
+        p if p < 0.0 && p > -1.0 => (plot.right() - w, plot.right()),
+        _ => (plot.x, plot.right()),
+    }
+}
+
 pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
     let style = &d.shape.style;
     let kind = d.shape.kind;
@@ -2239,6 +2255,11 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             let tag = if kind == DrawingKind::Marker { f32::INFINITY } else { ((cursor.0 - b.0).hypot(cursor.1 - b.1) - 16.0).max(0.0) };
             distance_to_segment(cursor, a, b).min(tag)
         }
+        // A level over part of the plot is not there to pick up beside it.
+        DrawingKind::Horizontal if style.part != 0.0 => {
+            let (left, right) = span(style.part, plot);
+            if cursor.0 < left || cursor.0 > right { f32::INFINITY } else { (cursor.1 - d.points[0].1).abs() }
+        }
         DrawingKind::Vertical => (cursor.0 - d.points[0].0).abs(),
         DrawingKind::Cross => (cursor.0 - d.points[0].0).abs().min((cursor.1 - d.points[0].1).abs()),
         DrawingKind::Circle => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - CIRCLE_PX).max(0.0),
@@ -2258,6 +2279,16 @@ mod tests {
             let kind = DrawingKind::parse(name).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(usize::from(points), if kind.open_ended() { 0 } else { kind.arity() }, "{name}");
         }
+    }
+
+    #[test]
+    fn a_level_over_part_of_the_plot() {
+        let plot = Rect { x: 10.0, y: 0.0, w: 400.0, h: 300.0 };
+        assert_eq!(span(0.0, plot), (10.0, 410.0));
+        assert_eq!(span(0.5, plot), (10.0, 210.0));
+        assert_eq!(span(-0.25, plot), (310.0, 410.0));
+        assert_eq!(DrawingStyle::from_pairs([("part", "-0.5")]).part, -0.5);
+        assert_eq!(DrawingStyle::from_pairs([("part", "3")]).part, 1.0);
     }
 
     #[test]
