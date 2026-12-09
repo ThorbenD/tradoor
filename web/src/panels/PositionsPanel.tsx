@@ -11,6 +11,7 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
+import { Slider } from '../trade/Slider';
 import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
 import { coins, pct, price, usd } from '../trade/format';
@@ -221,18 +222,6 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const partials = (side: 'tp' | 'sl') => exitOrders().filter((o) => partial(o) && (side === 'tp') === /take profit/i.test(o.kind));
   /** How much of the position each box closes: a quarter, half, three quarters or all of it. */
   const [share, setShare] = createSignal(1);
-  /** The size bar dragged or clicked: its share, to the nearest 5%, at least 5%. */
-  const dragShare = (e: PointerEvent) => {
-    const bar = e.currentTarget as HTMLElement;
-    const r = bar.getBoundingClientRect();
-    const set = (x: number) => setShare(Math.max(0.05, Math.min(1, Math.round(((x - r.left) / r.width) * 20) / 20)));
-    set(e.clientX);
-    bar.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => set(m.clientX);
-    const up = () => (bar.removeEventListener('pointermove', move), bar.removeEventListener('pointerup', up));
-    bar.addEventListener('pointermove', move);
-    bar.addEventListener('pointerup', up);
-  };
   /** The TP / SL card, open under its cell: where it goes on the screen. */
   const [editing, setEditing] = createSignal<{ top?: number; bottom?: number; right: number } | null>(null);
   const [tp, setTp] = createSignal('');
@@ -373,11 +362,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
                   <span class="num">
                     <b>{share() === 1 ? tl('All') : `${Math.round(share() * 100)}%`}</b> · {coins(Math.abs(p().size) * share(), dec(a(), p().coin))} {p().coin}
                   </span>
-                  <div class="om-tpsl-bar" onPointerDown={dragShare} onDblClick={() => setShare(1)}>
-                    <i style={{ width: `${share() * 100}%` }} />
-                    <s style={{ left: '25%' }} />
-                    <s style={{ left: '50%' }} />
-                    <s style={{ left: '75%' }} />
+                  <div class="om-tpsl-slider">
+                    <Slider value={share()} set={(f) => setShare(Math.max(0.01, f))} marks always tip="Of the position: drag, click, or the mouse wheel (Shift 5%)" />
                   </div>
                 </div>
                 <For each={[['tp', 'TP', tp, setTp], ['sl', 'SL', sl, setSl]] as const}>

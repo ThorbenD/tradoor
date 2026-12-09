@@ -413,14 +413,11 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-tpsl-field.sl { --c: var(--bear); }
 .om-tpsl-field > b { color: var(--c); font-size: .625rem; }
 .om-tpsl-field.picking { border-left-color: var(--primary); }
-.om-tpsl-field input { min-width: 0; height: 24px; font-size: .75rem; text-align: right; }
+.om-tpsl-field input { width: 100%; min-width: 0; height: 24px; font-size: .75rem; text-align: right; }
 .om-tpsl-size { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 6px; padding: 2px 0 4px; }
 .om-tpsl-size > .num { justify-self: end; color: var(--muted); }
 .om-tpsl-size > .num b { color: var(--text); }
-.om-tpsl-bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: var(--surface-3); cursor: ew-resize; touch-action: none; }
-.om-tpsl-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--primary); }
-.om-tpsl-bar i::after { content: ''; position: absolute; right: -5px; top: -3px; width: 10px; height: 12px; border-radius: 2px; background: var(--primary); box-shadow: 0 0 0 2px var(--surface); }
-.om-tpsl-bar s { position: absolute; top: 1px; bottom: 1px; width: 1px; background: var(--surface); pointer-events: none; }
+.om-tpsl-slider { grid-column: 1 / -1; padding-top: 18px; }
 .om-tpsl-line { grid-column: 2 / -1; display: flex; align-items: center; gap: 4px; }
 .om-tpsl-line:empty, .om-tpsl-line:not(:has(button)):has(.om-tpsl-est:empty) { display: none; }
 .om-tpsl-est { color: var(--c); font-size: .625rem; }
