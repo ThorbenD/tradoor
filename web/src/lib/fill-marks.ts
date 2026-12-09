@@ -36,5 +36,7 @@ function merged<T extends Shape>(list: T[]): T {
   const quote = typeof first.label === 'string' && /\d/.test(first.label);
   const digits = quote ? (first.label!.split('.')[1]?.length ?? 0) : 0;
   const name = quote ? avg.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : first.style.fill === 'b' ? 'B' : 'S';
-  return { ...first, points: [{ time: first.points[0]!.time, price: avg }], label: name };
+  // Every fill in it, so a click on the mark finds them all in the Trades tab.
+  const tid = list.map((s) => s.style.tid).filter((t) => t !== undefined).join(',');
+  return { ...first, points: [{ time: first.points[0]!.time, price: avg }], label: name, style: { ...first.style, size, n: list.length, ...(tid ? { tid } : {}) } };
 }

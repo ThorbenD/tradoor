@@ -6,7 +6,7 @@
  * with a click; and the kill switch cancels every order and closes every
  * position of every account that trades.
  */
-import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, on, onCleanup, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
@@ -21,7 +21,7 @@ import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { pickPrice } from '../app/ui';
+import { fillFocus, pickPrice, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 /** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
@@ -68,6 +68,23 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   const positions = createMemo(() => rows((a) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.size !== 0)));
   const orders = createMemo(() => rows((a) => trade.states()[a.id]?.orders ?? []).sort((x, y) => y.item.time - x.item.time));
   const fills = createMemo(() => rows((a) => trade.states()[a.id]?.fills ?? []).sort((x, y) => y.item.time - x.item.time).slice(0, 500));
+  // A fill's mark clicked on a chart: its trades, here, lit up a moment and brought into view.
+  setPositionsPanels((n) => n + 1);
+  onCleanup(() => setPositionsPanels((n) => n - 1));
+  const [lit, setLit] = createSignal<Set<string>>(new Set());
+  let unlight: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(fillFocus, (f) => {
+      if (!f) return;
+      if (chosen() && chosen() !== f.account) pick(f.account);
+      pickTab('fills');
+      setLit(new Set(f.tids.map((t) => `${f.account}|${t}`)));
+      clearTimeout(unlight);
+      unlight = setTimeout(() => setLit(new Set<string>()), 4_000);
+      requestAnimationFrame(() => document.querySelector(`[data-panel="${props.panel.id}"] tr.om-lit, .om-fills tr.om-lit`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }, { defer: true }),
+  );
+  onCleanup(() => clearTimeout(unlight));
   const [confirm, setConfirm] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const trading = () => shown().some((a) => a.mode === 'trade');
@@ -141,7 +158,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
               <History accounts={shown()} many={many()} />
             </Show>
             <Show when={tab() === 'fills'}>
-              <Fills list={fills()} many={many()} />
+              <Fills list={fills()} many={many()} lit={lit()} />
             </Show>
             <Show when={tab() === 'activity'}>
               <Activity accounts={shown()} many={many()} />
@@ -617,10 +634,10 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
   );
 }
 
-function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) {
+function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string> }) {
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No trades yet.')}</p>}>
-      <table>
+      <table class="om-fills">
         <thead>
           <tr>
             <th class="num">{tl('Time')}</th>
@@ -639,7 +656,7 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) 
         <tbody>
           <For each={props.list}>
             {(r) => (
-              <tr>
+              <tr classList={{ 'om-lit': props.lit.has(`${r.a.id}|${r.item.tid}`) }}>
                 <td class="num dim">{formatDateTime(r.item.time)}</td>
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.item.coin} />

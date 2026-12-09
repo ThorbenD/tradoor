@@ -29,3 +29,14 @@ Deno.test('a price box keeps its decimals', () => {
   const out = collapseFills([fill(0, 100.25, 'b', 1, '100.25'), fill(1, 100.75, 'b', 1, '100.75')], HOUR);
   assertEquals(out[0]!.label, '100.50');
 });
+
+Deno.test('one mark for several fills keeps every trade id, the whole size and the count, for its click', () => {
+  const a = fill(0, 100, 'b', 1);
+  const b = fill(60_000, 102, 'b', 3);
+  a.style.tid = '11';
+  b.style.tid = '12';
+  const out = collapseFills([a, b], HOUR);
+  assertEquals(out[0]!.style.tid, '11,12');
+  assertEquals(out[0]!.style.size, 4);
+  assertEquals(out[0]!.style.n, 2);
+});

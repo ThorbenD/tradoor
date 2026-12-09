@@ -368,7 +368,7 @@ function shapesOf(
   // Off from the chart's right-click menu: none at all.
   for (const f of noFills ? [] : recent.filter((x) => x.coin === coin).slice(0, FILLS)) {
     const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
-    out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id } });
+    out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id, tid: String(f.tid), coin, n: 1 } });
   }
 
   const p = s.positions.find((x) => x.coin === coin && x.size !== 0);

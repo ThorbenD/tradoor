@@ -288,3 +288,8 @@ export function setChartPrefs(p: Partial<ChartPrefs>): void {
   setChartLook(next);
   writePref(CHART_KEY, JSON.stringify(next));
 }
+
+/** Fills picked on a chart (a click on their mark): the Positions panel shows them in its Trades tab. */
+export const [fillFocus, setFillFocus] = createSignal<{ account: string; tids: string[]; at: number } | null>(null);
+/** How many Positions panels are open: a fill's mark clicked with none says where its trades would show. */
+export const [positionsPanels, setPositionsPanels] = createSignal(0);
