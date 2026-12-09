@@ -547,6 +547,8 @@ pub struct DrawingStyle {
     pub price_labels: bool,
     /// A level's name at its right end, before its price, not at its left: the trading lines'.
     pub label_right: bool,
+    /// With `label_right`: the name at the line's left end instead, by the order system's position tag.
+    pub label_left: bool,
     pub stats: bool,
     /// A trendline's angle on screen, from a level line at its first end.
     pub angle: bool,
@@ -631,6 +633,7 @@ impl DrawingStyle {
             "middle" => self.middle = flag(),
             "priceLabels" => self.price_labels = flag(),
             "labelRight" => self.label_right = flag(),
+            "labelLeft" => self.label_left = flag(),
             "stats" => self.stats = flag(),
             "angle" => self.angle = flag(),
             "levels" => self.levels = Some(Level::parse_list(value)),
@@ -1601,7 +1604,11 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             if style.label_right && kind == DrawingKind::Horizontal {
                 // A trading line's name at its right end, by the price axis; its price is a tag on the axis.
                 if let Some(text) = d.shape.label.as_ref().filter(|t| !t.is_empty()) {
-                    label(frame, right - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
+                    if style.label_left {
+                        label(frame, left + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom);
+                    } else {
+                        label(frame, right - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
+                    }
                 }
             } else {
                 if let Some(text) = &d.shape.label {
