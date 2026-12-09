@@ -20,7 +20,7 @@
  * system; the chart only takes the shapes (app/ui `liveShapes`).
  */
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
-import { setLiveShapes, type ShownTrades } from '../app/ui';
+import { ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
@@ -105,30 +105,53 @@ export function startChartLive(): void {
     const [now, setNow] = createSignal(Date.now());
     setInterval(() => setNow(Date.now()), 10_000);
     let pending: ReturnType<typeof setTimeout> | undefined;
-    let frame = 0;
+    // Several changes in one go (a field and its preview, a fill and its order gone) drawn once.
+    let queued = false;
     // While a button is held on a chart (a line being dragged, the chart panned), the lines are not
     // sent again: the engine would put a dragged line back where the page last had it, under the
     // pointer that holds it. Let go, they catch up a moment later: sent at once, they reached the
     // engine before the release did, put the line back, and the drop was reported where it began, so
     // a dragged TP or SL was "moved" to the price it had. The drop holds it (holdMove) in the meantime.
+    // A click that never moved (a price picked off the chart) drags nothing: let go at once, or its
+    // preview came 400 ms after the click.
     let down = false;
+    let moved = false;
+    let from = { x: 0, y: 0 };
     let release: ReturnType<typeof setTimeout> | undefined;
-    const draw = () => down || setLiveShapes(build(index()));
+    const draw = () => (down && !ladderPress.on) || setLiveShapes(build(index()));
     redraw = () => setLiveShapes(build(index()));
-    addEventListener('pointerdown', (e) => (clearTimeout(release), (down = e.target instanceof Element && !!e.target.closest('.canvasbox'))), true);
-    for (const up of ['pointerup', 'pointercancel'] as const) addEventListener(up, () => down && (release = setTimeout(() => ((down = false), redraw?.()), 400)), true);
+    addEventListener('pointerdown', (ev) => {
+      const e = ev as PointerEvent;
+      clearTimeout(release);
+      ladderPress.on = false;
+      down = e.target instanceof Element && !!e.target.closest('.canvasbox');
+      moved = false;
+      from = { x: e.clientX, y: e.clientY };
+    }, true);
+    addEventListener('pointermove', (ev) => { const e = ev as PointerEvent; return down && !moved && (moved = Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4); }, true);
+    for (const up of ['pointerup', 'pointercancel'] as const) {
+      addEventListener(up, () => {
+        if (!down) return;
+        if (!moved || ladderPress.on) return (down = false), redraw?.();
+        release = setTimeout(() => ((down = false), redraw?.()), 400);
+      }, true);
+    }
     let lastDrafts = untrack(drafts);
+    let lastShape = '';
     createEffect(() => {
       // Read here so the effect runs again on any of them.
       const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), openFills()];
       void inputs;
-      // A preview being set up is drawn on the next frame: it follows the wheel and the mouse as a drawing does.
-      if (drafts() !== lastDrafts) {
+      // A preview being set up, or a line that is new, gone or moved (an order placed, moved, filled or
+      // cancelled, a position opened or closed), goes to the chart at once, drawn on its next frame as a
+      // drawing is. Only what the mark moves (a position's P&L) waits for the four-a-second redraw.
+      const shape = lineKey();
+      if (drafts() !== lastDrafts || shape !== lastShape) {
         lastDrafts = drafts();
+        lastShape = shape;
         clearTimeout(pending);
         pending = undefined;
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(draw);
+        if (!queued) (queued = true), queueMicrotask(() => ((queued = false), draw()));
         return;
       }
       // A position's mark moves many times a second: drawn again at most four times a second.
@@ -139,6 +162,20 @@ export function startChartLive(): void {
       }, 250);
     });
   });
+}
+
+/** Where every line stands, without what the mark moves: changed, the lines go to the chart at once. */
+function lineKey(): string {
+  let key = '';
+  for (const [id, s] of Object.entries(trade.states())) {
+    if (!s) continue;
+    key += `${id}:`;
+    for (const p of s.positions) if (p.size !== 0) key += `p${p.coin},${p.size},${p.entry},${p.liquidation};`;
+    for (const o of s.orders) key += `o${o.oid},${o.price},${o.trigger},${o.size};`;
+    key += `f${s.fills.length},${s.fills[0]?.tid ?? ''}|`;
+  }
+  for (const a of trade.algos()) key += `a${a.id},${a.status}|`;
+  return key;
 }
 
 const css = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;

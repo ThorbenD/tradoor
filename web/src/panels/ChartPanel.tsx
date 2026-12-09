@@ -6,7 +6,7 @@
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import { watchPixels } from '../lib/pixel-size';
-import { chartPrefs, setChartPrefs, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
+import { chartPrefs, setChartPrefs, ladderPress, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
@@ -2146,6 +2146,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             onLive = !!lh && !(sticky?.sticky && liveShape(lh.id)?.style.live === 'draft');
             if (sticky?.ladder && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
               ladderFrom = local(e);
+              ladderPress.on = true;
               box.setPointerCapture(e.pointerId);
               void priceHere(ladderFrom.y).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
               return;

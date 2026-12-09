@@ -73,6 +73,10 @@ export interface ChartController {
  */
 export const [pricePick, setPricePick] = createSignal<{ set(price: number): void; sticky?: boolean; ladder?: boolean; hover?(price: number | null): void; clear?(): boolean } | null>(null);
 
+/** The press on a chart lays out a ladder (the Scale tab's drag), not a line held: the order system's
+ *  lines keep going to the chart under it, so the ladder follows the pointer. Reset at each press. */
+export const ladderPress = { on: false };
+
 /** Props for an <input> whose price a chart click can fill: `{...pickPrice(setX)}`. */
 export const pickPrice = (set: (price: number) => void) => ({
   'data-pick': '',

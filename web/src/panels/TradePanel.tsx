@@ -373,6 +373,20 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       if (k === 'limit' && entry > 0) lines.push({ price: entry, label: `Limit${what}`, tone: 'entry', field: 'limit' });
       if (k === 'stop' && Number(trigger()) > 0) lines.push({ price: Number(trigger()), label: `Stop${what}`, tone: 'entry', field: 'trigger' });
       if (k === 'stop' && stopLimit() && Number(limitPx()) > 0) lines.push({ price: Number(limitPx()), label: 'Limit once triggered', tone: 'entry', field: 'limit' });
+      // A market order: where a long and a short would fill, walked down the book for this size, and how
+      // far that is from the middle. A buy takes the asks above it, a sell the bids below: that, and the
+      // levels a large order eats through, is why a market order fills off the price on the chart.
+      if (k === 'market') {
+        const e = estimate();
+        const m = mid();
+        const off = (px: number) => (m > 0 ? ` · ${px >= m ? '+' : '−'}${((Math.abs(px - m) / m) * 100).toFixed(3)}% from mid` : '');
+        const part = (f: { filled: number }) => (f.filled < 1 ? ` · ${Math.round(f.filled * 100)}% fills` : '');
+        const b = book();
+        if (e?.buy) lines.push({ price: e.buy.avg, label: `Market long ≈${what}${off(e.buy.avg)}${part(e.buy)}`, tone: 'buy' });
+        else if (b?.ask) lines.push({ price: b.ask, label: `Market long from ask${off(b.ask)}`, tone: 'buy' });
+        if (e?.sell) lines.push({ price: e.sell.avg, label: `Market short ≈${what}${off(e.sell.avg)}${part(e.sell)}`, tone: 'sell' });
+        else if (b?.bid) lines.push({ price: b.bid, label: `Market short from bid${off(b.bid)}`, tone: 'sell' });
+      }
       // What it makes at the take profit, what it loses at the stop: the size, either way from the entry.
       const at = (px: number, sign: string) => (sz > 0 && entry > 0 ? ` · ${sign}${usd(Math.abs(px - entry) * sz)} (${sign}${((Math.abs(px - entry) / entry) * 100).toFixed(2)}%)` : '');
       if (exitsOn() && !reduce() && Number(tp()) > 0) lines.push({ price: Number(tp()), label: `TP${at(Number(tp()), '+')}`, tone: 'tp', field: 'tp' });
