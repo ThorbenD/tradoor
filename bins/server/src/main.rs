@@ -27,6 +27,7 @@ mod heatmap_history;
 mod footprint_history;
 mod footprint_lighter;
 mod seconds;
+mod settled;
 mod ihsg;
 mod import;
 mod hl_liquidations;
@@ -312,6 +313,7 @@ async fn main() -> anyhow::Result<()> {
             rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
+            settled::start(work.clone(), &cli.data_dir);
             heatmap::Heatmap::start(work.clone(), doh.clone());
             heatmap_history::start(work.clone(), doh.clone());
             let history: Vec<String> = cli.footprint_history.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();

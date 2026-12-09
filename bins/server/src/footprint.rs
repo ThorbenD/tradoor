@@ -51,7 +51,7 @@ const MARKETS: [(&str, f64); 10] = [
     ("bybit-perp:ETHUSDT", 0.1),
 ];
 /// Minutes kept: a month, as the panel offers.
-const KEPT_MS: i64 = 30 * 24 * 3_600_000;
+pub(crate) const KEPT_MS: i64 = 30 * 24 * 3_600_000;
 /// How often finished minutes are written down.
 const FLUSH: Duration = Duration::from_secs(10);
 /// Volumes are kept as thousandths of a coin: a varint of an integer packs far
@@ -359,13 +359,25 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
             &[&ask.market, &from, &to],
         )
         .await?;
-    let bars: Vec<Value> = rows
+    // The settled days from their files, the database's rows over them.
+    let mut minutes: std::collections::BTreeMap<i64, (i64, Vec<u8>, i64)> = std::collections::BTreeMap::new();
+    if let Some(s) = crate::settled::get() {
+        for (at, bytes) in s.footprint_minutes.read(&ask.market, from, to) {
+            if let Some((_, base, trades, levels)) = crate::settled::unpack_minute(&bytes) {
+                minutes.insert(at, (base, levels.to_vec(), trades));
+            }
+        }
+    }
+    for r in &rows {
+        minutes.insert(r.get(0), (r.get(1), r.get::<_, &[u8]>(2).to_vec(), r.get(3)));
+    }
+    let bars: Vec<Value> = minutes
         .iter()
-        .map(|r| {
-            let levels = unpack(r.get::<_, i64>(1), r.get::<_, &[u8]>(2));
+        .map(|(at, (base, bytes, trades))| {
+            let levels = unpack(*base, bytes);
             json!({
-                "at": r.get::<_, i64>(0),
-                "trades": r.get::<_, i64>(3),
+                "at": at,
+                "trades": trades,
                 // Price first, then what was bought and sold at it.
                 "levels": levels.iter().map(|(level, buy, sell)| json!([*level as f64 * tick, buy, sell])).collect::<Vec<_>>(),
             })

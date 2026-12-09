@@ -502,7 +502,19 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
             &[&market, &from, &to],
         )
         .await?;
-    let newest = hours.last().map_or(from - HOUR, |r| r.get::<_, i64>(0));
+    // The settled hours from their files, the database's rows over them: hour, base, levels, swings.
+    let mut held: BTreeMap<i64, (i64, Vec<u8>, [f64; 4])> = BTreeMap::new();
+    if let Some(s) = crate::settled::get() {
+        for (at, bytes) in s.footprint_hours.read(market, from, to) {
+            if let Some(h) = crate::settled::unpack_hour(&bytes) {
+                held.insert(at, (h.base, h.levels.to_vec(), h.swing));
+            }
+        }
+    }
+    for r in &hours {
+        held.insert(r.get(0), (r.get(1), r.get::<_, &[u8]>(2).to_vec(), [r.get(3), r.get(4), r.get(5), r.get(6)]));
+    }
+    let newest = held.keys().next_back().copied().unwrap_or(from - HOUR);
     let minutes = client
         .query(
             "SELECT minute, base, levels FROM footprint_minute WHERE market = $1 AND minute >= $2 AND minute <= $3 ORDER BY minute",
@@ -514,17 +526,16 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
     // their own swing, minutes are read one close at a time.
     let mut bars: BTreeMap<i64, Folded> = BTreeMap::new();
     let worth = |level: i64| if usd { level as f64 * tick } else { 1.0 };
-    for r in &hours {
-        let at: i64 = r.get(0);
+    for (&at, (base, levels, swing)) in &held {
         let bar = bars.entry(at.div_euclid(bar_ms) * bar_ms).or_default();
         let mut net = 0.0;
-        for (level, buy, sell) in unpack(r.get(1), r.get(2)) {
+        for (level, buy, sell) in unpack(*base, levels) {
             let held = bar.levels.entry(level).or_insert((0.0, 0.0));
             held.0 += buy * worth(level);
             held.1 += sell * worth(level);
             net += (buy - sell) * worth(level);
         }
-        let (up, down): (f64, f64) = if usd { (r.get(5), r.get(6)) } else { (r.get(3), r.get(4)) };
+        let (up, down) = if usd { (swing[2], swing[3]) } else { (swing[0], swing[1]) };
         bar.swing(up, down, net);
     }
     for r in &minutes {

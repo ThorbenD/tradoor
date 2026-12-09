@@ -165,9 +165,14 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
             &[&ask.market, &(ask.from - ask.from.rem_euclid(60_000)), &ask.to],
         )
         .await?;
-    let bars: Vec<Value> = rows
+    // The settled days from their files, the database's rows over them.
+    let mut minutes: std::collections::BTreeMap<i64, Vec<u8>> = crate::settled::get().map(|s| s.seconds.read(&ask.market, ask.from - ask.from.rem_euclid(60_000), ask.to).into_iter().collect()).unwrap_or_default();
+    for r in &rows {
+        minutes.insert(r.get(0), r.get(1));
+    }
+    let bars: Vec<Value> = minutes
         .iter()
-        .flat_map(|r| unpack(r.get(0), r.get(1)))
+        .flat_map(|(minute, bytes)| unpack(*minute, bytes))
         .filter(|(t, _)| (ask.from..=ask.to).contains(t))
         .map(|(t, s)| json!([t, s.open, s.high, s.low, s.close, s.volume, s.buy]))
         .collect();
