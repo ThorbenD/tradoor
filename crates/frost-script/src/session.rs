@@ -43,6 +43,8 @@ struct Called {
     at: Vec<Option<usize>>,
     late: bool,
     moment: [i64; 4],
+    /// Whether it ran over the chart's own bars, none being given.
+    own: bool,
 }
 
 /// Everything of the present a mapping of chart bars to rows turns on: how many rows have ended,
@@ -72,11 +74,18 @@ impl Data {
     /// Whether `bars` differ from these in their last bar's prices and volume at most.
     fn but_the_last(&self, bars: &Bars) -> bool {
         let [time, rest @ ..] = &self.chart;
+        // The last bar's place: a column may end before it (`Bars::buy`), and then holds none of it.
+        let last = bars.time.len().wrapping_sub(1);
         // Its last time too: it sets which bar is which, and how long one is.
         same(time, bars.time)
-            && rest.iter().zip([bars.open, bars.high, bars.low, bars.close, bars.volume, bars.buy]).all(|(a, b)| same_but_last(a, b))
+            && rest.iter().zip([bars.open, bars.high, bars.low, bars.close, bars.volume, bars.buy]).all(|(a, b)| same_but(a, b, last))
             && self.others.len() == bars.others.len()
-            && self.others.iter().zip(bars.others).all(|((name, cols), o)| *name == o.market && cols.iter().zip([o.open, o.high, o.low, o.close, o.volume, o.buy]).all(|(a, b)| same_but_last(a, b)))
+            && self.others.iter().zip(bars.others).all(|((name, cols), o)| *name == o.market && cols.iter().zip([o.open, o.high, o.low, o.close, o.volume, o.buy]).all(|(a, b)| same_but(a, b, last)))
+    }
+
+    fn bytes(&self) -> usize {
+        let chart: usize = self.chart.iter().map(|c| c.len() * 8).sum();
+        chart + self.others.iter().map(|(name, cols)| name.len() + cols.iter().map(|c| c.len() * 8).sum::<usize>()).sum::<usize>()
     }
 }
 
@@ -85,8 +94,10 @@ pub(crate) fn same(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
-pub(crate) fn same_but_last(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && same(&a[..a.len().saturating_sub(1)], &b[..b.len().saturating_sub(1)])
+/// As `same`, but for the value at `skip`, where they hold one.
+fn same_but(a: &[f64], b: &[f64], skip: usize) -> bool {
+    let at = skip.min(a.len());
+    a.len() == b.len() && same(&a[..at], &b[..at]) && same(a.get(at + 1..).unwrap_or(&[]), b.get(at + 1..).unwrap_or(&[]))
 }
 
 impl Session {
@@ -107,7 +118,11 @@ impl Session {
 
     /// About how much memory it holds.
     pub fn bytes(&self) -> usize {
-        self.source.len() + self.memo.as_ref().map_or(0, |m| m.machine.bytes() + m.data.chart.iter().map(|c| c.len() * 8).sum::<usize>() * (1 + m.data.others.len()))
+        self.source.len()
+            + self.memo.as_ref().map_or(0, |m| {
+                let calls: usize = m.calls.iter().flatten().map(|c| c.rows.bytes() + c.machine.as_ref().map_or(0, Machine::bytes) + c.values.iter().map(|v| v.len() * 8).sum::<usize>() + c.at.len() * std::mem::size_of::<Option<usize>>()).sum();
+                m.machine.bytes() + m.data.bytes() + calls
+            })
     }
 
     /// As `run_frames` of the script, to the last bit, errors included.
@@ -221,7 +236,7 @@ fn run_call<'a>(p: &Program, call: &FrameCall, bars: &Bars<'a>, frames: &Frames<
         ((0..bars.len()).map(|i| i.checked_sub(skipped)).collect(), false)
     } else {
         match &before {
-            Some(b) if same_rows && b.moment == now && b.at.len() == bars.len() => (b.at.clone(), b.late),
+            Some(b) if same_rows && !b.own && b.moment == now && b.at.len() == bars.len() => (b.at.clone(), b.late),
             _ => frames::rows(bars.time, chart, interval, theirs.time, tf, frames.now, call.forming && frames.forming),
         }
     };
@@ -241,6 +256,6 @@ fn run_call<'a>(p: &Program, call: &FrameCall, bars: &Bars<'a>, frames: &Frames<
             })
     });
     let read = Read { values: values.clone(), at: at.clone() };
-    let kept = Called { rows: Data::of(&theirs), machine: kept, steps_before, values, at, late, moment: now };
+    let kept = Called { rows: Data::of(&theirs), machine: kept, steps_before, values, at, late, moment: now, own };
     Ok((read, Some(kept), as_before))
 }

@@ -318,3 +318,44 @@ fn a_timeframes_steps_pushing_past_the_limit_err_where_a_full_run_would() {
         world.check(&mut session, src);
     }
 }
+
+#[test]
+fn a_chart_timeframe_given_as_a_series_after_running_on_the_charts_own_bars() {
+    let src = "fn f() {\n  return close\n}\nplot(timeframe(\"1h\", f()), \"A\")";
+    let chart = made(MONDAY, HOUR, 50);
+    let mut session = Session::new(src, &[]).unwrap();
+    let now = MONDAY + 49.5 * HOUR;
+    let own = Frames { chart: "1h", now, forming: true, series: &[] };
+    same(&session.run(&chart.bars(), &own, 2), &run_frames(src, &[], &chart.bars(), &own, 2));
+    // The same bars, now handed in as the 1h series: the newest chart bar reads the last closed one.
+    let series = [FrameBars { timeframe: "1h", time: &chart.time, open: &chart.open, high: &chart.high, low: &chart.low, close: &chart.close, volume: &chart.volume, buy: &chart.buy }];
+    let given = Frames { chart: "1h", now, forming: true, series: &series };
+    same(&session.run(&chart.bars(), &given, 2), &run_frames(src, &[], &chart.bars(), &given, 2));
+    same(&session.run(&chart.bars(), &own, 2), &run_frames(src, &[], &chart.bars(), &own, 2));
+}
+
+#[test]
+fn a_column_ending_early_still_shows_a_closed_bar_changing() {
+    let src = "plot(cum(delta()), \"D\")";
+    let mut chart = made(MONDAY, HOUR, 50);
+    chart.buy.pop();
+    let mut session = Session::new(src, &[]).unwrap();
+    same(&session.run(&chart.bars(), &Frames::NONE, 2), &full(src, &chart.bars()));
+    // The last value it holds is a closed bar's.
+    chart.buy[48] += 1.0;
+    same(&session.run(&chart.bars(), &Frames::NONE, 2), &full(src, &chart.bars()));
+    assert!(!session.resumed());
+}
+
+#[test]
+fn its_size_counts_what_each_timeframe_keeps() {
+    let src = "fn f() {\n  return close, high, low, volume\n}\na, b, c, d = timeframe(\"4h\", f())\ne, g, h, i = timeframe(\"15m\", f())\nplot(a + e, \"A\")";
+    let world = World::new(2_000);
+    let mut session = Session::new(src, &[]).unwrap();
+    world.check(&mut session, src);
+    // At the least: each call's rows (7 columns), its values (4 here) kept by the call and
+    // again by the chart's machine, and so the places of 2000 chart bars for each of two calls.
+    let rows = world.four.time.len() + world.quarter.time.len().min(MAX_FRAME_BARS);
+    let least = rows * (7 + 4 + 4) * 8 + 2 * 2 * 2_000 * std::mem::size_of::<Option<usize>>();
+    assert!(session.bytes() >= least, "{} bytes, {least} at the least, for {rows} rows", session.bytes());
+}
