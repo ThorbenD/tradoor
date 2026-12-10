@@ -362,16 +362,16 @@ fn panel(out: &Output) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn the_panel_stands_on_the_candles_with_a_row_for_each_ticked_timeframe() {
+fn the_panel_stands_in_its_pane_with_a_row_for_each_ticked_timeframe() {
     let out = ran(&[], &[]);
-    assert!(out.table.as_ref().is_some_and(|t| t.on_price), "on the candles by default");
+    assert!(out.table.as_ref().is_some_and(|t| !t.on_price), "in the oscillator's pane by default");
     let rows = panel(&out);
     assert!(rows[0][0].starts_with("Day ") && rows[0][1].starts_with("Swing "), "{:?}", rows[0]);
     assert_eq!(rows[1], ["TF", "Trend", "Timing", "Signals"]);
     let first: Vec<&str> = rows[2..8].iter().map(|r| r[0].as_str()).collect();
     assert_eq!(first, ["1w", "1d", "4h", "1h", "15m", "5m"]);
     assert!(out.table.unwrap().cells.iter().all(|c| c.col < 4 && c.row < 16));
-    assert!(!ran(&[("panelPlace", 1.0)], &[]).table.expect("a panel").on_price);
+    assert!(ran(&[("panelPlace", 0.0)], &[]).table.expect("a panel").on_price, "on the candles where chosen");
     let compact = panel(&ran(&[("panelStyle", 1.0)], &[]));
     assert_eq!(compact[1], ["1w", "—", ""]);
     assert!(ran(&[("showPanel", 0.0)], &[]).table.is_none());
