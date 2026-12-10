@@ -401,6 +401,8 @@ pub struct Description {
     pub alerts: usize,
 }
 
+pub use syntax::reads_timeframes;
+
 fn program(src: &str, inputs: &[f64]) -> Result<compile::Program, Error> {
     if src.len() > MAX_SOURCE {
         return Err(Error::whole(format!("a script is {MAX_SOURCE} characters at most")));
@@ -452,6 +454,9 @@ pub fn run_alerts(src: &str, inputs: &[f64], bars: &Bars, decimals: u8, steps: u
         return Err(Error::whole(format!("{MAX_BARS} bars at most")));
     }
     let p = program(src, inputs)?;
+    if !p.frames.is_empty() {
+        return Err(Error::whole("a script reading timeframe(…) runs in the page only: no timeframe's bars are given here"));
+    }
     if p.alerts.is_empty() {
         return Err(Error::whole("this script has no alert(condition, \"Text\")"));
     }
@@ -475,6 +480,9 @@ pub fn backtest<'a>(src: &str, inputs: &[f64], bars: &'a Bars<'a>, decimals: u8,
     let p = program(src, inputs)?;
     if !p.orders.iter().any(|o| matches!(o, compile::Order::Long | compile::Order::Short)) {
         return Err(Error::whole("a strategy enters with long(condition) or short(condition)"));
+    }
+    if !p.frames.is_empty() {
+        return Err(Error::whole("the strategy tester does not run timeframe(…) yet"));
     }
     let broker = strategy::Broker::new(settings, inner, funding, run::interval_of(bars), n);
     let (out, report) = run::run_with(&p, bars, &Frames::NONE, decimals.min(12), Some(broker), MAX_STEPS)?;
