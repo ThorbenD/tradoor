@@ -178,7 +178,7 @@ fn the_screenshots_two_4h_dots_on_the_long_rail() {
 #[test]
 fn rails_switched_off_ask_for_no_timeframe() {
     assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w", "5m"], "1h is the chart's own; 5m the panel's");
-    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h", "showPanel"].iter().map(|n| (*n, 0.0)).collect();
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h", "showPanel", "showDiv"].iter().map(|n| (*n, 0.0)).collect();
     assert!(ran(&off, &[]).frames.is_empty());
 }
 
@@ -582,4 +582,77 @@ fn the_window_sliding_on_changes_no_dot_past_its_warm_up() {
         }
     }
     assert!(DOTS.iter().any(|n| values(&now, n)[1200..].iter().any(|v| !v.is_nan())), "there are dots to compare");
+}
+
+#[test]
+fn a_rail_switched_off_changes_no_star_and_no_alert() {
+    let made = fixture();
+    let four = fold(&made, 4.0);
+    let day = fold(&made, 24.0);
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w"].iter().map(|n| (*n, 0.0)).collect();
+    // On the 4h chart's daily frame the next longer timeframe is 1d: the point its rail brought.
+    // A long swinging series too, with many divergences, some confirmed once the longer wave has turned.
+    let long = swinging(3_000, HOUR);
+    let long_four = fold(&long, 4.0);
+    for (chart, tf, series) in [(&made, "1h", vec![four.frame("4h")]), (&four, "4h", vec![day.frame("1d")]), (&long, "1h", vec![long_four.frame("4h")])] {
+        // One timeframe enough and a least score asked: a point lost anywhere shows in the alerts.
+        for least in 1..=6 {
+            let least = [("multiMin", 1.0), ("multiScore", f64::from(least))];
+            let mut quiet = off.clone();
+            quiet.extend(least);
+            let (with, without) = (run_on(chart, tf, &least, &series, f64::INFINITY), run_on(chart, tf, &quiet, &series, f64::INFINITY));
+            let said = |o: &Output| o.labels.iter().filter(|l| l.text.contains("div")).map(|l| (l.x as usize, l.text.clone())).collect::<Vec<_>>();
+            assert_eq!(said(&with), said(&without), "{tf}");
+            for which in 0..8 {
+                assert_eq!(alerted(&with, which), alerted(&without, which), "{tf} alert {which} at {least:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_flip_price_with_no_answer_is_a_dash() {
+    let mut made = fixture();
+    let n = made.time.len();
+    // A jump no usual candle explains, on the candle before the forming one.
+    made.high[n - 2] *= 40.0;
+    made.close[n - 2] *= 40.0;
+    let out = run_on(&made, "1h", &[], &[], f64::INFINITY);
+    let cells = &out.table.as_ref().expect("a panel").cells;
+    assert!(cells.iter().all(|c| !c.text.contains("NaN")), "{:?}", cells.iter().map(|c| &c.text).collect::<Vec<_>>());
+    assert!(panel(&out).iter().any(|r| r.len() > 1 && r[0] == "1h" && r[1].ends_with('—')), "{:?}", panel(&out));
+}
+
+#[test]
+fn the_panel_says_which_rules_are_its_own() {
+    let rows = panel(&ran(&[], &[]));
+    let text = rows.concat().join(" ");
+    assert!(text.contains("own rules") && text.contains("not tested for profit"), "{text}");
+    assert!(rows.len() <= 16);
+}
+
+#[test]
+fn the_longer_timeframes_wave_turning_counts_a_point() {
+    let long = swinging(3_000, HOUR);
+    // Four-hour candles of their own, not folded from the hourly ones: folded, the longer
+    // wave still runs the old way when a divergence is confirmed, and the point never comes.
+    let four = swinging(1_000, 4.0 * HOUR);
+    // Where 4h is not to be had, no divergence gets its point: with it, some do.
+    let counts = |series: &[FrameBars]| -> Vec<usize> {
+        (1..=6)
+            .map(|least| {
+                let set = [("multiMin", 1.0), ("multiScore", f64::from(least)), ("div15m", 0.0), ("div1h", 0.0), ("div4h", 0.0)];
+                let out = run_on(&long, "1h", &set, series, f64::INFINITY);
+                alerted(&out, 6).len() + alerted(&out, 7).len()
+            })
+            .collect()
+    };
+    assert_ne!(counts(&[four.frame("4h")]), counts(&[]));
+}
+
+#[test]
+fn the_longer_timeframe_is_read_for_the_stars_with_its_rail_off() {
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h", "showPanel"].iter().map(|n| (*n, 0.0)).collect();
+    let frames = ran(&off, &[]).frames;
+    assert!(frames.contains(&"4h".to_string()), "{frames:?}");
 }
