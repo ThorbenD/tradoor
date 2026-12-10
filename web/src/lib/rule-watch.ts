@@ -110,8 +110,13 @@ async function look(a: Alert, market: string, w: Watch): Promise<void> {
     // A script's module is loaded only for a script alert.
     const r = a.script
       ? await import('./script-check').then((m) => m.checkScript(a.script!.source, a.script!.inputs, market, a.timeframe!, LOOKBACK))
-      : { ...(await checkRule(a.rule!, market, a.timeframe!, LOOKBACK)), said: null };
+      : { ...(await checkRule(a.rule!, market, a.timeframe!, LOOKBACK)), said: null, late: false };
     const now = Date.now();
+    // A timeframe's bar not in yet: the close is weighed once it is, soon, while it is fresh.
+    if (r.late && r.closed !== null && now < r.closed + r.barMs + RETRY_FOR_MS) {
+      w.due = now + RETRY_MS;
+      return;
+    }
     if (r.closed === null || r.close === null) {
       w.due = now + SLOW_MS;
       return;
