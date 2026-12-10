@@ -98,11 +98,18 @@ pub fn kline_source(venue: Venue) -> Option<KlineSource> {
     })
 }
 
+/// Markets whose exchange name no rule gives.
+const NAMED: [(Venue, &str, &str); 1] = [(Venue::HyperliquidPerp, "GOLDUSD", "xyz:GOLD")];
+
 /// The exchange's own name for one of its markets from tradoor's (`BTCUSDT`),
 /// for the coin markets whose quote is plain: `BTC-USDT-SWAP` at OKX, `BTC-USDT`
 /// at BingX, `BTC` at Hyperliquid. Others keep tradoor's; a market named
 /// otherwise is given its name by hand (`tradoor-backfill --native`).
 pub fn native_name(venue: Venue, symbol: &str) -> String {
+    // A deployer's market at Hyperliquid is named with its deployer.
+    if let Some((_, _, name)) = NAMED.iter().find(|(v, s, _)| *v == venue && *s == symbol) {
+        return name.to_string();
+    }
     let split = ["USDT", "USDC", "USD"].iter().find_map(|q| symbol.strip_suffix(q).filter(|b| !b.is_empty()).map(|b| (b, *q)));
     match (venue, split) {
         (Venue::OkxPerp, Some((base, quote))) => format!("{base}-{quote}-SWAP"),
@@ -143,5 +150,6 @@ mod tests {
         assert_eq!(native_name(Venue::OkxSpot, "SOLUSDT"), "SOL-USDT");
         assert_eq!(native_name(Venue::BitgetPerp, "BTCUSDT"), "BTCUSDT");
         assert_eq!(native_name(Venue::HyperliquidPerp, "HYPEUSD"), "HYPE");
+        assert_eq!(native_name(Venue::HyperliquidPerp, "GOLDUSD"), "xyz:GOLD");
     }
 }
