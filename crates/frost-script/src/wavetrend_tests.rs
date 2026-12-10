@@ -931,3 +931,91 @@ fn everything_on_keeps_under_the_shape_limits() {
     let out = run_on(&long, "1m", &all, &series, f64::INFINITY);
     assert!(out.lines.len() < 500 && out.labels.len() < 500, "{} lines, {} labels", out.lines.len(), out.labels.len());
 }
+
+const STANDARD: f64 = 0.0;
+const MINIMAL: f64 = 1.0;
+const MOBILE: f64 = 2.0;
+const SYMBOLS: f64 = 3.0;
+
+fn view(style: f64) -> Vec<Vec<String>> {
+    panel(&ran(&[("panelStyle", style)], &[]))
+}
+
+fn row_of(rows: &[Vec<String>], tf: &str) -> Vec<String> {
+    rows.iter().find(|r| r[0] == tf).unwrap_or_else(|| panic!("no row {tf}: {rows:?}")).clone()
+}
+
+#[test]
+fn each_panel_view_shows_its_own_cells() {
+    let full = view(STANDARD);
+    let (head, h1) = (full[0].clone(), row_of(&full, "1h"));
+    let arrow: String = h1[1].chars().take(1).collect();
+
+    let minimal = view(MINIMAL);
+    assert_eq!(minimal[0], [format!("{} *", head[0]), head[1].clone()]);
+    assert_eq!(row_of(&minimal, "1h"), ["1h".to_string(), arrow.clone(), h1[3].clone()]);
+    assert_eq!(minimal.len(), 7, "a header and six rows: no titles, no aid");
+
+    let mobile = view(MOBILE);
+    assert_eq!(row_of(&mobile, "1h"), ["1h".to_string(), format!("{} {}", h1[1], h1[3]).trim().to_string()]);
+    assert_eq!(mobile.len(), 7);
+
+    let symbols = view(SYMBOLS);
+    assert!(symbols[0][0].starts_with("D ") && symbols[0][0].ends_with('*') && symbols[0][1].starts_with("S "), "{:?}", symbols[0]);
+    assert!(symbols.concat().iter().all(|c| !c.contains("LONG") && !c.contains("SHORT") && !c.contains("WAIT")), "no words: {symbols:?}");
+    assert_eq!(row_of(&symbols, "1h"), ["1h".to_string(), arrow, h1[3].clone()]);
+}
+
+#[test]
+fn each_part_of_the_standard_panel_can_be_left_out() {
+    let full = view(STANDARD);
+    let without = |name: &str| panel(&ran(&[(name, 0.0)], &[]));
+    let (h1, text) = (row_of(&full, "1h"), |rows: &[Vec<String>]| rows.concat().join(" "));
+    assert!(!text(&without("panelHeader")).contains("Day "));
+    assert_eq!(without("panelHeader")[0], ["TF", "Trend", "Timing", "Signals"]);
+    assert!(!text(&without("panelTitles")).contains("Signals"));
+    assert_eq!(row_of(&without("panelFlip"), "1h")[1], h1[1].chars().take(1).collect::<String>());
+    assert_eq!(without("panelTiming")[1], ["TF", "Trend", "Signals"]);
+    assert_eq!(row_of(&without("panelTiming"), "1h"), [h1[0].clone(), h1[1].clone(), h1[3].clone()]);
+    assert_eq!(without("panelSignals")[1], ["TF", "Trend", "Timing"]);
+    assert!(!text(&without("panelAid")).contains("wave/signal"));
+    for name in ["panelHeader", "panelTitles", "panelFlip", "panelTiming", "panelSignals", "panelAid"] {
+        assert!(text(&without(name)).contains("not tested for profit"), "{name}: the warning stays");
+        assert!(without(name).len() <= 16);
+    }
+}
+
+#[test]
+fn the_stars_can_be_left_out_of_the_panel() {
+    let made = fixture();
+    let starred = |n: usize, set: &[(&str, f64)]| {
+        let cut = made.first(n);
+        let mut with = vec![("signalAge", 100.0)];
+        with.extend_from_slice(set);
+        let out = run_on(&cut, "1h", &with, &[], cut.time[n - 1] + HOUR);
+        panel(&out).iter().filter(|r| r[0] == "1h").any(|r| r.iter().any(|c| c.contains('★') || c.contains('☆')))
+    };
+    let n = (400..made.time.len()).find(|&n| starred(n, &[])).expect("a starred divergence at some bar");
+    assert!(!starred(n, &[("panelStars", 0.0)]));
+}
+
+#[test]
+fn every_view_fits_with_all_rows_and_with_none_left_on_a_daily_chart() {
+    let days = swinging(900, 24.0 * HOUR);
+    for style in [STANDARD, MINIMAL, MOBILE, SYMBOLS] {
+        let all = ran(&[("panelStyle", style), ("rowA", 1.0), ("rowB", 1.0)], &[]);
+        let cells = &all.table.as_ref().expect("a panel").cells;
+        assert!(cells.iter().all(|c| c.col < 4 && c.row < 16));
+        let few = [("panelStyle", style), ("row1w", 0.0), ("row4h", 0.0), ("row15m", 0.0), ("row5m", 0.0)];
+        let out = run_on(&days, "1d", &few, &[], f64::INFINITY);
+        let rows = panel(&out);
+        assert!(rows.iter().all(|r| !r.is_empty()), "no gaps: {rows:?}");
+        assert!(rows.concat().iter().all(|c| !c.contains("NaN")), "{rows:?}");
+    }
+}
+
+#[test]
+fn the_panels_text_takes_a_size() {
+    assert_eq!(ran(&[], &[]).table.expect("a panel").size, Some(1));
+    assert_eq!(ran(&[("panelSize", 2.0)], &[]).table.expect("a panel").size, Some(2));
+}
