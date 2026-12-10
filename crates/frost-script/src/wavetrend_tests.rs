@@ -491,3 +491,53 @@ fn a_coin_with_no_spot_market_draws_the_rest() {
     assert!(values(&out, "Strip").iter().all(|v| v.is_nan()) && values(&out, "Spot - Perp").iter().all(|v| v.is_nan()));
     assert_eq!(dots(&out, &fixture()).len(), 7);
 }
+
+#[test]
+fn settings_and_plots_fit_the_limits() {
+    let d = describe(SOURCE).unwrap_or_else(|e| panic!("{e}"));
+    assert!(d.inputs.len() <= MAX_INPUTS && d.plots.len() <= MAX_PLOTS && SOURCE.len() <= MAX_SOURCE, "{} settings, {} plots, {} characters", d.inputs.len(), d.plots.len(), SOURCE.len());
+}
+
+/// `n` bars `every` ms long ending where the fixture ends, swinging.
+fn swinging(n: usize, every: f64) -> Made {
+    let end = nov(13, 10);
+    let mut out = Made::default();
+    for i in 0..n {
+        let x = i as f64;
+        let c = 60_000.0 + 900.0 * (x / 17.0).sin() + 300.0 * (x / 5.0).sin() + 120.0 * (x / 2.3).sin();
+        let o = c - 40.0 * (x / 3.0).cos();
+        out.push([end - (n - i) as f64 * every, o, o.max(c) + 60.0, o.min(c) - 60.0, c, 100.0 + (x % 29.0) * 7.0, 55.0]);
+    }
+    out
+}
+
+#[test]
+fn everything_on_over_60_000_bars_stays_within_the_steps() {
+    let made = swinging(60_000, HOUR);
+    let frames: Vec<(&str, Made)> = [("5m", 300_000.0), ("15m", 900_000.0), ("4h", 14_400_000.0), ("1d", 86_400_000.0), ("1w", 604_800_000.0), ("30m", 1_800_000.0), ("2h", 7_200_000.0)].into_iter().map(|(tf, every)| (tf, swinging(5_000, every))).collect();
+    let series: Vec<FrameBars> = frames.iter().map(|(tf, m)| m.frame(tf)).collect();
+    // Every box ticked.
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let all: Vec<f64> = inputs.iter().map(|i| if i.kind == InputKind::Bool { 1.0 } else { i.value }).collect();
+    let out = run_frames(SOURCE, &all, &made.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &series }, 1).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.table.is_some() && !out.lines.is_empty());
+}
+
+#[test]
+fn no_value_changes_when_more_bars_arrive() {
+    let made = fixture();
+    let four = fold(&made, 4.0);
+    let quiet = [("showPreview", 0.0), ("divPreview", 0.0)];
+    let whole = ran(&quiet, &[four.frame("4h")]);
+    for n in (600..made.time.len()).step_by(97) {
+        let cut = made.first(n);
+        let h4 = fold(&cut, 4.0);
+        let then = run_on(&cut, "1h", &quiet, &[h4.frame("4h")], cut.time[n - 1] + HOUR);
+        for (a, b) in then.plots.iter().zip(&whole.plots) {
+            // The cut run's own last bar is its forming one: dots wait there for the close.
+            for i in 0..n - 1 {
+                assert!(a.values[i] == b.values[i] || (a.values[i].is_nan() && b.values[i].is_nan()), "{} at bar {i} of {n}: {} became {}", a.title, a.values[i], b.values[i]);
+            }
+        }
+    }
+}

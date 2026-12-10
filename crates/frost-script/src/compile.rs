@@ -575,6 +575,9 @@ pub struct Program {
     pub table: (u8, u8),
     /// The table on the candles, from a script with a pane of its own.
     pub table_on_price: bool,
+    /// `history(…)`: the newest chart bars it is worked out over, and the newest of each timeframe.
+    pub history: Option<usize>,
+    pub frame_history: Option<usize>,
     /// Whether it draws shapes, shades the background, colours candles, or fills a table.
     pub draws: bool,
     /// `overlay(height, gap)`: drawn in the candle pane along its foot, this share of it tall, the candles kept the other share above it.
@@ -1343,6 +1346,24 @@ impl<'a> Compiler<'a> {
             return Ok(self.draw(node, name, args, named)?.into_iter().collect());
         }
         // Where the table stands, from a text: table("top right"), or a choice setting's.
+        // `history(chart, timeframes)`: the newest bars the script is worked out over.
+        if name == "history" && !self.functions.iter().any(|f| f.name == *name) {
+            let wrong = || Error::at(node.at, "history(bars) or history(bars, timeframe bars), once at the top level: whole numbers from 1");
+            if !top || !self.frames.is_empty() || !named.is_empty() || args.is_empty() || args.len() > 2 {
+                return Err(wrong());
+            }
+            for (k, arg) in args.iter().enumerate() {
+                let e = self.num(arg, true)?;
+                let n = constant(&e).filter(|v| v.is_finite() && *v >= 1.0).ok_or_else(wrong)?;
+                let n = n.min(1e9) as usize;
+                if k == 0 {
+                    self.program.history = Some(n);
+                } else {
+                    self.program.frame_history = Some(n);
+                }
+            }
+            return Ok(Vec::new());
+        }
         if name == "table" {
             let words = match args.as_slice() {
                 [pos] => title_of(pos, self),

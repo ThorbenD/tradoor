@@ -7,6 +7,9 @@
 // 53 or -53. Written anew for tradoor.
 pane own
 title("WaveTrend MTF")
+// Worked out over the newest 6000 candles, and 2000 of each other timeframe, so
+// that everything switched on stays within what a script may take.
+history(6000, 2000)
 
 input showWave = true "Wave"
 input showMfi = true "Money flow (MFI) area"

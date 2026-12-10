@@ -617,6 +617,8 @@ struct Machine<'a> {
     read: Vec<bool>,
     /// What each `timeframe(…)` call gave.
     frames: Vec<Read>,
+    /// The first bar run: past 0 where the script asks for less history.
+    from: usize,
 }
 
 /// The bar length of `bars`: the commonest gap among the first ones.
@@ -672,6 +674,7 @@ impl<'a> Machine<'a> {
             wanted: Vec::new(),
             read: vec![false; bars.others.len()],
             frames: Vec::new(),
+            from: 0,
         }
     }
 
@@ -718,6 +721,7 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
     let chart = ChartTimeframe::parse(frames.chart);
     let interval = interval_of(bars);
     let mut done = Vec::with_capacity(p.frames.len());
+    let most = p.frame_history.map_or(MAX_FRAME_BARS, |n| n.min(MAX_FRAME_BARS));
     for call in &p.frames {
         if call.timeframe.is_empty() {
             done.push(Read { values: vec![Vec::new(); call.gives.len()], at: vec![None; bars.len()] });
@@ -736,11 +740,15 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
                 if [s.open.len(), s.high.len(), s.low.len(), s.close.len(), s.volume.len()].iter().any(|l| *l != n) {
                     return Err(Error::whole("the bars' columns differ in length"));
                 }
-                let from = n.saturating_sub(MAX_FRAME_BARS);
+                let from = n.saturating_sub(most);
                 let cut = |c: &'_ [f64]| -> std::ops::Range<usize> { from.min(c.len())..c.len() };
                 Bars { time: &s.time[cut(s.time)], open: &s.open[cut(s.open)], high: &s.high[cut(s.high)], low: &s.low[cut(s.low)], close: &s.close[cut(s.close)], volume: &s.volume[cut(s.volume)], buy: &s.buy[cut(s.buy)], others: &[] }
             }
-            None if own => Bars { time: bars.time, open: bars.open, high: bars.high, low: bars.low, close: bars.close, volume: bars.volume, buy: bars.buy, others: &[] },
+            None if own => {
+                let from = bars.len().saturating_sub(p.frame_history.unwrap_or(usize::MAX));
+                let cut = |c: &'_ [f64]| -> std::ops::Range<usize> { from.min(c.len())..c.len() };
+                Bars { time: &bars.time[cut(bars.time)], open: &bars.open[cut(bars.open)], high: &bars.high[cut(bars.high)], low: &bars.low[cut(bars.low)], close: &bars.close[cut(bars.close)], volume: &bars.volume[cut(bars.volume)], buy: &bars.buy[cut(bars.buy)], others: &[] }
+            }
             None => Bars { time: &[], open: &[], high: &[], low: &[], close: &[], volume: &[], buy: &[], others: &[] },
         };
         let mut m = Machine::new(&call.program, &theirs, decimals, tf.approx_ms() as f64, None, limit);
@@ -758,7 +766,8 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
         *steps = m.steps;
         // The chart's own bars read themselves, the forming one with them, as a direct call would.
         let (at, late) = if own {
-            ((0..bars.len()).map(Some).collect(), false)
+            let skipped = bars.len() - theirs.len();
+            ((0..bars.len()).map(|i| i.checked_sub(skipped)).collect(), false)
         } else {
             frames::rows(bars.time, chart, interval, theirs.time, tf, frames.now, call.forming && frames.forming)
         };
@@ -780,7 +789,9 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: 
     let mut m = Machine::new(p, bars, decimals, interval_of(bars), broker, limit);
     m.steps = steps;
     m.frames = read;
-    for i in 0..n {
+    // A strategy is filled over every bar, whatever history the script asks for.
+    m.from = if m.broker.is_some() { 0 } else { n.saturating_sub(p.history.unwrap_or(usize::MAX)) };
+    for i in m.from..n {
         m.bar(p, i)?;
     }
     let plots = p
@@ -1103,7 +1114,7 @@ impl Machine<'_> {
             Series::DayOfWeek => f64::from(weekday(t()) + 1),
             Series::DayOfMonth => f64::from(civil(t()).day),
             Series::MonthOfYear => f64::from(civil(t()).month0 + 1),
-            Series::IsFirst => flag(i == 0),
+            Series::IsFirst => flag(i == self.from),
             Series::IsLast => flag(i + 1 == self.n),
             Series::LastBar => self.n as f64 - 1.0,
             Series::Interval => self.interval,
