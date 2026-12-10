@@ -12,7 +12,8 @@ use std::rc::Rc;
 use crate::compile::{math, Ex, Field, Fmt, Keep, ListOp, Order, Program, Ret, Run, Series, ShapeOp, Target, Tx};
 use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
-use crate::{Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
+use tradoor_core::ChartTimeframe;
+use crate::{frames, Frames, MAX_FRAME_BARS, Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
 use tradoor_core::num::Within;
 use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
@@ -614,6 +615,8 @@ struct Machine<'a> {
     wanted: Vec<Rc<str>>,
     /// Which of the markets given it read.
     read: Vec<bool>,
+    /// What each `timeframe(…)` call gave.
+    frames: Vec<Read>,
 }
 
 /// The bar length of `bars`: the commonest gap among the first ones.
@@ -624,78 +627,152 @@ pub fn interval_of(bars: &Bars) -> f64 {
 }
 
 /// Run, ending with an error past `limit` steps (at most `MAX_STEPS`).
-pub fn run(p: &Program, bars: &Bars, decimals: u8, limit: u64) -> Result<Output, Error> {
-    run_with(p, bars, decimals, None, limit).map(|(out, _)| out)
+pub fn run(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64) -> Result<Output, Error> {
+    run_with(p, bars, frames, decimals, None, limit).map(|(out, _)| out)
 }
 
-/// Run as a strategy: its orders filled by `broker` as the bars go by.
-pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Option<Broker<'a>>, limit: u64) -> Result<(Output, Option<Report>), Error> {
-    let limit = limit.min(MAX_STEPS);
-    let n = bars.len();
-    let interval = interval_of(bars);
-    let empty: Rc<str> = Rc::from("");
-    let mut m = Machine {
-        bars,
-        n,
-        i: 0,
-        decimals,
-        interval,
-        nums: vec![NA; p.nums],
-        texts: vec![empty.clone(); p.texts],
-        started: vec![false; p.nums],
-        started_texts: vec![false; p.texts],
-        past: vec![VecDeque::new(); p.nums],
-        states: p.sites.iter().map(|k| State::new(*k)).collect(),
-        steps: 0,
-        limit,
-        alerts: vec![None; p.alerts.len()],
-        plots: vec![vec![NA; n]; p.plots.len()],
-        plot_colors: p.plots.iter().map(|s| s.per_bar.then(|| vec![0; n])).collect(),
-        candles: p.candles.as_ref().map(|_| vec![[NA; 4]; n]),
-        candle_paint: [0, 1, 2].map(|k| p.candles.as_ref().filter(|c| c.given[k]).map(|_| vec![0; n])),
-        marks: vec![vec![false; n]; p.marks.len()],
-        backgrounds: vec![vec![0; n]; p.backgrounds],
-        bar_colors: p.bar_colors.then(|| vec![0; n]),
-        lists: vec![VecDeque::new(); p.lists],
-        shapes: Shapes::default(),
-        cells: Vec::new(),
-        empty,
-        broker,
-        signals: Signals::default(),
-        wanted: Vec::new(),
-        read: vec![false; bars.others.len()],
-    };
-    for i in 0..n {
-        m.i = i;
-        if let Some(b) = &mut m.broker {
+/// What a `timeframe(…)` call gave on each of its bars, and which of them each chart bar reads.
+struct Read {
+    values: Vec<Vec<f64>>,
+    at: Vec<Option<usize>>,
+}
+
+impl<'a> Machine<'a> {
+    fn new(p: &Program, bars: &'a Bars<'a>, decimals: u8, interval: f64, broker: Option<Broker<'a>>, limit: u64) -> Self {
+        let n = bars.len();
+        let empty: Rc<str> = Rc::from("");
+        Machine {
+            bars,
+            n,
+            i: 0,
+            decimals,
+            interval,
+            nums: vec![NA; p.nums],
+            texts: vec![empty.clone(); p.texts],
+            started: vec![false; p.nums],
+            started_texts: vec![false; p.texts],
+            past: vec![VecDeque::new(); p.nums],
+            states: p.sites.iter().map(|k| State::new(*k)).collect(),
+            steps: 0,
+            limit,
+            alerts: vec![None; p.alerts.len()],
+            plots: vec![vec![NA; n]; p.plots.len()],
+            plot_colors: p.plots.iter().map(|s| s.per_bar.then(|| vec![0; n])).collect(),
+            candles: p.candles.as_ref().map(|_| vec![[NA; 4]; n]),
+            candle_paint: [0, 1, 2].map(|k| p.candles.as_ref().filter(|c| c.given[k]).map(|_| vec![0; n])),
+            marks: vec![vec![false; n]; p.marks.len()],
+            backgrounds: vec![vec![0; n]; p.backgrounds],
+            bar_colors: p.bar_colors.then(|| vec![0; n]),
+            lists: vec![VecDeque::new(); p.lists],
+            shapes: Shapes::default(),
+            cells: Vec::new(),
+            empty,
+            broker,
+            signals: Signals::default(),
+            wanted: Vec::new(),
+            read: vec![false; bars.others.len()],
+            frames: Vec::new(),
+        }
+    }
+
+    /// The script's lines run on bar `i`, and what it keeps of it kept.
+    fn bar(&mut self, p: &Program, i: usize) -> Result<(), Error> {
+        let bars = self.bars;
+        self.i = i;
+        if let Some(b) = &mut self.broker {
             b.open_bar(i, bars);
         }
-        m.signals = Signals::default();
+        self.signals = Signals::default();
         for (slot, kept) in p.kept.iter().enumerate() {
             if !kept {
-                m.nums[slot] = NA;
+                self.nums[slot] = NA;
             }
         }
         for (slot, kept) in p.kept_texts.iter().enumerate() {
             if !kept {
-                m.texts[slot] = m.empty.clone();
+                self.texts[slot] = self.empty.clone();
             }
         }
-        m.lines(&p.body)?;
-        let signals = m.signals;
-        if let Some(b) = &mut m.broker {
+        self.lines(&p.body)?;
+        let signals = self.signals;
+        if let Some(b) = &mut self.broker {
             b.close_bar(i, bars, signals);
         }
-        m.count(p.kept_back, None)?;
+        self.count(p.kept_back, None)?;
         for (slot, &deep) in p.remembered.iter().enumerate() {
             if deep > 0 {
-                let past = &mut m.past[slot];
-                past.push_back(m.nums[slot]);
+                let past = &mut self.past[slot];
+                past.push_back(self.nums[slot]);
                 if past.len() > deep {
                     past.pop_front();
                 }
             }
         }
+        Ok(())
+    }
+}
+
+/// Each `timeframe(…)` call run over its bars, once, before the chart's: its function sees
+/// nothing of the chart, so its values stand whichever bar asks. The steps taken count on.
+fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64, steps: &mut u64, out: &mut (Vec<String>, Vec<String>)) -> Result<Vec<Read>, Error> {
+    let chart = ChartTimeframe::parse(frames.chart);
+    let interval = interval_of(bars);
+    let mut done = Vec::with_capacity(p.frames.len());
+    for call in &p.frames {
+        // Parsed when the script was compiled.
+        let Some(tf) = ChartTimeframe::parse(&call.timeframe) else { return Err(Error::whole("not a timeframe")) };
+        let given = frames.series.iter().find(|s| ChartTimeframe::parse(s.timeframe) == Some(tf));
+        let own = given.is_none() && chart == Some(tf);
+        if !own && !out.0.contains(&call.timeframe) {
+            out.0.push(call.timeframe.clone());
+        }
+        let theirs = match given {
+            Some(s) => {
+                let n = s.time.len();
+                if [s.open.len(), s.high.len(), s.low.len(), s.close.len(), s.volume.len()].iter().any(|l| *l != n) {
+                    return Err(Error::whole("the bars' columns differ in length"));
+                }
+                let from = n.saturating_sub(MAX_FRAME_BARS);
+                let cut = |c: &'_ [f64]| -> std::ops::Range<usize> { from.min(c.len())..c.len() };
+                Bars { time: &s.time[cut(s.time)], open: &s.open[cut(s.open)], high: &s.high[cut(s.high)], low: &s.low[cut(s.low)], close: &s.close[cut(s.close)], volume: &s.volume[cut(s.volume)], buy: &s.buy[cut(s.buy)], others: &[] }
+            }
+            None if own => Bars { time: bars.time, open: bars.open, high: bars.high, low: bars.low, close: bars.close, volume: bars.volume, buy: bars.buy, others: &[] },
+            None => Bars { time: &[], open: &[], high: &[], low: &[], close: &[], volume: &[], buy: &[], others: &[] },
+        };
+        let mut m = Machine::new(&call.program, &theirs, decimals, tf.approx_ms() as f64, None, limit);
+        m.steps = *steps;
+        let mut values = vec![Vec::with_capacity(theirs.len()); call.gives.len()];
+        for i in 0..theirs.len() {
+            m.bar(&call.program, i)?;
+            for (column, &slot) in values.iter_mut().zip(&call.gives) {
+                column.push(m.nums[slot]);
+            }
+        }
+        if !m.wanted.is_empty() {
+            return Err(Error::whole("another market is not used inside timeframe(…)"));
+        }
+        *steps = m.steps;
+        let (at, late) = frames::closed(bars.time, chart, interval, theirs.time, tf, frames.now);
+        if late && !out.1.contains(&call.timeframe) {
+            out.1.push(call.timeframe.clone());
+        }
+        done.push(Read { values, at });
+    }
+    Ok(done)
+}
+
+/// Run as a strategy: its orders filled by `broker` as the bars go by.
+pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: u8, broker: Option<Broker<'a>>, limit: u64) -> Result<(Output, Option<Report>), Error> {
+    let limit = limit.min(MAX_STEPS);
+    let n = bars.len();
+    let mut steps = 0;
+    let mut asked = (Vec::new(), Vec::new());
+    let read = read_frames(p, bars, frames, decimals, limit, &mut steps, &mut asked)?;
+    let mut m = Machine::new(p, bars, decimals, interval_of(bars), broker, limit);
+    m.steps = steps;
+    m.frames = read;
+    for i in 0..n {
+        m.bar(p, i)?;
     }
     let plots = p
         .plots
@@ -714,7 +791,7 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Optio
     let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells });
     let report = m.broker.map(|b| b.finish(bars));
-    Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect() }, report))
+    Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1 }, report))
 }
 
 /// `v` as a text: a whole number bare, else up to eight decimals with no zeros left over.
@@ -1098,6 +1175,10 @@ impl Machine<'_> {
                     return Ok(NA);
                 }
                 (times.partition_point(|x| *x <= t) - 1) as f64
+            }
+            Ex::Frame(call, value) => {
+                let read = &self.frames[*call];
+                read.at.get(self.i).copied().flatten().map_or(NA, |j| read.values[*value][j])
             }
             Ex::Of(field, market) => {
                 let market = self.tx(market)?;
