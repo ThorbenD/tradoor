@@ -16,6 +16,15 @@ input showLong = true "Long dots"
 input showShort = true "Short dots"
 input showStrong = true "Larger dots when confirmed"
 input showPreview = true "Hollow dot while the bar forms"
+input showDiv = true "Divergences"
+input divOnPrice = true "Divergence lines on the candles"
+input divOnWave = true "Divergence lines in the pane"
+input divLabels = true "Name them (Bull div / Bear div)"
+input divPreview = true "Dotted line while one forms"
+input divKeep = true "Keep past divergences"
+input divWidth = 2 min 1 max 6 "Divergence line width"
+input divOpacity = 0 min 0 max 90 "Divergence line transparency"
+input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Divergence line style"
 input rail15m = true "15m signals on the rails"
 input rail1h = true "1h signals on the rails"
 input rail4h = true "4h signals on the rails"
@@ -95,6 +104,77 @@ if mfiFrom4h {
   shownArea = fourHour
 }
 
+// ---------- divergences ----------
+// Our definition: a pivot is the wave's highest (lowest) of two bars either side.
+// A bear divergence joins two pivot highs at 45 or above, 60 bars apart at most,
+// where price made the higher high and the wave the lower one; a bull one is
+// mirrored at -45 and below.
+
+// Our definition: how much speaks for the turn, a point each: the second pivot
+// and the first past 53, the MFI area turning with it, RSI past 60 (40), the
+// next longer timeframe's wave already on that side, and heavy volume.
+fn turnScore(bear, second, first, areaAt, areaAfter, rsiAt, longer, heavy) {
+  side = bear ? -1 : 1
+  n = abs(second) >= 53 ? 1 : 0
+  n = n + (abs(first) >= 53 ? 1 : 0)
+  n = n + (side * (areaAfter - areaAt) > 0 ? 1 : 0)
+  n = n + ((bear ? rsiAt > 60 : rsiAt < 40) ? 1 : 0)
+  n = n + (side * longer > 0 ? 1 : 0)
+  return n + (heavy ? 1 : 0)
+}
+
+// On the bar that confirms a pivot: 1 + its score where it diverges (0 where
+// not) and the first pivot's time, wave and price; the second pivot's wave; and
+// the latest pivot kept, for the preview.
+fn divSide(bear, wt, area, r, volBase, longer) {
+  state lastW = na
+  state lastP = na
+  state lastT = na
+  state lastBar = na
+  side = bear ? 1 : -1
+  pivot = bear ? pivothigh(wt, 2, 2) : pivotlow(wt, 2, 2)
+  price = bear ? high : low
+  code = 0
+  t1 = na
+  w1 = na
+  p1 = na
+  if not isna(pivot) and side * pivot >= 45 {
+    p = price[2]
+    if not isna(lastBar) and bar - 2 - lastBar <= 60 and side * p > side * lastP and side * pivot < side * lastW {
+      code = 1 + turnScore(bear, pivot, lastW, area[2], area[1], r[2], longer, volume[2] > volBase[2])
+      t1 = lastT
+      w1 = lastW
+      p1 = lastP
+    }
+    lastW = pivot
+    lastP = p
+    lastT = time[2]
+    lastBar = bar - 2
+  }
+  return code, t1, w1, p1, pivot, lastT, lastW, lastP
+}
+
+// A pivot not yet confirmed, at this bar or the one before: how many bars back, or -1.
+fn forming(bear, wt) {
+  side = bear ? 1 : -1
+  v = side * wt
+  now = v > v[1] and v > v[2]
+  before = v[1] > v[2] and v[1] > v[3] and v[1] > v
+  return now ? 0 : before ? 1 : -1
+}
+
+fn divLine(x1, y1, x2, y2, ink, onPrice) {
+  id = na
+  if divStyle == "Dashed" {
+    id = line(x1, y1, x2, y2, color = ink, width = divWidth, style = dashed, on_price = onPrice)
+  } else if divStyle == "Dotted" {
+    id = line(x1, y1, x2, y2, color = ink, width = divWidth, style = dotted, on_price = onPrice)
+  } else {
+    id = line(x1, y1, x2, y2, color = ink, width = divWidth, on_price = onPrice)
+  }
+  return id
+}
+
 // ---------- the pane ----------
 plot(0, "Zero", color = na)
 plot(showWave ? wt : na, "WaveTrend", colWave, 2)
@@ -152,7 +232,77 @@ plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -98 : 98) : na, "1d strong", col1
 plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na, "1w", col1w, 2.5, dots)
 plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots)
 
+// A confirmed divergence drawn, in the pane and on the candles, the oldest let go.
+fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
+  state inPane = list()
+  state onChart = list()
+  state names = list()
+  if code > 0 and showDiv and bar > lastbar - 6000 {
+    x1 = barat(t1)
+    x2 = bar - 2
+    most = divKeep ? 60 : 1
+    faded = alpha(ink, (100 - divOpacity) / 100)
+    stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
+    if divOnWave {
+      inPane.push(divLine(x1, w1, x2, w2, faded, false))
+      if inPane.size() > most {
+        delete(inPane.shift())
+      }
+    }
+    if divOnPrice {
+      onChart.push(divLine(x1, p1, x2, p2, faded, true))
+      if onChart.size() > most {
+        delete(onChart.shift())
+      }
+    }
+    if divLabels and (divOnPrice or divOnWave) {
+      if divOnPrice {
+        names.push(label(x2, p2, name + stars, textcolor = ink, place = bearish ? above : below, size = small, box = false, on_price = true))
+      } else {
+        names.push(label(x2, w2, name + stars, textcolor = ink, place = bearish ? above : below, size = small, box = false))
+      }
+      if names.size() > most {
+        delete(names.shift())
+      }
+    }
+  }
+}
+
+// The preview on the forming bar: dotted, from the latest pivot to the one forming.
+fn drawForming(bear, back, wt, lastT, lastW, lastP, ink) {
+  if islast and showDiv and divPreview and back >= 0 {
+    side = bear ? 1 : -1
+    w2 = back == 0 ? wt : wt[1]
+    p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
+    x1 = barat(lastT)
+    x2 = bar - back
+    if side * w2 >= 45 and x2 - x1 <= 60 and x2 - x1 > 2 and side * p2 > side * lastP and side * w2 < side * lastW {
+      if divOnWave {
+        line(x1, lastW, x2, w2, color = ink, width = divWidth, style = dotted)
+      }
+      if divOnPrice {
+        line(x1, lastP, x2, p2, color = ink, width = divWidth, style = dotted, on_price = true)
+      }
+    }
+  }
+}
+
+// Our definition: the next longer timeframe whose wave counts towards a turn.
+longer = interval < 900000 ? side15 : interval < 3600000 ? side1h : interval < 14400000 ? side4h : interval < 86400000 ? side1d : side1w
+strength = rsi(close, 14)
+volBase = sma(volume, 20)
+bearCode, bearT, bearW, bearP, bearPivot, bearLastT, bearLastW, bearLastP = divSide(true, wt, area, strength, volBase, longer)
+bullCode, bullT, bullW, bullP, bullPivot, bullLastT, bullLastW, bullLastP = divSide(false, wt, area, strength, volBase, longer)
+drawDiv(bearCode, bearT, bearW, bearP, bearPivot, high[2], colShort, "Bear div", true)
+drawDiv(bullCode, bullT, bullW, bullP, bullPivot, low[2], colLong, "Bull div", false)
+bearBack = forming(true, wt)
+bullBack = forming(false, wt)
+drawForming(true, bearBack, wt, bearLastT, bearLastW, bearLastP, colShort)
+drawForming(false, bullBack, wt, bullLastT, bullLastW, bullLastP, colLong)
+
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
 alert(dot == 2 and showLong, "Strong long dot")
 alert(dot == -2 and showShort, "Strong short dot")
+alert(bullCode > 0, "Bullish divergence")
+alert(bearCode > 0, "Bearish divergence")
