@@ -208,6 +208,8 @@ async fn main() -> anyhow::Result<()> {
         libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
     }
     tracing_subscriber::fmt().with_target(false).init();
+    // This process's share of every exchange's allowance: see tradoor_limits.
+    tradoor_limits::init(tradoor_limits::Role::Server);
     let cli = Cli::parse();
     match &cli.command {
         Some(Command::ImportHistory(ImportStep::Fetch { coins, out })) => return history_import::fetch(coins, out).await,

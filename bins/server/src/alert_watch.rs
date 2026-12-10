@@ -9,6 +9,7 @@
 //! side notices first wins; the other finds it already stopped and writes
 //! nothing.
 
+use tradoor_limits::Limited;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -378,7 +379,7 @@ async fn poll_session(
         tokio::select! {
             _ = every.tick() => {
                 for theirs in &asked {
-                    let body = http.get(woofi::recent_trades_url(theirs, POLL_PAGE)).send().await?.error_for_status()?.text().await?;
+                    let body = http.get(woofi::recent_trades_url(theirs, POLL_PAGE)).send_limited().await?.error_for_status()?.text().await?;
                     let rows = woofi::parse_recent_trades(&body)?;
                     let key = |t: &woofi::RecentTrade| (t.at, t.price.to_bits(), t.qty.to_bits(), t.buy);
                     let now = now_ms();

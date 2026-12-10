@@ -9,6 +9,7 @@
 //! minute is let go. Small liquidations are missed; the large ones that move a
 //! market are not.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -162,7 +163,7 @@ async fn session(collector: &Arc<Collector>, tx: &Tx) -> anyhow::Result<()> {
 /// The taker's fills at that moment, and the liquidation among them, if any.
 async fn ask(collector: &Collector, order: &TakerOrder) -> anyhow::Result<Vec<Hit>> {
     let http = collector.http().ok_or_else(|| anyhow::anyhow!("no http client"))?;
-    let body = http.post(hyperliquid::INFO).header("content-type", "application/json").body(hyperliquid::fills_at(&order.taker, order.time)).send().await?.error_for_status()?.text().await?;
+    let body = http.post(hyperliquid::INFO).header("content-type", "application/json").body(hyperliquid::fills_at(&order.taker, order.time)).send_limited().await?.error_for_status()?.text().await?;
     let fills: Value = serde_json::from_str(&body)?;
     Ok(hyperliquid::liquidation_hits(&fills, true).into_iter().filter(|h| h.symbol == order.coin).collect())
 }
@@ -170,7 +171,7 @@ async fn ask(collector: &Collector, order: &TakerOrder) -> anyhow::Result<Vec<Hi
 /// The coins Hyperliquid lists, by its own names.
 async fn listed(collector: &Collector) -> anyhow::Result<Vec<String>> {
     let http = collector.http().ok_or_else(|| anyhow::anyhow!("no http client"))?;
-    let body = http.post(hyperliquid::INFO).header("content-type", "application/json").body(r#"{"type":"meta"}"#).send().await?.error_for_status()?.text().await?;
+    let body = http.post(hyperliquid::INFO).header("content-type", "application/json").body(r#"{"type":"meta"}"#).send_limited().await?.error_for_status()?.text().await?;
     let meta: Value = serde_json::from_str(&body)?;
     Ok(meta["universe"].as_array().into_iter().flatten().filter(|c| c["isDelisted"] != true).filter_map(|c| Some(c["name"].as_str()?.to_string())).collect())
 }

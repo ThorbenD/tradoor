@@ -16,6 +16,7 @@
 //! again in the background before it goes stale, so no request waits on the
 //! exchanges for it.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -113,7 +114,7 @@ impl Catalog {
     }
 
     async fn text(&self, url: &str) -> Result<String, String> {
-        let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        let resp = self.http.get(url).send_limited().await.map_err(|e| e.to_string())?;
         let status = resp.status();
         let body = resp.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
@@ -123,7 +124,7 @@ impl Catalog {
     }
 
     async fn post(&self, url: &str, body: &'static str) -> Result<String, String> {
-        let resp = self.http.post(url).header("content-type", "application/json").body(body).send().await.map_err(|e| e.to_string())?;
+        let resp = self.http.post(url).header("content-type", "application/json").body(body).send_limited().await.map_err(|e| e.to_string())?;
         let status = resp.status();
         let text = resp.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {

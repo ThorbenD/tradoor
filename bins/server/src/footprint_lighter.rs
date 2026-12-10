@@ -7,6 +7,7 @@
 //! page a second: only the trades older than the first one the stream gave, so
 //! none is counted twice or missed, and only back to the newest minute already
 //! kept, so a restart reads its own gap and not the day again.
+use tradoor_limits::Limited;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -105,7 +106,7 @@ pub async fn fill(it: Arc<Footprint>, market: String, market_id: String, first: 
             url += "&cursor=";
             url += c;
         }
-        let page: anyhow::Result<Value> = async { Ok(serde_json::from_slice(&http.get(&url).send().await?.error_for_status()?.bytes().await?)?) }.await;
+        let page: anyhow::Result<Value> = async { Ok(serde_json::from_slice(&http.get(&url).send_limited().await?.error_for_status()?.bytes().await?)?) }.await;
         let page = match page {
             Ok(p) => {
                 failed = 0;

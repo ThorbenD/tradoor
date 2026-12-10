@@ -1,0 +1,15 @@
+[package]
+name = "tradoor-limits"
+description = "One request budget per exchange for each process, so the server's address is never banned."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+reqwest = "0.13.5"
+tokio = { version = "1.53.1", features = ["time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.53.1", features = ["macros", "rt", "time"] }

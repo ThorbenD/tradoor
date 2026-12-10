@@ -132,6 +132,16 @@ written, so a file never changes after it exists — which is what lets
 browsers and CDNs cache them for a year. Gaps the exchange cannot fill are
 recorded in `data_gap`.
 
+Every exchange request of the server, the recorder and a backfill goes through
+`tradoor_limits` (`crates/limits`): one budget per exchange allowance (Binance
+futures 2,400 weight a minute, Bitfinex 45 requests…), weighed as the exchange
+counts it, split by process (server half, recorder and backfill 15% each). A
+429 pauses that exchange for the process, doubling; a ban (418, Binance's or
+Bybit's 403) ten minutes at least; an exchange whose own count of this address
+(`X-MBX-USED-WEIGHT-1M`, Bybit's and KuCoin's limit headers) passes 75% is left
+alone until its window resets. Nothing is asked of a paused exchange, so the
+address is never asked on into a ban. CDN archives count nothing.
+
 The file format is described in [format.md](format.md).
 
 ## Server

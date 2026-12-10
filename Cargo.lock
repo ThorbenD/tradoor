@@ -2638,6 +2638,7 @@ dependencies = [
  "tracing-subscriber",
  "tradoor-core",
  "tradoor-ingest",
+ "tradoor-limits",
  "tradoor-store",
  "tradoor-venues",
 ]
@@ -2696,9 +2697,19 @@ dependencies = [
  "tracing",
  "tradoor-codec",
  "tradoor-core",
+ "tradoor-limits",
  "tradoor-store",
  "tradoor-venues",
  "zip",
+]
+
+[[package]]
+name = "tradoor-limits"
+version = "0.12.1"
+dependencies = [
+ "reqwest",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2713,6 +2724,7 @@ dependencies = [
  "tracing-subscriber",
  "tradoor-core",
  "tradoor-ingest",
+ "tradoor-limits",
  "tradoor-store",
  "tradoor-venues",
 ]
@@ -2761,6 +2773,7 @@ dependencies = [
  "tradoor-codec",
  "tradoor-core",
  "tradoor-frost-script",
+ "tradoor-limits",
  "tradoor-store",
  "tradoor-venues",
  "zip",

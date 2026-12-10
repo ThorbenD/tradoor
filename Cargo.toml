@@ -12,6 +12,7 @@ license = "AGPL-3.0-only"
 tradoor-core = { path = "crates/core" }
 tradoor-codec = { path = "crates/codec" }
 tradoor-venues = { path = "crates/venues" }
+tradoor-limits = { path = "crates/limits" }
 tradoor-render = { path = "crates/render" }
 tradoor-frost-script = { path = "crates/frost-script" }
 

@@ -16,6 +16,7 @@
 //! a reader looks at soonest come in soonest — a file at a time, five seconds
 //! between, every market's day the archive has and this server has not yet read.
 
+use tradoor_limits::Limited;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Arc;
@@ -110,12 +111,12 @@ async fn have(pool: &deadpool_postgres::Pool, m: Market, day: i64) -> anyhow::Re
 /// A day's file, checked against the checksum the archive publishes, as columns a minute; none where it is not up.
 async fn fetch(http: &reqwest::Client, m: Market, day: i64) -> anyhow::Result<Option<Vec<Column>>> {
     let url = format!("{ARCHIVE}{0}/{0}-bookDepth-{1}.zip", m.symbol, iso_date(day));
-    let res = http.get(&url).send().await?;
+    let res = http.get(&url).send_limited().await?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     let zip = res.error_for_status()?.bytes().await?;
-    let expected = http.get(format!("{url}.CHECKSUM")).send().await?.error_for_status()?.text().await?;
+    let expected = http.get(format!("{url}.CHECKSUM")).send_limited().await?.error_for_status()?.text().await?;
     let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     let got: String = Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect();
     anyhow::ensure!(got == expected, "{url}: checksum {got} is not the {expected} published");

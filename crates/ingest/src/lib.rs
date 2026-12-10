@@ -197,28 +197,27 @@ impl Ingest {
         &self.data
     }
 
-    /// GET with retries on rate limits, server errors and dropped connections.
-    /// `None` means 404 — for an archive, "not published".
+    /// GET within this process's share of the exchange (tradoor_limits), with
+    /// retries on server errors and dropped connections only. A refusal (429,
+    /// a ban) is never asked again here: the limiter has paused the exchange,
+    /// and the period waits for a later pass. `None` means 404 — for an
+    /// archive, "not published".
     async fn get(&self, url: &str) -> Result<Option<Vec<u8>>, IngestError> {
         let mut delay = Duration::from_secs(1);
         for attempt in 0..6 {
-            match self.http.get(url).send().await {
+            match tradoor_limits::send(self.http.get(url)).await {
                 Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => return Ok(None),
                 Ok(resp) if resp.status().is_success() => {
                     return resp.bytes().await.map(|b| Some(b.to_vec())).map_err(|e| IngestError::Http(format!("{url}: {e}")));
                 }
                 Ok(resp) => {
                     let status = resp.status();
-                    let retryable = matches!(status.as_u16(), 418 | 429) || status.is_server_error();
-                    if let Some(secs) = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
-                        delay = delay.max(Duration::from_secs(secs));
-                    }
-                    if !retryable || attempt == 5 {
+                    if !status.is_server_error() || attempt == 5 {
                         let body: String = resp.text().await.unwrap_or_default().chars().take(300).collect();
                         return Err(IngestError::Http(format!("{status} from {url}: {body}")));
                     }
                 }
-                Err(e) if attempt == 5 => return Err(IngestError::Http(format!("{url}: {e}"))),
+                Err(e) if e.is_held() || attempt == 5 => return Err(IngestError::Http(format!("{url}: {e}"))),
                 Err(e) => tracing::warn!(url, error = %e, "request failed"),
             }
             tracing::warn!(url, attempt, ?delay, "retrying");

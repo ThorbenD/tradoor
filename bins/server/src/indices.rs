@@ -25,6 +25,7 @@
 //! polling the same latest bars cost the database one query a minute, not one
 //! each — and `latest` answers a whole watchlist's indices in one request.
 
+use tradoor_limits::Limited;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -217,7 +218,7 @@ impl Indices {
     }
 
     async fn text(&self, url: &str) -> anyhow::Result<String> {
-        let resp = self.http.get(url).send().await?;
+        let resp = self.http.get(url).send_limited().await?;
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() {

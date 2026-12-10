@@ -6,6 +6,7 @@
 //! None of it is on the request path: an exchange that is down only shows in the
 //! status the API reports next to the totals.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -197,7 +198,7 @@ async fn session(venue: &LiquidationFeed, url: &str, collector: &Collector, tx: 
 async fn prepare(venue: &LiquidationFeed, collector: &Collector) -> anyhow::Result<Lookup> {
     let mut lookup = Lookup::default();
     let (Some(http), Some(prepare)) = (collector.http.as_ref(), venue.prepare) else { return Ok(lookup) };
-    let answer: Value = serde_json::from_str(&http.get(prepare.url).send().await?.error_for_status()?.text().await?)?;
+    let answer: Value = serde_json::from_str(&http.get(prepare.url).send_limited().await?.error_for_status()?.text().await?)?;
     (prepare.read)(&answer, &mut lookup);
     Ok(lookup)
 }

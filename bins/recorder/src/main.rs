@@ -32,6 +32,8 @@ struct Args {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
+    // This process's share of every exchange's allowance: see tradoor_limits.
+    tradoor_limits::init(tradoor_limits::Role::Recorder);
     let args = Args::parse();
     let mut db = Db::connect(&args.database_url).await.context("connecting to Postgres")?;
     db.migrate().await?;

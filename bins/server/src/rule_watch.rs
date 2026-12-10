@@ -34,6 +34,7 @@ use tradoor_core::rules::Rule;
 use tradoor_core::studies::{compute_study_with, StudyInputs};
 use tradoor_core::timeframe::fold;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
+use tradoor_limits::Limited;
 use tradoor_store::now_ms;
 use tradoor_venues::{binance, bingx, bitget, bybit, hyperliquid, okx, Exchange, MarketRef, Venue};
 
@@ -84,100 +85,15 @@ const MAX_SERIES: usize = 400;
 /// Reads in flight at once: a watchlist's markets close together.
 const READS_AT_ONCE: usize = 8;
 const TICK: Duration = Duration::from_secs(2);
-/// Request weight a minute these reads may spend at an exchange, well under
-/// what it allows an address (Binance 2400 for futures, Bybit far more): the
-/// recorder and the rest of the server read from the same address.
-const WEIGHT_A_MIN: u32 = 600;
-
-/// What these reads have spent at each exchange this minute, and until when an
-/// exchange that said "too many" is left alone. One that is asked on after a
-/// 429 bans the address (418), and that would stop far more than alerts.
-#[derive(Default)]
-struct Gate {
-    spent: std::sync::Mutex<HashMap<Exchange, (i64, u32)>>,
-    paused: std::sync::Mutex<HashMap<Exchange, i64>>,
-    /// When the next request to each exchange may go: OKX counts twenty in two
-    /// seconds, so a minute's budget spent in one burst is still refused.
-    next: std::sync::Mutex<HashMap<Exchange, i64>>,
-}
-
-/// The least time between two requests to an exchange, in milliseconds.
-fn gap(exchange: Exchange) -> i64 {
-    match exchange {
-        Exchange::Okx => 150,
-        Exchange::Bitget => 100,
-        Exchange::Bingx => 250,
-        Exchange::Hyperliquid => 200,
-        _ => 50,
-    }
-}
+/// How long a read waits for room in this server's share of an exchange
+/// (tradoor_limits) before it is put off to the next minute.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// An exchange's own way of saying "too many" inside an answer that is otherwise fine.
 fn slow_down(exchange: Exchange, code: i64) -> bool {
     matches!((exchange, code), (Exchange::Okx, 50011) | (Exchange::Bingx, 100410) | (Exchange::Bitget, 429) | (Exchange::Bybit, 10006))
 }
 
-impl Gate {
-    /// Spend `weight` at the exchange now, if this minute has room and it is not paused.
-    fn take(&self, exchange: Exchange, weight: u32, now: i64) -> bool {
-        if self.paused.lock().unwrap_or_else(|e| e.into_inner()).get(&exchange).is_some_and(|&until| until > now) {
-            return false;
-        }
-        let mut spent = self.spent.lock().unwrap_or_else(|e| e.into_inner());
-        let minute = now.div_euclid(60_000);
-        let (at, used) = spent.entry(exchange).or_insert((minute, 0));
-        if *at != minute {
-            (*at, *used) = (minute, 0);
-        }
-        if *used + weight > budget(exchange) {
-            return false;
-        }
-        *used += weight;
-        true
-    }
-
-    /// Wait for this exchange's next turn, and take it.
-    async fn turn(&self, exchange: Exchange) {
-        let wait = {
-            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-            let now = now_ms();
-            let at = next.get(&exchange).copied().unwrap_or(0).max(now);
-            next.insert(exchange, at + gap(exchange));
-            at - now
-        };
-        if wait > 0 {
-            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
-        }
-    }
-
-    fn pause(&self, exchange: Exchange, until: i64) {
-        let mut paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
-        let held = paused.entry(exchange).or_insert(until);
-        *held = (*held).max(until);
-    }
-}
-
-/// What an exchange counts a candle request of `limit` bars as: Binance by its
-/// size, Hyperliquid 20 and one more for each 60 bars, the others one.
-fn weight(exchange: Exchange, limit: u32) -> u32 {
-    match (exchange, limit) {
-        (Exchange::Binance, ..100) => 1,
-        (Exchange::Binance, 100..500) => 2,
-        (Exchange::Binance, 500..=1000) => 5,
-        (Exchange::Binance, _) => 10,
-        (Exchange::Hyperliquid, n) => 20 + n / 60,
-        _ => 1,
-    }
-}
-
-/// What these reads may spend a minute at an exchange: about half what it
-/// allows an address, Binance's and Hyperliquid's in weight, the others' in requests.
-fn budget(exchange: Exchange) -> u32 {
-    match exchange {
-        Exchange::Okx | Exchange::Bitget | Exchange::Bingx => 300,
-        _ => WEIGHT_A_MIN,
-    }
-}
 const REFRESH_MS: i64 = 15_000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -410,12 +326,9 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
 }
 
 /// A market's bars at `interval`, `limit` of them ending at `end` (or now), oldest first.
-async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, native: &str, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
+async fn fetch(http: &reqwest::Client, market: &MarketRef, native: &str, interval: Interval, end: Option<i64>, limit: u32) -> anyhow::Result<Vec<Candle>> {
     let (venue, exchange) = (market.venue, market.venue.exchange());
     let limit = limit.min(page_of(venue));
-    if !gate.take(exchange, weight(exchange, limit), now_ms()) {
-        bail!("waiting: this minute's reads at {} are spent, or it asked to wait", venue.id());
-    }
     let until = end.unwrap_or_else(now_ms);
     let lacks = || anyhow::anyhow!("{} has no {} bars", venue.id(), interval.as_str());
     let (url, post) = match exchange {
@@ -427,19 +340,18 @@ async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, native: 
         Exchange::Hyperliquid => (hyperliquid::INFO.to_string(), Some(hyperliquid::candles_body(native, interval, until, limit).ok_or_else(lacks)?)),
         _ => bail!("{} history is not read here", venue.id()),
     };
-    gate.turn(exchange).await;
-    let resp = match post {
-        Some(body) => http.post(&url).header("content-type", "application/json").body(body).send().await?,
-        None => http.get(&url).send().await?,
+    // Within this server's share of the exchange; one that refused, or whose
+    // room is spent, is not asked: the read waits for the next minute.
+    let sent = match post {
+        Some(body) => http.post(&url).header("content-type", "application/json").body(body).send_limited_within(PATIENCE).await,
+        None => http.get(&url).send_limited_within(PATIENCE).await,
+    };
+    let resp = match sent {
+        Ok(resp) => resp,
+        Err(e) if e.is_held() => bail!("waiting: {e}"),
+        Err(e) => return Err(e.into()),
     };
     let status = resp.status();
-    if status.as_u16() == 429 || status.as_u16() == 418 {
-        // Waited out as the exchange says, longer after a ban.
-        let said = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok()).unwrap_or(60);
-        let wait = if status.as_u16() == 418 { said.max(300) } else { said.max(30) };
-        gate.pause(exchange, now_ms() + wait.min(3600) * 1000);
-        tracing::warn!(exchange = market.venue.id(), status = status.as_u16(), wait, "an exchange asks rule alerts to wait");
-    }
     let body = resp.text().await?;
     if !status.is_success() {
         bail!("{status} from {url}");
@@ -454,7 +366,7 @@ async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, native: 
     };
     if let Err(tradoor_venues::VenueError::Api { code, .. }) = &parsed {
         if slow_down(exchange, *code) {
-            gate.pause(exchange, now_ms() + 60_000);
+            tradoor_limits::told_to_wait(&url);
             tracing::warn!(exchange = venue.id(), code, "an exchange asks rule alerts to wait");
         }
     }
@@ -469,19 +381,19 @@ async fn fetch(http: &reqwest::Client, gate: &Gate, market: &MarketRef, native: 
 }
 
 /// The series read whole when it holds too few, else its last three bars.
-async fn top_up(http: &reqwest::Client, gate: &Gate, market: &str, native: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
+async fn top_up(http: &reqwest::Client, market: &str, native: &str, interval: Interval, series: &mut Series) -> anyhow::Result<()> {
     let m = MarketRef::parse(market).ok_or_else(|| anyhow::anyhow!("{market} is not a market"))?;
     if series.warmed >= series.need {
-        let fresh = fetch(http, gate, &m, native, interval, None, 3).await?;
+        let fresh = fetch(http, &m, native, interval, None, 3).await?;
         merge(&mut series.bars, fresh, series.need);
         return Ok(());
     }
     let page = page_of(m.venue);
-    let mut bars = fetch(http, gate, &m, native, interval, None, page).await?;
+    let mut bars = fetch(http, &m, native, interval, None, page).await?;
     // Back a page at a time, while the exchange has more.
     while bars.len() < series.need {
         let Some(oldest) = bars.first().map(|c| c.open_time) else { break };
-        let older = fetch(http, gate, &m, native, interval, Some(oldest - 1), page).await?;
+        let older = fetch(http, &m, native, interval, Some(oldest - 1), page).await?;
         if older.is_empty() {
             break;
         }
@@ -572,7 +484,6 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, catalog: Arc<
     let mut series: HashMap<(String, Interval), Series> = HashMap::new();
     // The newest closed bar weighed, a market and timeframe.
     let mut weighed: HashMap<(String, String), i64> = HashMap::new();
-    let gate = Gate::default();
     let mut natives: HashMap<String, String> = HashMap::new();
     let mut over_cap = 0;
     loop {
@@ -631,7 +542,7 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, catalog: Arc<
             }
             let results = futures_util::future::join_all(taken.iter_mut().map(|((market, interval), s)| {
                 let native = natives.get(market).map_or(market.as_str(), String::as_str);
-                top_up(&http, &gate, market, native, *interval, s)
+                top_up(&http, market, native, *interval, s)
             }))
             .await;
             for (((market, interval), mut s), result) in taken.into_iter().zip(results) {
@@ -792,34 +703,12 @@ mod tests {
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("kraken-perp:BTCUSD"));
     }
 
-    #[tokio::test]
-    async fn requests_to_one_exchange_are_spaced_and_others_go_at_once() {
-        let gate = Gate::default();
-        let t = std::time::Instant::now();
-        for _ in 0..4 {
-            gate.turn(Exchange::Okx).await;
-        }
-        let okx = t.elapsed().as_millis() as i64;
-        assert!(okx >= 3 * gap(Exchange::Okx) - 5, "four to OKX take three gaps: {okx} ms");
-        let t = std::time::Instant::now();
-        gate.turn(Exchange::Bitget).await;
-        assert!(t.elapsed().as_millis() < 20, "another exchange waits for none of them");
-        assert!(slow_down(Exchange::Bingx, 100410) && slow_down(Exchange::Okx, 50011) && !slow_down(Exchange::Okx, 51001));
-    }
-
     #[test]
-    fn reads_keep_to_a_minutes_weight_and_wait_when_asked() {
-        let gate = Gate::default();
+    fn put_off_reads_wait_and_too_many_is_heard() {
         let t = 1_000 * 60_000;
-        assert!((0..WEIGHT_A_MIN).all(|_| gate.take(Exchange::Binance, 1, t)));
-        assert!(!gate.take(Exchange::Binance, 1, t + 1), "the minute is spent");
-        assert!(gate.take(Exchange::Bybit, 1, t + 1), "another exchange has its own");
-        assert!(gate.take(Exchange::Binance, 5, t + 60_000), "a new minute");
-        gate.pause(Exchange::Binance, t + 200_000);
-        assert!(!gate.take(Exchange::Binance, 1, t + 120_000) && gate.take(Exchange::Binance, 1, t + 200_001));
         assert_eq!(retry_after(0, true, t + 5_000), t + 60_500, "held back: the next minute");
         assert_eq!([1, 2, 3, 20].map(|f| retry_after(f, false, t) - t), [60_000, 120_000, 240_000, MAX_RETRY_MS], "refused: longer each time");
-        assert_eq!([weight(Exchange::Binance, 3), weight(Exchange::Binance, 1000), weight(Exchange::Binance, 1500), weight(Exchange::Bybit, 1000)], [1, 5, 10, 1]);
+        assert!(slow_down(Exchange::Bingx, 100410) && slow_down(Exchange::Okx, 50011) && !slow_down(Exchange::Okx, 51001));
     }
 
     #[test]

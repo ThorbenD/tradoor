@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message as UpstreamMessage;
+use tradoor_limits::Limited;
 
 use crate::api::{ApiError, AppState};
 use crate::limits;
@@ -78,6 +79,8 @@ const REST: [(&str, &[&str]); 30] = [
 const REST_POST: [(&str, &str, &str); 1] = [("api.prod.nado.xyz", "/archive/v1", "{\"candlesticks\":")];
 /// A relayed POST's body is a short query.
 const MAX_POST: usize = 1024;
+/// How long a relayed call waits for room in the server's share of its exchange.
+const RELAY_PATIENCE: Duration = Duration::from_secs(2);
 /// Upstream responses larger than this are refused: a kline page is a few hundred kilobytes.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 /// What a browser may send up a relayed stream: Binance takes five messages a
@@ -235,7 +238,12 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
         Some(body) => relay.http.post(url).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT_ENCODING, "gzip;q=0, identity").body(body),
         None => relay.http.get(url),
     };
-    let upstream = request.send().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}")))?;
+    // And within the server's share of the exchange, with everything else it asks there (tradoor_limits).
+    let upstream = match request.send_limited_within(RELAY_PATIENCE).await {
+        Ok(upstream) => upstream,
+        Err(e) if e.is_held() => return Ok(limits::too_many("calls to this exchange, which is held back to keep this server inside its limits")),
+        Err(e) => return Err(ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}"))),
+    };
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = upstream.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
     let bytes = upstream.bytes().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange's answer broke off: {e}")))?;

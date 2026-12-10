@@ -14,6 +14,7 @@
 //! is gone, as it was from the book — for a year. A reader is sent columns already folded to its chart's
 //! width, never every three-second column of a month.
 
+use tradoor_limits::Limited;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -306,7 +307,7 @@ async fn session(it: &Arc<Heatmap>, doh: &Doh, http: &reqwest::Client, url: &str
     // The snapshot is asked for a moment after the stream starts, so no change between the two is missed.
     let mut asking = Some(Box::pin(async {
         sleep(Duration::from_millis(1_500)).await;
-        let body = http.get(format!("{SNAPSHOT}{}", m.symbol)).send().await?.error_for_status()?.bytes().await?;
+        let body = http.get(format!("{SNAPSHOT}{}", m.symbol)).send_limited().await?.error_for_status()?.bytes().await?;
         anyhow::Ok(serde_json::from_slice::<Value>(&body)?)
     }));
     let mut heard = Instant::now();

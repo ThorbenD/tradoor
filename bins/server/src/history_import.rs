@@ -8,6 +8,7 @@
 //! 2. `import-history merge DIR` on the server: adds those files under what the
 //!    server keeps, never over a recorded row.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -46,7 +47,7 @@ impl Client {
         for _ in 0..5 {
             let now = Instant::now();
             self.calls.extend(std::iter::repeat_n(now, cost));
-            let resp = self.http.get(format!("{API}{path}")).header("api_key", &self.key).send().await?;
+            let resp = self.http.get(format!("{API}{path}")).header("api_key", &self.key).send_limited().await?;
             let status = resp.status();
             if status.as_u16() == 429 {
                 let wait = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).unwrap_or(10);
@@ -154,7 +155,7 @@ async fn binance_closes(http: &reqwest::Client, name: &str, step: i64, from: i64
     let mut start = from;
     for _ in 0..20 {
         let url = format!("https://fapi.binance.com/fapi/v1/klines?symbol={name}USDT&interval={interval}&limit=1500&startTime={start}");
-        let Ok(resp) = http.get(&url).send().await else { break };
+        let Ok(resp) = http.get(&url).send_limited().await else { break };
         let Ok(text) = resp.text().await else { break };
         let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(&text) else { break };
         let page: Vec<(i64, f64)> = rows.iter().filter_map(|r| Some((r[0].as_i64()?, num(&r[4])?))).collect();
@@ -308,7 +309,7 @@ async fn compare(live: &reqwest::Client, staging: &Archive, coin: &str) {
     let read = |kind: &Kind| staging.read(kind, coin, from, to, HOUR);
     let get = |path: String| {
         let live = live.clone();
-        async move { serde_json::from_str::<Value>(&live.get(format!("{LIVE}{path}")).send().await.ok()?.text().await.ok()?).ok() }
+        async move { serde_json::from_str::<Value>(&live.get(format!("{LIVE}{path}")).send_limited().await.ok()?.text().await.ok()?).ok() }
     };
     let ratio = |mine: Vec<(i64, f64)>, theirs: Vec<(i64, f64)>| -> String {
         let at: HashMap<i64, f64> = theirs.into_iter().collect();

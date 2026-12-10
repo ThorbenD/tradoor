@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 tradoor-core.workspace = true
 tradoor-venues.workspace = true
+tradoor-limits.workspace = true
 tradoor-store = { path = "../../crates/store" }
 tradoor-ingest = { path = "../../crates/ingest" }
 anyhow = "1.0.104"

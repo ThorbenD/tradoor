@@ -21,6 +21,7 @@
 //! every coin's bars, bar by bar and seeing nothing past the bar a scan would
 //! have read, for what the record would have been.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -489,7 +490,7 @@ impl Screener {
     }
 
     async fn json(&self, url: &str) -> anyhow::Result<Value> {
-        let resp = self.http.get(url).send().await?;
+        let resp = self.http.get(url).send_limited().await?;
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() {
@@ -669,7 +670,7 @@ impl Screener {
             Exchange::Bybit => bybit::klines_url(bybit::REST, &m, frame.interval(), None, None, count),
             _ => bail!("only Binance and Bybit are screened"),
         };
-        let resp = self.http.get(&url).send().await?;
+        let resp = self.http.get(&url).send_limited().await?;
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() {

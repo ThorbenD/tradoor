@@ -27,6 +27,7 @@
 //! journal then follows it to any device it signs in on. One not signed in
 //! draws positions as before, and none is written down.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
@@ -644,7 +645,7 @@ fn num(v: &Value) -> Option<f64> {
 }
 
 async fn text(http: &reqwest::Client, url: &str) -> anyhow::Result<String> {
-    let resp = http.get(url).send().await?;
+    let resp = http.get(url).send_limited().await?;
     let status = resp.status();
     let body = resp.text().await?;
     if !status.is_success() {
@@ -687,7 +688,7 @@ async fn minute_page(http: &reqwest::Client, m: &MarketRef, native: &str, from: 
         }
         Exchange::Hyperliquid => {
             let body = json!({ "type": "candleSnapshot", "req": { "coin": native, "interval": "1m", "startTime": from, "endTime": (from + 5000 * MINUTE).min(until) } });
-            let resp = http.post(hyperliquid::INFO).header("content-type", "application/json").body(body.to_string()).send().await?;
+            let resp = http.post(hyperliquid::INFO).header("content-type", "application/json").body(body.to_string()).send_limited().await?;
             let status = resp.status();
             let text = resp.text().await?;
             if !status.is_success() {

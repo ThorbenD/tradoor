@@ -40,6 +40,8 @@ struct Args {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
+    // This process's share of every exchange's allowance: see tradoor_limits.
+    tradoor_limits::init(tradoor_limits::Role::Backfill);
     let args = Args::parse();
     let from = tradoor_core::time::parse_iso(&args.from).context("--from must be YYYY-MM-DD")?;
     let markets = args

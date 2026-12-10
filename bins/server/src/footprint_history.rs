@@ -14,6 +14,7 @@
 //! over one added up from recorded minutes: the archive misses no trade, and a
 //! recorder that restarted did.
 
+use tradoor_limits::Limited;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -344,14 +345,14 @@ async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, 
 /// The file at `url`, written beside the data and checked against the
 /// checksum the archive publishes; None where the archive has no such file.
 async fn download(http: &reqwest::Client, url: &str, dir: &Path) -> anyhow::Result<Option<PathBuf>> {
-    let mut res = http.get(url).send().await.with_context(|| format!("asking for {url}"))?;
+    let mut res = http.get(url).send_limited().await.with_context(|| format!("asking for {url}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !res.status().is_success() {
         bail!("{url}: {}", res.status());
     }
-    let expected = http.get(format!("{url}.CHECKSUM")).send().await?.error_for_status()?.text().await?;
+    let expected = http.get(format!("{url}.CHECKSUM")).send_limited().await?.error_for_status()?.text().await?;
     let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     std::fs::create_dir_all(dir)?;
     let path = dir.join(url.rsplit('/').next().unwrap_or("archive.zip"));

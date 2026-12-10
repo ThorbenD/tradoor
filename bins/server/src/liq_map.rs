@@ -21,6 +21,7 @@
 //! Binance is left alone for a minute. Positions opened
 //! before the window are not on it: nothing says where they were opened.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -389,7 +390,7 @@ impl LiqMap {
     /// One page of Binance's minutes from `start` on.
     async fn page(&self, coin: &str, start: i64) -> anyhow::Result<Vec<Minute>> {
         let url = format!("https://fapi.binance.com/fapi/v1/klines?symbol={coin}USDT&interval=1m&limit={PAGE}&startTime={start}");
-        let resp = self.http.get(&url).send().await?;
+        let resp = self.http.get(&url).send_limited().await?;
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() {
@@ -710,7 +711,7 @@ mod measure {
         let mut out = Vec::new();
         let mut next = from;
         while next < to {
-            let body = http.get(format!("https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=1500&startTime={next}&endTime={to}")).send().await.unwrap().text().await.unwrap();
+            let body = http.get(format!("https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=1500&startTime={next}&endTime={to}")).send_limited().await.unwrap().text().await.unwrap();
             let page = parse_minutes(&body).unwrap();
             let Some(last) = page.last().map(|m| m.t) else { break };
             out.extend(page);

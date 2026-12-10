@@ -19,6 +19,7 @@
 //! followers was here in the last two weeks; then its streams are closed, so
 //! what the server reads stays what someone wants.
 
+use tradoor_limits::Limited;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -447,7 +448,7 @@ impl Flow {
         if let Some(size) = self.contracts.lock().ok().and_then(|c| c.get(&key).copied()) {
             return Some(size);
         }
-        let get = |url: String| async move { serde_json::from_str::<Value>(&self.http.get(url).send().await.ok()?.text().await.ok()?).ok() };
+        let get = |url: String| async move { serde_json::from_str::<Value>(&self.http.get(url).send_limited().await.ok()?.text().await.ok()?).ok() };
         let size = match venue {
             Venue::OkxPerp => {
                 let sizes = tradoor_venues::okx::contract_sizes(&get("https://www.okx.com/api/v5/public/instruments?instType=SWAP".into()).await?);
@@ -464,7 +465,7 @@ impl Flow {
                     Venue::HashkeyPerp => (tradoor_venues::hashkey::info_url(), tradoor_venues::hashkey::contract_sizes),
                     _ => (tradoor_venues::poloniex::contracts_url(), tradoor_venues::poloniex::contract_sizes),
                 };
-                let body = self.http.get(url).send().await.ok()?.text().await.ok()?;
+                let body = self.http.get(url).send_limited().await.ok()?.text().await.ok()?;
                 read(&body).get(native).copied()
             }
             _ => Some(1.0),
@@ -543,7 +544,7 @@ async fn poll_woofi(market: String, flow: Arc<Flow>) {
         let theirs = flow.catalog.native_names(Venue::WoofiPerp, std::slice::from_ref(&symbol)).await.get(&symbol).cloned();
         let read = async {
             let theirs = theirs.ok_or_else(|| anyhow::anyhow!("no native name for {symbol}"))?;
-            let body = flow.http.get(woofi::recent_trades_url(&theirs, WOOFI_PAGE)).send().await?.error_for_status()?.text().await?;
+            let body = flow.http.get(woofi::recent_trades_url(&theirs, WOOFI_PAGE)).send_limited().await?.error_for_status()?.text().await?;
             anyhow::Ok(woofi::parse_recent_trades(&body)?)
         };
         match read.await {

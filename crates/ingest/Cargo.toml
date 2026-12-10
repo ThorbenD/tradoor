@@ -10,6 +10,7 @@ rust-version.workspace = true
 tradoor-core.workspace = true
 tradoor-codec = { workspace = true, features = ["gzip", "manifest"] }
 tradoor-venues.workspace = true
+tradoor-limits.workspace = true
 tradoor-store = { path = "../store" }
 reqwest = "0.13.5"
 serde = { version = "1.0.229", features = ["derive"] }

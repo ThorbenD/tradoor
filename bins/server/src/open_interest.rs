@@ -13,6 +13,7 @@
 //! dollars are converted here, and a `1000PEPE` chart counts thousands of PEPE
 //! on every venue.
 
+use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -293,7 +294,7 @@ impl Http {
     }
 
     async fn json(&self, req: reqwest::RequestBuilder) -> Result<Value, String> {
-        let resp = req.send().await.map_err(|e| e.to_string())?;
+        let resp = req.send_limited().await.map_err(|e| e.to_string())?;
         let status = resp.status();
         let body = resp.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
