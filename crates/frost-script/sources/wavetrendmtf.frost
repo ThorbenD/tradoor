@@ -25,6 +25,16 @@ input divKeep = true "Keep past divergences"
 input divWidth = 2 min 1 max 6 "Divergence line width"
 input divOpacity = 0 min 0 max 90 "Divergence line transparency"
 input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Divergence line style"
+input div5m = false "5m divergences too"
+input div15m = true "15m divergences too"
+input div1h = true "1h divergences too"
+input div4h = true "4h divergences too"
+input div1d = false "Daily divergences too"
+input div1w = false "Weekly divergences too"
+input divTfColours = false "Colour them by timeframe"
+input col5m = #9ccc65 "5m"
+input multiMin = 2 min 1 max 7 "Multiple divergence: timeframes"
+input multiScore = 0 min 0 max 6 "Multiple divergence: least stars score"
 input rail15m = true "15m signals on the rails"
 input rail1h = true "1h signals on the rails"
 input rail4h = true "4h signals on the rails"
@@ -175,6 +185,36 @@ fn divLine(x1, y1, x2, y2, ink, onPrice) {
   return id
 }
 
+// The latest divergence of one kind on a longer (or shorter) timeframe: 1 + its
+// score, both pivots' times, prices and waves, and when it was confirmed. Our
+// definition: no still longer timeframe is asked there, so it scores 5 at most.
+fn divsOn(bear) {
+  state c = 0
+  state a = na
+  state b = na
+  state pa = na
+  state pb = na
+  state wa = na
+  state wb = na
+  state at = na
+  wt, sig, esa, d = wave()
+  area = mfiArea()
+  r = rsi(close, 14)
+  volBase = sma(volume, 20)
+  code, t1, w1, p1, pivot, lastT, lastW, lastP = divSide(bear, wt, area, r, volBase, na)
+  if code > 0 {
+    c = code
+    a = t1
+    b = time[2]
+    pa = p1
+    pb = bear ? high[2] : low[2]
+    wa = w1
+    wb = pivot
+    at = time
+  }
+  return c, a, b, pa, pb, wa, wb, at
+}
+
 // ---------- the pane ----------
 plot(0, "Zero", color = na)
 plot(showWave ? wt : na, "WaveTrend", colWave, 2)
@@ -268,6 +308,38 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
   }
 }
 
+// Another timeframe's divergence drawn once, when it is first known; and whether
+// it still counts towards a multiple one: confirmed within 12 of its candles.
+fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
+  state drawn = list()
+  other = length != interval
+  fresh = code > 0 and at != nz(at[1], 0)
+  if fresh and other and showDiv and bar > lastbar - 6000 {
+    x1 = barat(a)
+    x2 = barat(b)
+    if not isna(x1) and not isna(x2) {
+      ink = divTfColours ? colour : bearish ? colShort : colLong
+      faded = alpha(ink, (100 - divOpacity) / 100)
+      // Three shapes a divergence at most: 20 of each kind kept, or the latest.
+      most = divKeep ? 60 : 3
+      if divOnWave {
+        drawn.push(divLine(x1, wa, x2, wb, faded, false))
+      }
+      if divOnPrice {
+        drawn.push(divLine(x1, pa, x2, pb, faded, true))
+        if divLabels {
+          stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
+          drawn.push(label(x2, pb, (bearish ? "Bear div " : "Bull div ") + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
+        }
+      }
+      while drawn.size() > most {
+        delete(drawn.shift())
+      }
+    }
+  }
+  return other and code > 0 and (time - at) / length <= 12 and code - 1 >= multiScore ? 1 : 0
+}
+
 // The preview on the forming bar: dotted, from the latest pivot to the one forming.
 fn drawForming(bear, back, wt, lastT, lastW, lastP, ink) {
   if islast and showDiv and divPreview and back >= 0 {
@@ -300,9 +372,44 @@ bullBack = forming(false, wt)
 drawForming(true, bearBack, wt, bearLastT, bearLastW, bearLastP, colShort)
 drawForming(false, bullBack, wt, bullLastT, bullLastW, bullLastP, colLong)
 
+// ---------- divergences of other timeframes ----------
+bc5, ba5, bb5, bpa5, bpb5, bwa5, bwb5, bat5 = timeframe(div5m ? "5m" : "", divsOn(true))
+lc5, la5, lb5, lpa5, lpb5, lwa5, lwb5, lat5 = timeframe(div5m ? "5m" : "", divsOn(false))
+bc15, ba15, bb15, bpa15, bpb15, bwa15, bwb15, bat15 = timeframe(div15m ? "15m" : "", divsOn(true))
+lc15, la15, lb15, lpa15, lpb15, lwa15, lwb15, lat15 = timeframe(div15m ? "15m" : "", divsOn(false))
+bc1h, ba1h, bb1h, bpa1h, bpb1h, bwa1h, bwb1h, bat1h = timeframe(div1h ? "1h" : "", divsOn(true))
+lc1h, la1h, lb1h, lpa1h, lpb1h, lwa1h, lwb1h, lat1h = timeframe(div1h ? "1h" : "", divsOn(false))
+bc4h, ba4h, bb4h, bpa4h, bpb4h, bwa4h, bwb4h, bat4h = timeframe(div4h ? "4h" : "", divsOn(true))
+lc4h, la4h, lb4h, lpa4h, lpb4h, lwa4h, lwb4h, lat4h = timeframe(div4h ? "4h" : "", divsOn(false))
+bc1d, ba1d, bb1d, bpa1d, bpb1d, bwa1d, bwb1d, bat1d = timeframe(div1d ? "1d" : "", divsOn(true))
+lc1d, la1d, lb1d, lpa1d, lpb1d, lwa1d, lwb1d, lat1d = timeframe(div1d ? "1d" : "", divsOn(false))
+bc1w, ba1w, bb1w, bpa1w, bpb1w, bwa1w, bwb1w, bat1w = timeframe(div1w ? "1w" : "", divsOn(true))
+lc1w, la1w, lb1w, lpa1w, lpb1w, lwa1w, lwb1w, lat1w = timeframe(div1w ? "1w" : "", divsOn(false))
+bears = htfDiv(bc5, ba5, bb5, bpa5, bpb5, bwa5, bwb5, bat5, 300000, col5m, "5m", true)
+bears = bears + htfDiv(bc15, ba15, bb15, bpa15, bpb15, bwa15, bwb15, bat15, 900000, col15m, "15m", true)
+bears = bears + htfDiv(bc1h, ba1h, bb1h, bpa1h, bpb1h, bwa1h, bwb1h, bat1h, 3600000, col1h, "1h", true)
+bears = bears + htfDiv(bc4h, ba4h, bb4h, bpa4h, bpb4h, bwa4h, bwb4h, bat4h, 14400000, col4h, "4h", true)
+bears = bears + htfDiv(bc1d, ba1d, bb1d, bpa1d, bpb1d, bwa1d, bwb1d, bat1d, 86400000, col1d, "1d", true)
+bears = bears + htfDiv(bc1w, ba1w, bb1w, bpa1w, bpb1w, bwa1w, bwb1w, bat1w, 604800000, col1w, "1w", true)
+bulls = htfDiv(lc5, la5, lb5, lpa5, lpb5, lwa5, lwb5, lat5, 300000, col5m, "5m", false)
+bulls = bulls + htfDiv(lc15, la15, lb15, lpa15, lpb15, lwa15, lwb15, lat15, 900000, col15m, "15m", false)
+bulls = bulls + htfDiv(lc1h, la1h, lb1h, lpa1h, lpb1h, lwa1h, lwb1h, lat1h, 3600000, col1h, "1h", false)
+bulls = bulls + htfDiv(lc4h, la4h, lb4h, lpa4h, lpb4h, lwa4h, lwb4h, lat4h, 14400000, col4h, "4h", false)
+bulls = bulls + htfDiv(lc1d, la1d, lb1d, lpa1d, lpb1d, lwa1d, lwb1d, lat1d, 86400000, col1d, "1d", false)
+bulls = bulls + htfDiv(lc1w, la1w, lb1w, lpa1w, lpb1w, lwa1w, lwb1w, lat1w, 604800000, col1w, "1w", false)
+// The chart's own counts as one timeframe more.
+bearNear = barssince(bearCode > 0)
+bearScore = valuewhen(bearCode > 0, bearCode - 1)
+bullNear = barssince(bullCode > 0)
+bullScore = valuewhen(bullCode > 0, bullCode - 1)
+bears = bears + (bearNear <= 12 and bearScore >= multiScore ? 1 : 0)
+bulls = bulls + (bullNear <= 12 and bullScore >= multiScore ? 1 : 0)
+
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
 alert(dot == 2 and showLong, "Strong long dot")
 alert(dot == -2 and showShort, "Strong short dot")
 alert(bullCode > 0, "Bullish divergence")
 alert(bearCode > 0, "Bearish divergence")
+alert(bulls >= multiMin and not (bulls[1] >= multiMin), "Multiple bullish divergences")
+alert(bears >= multiMin and not (bears[1] >= multiMin), "Multiple bearish divergences")

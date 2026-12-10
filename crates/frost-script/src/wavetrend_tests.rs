@@ -178,7 +178,7 @@ fn the_screenshots_two_4h_dots_on_the_long_rail() {
 #[test]
 fn rails_switched_off_ask_for_no_timeframe() {
     assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w"], "1h is the chart's own");
-    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w"].iter().map(|n| (*n, 0.0)).collect();
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h"].iter().map(|n| (*n, 0.0)).collect();
     assert!(ran(&off, &[]).frames.is_empty());
 }
 
@@ -287,4 +287,61 @@ fn without_history_only_the_latest_of_each_kind_stays() {
     let kept = drawn(&out, false);
     assert_eq!((kept.iter().filter(|d| d.2).count(), kept.iter().filter(|d| !d.2).count()), (1, 1));
     assert!(ran(&[("showDiv", 0.0)], &[]).lines.is_empty());
+}
+
+/// 4h's colour, which its divergences are drawn in where timeframes keep their own.
+const FOUR: u32 = 0xe040_fbff;
+
+#[test]
+fn a_4h_divergence_is_drawn_between_its_two_candles_on_the_1h_chart() {
+    let made = fixture();
+    let four = fold(&made, 4.0);
+    // As the script reads it on a 4h chart: its own divergences there, by the candles' open times.
+    let own = run_on(&four, "4h", &[], &[], f64::INFINITY);
+    let want: Vec<(usize, usize, f64, f64)> = own
+        .lines
+        .iter()
+        .filter(|l| l.on_price && l.style != 2)
+        .map(|l| (made.at(four.time[l.x1 as usize]), made.at(four.time[l.x2 as usize]), l.y1, l.y2))
+        .collect();
+    assert!(!want.is_empty(), "the fixture's 4h has a divergence");
+    let out = ran(&[("divTfColours", 1.0)], &[four.frame("4h")]);
+    let got: Vec<(usize, usize, f64, f64)> = out.lines.iter().filter(|l| l.on_price && l.color == FOUR).map(|l| (l.x1 as usize, l.x2 as usize, l.y1, l.y2)).collect();
+    let sorted = |mut v: Vec<(usize, usize, f64, f64)>| {
+        v.sort_by_key(|d| (d.1, d.0));
+        v
+    };
+    assert_eq!(sorted(got), sorted(want));
+    assert!(out.labels.iter().any(|l| l.text.starts_with("Bear div 4h") || l.text.starts_with("Bull div 4h")));
+}
+
+/// The bars alert `which` of the script held on.
+fn alerted(out: &Output, which: usize) -> Vec<usize> {
+    out.marks[out.alerts[which].mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect()
+}
+
+#[test]
+fn timeframes_diverging_together_raise_the_multiple_alert_once() {
+    assert_eq!(describe(SOURCE).unwrap().alerts, 8);
+    let made = fixture();
+    let off = [("div15m", 0.0), ("div1h", 0.0), ("div4h", 0.0)];
+    // The chart alone, one enough: where a divergence is confirmed with none in the 12 bars before.
+    let mut one = off.to_vec();
+    one.push(("multiMin", 1.0));
+    let out = ran(&one, &[]);
+    for (confirmed, multiple) in [(4, 6), (5, 7)] {
+        let all = alerted(&out, confirmed);
+        let fresh: Vec<usize> = all.iter().enumerate().filter(|&(k, &i)| k == 0 || i - all[k - 1] > 13).map(|(_, &i)| i).collect();
+        assert_eq!(alerted(&out, multiple), fresh);
+    }
+    // Two needed: never with the chart alone, sometimes with 4h beside it.
+    let alone = ran(&off, &[]);
+    assert!(alerted(&alone, 6).is_empty() && alerted(&alone, 7).is_empty());
+    // The chart's own candles given as 5m as well: two timeframes then diverge on the very
+    // same bar, so two being enough, it fires exactly where the chart confirms one.
+    let two = ran(&[("div5m", 1.0), ("div15m", 0.0), ("div1h", 0.0), ("div4h", 0.0)], &[made.frame("5m")]);
+    for (confirmed, multiple) in [(4, 6), (5, 7)] {
+        assert!(!alerted(&two, multiple).is_empty());
+        assert_eq!(alerted(&two, multiple), alerted(&two, confirmed));
+    }
 }
