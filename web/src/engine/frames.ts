@@ -43,19 +43,28 @@ interface Held {
   off: (() => void)[];
 }
 
+/** How long after a load failed it is tried again. */
+const RETRY_MS = 15_000;
+
 export class TimeframeFeed {
   private readonly held = new Map<string, Held>();
+  /** Timeframes whose load failed, by when each may be tried again. */
+  private readonly failed = new Map<string, number>();
 
-  constructor(private readonly host: FrameHost) {}
+  constructor(
+    private readonly host: FrameHost,
+    private readonly retryMs = RETRY_MS,
+  ) {}
 
   /** Timeframes scripts asked for, each loaded for a chart reaching back to `first`. */
   want(timeframes: Iterable<string>, first: number): void {
     for (const tf of timeframes) {
       const h = this.held.get(tf);
       if (!h) {
+        if (Date.now() < (this.failed.get(tf) ?? 0)) continue;
         const made: Held = { cols: null, live: new Map(), first, off: [] };
         this.held.set(tf, made);
-        void this.load(tf, made).catch(() => undefined);
+        void this.load(tf, made).catch(() => this.drop(tf, made));
       } else if (h.series && first < h.first) {
         // The chart reaches further back now: so does the history behind it.
         h.first = first;
@@ -71,6 +80,15 @@ export class TimeframeFeed {
       for (const off of h.off) off();
       this.held.delete(tf);
     }
+  }
+
+  /** A load that failed (the exchange out of reach, say) let go, and a run asked for once it may be tried again. */
+  private drop(timeframe: string, h: Held): void {
+    if (this.held.get(timeframe) !== h) return;
+    for (const off of h.off) off();
+    this.held.delete(timeframe);
+    this.failed.set(timeframe, Date.now() + this.retryMs);
+    setTimeout(() => this.host.due(), this.retryMs);
   }
 
   /** A bar due is not in yet: its history is asked again (the series throttles how often). */
@@ -118,16 +136,22 @@ export class TimeframeFeed {
     const symbol = await nativeOf(host.market);
     if (!mine()) return;
     const tf = host.info(timeframe);
-    const streamed = marketInterval(host.market, ref.venue, tf.live);
-    const combine = streamed !== tf.live || tf.group > 1 ? host.combiner(timeframe, h.cols!) : null;
+    // As the chart's own forming bar is built: a grouped one from the bars of the series, those
+    // of it already closed among them, and the stream of their length.
+    const streamed = tf.group > 1 ? series.interval : marketInterval(host.market, ref.venue, tf.live);
+    const combine = streamed !== tf.live || tf.group > 1 ? host.combiner(timeframe, series.cols) : null;
+    let running = Number.NEGATIVE_INFINITY;
     h.off.push(
       host.hub.subscribe(ref.venue, { kind: 'kline', symbol, interval: streamed, quiet: lacksUtcOf(host.market) }, {
         message: (msg) => {
           const k = msg.kind === 'kline' && (combine ? combine(msg) : msg);
           if (!k) return;
           h.live.set(k.openTime, k);
-          // A bar closed: the exchange's own copy of it is asked for, as the chart's is.
-          if (k.closed) void series.refreshTail().catch(() => undefined);
+          // A bar closed, or a combined one (never said closed) gave way to the next: the
+          // exchange's own copy of it is asked for, as the chart's is.
+          const gaveWay = combine !== null && k.openTime > running && running > Number.NEGATIVE_INFINITY;
+          running = k.openTime;
+          if (k.closed || gaveWay) void series.refreshTail(gaveWay).catch(() => undefined);
           host.due();
         },
         state: () => undefined,

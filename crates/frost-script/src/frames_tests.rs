@@ -264,3 +264,22 @@ fn the_references_example_runs() {
     let d = describe(code).unwrap_or_else(|e| panic!("{e}\n{code}"));
     assert!(d.own_pane);
 }
+
+#[test]
+fn a_bar_just_closed_and_missing_behind_the_running_one_reads_na_and_is_late() {
+    // 12:00:30: the 08:00 bar is not in yet, the 12:00 one already streams.
+    let chart = made(MONDAY, HOUR, 13);
+    let mut four = made(MONDAY, 4.0 * HOUR, 3);
+    four.time = vec![MONDAY, MONDAY + 4.0 * HOUR, MONDAY + 12.0 * HOUR];
+    let out = ran(SRC, &chart, "1h", &[four.frame("4h")], MONDAY + 12.0 * HOUR + 30_000.0, true);
+    same(&plotted(&out, "C")[8..], &[1.0, 1.0, 1.0, NA, NA]);
+    assert_eq!(out.late, ["4h"]);
+}
+
+#[test]
+fn the_charts_own_timeframe_on_the_live_bar_equals_a_direct_call_too() {
+    let chart = made(MONDAY, HOUR, 12);
+    let src = "fn f() {\n return close\n}\nplot(timeframe(\"1h\", f()), \"A\")\nplot(close, \"B\")";
+    let out = ran(src, &chart, "1h", &[], MONDAY + 11.5 * HOUR, true);
+    same(&plotted(&out, "A"), &plotted(&out, "B"));
+}
