@@ -437,8 +437,13 @@ fn every_limit_holds() {
     let slow = "total = 0\nfor i = 1 to 1000 {\n  for j = 1 to 1000 {\n    total = total + j\n  }\n}\nplot(total, \"T\")";
     assert!(check(slow).unwrap_err().message.contains("takes too long"));
     fails("x = close[6000]\nplot(x, \"X\")", 1, "5000 bars at most");
-    let many = (0..33).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
-    assert!(check(&many).unwrap_err().message.contains("32 lines at most"));
+    let many = (0..=MAX_PLOTS).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
+    assert!(check(&many).unwrap_err().message.contains(&format!("{MAX_PLOTS} lines at most")));
+    let most = (0..MAX_PLOTS).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
+    assert_eq!(check(&most).unwrap().plots.len(), MAX_PLOTS);
+    let settings = |n: usize| (0..n).map(|i| format!("input s{i} = {i} \"S{i}\"")).collect::<Vec<_>>().join("\n") + "\nplot(close, \"C\")";
+    assert_eq!(describe(&settings(MAX_INPUTS)).unwrap().inputs.len(), MAX_INPUTS);
+    assert!(describe(&settings(MAX_INPUTS + 1)).unwrap_err().message.contains(&format!("{MAX_INPUTS} settings at most")));
     // A list past its size lets its oldest go; shapes past theirs too.
     let out = check("state xs = list()\nxs.push(bar)\nplot(xs.size(), \"N\")\nplot(xs.first(), \"F\")").unwrap();
     assert_eq!(line(&out, "N")[299], 300.0);
