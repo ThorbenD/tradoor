@@ -24,8 +24,11 @@ pub(crate) fn rows(time: &[f64], chart: Option<ChartTimeframe>, interval: f64, o
                 return j;
             }
             let j = opens.partition_point(|&o| tf.end(o as i64) as f64 <= x).checked_sub(1);
-            // The newest given, and a later one has closed since: not here yet.
-            late = j.is_some_and(|j| j + 1 == opens.len() && (opens[j] as i64) < tf.align(tf.align(x as i64) - 1));
+            // The newest given, or all after it still running, and a later one has closed
+            // since: not here yet. A gap with closed bars past it is the market's own.
+            late = j.is_some_and(|j| {
+                (opens[j] as i64) < tf.align(tf.align(x as i64) - 1) && opens.get(j + 1).is_none_or(|&o| now.is_finite() && o >= tf.align(now as i64) as f64)
+            });
             j.filter(|_| !late)
         })
         .collect();
