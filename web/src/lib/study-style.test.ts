@@ -58,3 +58,9 @@ Deno.test('a Frost Script keeps its style when the chart is read back', () => {
   const styles = { 'fx-k3j9x2m0q7pa:50/p0': ',3,,1', 'fx-k3j9x2m0q7pa:20:1:4294967295:1767225600000/p1': '#ff0000,2,,' };
   assertEquals(readStyles(styles), styles);
 });
+
+Deno.test('a style of a script with very many settings is kept over a reload', () => {
+  const owner = `fx-tradoor.wavetrendmtf:${Array.from({ length: 110 }, () => '4294967295').join(':')}`;
+  const styles = { [`${owner}/f0`]: '#ff0000' };
+  assertEquals(readStyles(JSON.parse(JSON.stringify(styles))), styles);
+});

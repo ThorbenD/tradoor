@@ -76,6 +76,10 @@ export interface StudyParam {
   /** A Frost Script's setting: what it is, and a choice's options. A number where it is left out. */
   kind?: FormulaInputKind;
   options?: string[];
+  /** And where its settings show it, and what they say of it. */
+  tab?: string;
+  section?: string;
+  hint?: string;
 }
 
 /** What a Frost Script setting is: its value is a number whichever it is — 1 or 0, a colour's four bytes, a choice's place, a moment in ms. */

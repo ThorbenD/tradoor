@@ -19,6 +19,7 @@ import type { ChartPanelState } from '../workspace/model';
 import { doc, patchPanel, update } from '../workspace/store';
 import { formulaDefinition, formulaLabels, formulaOf, isFormulaKind, isOurs, setEditing } from '../lib/formulas';
 import { SOURCES, UNWRITTEN } from '../lib/formula-sources';
+import { settingGroups } from '../lib/setting-groups';
 import { ColorField } from './ColorField';
 import { NumField, SettingRow, Tabs } from './controls';
 import { tl, tlf } from '../lib/i18n';
@@ -129,6 +130,10 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
   };
 
   const numbers = (): readonly NumberInput[] => layer?.inputs ?? studyNumbers(kind);
+  /** A script's settings by its sub-tabs and sections; one plain list for the rest. */
+  const groups = createMemo(() => settingGroups(def()?.params ?? [], paramOrder(kind, def()?.params.length ?? 0)));
+  const [subTab, setSubTab] = createSignal<string | null>(null);
+  const group = () => groups().find((g) => g.tab === subTab()) ?? groups()[0];
   const hasInputs = () => numbers().length > 0 || (def()?.params.length ?? 0) > 0;
   const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? withScaleRow(current(), studyPlots(current(), props.meta(current())?.lines ?? [])));
   /** Keyed by plot, not by the row built from each new reading: a row made anew would shut the colour palette open on it. */
@@ -191,12 +196,12 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
 
   const Param = (p: { param: StudyParam; index: number }) => {
     const label = labels()?.[p.param.name];
-    const ui = label ? { ...paramUi(kind, p.param), label } : paramUi(kind, p.param);
+    const ui = { ...paramUi(kind, p.param), ...(label ? { label } : {}), ...(p.param.hint ? { hint: p.param.hint } : {}) };
     const value = () => values()[p.index] ?? p.param.default;
     const set = (v: number) => setValue(p.index, p.param, ui, v);
     // A Frost Script's setting of its own kind: a tick, a colour, one of a list, a moment.
     const row = (control: JSX.Element) => (
-      <SettingRow label={ui.label} tip={ui.hint}>
+      <SettingRow label={ui.label} tip={ui.hint} info={!!p.param.hint}>
         {control}
       </SettingRow>
     );
@@ -425,7 +430,25 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
               </>
             }
           >
-            <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
+            <Show when={groups().length > 1}>
+              <div class="dsubtabs">
+                <Tabs items={groups().map((g) => ({ id: g.tab, label: tl(g.tab || 'Other') }))} value={group()?.tab ?? ''} onChange={setSubTab} />
+              </div>
+            </Show>
+            <For each={group()?.sections}>
+              {(section, at) => {
+                const rows = () => <For each={section.items}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>;
+                // A named section folds under its heading, the tab's first one open.
+                return (
+                  <Show when={section.name} fallback={rows()}>
+                    <details class="dfold" open={at() === 0}>
+                      <summary class="dsection">{tl(section.name)}</summary>
+                      {rows()}
+                    </details>
+                  </Show>
+                );
+              }}
+            </For>
             <For each={numbers()}>{(input) => <Num input={input} />}</For>
             <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
           </Show>
