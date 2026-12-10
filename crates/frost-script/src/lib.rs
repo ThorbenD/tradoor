@@ -21,6 +21,7 @@
 //! much work it does in all — so a script always ends, and one that asks too
 //! much ends with an error saying which line.
 mod compile;
+mod frames;
 mod run;
 mod strategy;
 mod syntax;
@@ -78,6 +79,12 @@ pub const MAX_BARS: usize = 100_000;
 /// Other markets one script reads: `cvd("bybit-perp")`.
 pub const MAX_MARKETS: usize = 40;
 pub const MAX_LISTS: usize = 32;
+/// Timeframes one script reads: `timeframe("4h", …)`.
+pub const MAX_TIMEFRAMES: usize = 8;
+/// What of a timeframe is read at most, its newest bars.
+pub const MAX_FRAME_BARS: usize = 5_000;
+/// `timeframe(…)` calls in all, each running its function over its bars.
+pub const MAX_FRAME_CALLS: usize = 64;
 /// What one list holds: pushed when full, its oldest value is let go.
 pub const MAX_LIST: usize = 5_000;
 /// Shapes kept at once: past these, the oldest is let go as a new one is drawn.
@@ -189,6 +196,36 @@ pub struct Other<'a> {
     pub volume: &'a [f64],
     /// Below 0 or NaN where the exchange does not say.
     pub buy: &'a [f64],
+}
+
+/// One timeframe's bars, oldest first, the forming one last where there is one:
+/// every column as long as `time`, `buy` as `Bars`'.
+pub struct FrameBars<'a> {
+    /// As the script names it: `4h`, `1d`.
+    pub timeframe: &'a str,
+    pub time: &'a [f64],
+    pub open: &'a [f64],
+    pub high: &'a [f64],
+    pub low: &'a [f64],
+    pub close: &'a [f64],
+    pub volume: &'a [f64],
+    pub buy: &'a [f64],
+}
+
+/// What `timeframe(…)` reads besides the chart's bars.
+pub struct Frames<'a> {
+    /// The chart's timeframe, as `ChartTimeframe::parse` reads it; empty where not known.
+    pub chart: &'a str,
+    /// The present moment in milliseconds, or a replay's cursor.
+    pub now: f64,
+    /// Whether `forming = true` is honoured: not for an alert.
+    pub forming: bool,
+    pub series: &'a [FrameBars<'a>],
+}
+
+impl Frames<'_> {
+    /// No timeframe given: each reads no value.
+    pub const NONE: Frames<'static> = Frames { chart: "", now: f64::INFINITY, forming: false, series: &[] };
 }
 
 impl Bars<'_> {
@@ -343,6 +380,10 @@ pub struct Output {
     pub title: Option<String>,
     /// Its `alert(…)` calls, in order.
     pub alerts: Vec<Alerted>,
+    /// Timeframes it reads that the chart's bars cannot serve: give them in `Frames`.
+    pub frames: Vec<String>,
+    /// Of those given, the ones whose bar due on the newest chart bar is not in them yet.
+    pub late: Vec<String>,
 }
 
 /// What a script offers and draws, read without running it: for its settings and the editor.
@@ -384,6 +425,11 @@ pub fn describe(src: &str) -> Result<Description, Error> {
 /// Run over `bars` with these settings, in the order the script writes them; missing ones take their default.
 /// `decimals` is how many a price of this market is written with, for `price(x)` and `tick`.
 pub fn run(src: &str, inputs: &[f64], bars: &Bars, decimals: u8) -> Result<Output, Error> {
+    run_frames(src, inputs, bars, &Frames::NONE, decimals)
+}
+
+/// As `run`, with the bars of the timeframes it reads.
+pub fn run_frames(src: &str, inputs: &[f64], bars: &Bars, frames: &Frames, decimals: u8) -> Result<Output, Error> {
     let n = bars.len();
     if [bars.time.len(), bars.open.len(), bars.high.len(), bars.low.len(), bars.volume.len()].iter().any(|l| *l != n) {
         return Err(Error::whole("the bars' columns differ in length"));
@@ -391,7 +437,7 @@ pub fn run(src: &str, inputs: &[f64], bars: &Bars, decimals: u8) -> Result<Outpu
     if n > MAX_BARS {
         return Err(Error::whole(format!("{MAX_BARS} bars at most")));
     }
-    run::run(&program(src, inputs)?, bars, decimals.min(12), MAX_STEPS)
+    run::run(&program(src, inputs)?, bars, frames, decimals.min(12), MAX_STEPS)
 }
 
 /// Run for its alerts, as the server weighs one at a close: as `run`, ending
@@ -409,7 +455,7 @@ pub fn run_alerts(src: &str, inputs: &[f64], bars: &Bars, decimals: u8, steps: u
     if p.alerts.is_empty() {
         return Err(Error::whole("this script has no alert(condition, \"Text\")"));
     }
-    let out = run::run(&p, bars, decimals.min(12), steps)?;
+    let out = run::run(&p, bars, &Frames::NONE, decimals.min(12), steps)?;
     if !out.wanted.is_empty() {
         return Err(Error::whole("an alert's script reads its own market alone"));
     }
@@ -431,12 +477,15 @@ pub fn backtest<'a>(src: &str, inputs: &[f64], bars: &'a Bars<'a>, decimals: u8,
         return Err(Error::whole("a strategy enters with long(condition) or short(condition)"));
     }
     let broker = strategy::Broker::new(settings, inner, funding, run::interval_of(bars), n);
-    let (out, report) = run::run_with(&p, bars, decimals.min(12), Some(broker), MAX_STEPS)?;
+    let (out, report) = run::run_with(&p, bars, &Frames::NONE, decimals.min(12), Some(broker), MAX_STEPS)?;
     Ok((out, report.unwrap_or_default()))
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod frames_tests;
 
 #[cfg(test)]
 mod strategy_tests;

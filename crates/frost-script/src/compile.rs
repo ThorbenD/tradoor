@@ -12,8 +12,9 @@ use std::rc::Rc;
 use tradoor_core::num::Within;
 
 use crate::syntax::{At, Default as Given, Expr, Input, Line, Node, Op, Stmt};
+use tradoor_core::{ChartTimeframe, Interval};
 use crate::{
-    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
+    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FRAME_CALLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_TIMEFRAMES, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
 };
 
 /// A value every bar has.
@@ -436,6 +437,8 @@ pub enum Ex {
     Shape(ShapeOp, Vec<Ex>, Option<Box<Tx>>, At),
     /// The place of the bar that holds a moment.
     BarAt(Box<Ex>),
+    /// The value a `timeframe(…)` call gives on this bar: which call, and which of its values.
+    Frame(usize, usize),
     /// Another market's value on this bar, the market named by the text: `close("bybit-perp")`.
     Of(Field, Box<Tx>),
     /// A function of the script's, written out here: its lines, then the slot it gives back in.
@@ -578,6 +581,18 @@ pub struct Program {
     pub title: Option<String>,
     /// The orders it gives, each once at most: a strategy where it gives an entry.
     pub orders: Vec<Order>,
+    /// Its `timeframe(…)` calls.
+    pub frames: Vec<FrameCall>,
+}
+
+/// `timeframe("4h", f(…))`: the function written out as a program of its own,
+/// run over that timeframe's bars, and the variables it gives back in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameCall {
+    pub timeframe: String,
+    pub forming: bool,
+    pub program: Program,
+    pub gives: Vec<usize>,
 }
 
 /// What a name stands for where it is read.
@@ -627,11 +642,13 @@ struct Compiler<'a> {
     level: usize,
     /// Past values its windows and `[n]` keep at once, all told.
     kept: usize,
+    /// Whether a `timeframe(…)` function is being written out.
+    framed: bool,
 }
 
 /// `given` are the inputs' values in the order they are written; missing ones take their default.
 pub fn compile(lines: &[Line], given: &[f64]) -> Result<Program, Error> {
-    let mut c = Compiler { program: Program { table: (0, 2), ..Program::default() }, globals: Vec::new(), frames: Vec::new(), functions: Vec::new(), calling: Vec::new(), loops: 0, nodes: 0, level: 0, kept: 0 };
+    let mut c = Compiler { program: Program { table: (0, 2), ..Program::default() }, globals: Vec::new(), frames: Vec::new(), functions: Vec::new(), calling: Vec::new(), loops: 0, nodes: 0, level: 0, kept: 0, framed: false };
     for line in lines {
         match &line.stmt {
             Stmt::Input(input) => c.input(input, line.at, given)?,
@@ -667,11 +684,16 @@ pub fn compile(lines: &[Line], given: &[f64]) -> Result<Program, Error> {
         }
     }
     c.program.body = c.lines(lines, true)?;
-    c.program.kept.resize(c.program.nums, false);
-    c.program.remembered.resize(c.program.nums, 0);
-    c.program.kept_back = c.program.remembered.iter().filter(|d| **d > 0).count() as u64;
-    c.program.kept_texts.resize(c.program.texts, false);
+    sized(&mut c.program);
     Ok(c.program)
+}
+
+/// What a program keeps of each variable, one place for every one of them.
+fn sized(p: &mut Program) {
+    p.kept.resize(p.nums, false);
+    p.remembered.resize(p.nums, 0);
+    p.kept_back = p.remembered.iter().filter(|d| **d > 0).count() as u64;
+    p.kept_texts.resize(p.texts, false);
 }
 
 fn line_of(lines: &[Line]) -> At {
@@ -1132,6 +1154,17 @@ impl<'a> Compiler<'a> {
                     let Expr::Call(f, args, named) = &value.expr else {
                         return Err(Error::at(line.at, "a, b = f(…): several names take what a function of the script's gives back"));
                     };
+                    if self.reads_timeframe(f) {
+                        let (call, gives) = self.timeframe_call(value, args, named, top)?;
+                        if gives != names.len() {
+                            return Err(Error::at(line.at, format!("timeframe(…) gives back {gives} values, and {} names take them", names.len())));
+                        }
+                        for (k, name) in names.iter().enumerate() {
+                            let slot = self.num_slot(name, line.at)?;
+                            out.push(Run::Set(slot, Ex::Frame(call, k)));
+                        }
+                        continue;
+                    }
                     let Some(index) = self.functions.iter().position(|x| x.name == *f) else {
                         return Err(Error::at(line.at, format!("{f}(…) is not a function of this script's, giving back several values")));
                     };
@@ -1295,6 +1328,9 @@ impl<'a> Compiler<'a> {
             return Err(Error::at(node.at, "this works out a value and keeps it nowhere: name it, as x = …"));
         };
         // Anywhere, as Pine's strategy.entry is given inside an if: an order given on a bar stands for that bar.
+        if self.framed && (ORDERS.iter().any(|(n, _)| *n == name.as_str()) || name == "table" || name == "cell") {
+            return Err(Error::at(node.at, format!("{name}(…) is not used inside timeframe(…)")));
+        }
         if let Some((_, order)) = ORDERS.iter().find(|(n, _)| *n == name.as_str()) {
             return Ok(vec![self.order(node, name, *order, args, named, top && self.frames.is_empty())?]);
         }
@@ -1714,6 +1750,90 @@ impl<'a> Compiler<'a> {
         Ok((start, frame.and_then(|f| f.returns).unwrap_or_default()))
     }
 
+    // ---------------------------------------------------------------- other timeframes
+
+    /// `timeframe` where the script has no function of that name.
+    fn reads_timeframe(&self, name: &str) -> bool {
+        name == "timeframe" && !self.functions.iter().any(|f| f.name == name)
+    }
+
+    /// `timeframe("4h", f(…), forming = true)`: which call it became, and how many values it gives.
+    fn timeframe_call(&mut self, node: &Node, args: &[Node], named: &[(String, Node)], top: bool) -> Result<(usize, usize), Error> {
+        let at = node.at;
+        if self.framed {
+            return Err(Error::at(at, "timeframe(…) is not used inside timeframe(…)"));
+        }
+        let [tf, call] = args else { return Err(Error::at(at, "timeframe(\"4h\", f(…))")) };
+        let mut forming = false;
+        for (name, value) in named {
+            let e = self.num(value, top)?;
+            match (name.as_str(), constant(&e)) {
+                ("forming", Some(v)) => forming = truth(v),
+                _ => return Err(Error::at(value.at, "timeframe(…) takes forming = true or false by name, and nothing else")),
+            }
+        }
+        let wrong = || Error::at(tf.at, "timeframe(…) takes a timeframe such as \"4h\", \"1d\" or \"1w\"");
+        let Any::T(Tx::Lit(timeframe)) = self.any(tf, top)? else { return Err(wrong()) };
+        if ChartTimeframe::parse(&timeframe).is_none_or(|t| t.source().interval == Interval::S1) {
+            return Err(wrong());
+        }
+        let Expr::Call(function, fargs, fnamed) = &call.expr else {
+            return Err(Error::at(call.at, "timeframe(…) runs a function of the script's: timeframe(\"4h\", f(…))"));
+        };
+        let Some(index) = self.functions.iter().position(|f| f.name == *function) else {
+            return Err(Error::at(call.at, format!("{function}(…) is not a function of the script's, and timeframe(…) runs a function of the script's")));
+        };
+        // Its function is run on bars of its own: it can be handed only what is the same on every bar.
+        for node in fargs.iter().chain(fnamed.iter().map(|(_, n)| n)) {
+            let fixed = match self.any(node, top)? {
+                Any::N(e) => constant(&e).is_some(),
+                Any::T(t) => matches!(t, Tx::Lit(_)),
+                Any::L(_) => false,
+            };
+            if !fixed {
+                return Err(Error::at(node.at, "timeframe(…) hands its function settings and numbers, not values of the chart's bars"));
+            }
+        }
+        let mut seen: Vec<&str> = self.program.frames.iter().map(|c| c.timeframe.as_str()).filter(|t| *t != &*timeframe).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        if seen.len() >= MAX_TIMEFRAMES {
+            return Err(Error::at(at, format!("a script reads {MAX_TIMEFRAMES} timeframes at most")));
+        }
+        if self.program.frames.len() >= MAX_FRAME_CALLS {
+            return Err(Error::at(at, format!("{MAX_FRAME_CALLS} timeframe(…) calls at most")));
+        }
+        // Written out as a program of its own, which sees the settings and nothing else of the script's.
+        let settings = self.globals.iter().filter(|(n, _)| self.program.inputs.iter().any(|i| i.name == *n)).cloned().collect();
+        let program = std::mem::replace(&mut self.program, Program { table: (0, 2), ..Program::default() });
+        let globals = std::mem::replace(&mut self.globals, settings);
+        let frames = std::mem::take(&mut self.frames);
+        let loops = std::mem::replace(&mut self.loops, 0);
+        self.framed = true;
+        let written = self.inline(index, fargs, fnamed, true, call.at);
+        self.framed = false;
+        self.loops = loops;
+        self.frames = frames;
+        self.globals = globals;
+        let mut sub = std::mem::replace(&mut self.program, program);
+        let (body, rets) = written?;
+        let gives = rets
+            .iter()
+            .map(|r| match r {
+                Ret::Num(s, _) => Ok(*s),
+                Ret::Text(..) => Err(Error::at(call.at, "timeframe(…) gives back numbers, not texts")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if gives.is_empty() {
+            return Err(Error::at(call.at, format!("{function}(…) gives back nothing")));
+        }
+        sub.body = vec![Run::Block(body)];
+        sized(&mut sub);
+        let count = gives.len();
+        self.program.frames.push(FrameCall { timeframe: timeframe.to_string(), forming, program: sub, gives });
+        Ok((self.program.frames.len() - 1, count))
+    }
+
     // ---------------------------------------------------------------- values
 
     fn num(&mut self, node: &Node, top: bool) -> Result<Ex, Error> {
@@ -1854,6 +1974,17 @@ impl<'a> Compiler<'a> {
                 [Ret::Text(s, _)] => Ok(Any::T(Tx::Call(Box::new((body, *s))))),
                 [] => Err(Error::at(node.at, format!("{name}(…) gives back nothing: call it on a line of its own"))),
                 _ => Err(Error::at(node.at, format!("{name}(…) gives back {} values: a, b = {name}(…) takes them", rets.len()))),
+            };
+        }
+        // Another market and a shape belong to the chart's bars, and a timeframe holds no other.
+        if self.framed && (SHAPES.contains(&name) || self.reads_timeframe(name) || (args.len() == 1 && FIELDS.iter().any(|(n, _)| *n == name))) {
+            return Err(Error::at(node.at, format!("{name}(…) is not used inside timeframe(…)")));
+        }
+        if self.reads_timeframe(name) {
+            let (call, gives) = self.timeframe_call(node, args, named, top)?;
+            return match gives {
+                1 => Ok(Any::N(Ex::Frame(call, 0))),
+                _ => Err(Error::at(node.at, format!("timeframe(…) gives back {gives} values: a, b = timeframe(…) takes them"))),
             };
         }
         if !named.is_empty() && !SHAPES.contains(&name) {
