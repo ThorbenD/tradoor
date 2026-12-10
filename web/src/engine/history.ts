@@ -121,6 +121,16 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
   'kraken-perp': 2000,
   'lighter-perp': 500,
   'blofin-perp': 1440,
+  // Fewer than the 999 the rest take: a window wider than a page came back
+  // with only its newest page, the bars before it missing.
+  'poloniex-spot': 500,
+  'poloniex-perp': 500,
+  'kucoin-perp': 500,
+  'nado-perp': 500,
+  'cryptocom-spot': 300,
+  'cryptocom-perp': 300,
+  'upbit-spot': 200,
+  'bithumb-spot': 200,
   index: 2000,
 };
 
