@@ -177,8 +177,8 @@ fn the_screenshots_two_4h_dots_on_the_long_rail() {
 
 #[test]
 fn rails_switched_off_ask_for_no_timeframe() {
-    assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w"], "1h is the chart's own");
-    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h"].iter().map(|n| (*n, 0.0)).collect();
+    assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w", "5m"], "1h is the chart's own; 5m the panel's");
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h", "showPanel"].iter().map(|n| (*n, 0.0)).collect();
     assert!(ran(&off, &[]).frames.is_empty());
 }
 
@@ -344,4 +344,100 @@ fn timeframes_diverging_together_raise_the_multiple_alert_once() {
         assert!(!alerted(&two, multiple).is_empty());
         assert_eq!(alerted(&two, multiple), alerted(&two, confirmed));
     }
+}
+
+/// The panel's cells, a row a list of its columns' texts.
+fn panel(out: &Output) -> Vec<Vec<String>> {
+    let cells = &out.table.as_ref().expect("a panel").cells;
+    let rows = cells.iter().map(|c| c.row).max().unwrap_or(0);
+    (0..=rows)
+        .map(|r| {
+            let mut row: Vec<&Cell> = cells.iter().filter(|c| c.row == r).collect();
+            row.sort_by_key(|c| c.col);
+            row.iter().map(|c| c.text.clone()).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_panel_stands_on_the_candles_with_a_row_for_each_ticked_timeframe() {
+    let out = ran(&[], &[]);
+    assert!(out.table.as_ref().is_some_and(|t| t.on_price), "on the candles by default");
+    let rows = panel(&out);
+    assert!(rows[0][0].starts_with("Day ") && rows[0][1].starts_with("Swing "), "{:?}", rows[0]);
+    assert_eq!(rows[1], ["TF", "Trend", "Timing", "Signals"]);
+    let first: Vec<&str> = rows[2..8].iter().map(|r| r[0].as_str()).collect();
+    assert_eq!(first, ["1w", "1d", "4h", "1h", "15m", "5m"]);
+    assert!(out.table.unwrap().cells.iter().all(|c| c.col < 4 && c.row < 16));
+    assert!(!ran(&[("panelPlace", 1.0)], &[]).table.expect("a panel").on_price);
+    let compact = panel(&ran(&[("panelStyle", 1.0)], &[]));
+    assert_eq!(compact[1], ["1w", "—", ""]);
+    assert!(ran(&[("showPanel", 0.0)], &[]).table.is_none());
+}
+
+#[test]
+fn a_row_switched_off_asks_for_no_timeframe() {
+    assert!(ran(&[], &[]).frames.contains(&"5m".to_string()), "the panel's 5m row");
+    let out = ran(&[("row5m", 0.0)], &[]);
+    assert!(!out.frames.contains(&"5m".to_string()), "{:?}", out.frames);
+    assert!(!ran(&[("rowA", 1.0)], &[]).frames.is_empty() && ran(&[("rowA", 1.0)], &[]).frames.contains(&"30m".to_string()));
+}
+
+#[test]
+fn day_waits_while_4h_and_1h_disagree() {
+    let made = fixture();
+    let four = fold(&made, 4.0);
+    // 1h falling and 4h rising, or the other way, at some bar of the fixture; and agreeing at another.
+    let mut seen = Vec::new();
+    for n in (700..made.time.len()).step_by(9) {
+        let cut = made.first(n);
+        let h4 = fold(&cut, 4.0);
+        let out = run_on(&cut, "1h", &[], &[h4.frame("4h")], cut.time[n - 1] + HOUR);
+        let rows = panel(&out);
+        let arrow = |tf: &str| rows.iter().find(|r| r[0] == tf).map(|r| r[1].chars().next().unwrap_or(' ')).expect(tf);
+        let want = match (arrow("4h"), arrow("1h")) {
+            ('▲', '▲') => "Day LONG",
+            ('▼', '▼') => "Day SHORT",
+            _ => "Day WAIT",
+        };
+        assert_eq!(rows[0][0], want, "at {n}");
+        seen.push(want);
+    }
+    let _ = four;
+    assert!(["Day LONG", "Day SHORT", "Day WAIT"].iter().all(|v| seen.contains(v)), "{seen:?}");
+}
+
+/// The flip price of the chart's own row, from a run writing `decimals` of them.
+fn flip(made: &Made, decimals: u8) -> (String, f64) {
+    let out = run_frames(SOURCE, &settings(&[]), &made.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, decimals).unwrap_or_else(|e| panic!("{e}"));
+    let text = panel(&out).iter().find(|r| r[0] == "1h").expect("the 1h row")[1].clone();
+    let price = text.split_whitespace().nth(1).unwrap_or_else(|| panic!("no flip price in {text}")).parse().expect("a number");
+    (text, price)
+}
+
+#[test]
+fn at_the_flip_price_the_wave_meets_its_signal() {
+    let whole = fixture();
+    for n in [800, 900, 985] {
+        let mut made = whole.first(n);
+        let (_, price) = flip(&made, 12);
+        let last = n - 1;
+        made.close[last] = price;
+        made.high[last] = made.high[last].max(price);
+        made.low[last] = made.low[last].min(price);
+        let out = run_on(&made, "1h", &[], &[], f64::INFINITY);
+        let gap = values(&out, "WaveTrend")[last] - values(&out, "Signal")[last];
+        assert!(gap.abs() < 1e-6, "at {n}: {gap} at {price}");
+    }
+}
+
+#[test]
+fn the_flip_price_of_a_cheap_coin_keeps_its_decimals() {
+    let mut made = fixture();
+    for column in [&mut made.open, &mut made.high, &mut made.low, &mut made.close] {
+        column.iter_mut().for_each(|v| *v /= 5_000_000.0);
+    }
+    let (text, price) = flip(&made, 6);
+    assert!(price > 0.005 && price < 0.02, "{text}");
+    assert_eq!(text.split_whitespace().nth(1).and_then(|p| p.split('.').nth(1)).map(str::len), Some(6), "{text}");
 }

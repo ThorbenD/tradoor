@@ -35,6 +35,21 @@ input divTfColours = false "Colour them by timeframe"
 input col5m = #9ccc65 "5m"
 input multiMin = 2 min 1 max 7 "Multiple divergence: timeframes"
 input multiScore = 0 min 0 max 6 "Multiple divergence: least stars score"
+input showPanel = true "Panel"
+input panelPlace = "Chart" from "Chart", "Oscillator" "Panel on"
+input panelCorner = "top right" from "top right", "top left", "bottom right", "bottom left" "Panel corner"
+input panelStyle = "Full" from "Full", "Compact" "Panel style"
+input row1w = true "Row 1w"
+input row1d = true "Row 1d"
+input row4h = true "Row 4h"
+input row1h = true "Row 1h"
+input row15m = true "Row 15m"
+input row5m = true "Row 5m"
+input rowA = false "Own row 1"
+input tfA = "30m" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 1 timeframe"
+input rowB = false "Own row 2"
+input tfB = "2h" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 2 timeframe"
+input signalAge = 12 min 1 max 100 "Show signals up to (candles old)"
 input rail15m = true "15m signals on the rails"
 input rail1h = true "1h signals on the rails"
 input rail4h = true "4h signals on the rails"
@@ -173,16 +188,76 @@ fn forming(bear, wt) {
   return now ? 0 : before ? 1 : -1
 }
 
-fn divLine(x1, y1, x2, y2, ink, onPrice) {
-  id = na
-  if divStyle == "Dashed" {
-    id = line(x1, y1, x2, y2, color = ink, width = divWidth, style = dashed, on_price = onPrice)
-  } else if divStyle == "Dotted" {
-    id = line(x1, y1, x2, y2, color = ink, width = divWidth, style = dotted, on_price = onPrice)
-  } else {
-    id = line(x1, y1, x2, y2, color = ink, width = divWidth, on_price = onPrice)
+// Whether the pivot forming `back` bars ago would diverge from the latest one.
+fn formsDiv(bear, back, wt, lastT, lastW, lastP) {
+  side = bear ? 1 : -1
+  w2 = back == 0 ? wt : wt[1]
+  p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
+  span = bar - back - barat(lastT)
+  return back >= 0 and side * w2 >= 45 and span <= 60 and span > 2 and side * p2 > side * lastP and side * w2 < side * lastW
+}
+
+// Our definition: the close of the forming candle at which the wave would meet
+// its signal, its high and low as they stand (they move with a close beyond
+// them). The signal is a 3-bar average, so they meet where the wave is the mean
+// of the two before; that is solved back through the wave's averages.
+fn flipPrice(wt, esa, d) {
+  target = (wt[1] + wt[2]) / 2
+  ci = wt[1] + (target - wt[1]) / (2 / 13)
+  den = 1 - 0.015 * ci * 0.2 * sign(ci)
+  x = den > 0 ? 0.015 * ci * d[1] / den : na
+  src = esa[1] + x
+  c = 3 * src - high - low
+  return c > high ? (3 * src - low) / 2 : c < low ? (3 * src - high) / 2 : c
+}
+
+// A panel row's timeframe: where the wave stands, the flip price, our timing
+// (the side of the last close beyond the latest swing high or low), the latest
+// dot and divergence with their age in candles, and a divergence forming.
+fn panelOn() {
+  state hi = na
+  state lo = na
+  state timing = 0
+  state lastDot = 0
+  state dotBar = na
+  state lastDiv = 0
+  state divBar = na
+  code, wt, sig, area = dotCode()
+  w, s, esa, d = wave()
+  flip = flipPrice(wt, esa, d)
+  swingHigh = pivothigh(high, 2, 2)
+  swingLow = pivotlow(low, 2, 2)
+  if not isna(swingHigh) {
+    hi = swingHigh
   }
-  return id
+  if not isna(swingLow) {
+    lo = swingLow
+  }
+  if close > hi {
+    timing = 1
+  }
+  if close < lo {
+    timing = -1
+  }
+  r = rsi(close, 14)
+  volBase = sma(volume, 20)
+  bc, bt, bw, bp, bpv, bLastT, bLastW, bLastP = divSide(true, wt, area, r, volBase, na)
+  lc, lt, lw, lp, lpv, lLastT, lLastW, lLastP = divSide(false, wt, area, r, volBase, na)
+  if code != 0 {
+    lastDot = code
+    dotBar = bar
+  }
+  if bc > 0 {
+    lastDiv = -bc
+    divBar = bar
+  }
+  if lc > 0 {
+    lastDiv = lc
+    divBar = bar
+  }
+  formsBear = formsDiv(true, forming(true, wt), wt, bLastT, bLastW, bLastP)
+  formsBull = formsDiv(false, forming(false, wt), wt, lLastT, lLastW, lLastP)
+  return wt - sig, flip, timing, lastDot, bar - dotBar, lastDiv, bar - divBar, formsBear ? -1 : formsBull ? 1 : 0
 }
 
 // The latest divergence of one kind on a longer (or shorter) timeframe: 1 + its
@@ -284,13 +359,13 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
     faded = alpha(ink, (100 - divOpacity) / 100)
     stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
     if divOnWave {
-      inPane.push(divLine(x1, w1, x2, w2, faded, false))
+      inPane.push(line(x1, w1, x2, w2, color = faded, width = divWidth, style = divStyle, on_price = false))
       if inPane.size() > most {
         delete(inPane.shift())
       }
     }
     if divOnPrice {
-      onChart.push(divLine(x1, p1, x2, p2, faded, true))
+      onChart.push(line(x1, p1, x2, p2, color = faded, width = divWidth, style = divStyle, on_price = true))
       if onChart.size() > most {
         delete(onChart.shift())
       }
@@ -323,10 +398,10 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
       // Three shapes a divergence at most: 20 of each kind kept, or the latest.
       most = divKeep ? 60 : 3
       if divOnWave {
-        drawn.push(divLine(x1, wa, x2, wb, faded, false))
+        drawn.push(line(x1, wa, x2, wb, color = faded, width = divWidth, style = divStyle, on_price = false))
       }
       if divOnPrice {
-        drawn.push(divLine(x1, pa, x2, pb, faded, true))
+        drawn.push(line(x1, pa, x2, pb, color = faded, width = divWidth, style = divStyle, on_price = true))
         if divLabels {
           stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
           drawn.push(label(x2, pb, (bearish ? "Bear div " : "Bull div ") + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
@@ -342,13 +417,13 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
 
 // The preview on the forming bar: dotted, from the latest pivot to the one forming.
 fn drawForming(bear, back, wt, lastT, lastW, lastP, ink) {
-  if islast and showDiv and divPreview and back >= 0 {
-    side = bear ? 1 : -1
-    w2 = back == 0 ? wt : wt[1]
-    p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
-    x1 = barat(lastT)
-    x2 = bar - back
-    if side * w2 >= 45 and x2 - x1 <= 60 and x2 - x1 > 2 and side * p2 > side * lastP and side * w2 < side * lastW {
+  forms = formsDiv(bear, back, wt, lastT, lastW, lastP)
+  if islast and showDiv and divPreview {
+    if forms {
+      w2 = back == 0 ? wt : wt[1]
+      p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
+      x1 = barat(lastT)
+      x2 = bar - back
       if divOnWave {
         line(x1, lastW, x2, w2, color = ink, width = divWidth, style = dotted)
       }
@@ -404,6 +479,96 @@ bullNear = barssince(bullCode > 0)
 bullScore = valuewhen(bullCode > 0, bullCode - 1)
 bears = bears + (bearNear <= 12 and bearScore >= multiScore ? 1 : 0)
 bulls = bulls + (bullNear <= 12 and bullScore >= multiScore ? 1 : 0)
+
+// ---------- the panel ----------
+table(panelCorner, on_price = panelPlace == "Chart")
+
+s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w = timeframe(showPanel ? "1w" : "", panelOn(), forming = true)
+s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d = timeframe(showPanel ? "1d" : "", panelOn(), forming = true)
+s4h, f4h, t4h, d4h, da4h, v4h, va4h, vf4h = timeframe(showPanel ? "4h" : "", panelOn(), forming = true)
+s1h, f1h, t1h, d1h, da1h, v1h, va1h, vf1h = timeframe(showPanel ? "1h" : "", panelOn(), forming = true)
+s15, f15, t15, d15, da15, v15, va15, vf15 = timeframe(showPanel and row15m ? "15m" : "", panelOn(), forming = true)
+s5, f5, t5, d5, da5, v5, va5, vf5 = timeframe(showPanel and row5m ? "5m" : "", panelOn(), forming = true)
+sA, fA, tA, dA, daA, vA, vaA, vfA = timeframe(showPanel and rowA ? tfA : "", panelOn(), forming = true)
+sB, fB, tB, dB, daB, vB, vaB, vfB = timeframe(showPanel and rowB ? tfB : "", panelOn(), forming = true)
+
+fn arrow(side) {
+  return isna(side) or side == 0 ? "—" : side > 0 ? "▲" : "▼"
+}
+
+fn starMark(score) {
+  return score >= 5 ? "★" : score >= 3 ? "☆" : ""
+}
+
+// ◆ divergence, ◇ one forming, ● dot, ○ one on the forming candle.
+fn signalText(dc, da, dv, dva, df) {
+  text = ""
+  if abs(dv) > 0 and dva <= signalAge {
+    text = (dv > 0 ? "◆▲" : "◆▼") + starMark(abs(dv) - 1)
+  }
+  if abs(df) > 0 {
+    text = text + " " + (df > 0 ? "◇▲" : "◇▼")
+  }
+  if abs(dc) > 0 and da <= signalAge {
+    text = text + " " + (da == 0 ? "○" : "●") + (dc > 0 ? "▲" : "▼")
+  }
+  return text
+}
+
+// A row written at `at`; gives back where the next one goes.
+fn panelRow(at, shown, name, side, flip, timing, dc, da, dv, dva, df) {
+  if shown {
+    ink = isna(side) ? gray : side > 0 ? colLong : colShort
+    trend = isna(side) ? "—" : arrow(side) + " " + str(flip, decimals)
+    found = signalText(dc, da, dv, dva, df)
+    cell(0, at, name, white, #000000cc)
+    cell(1, at, trend, ink, #000000cc)
+    if panelStyle == "Full" {
+      cell(2, at, arrow(timing), timing > 0 ? colLong : timing < 0 ? colShort : gray, #000000cc)
+      cell(3, at, found, white, #000000cc)
+    } else {
+      cell(2, at, found, white, #000000cc)
+    }
+  }
+  return shown ? at + 1 : at
+}
+
+// Our definition: Day from 4h and 1h, Swing from 1w and 1d; both waves above
+// their signals LONG, both below SHORT, else WAIT.
+fn verdict(a, b) {
+  return a > 0 and b > 0 ? "LONG" : a < 0 and b < 0 ? "SHORT" : "WAIT"
+}
+
+fn verdictInk(a, b) {
+  return a > 0 and b > 0 ? colLong : a < 0 and b < 0 ? colShort : gray
+}
+
+if showPanel and islast {
+  cell(0, 0, "Day " + verdict(s4h, s1h), verdictInk(s4h, s1h), #000000e6)
+  cell(1, 0, "Swing " + verdict(s1w, s1d), verdictInk(s1w, s1d), #000000e6)
+  at = 1
+  if panelStyle == "Full" {
+    cell(0, 1, "TF", gray, #000000cc)
+    cell(1, 1, "Trend", gray, #000000cc)
+    cell(2, 1, "Timing", gray, #000000cc)
+    cell(3, 1, "Signals", gray, #000000cc)
+    at = 2
+  }
+  at = panelRow(at, row1w, "1w", s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w)
+  at = panelRow(at, row1d, "1d", s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d)
+  at = panelRow(at, row4h, "4h", s4h, f4h, t4h, d4h, da4h, v4h, va4h, vf4h)
+  at = panelRow(at, row1h, "1h", s1h, f1h, t1h, d1h, da1h, v1h, va1h, vf1h)
+  at = panelRow(at, row15m, "15m", s15, f15, t15, d15, da15, v15, va15, vf15)
+  at = panelRow(at, row5m, "5m", s5, f5, t5, d5, da5, v5, va5, vf5)
+  at = panelRow(at, rowA, tfA, sA, fA, tA, dA, daA, vA, vaA, vfA)
+  at = panelRow(at, rowB, tfB, sB, fB, tB, dB, daB, vB, vaB, vfB)
+  if panelStyle == "Full" {
+    cell(0, at, "▲▼ wave/signal", gray, #000000cc)
+    cell(1, at, "price: flips there", gray, #000000cc)
+    cell(2, at, "● dot ◆ div", gray, #000000cc)
+    cell(3, at, "○◇ forming ★ strong", gray, #000000cc)
+  }
+}
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
