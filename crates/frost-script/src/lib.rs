@@ -22,6 +22,7 @@
 //! much ends with an error saying which line.
 mod compile;
 mod frames;
+mod session;
 mod run;
 mod strategy;
 mod syntax;
@@ -409,7 +410,20 @@ pub struct Description {
     pub alerts: usize,
 }
 
+pub use session::Session;
 pub use syntax::reads_timeframes;
+
+/// The bars a run may be given: every column as long, and not too many.
+fn check_bars(bars: &Bars) -> Result<(), Error> {
+    let n = bars.len();
+    if [bars.time.len(), bars.open.len(), bars.high.len(), bars.low.len(), bars.volume.len()].iter().any(|l| *l != n) {
+        return Err(Error::whole("the bars' columns differ in length"));
+    }
+    if n > MAX_BARS {
+        return Err(Error::whole(format!("{MAX_BARS} bars at most")));
+    }
+    Ok(())
+}
 
 fn program(src: &str, inputs: &[f64]) -> Result<compile::Program, Error> {
     if src.len() > MAX_SOURCE {
@@ -508,3 +522,6 @@ mod strategy_tests;
 
 #[cfg(test)]
 mod wavetrend_tests;
+
+#[cfg(test)]
+mod session_tests;
