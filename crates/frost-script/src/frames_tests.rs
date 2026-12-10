@@ -141,3 +141,86 @@ fn steps_inside_count_against_the_budget() {
     let e = run_frames(src, &[], &chart.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: false, series: &[many.frame("4h")] }, 2).expect_err("too long");
     assert!(e.message.contains("too long"), "{e}");
 }
+
+const BOTH: &str = "fn f() {\n return close\n}\nplot(timeframe(\"4h\", f()), \"Closed\")\nplot(timeframe(\"4h\", f(), forming = true), \"Forming\")";
+
+#[test]
+fn forming_reads_the_running_bar_on_the_newest_chart_bar_only() {
+    let (chart, four) = (made(MONDAY, HOUR, 10), made(MONDAY, 4.0 * HOUR, 3));
+    let out = ran(BOTH, &chart, "1h", &[four.frame("4h")], MONDAY + 9.5 * HOUR, true);
+    let (closed, forming) = (plotted(&out, "Closed"), plotted(&out, "Forming"));
+    assert_eq!((closed[9], forming[9]), (1.0, 2.0));
+    same(&forming[..9], &closed[..9]);
+}
+
+#[test]
+fn without_forming_the_live_bar_does_not_see_a_bar_ending_in_the_future() {
+    // 11:30: the chart's 11:00 bar and the 08:00 four-hour bar both end at 12:00.
+    let (chart, four) = (made(MONDAY, HOUR, 12), made(MONDAY, 4.0 * HOUR, 3));
+    let out = ran(BOTH, &chart, "1h", &[four.frame("4h")], MONDAY + 11.5 * HOUR, true);
+    assert_eq!((plotted(&out, "Closed")[11], plotted(&out, "Forming")[11]), (1.0, 2.0));
+}
+
+#[test]
+fn forming_is_ignored_where_the_caller_says_so() {
+    let (chart, four) = (made(MONDAY, HOUR, 10), made(MONDAY, 4.0 * HOUR, 3));
+    let out = ran(BOTH, &chart, "1h", &[four.frame("4h")], MONDAY + 9.5 * HOUR, false);
+    same(&plotted(&out, "Forming"), &plotted(&out, "Closed"));
+}
+
+#[test]
+fn a_bar_due_but_not_delivered_reads_na_and_is_noted_late() {
+    let (chart, two) = (made(MONDAY, HOUR, 12), made(MONDAY, 4.0 * HOUR, 2));
+    let out = ran(SRC, &chart, "1h", &[two.frame("4h")], MONDAY + 12.0 * HOUR, false);
+    let c = plotted(&out, "C");
+    assert!(c[10] == 1.0 && c[11].is_nan(), "{c:?}");
+    assert_eq!(out.late, ["4h"]);
+}
+
+#[test]
+fn a_running_bar_not_delivered_reads_na_and_is_noted_late() {
+    let (chart, two) = (made(MONDAY, HOUR, 10), made(MONDAY, 4.0 * HOUR, 2));
+    let out = ran(BOTH, &chart, "1h", &[two.frame("4h")], MONDAY + 9.5 * HOUR, true);
+    assert!(plotted(&out, "Forming")[9].is_nan());
+    assert_eq!(out.late, ["4h"]);
+}
+
+#[test]
+fn a_gap_inside_the_series_keeps_the_bar_before() {
+    let chart = made(MONDAY, HOUR, 12);
+    let mut four = made(MONDAY, 8.0 * HOUR, 2);
+    four.close = vec![0.0, 2.0];
+    let out = ran(SRC, &chart, "1h", &[four.frame("4h")], f64::INFINITY, false);
+    same(&plotted(&out, "C")[3..11], &[0.0; 8]);
+}
+
+#[test]
+fn no_value_changes_when_more_bars_arrive() {
+    let src = "fn f() {\n return ema(close, 3), close\n}\na, b = timeframe(\"4h\", f())\nplot(a, \"A\")\nplot(b, \"B\")";
+    let (chart, four) = (made(MONDAY, HOUR, 48), made(MONDAY, 4.0 * HOUR, 12));
+    let whole = ran(src, &chart, "1h", &[four.frame("4h")], f64::INFINITY, false);
+    for n in 1..=48 {
+        // As it stood when chart bar n - 1 closed: the four-hour bars begun by then.
+        let cut = made(MONDAY, HOUR, n);
+        let four = made(MONDAY, 4.0 * HOUR, n.div_ceil(4));
+        let then = ran(src, &cut, "1h", &[four.frame("4h")], MONDAY + n as f64 * HOUR, false);
+        same(&plotted(&then, "A"), &plotted(&whole, "A")[..n]);
+        same(&plotted(&then, "B"), &plotted(&whole, "B")[..n]);
+    }
+}
+
+#[test]
+fn months_on_weeks_and_two_hours_on_three_follow_close_times() {
+    const DAY: f64 = 24.0 * HOUR;
+    let src = "fn f() {\n return close\n}\nplot(timeframe(\"1M\", f()), \"M\")";
+    // Weeks from Monday 2026-01-05; January 2026 begins 4 days before it, February 27 days after.
+    let chart = made(MONDAY, 7.0 * DAY, 5);
+    let months = Made { time: vec![MONDAY - 4.0 * DAY, MONDAY + 27.0 * DAY], ..made(0.0, 0.0, 2) };
+    let out = ran(src, &chart, "1w", &[months.frame("1M")], f64::INFINITY, false);
+    same(&plotted(&out, "M"), &[NA, NA, NA, 0.0, 0.0]);
+
+    let src = "fn f() {\n return close\n}\nplot(timeframe(\"2h\", f()), \"H\")";
+    let (chart, two) = (made(MONDAY, 3.0 * HOUR, 2), made(MONDAY, 2.0 * HOUR, 3));
+    let out = ran(src, &chart, "3h", &[two.frame("2h")], f64::INFINITY, false);
+    same(&plotted(&out, "H"), &[0.0, 2.0]);
+}
