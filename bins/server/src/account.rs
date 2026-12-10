@@ -175,11 +175,13 @@ async fn collect(pool: &deadpool_postgres::Pool, code: &str, asker: &str) -> Api
         .await?;
     let Some(row) = row else { return Ok(Collected::Gone) };
     let (Some(owner), Some(user)) = (row.get::<_, Option<String>>(0), row.get::<_, Option<i64>>(1)) else { return Ok(Collected::Waiting) };
-    client.execute("DELETE FROM account_signin WHERE code = $1", &[&code]).await?;
     if let Some(outcome) = row.get::<_, Option<Value>>(2) {
+        client.execute("DELETE FROM account_signin WHERE code = $1", &[&code]).await?;
         return Ok(Collected::Linked(outcome));
     }
-    let name = client.query_opt("SELECT name FROM account WHERE owner = $1", &[&owner]).await?.and_then(|r| r.get(0));
+    // The Telegram key's name: an account with Discord linked too has two rows.
+    let name = client.query_opt("SELECT name FROM account WHERE provider = 'telegram' AND subject = $1", &[&user.to_string()]).await?.and_then(|r| r.get(0));
+    client.execute("DELETE FROM account_signin WHERE code = $1", &[&code]).await?;
     Ok(Collected::Done(owner, name, user))
 }
 
@@ -435,7 +437,7 @@ mod tests {
         const LATER: &str = "zz-test-account-later";
         let (user, stranger) = (4_242_424_201_i64, 4_242_424_202_i64);
         let client = pool.get().await.unwrap();
-        client.execute("DELETE FROM account WHERE telegram_user = ANY($1)", &[&vec![user, stranger]]).await.unwrap();
+        client.execute("DELETE FROM account WHERE telegram_user = ANY($1) OR subject = 'zz-test-discord'", &[&vec![user, stranger]]).await.unwrap();
         client.execute("DELETE FROM telegram_chat WHERE chat_id = ANY($1)", &[&vec![user, stranger]]).await.unwrap();
 
         // The first sign-in makes the asking browser's id the account's.
@@ -451,7 +453,8 @@ mod tests {
         let linked: i64 = client.query_one("SELECT count(*) FROM telegram_chat WHERE owner = $1 AND chat_id = $2", &[&FIRST, &user]).await.unwrap().get(0);
         assert_eq!(linked, 1, "the account's alerts reach the chat");
 
-        // A later browser, history cleared, takes the account's id back.
+        // A later browser, history cleared, takes the account's id back, Discord linked or not.
+        client.execute("INSERT INTO account (provider, subject, owner, name, since) VALUES ('discord', 'zz-test-discord', $1, 'dee', 0)", &[&FIRST]).await.unwrap();
         let code = mint(&pool, LATER, 0, None, None).await.unwrap();
         assert!(opened(&pool, &code, user).await.unwrap().is_some());
         assert_eq!(signed_in(confirm(&pool, &code, user, user, Some("ricky")).await.unwrap()).as_deref(), Some(FIRST));
@@ -463,7 +466,7 @@ mod tests {
         assert!(decline(&pool, &code, user).await.unwrap());
         assert_eq!(collect(&pool, &code, LATER).await.unwrap(), Collected::Gone);
 
-        client.execute("DELETE FROM account WHERE telegram_user = ANY($1)", &[&vec![user, stranger]]).await.unwrap();
+        client.execute("DELETE FROM account WHERE telegram_user = ANY($1) OR subject = 'zz-test-discord'", &[&vec![user, stranger]]).await.unwrap();
         client.execute("DELETE FROM telegram_chat WHERE chat_id = ANY($1)", &[&vec![user, stranger]]).await.unwrap();
     }
 }
