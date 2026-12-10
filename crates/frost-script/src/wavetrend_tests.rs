@@ -1019,3 +1019,133 @@ fn the_panels_text_takes_a_size() {
     assert_eq!(ran(&[], &[]).table.expect("a panel").size, Some(1));
     assert_eq!(ran(&[("panelSize", 2.0)], &[]).table.expect("a panel").size, Some(2));
 }
+
+fn level(out: &Output, title: &str) -> f64 {
+    values(out, title)[0]
+}
+
+fn plot_of<'a>(out: &'a Output, title: &str) -> &'a Plot {
+    out.plots.iter().find(|p| p.title == title).unwrap_or_else(|| panic!("no plot {title}"))
+}
+
+#[test]
+fn strong_dots_the_45_lines_and_the_widths_take_their_own_settings() {
+    let red = f64::from(0xff00_00ffu32);
+    let out = ran(&[("colLong2", red), ("colShort2", red), ("colLine45", red)], &[]);
+    for title in ["Strong long", "Strong short", "Upper line", "Lower line"] {
+        assert_eq!(plot_of(&out, title).color, Some(0xff00_00ff), "{title}");
+    }
+    assert_ne!(plot_of(&out, "Long").color, Some(0xff00_00ff));
+    let wide = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0), ("stripWidth", 9.0), ("spreadWidth", 3.0)], Some(60.0), 50.0);
+    assert_eq!((plot_of(&wide, "Strip").width, plot_of(&wide, "Spot - Perp").width), (9.0, 3.0));
+}
+
+#[test]
+fn moving_a_level_line_moves_no_signal() {
+    let moved = ran(&[("lvl53", 70.0), ("lvl60", 80.0), ("lvl45", 30.0), ("lvl98", 105.0)], &[]);
+    assert_eq!([level(&moved, "Short zone"), level(&moved, "Long zone"), level(&moved, "Short zone 2"), level(&moved, "Upper line"), level(&moved, "Lower line"), level(&moved, "Short rail"), level(&moved, "Long rail")], [70.0, -70.0, 80.0, 30.0, -30.0, 105.0, -105.0]);
+    assert!(signalled(&moved) == signalled(&ran(&[], &[])));
+}
+
+#[test]
+fn the_colour_strip_can_follow_4h() {
+    let (made, four) = diverging();
+    let run = |set: &[(&str, f64)]| run_on(&made, "1h", set, &[four.frame("4h")], f64::INFINITY);
+    let here = run(&[("showRibbon", 1.0)]);
+    let there = run(&[("showRibbon", 1.0), ("stripShows", 1.0)]);
+    assert_ne!(plot_of(&here, "MFI strip").colors, plot_of(&there, "MFI strip").colors);
+    assert_eq!(values(&here, "MFI up")[3000..], values(&there, "MFI up")[3000..], "the area stays this chart's");
+}
+
+#[test]
+fn the_newest_bars_agree_whatever_the_depth() {
+    let long = swinging(7_000, HOUR);
+    let four = swinging(2_500, 4.0 * HOUR);
+    let run = |set: &[(&str, f64)]| run_on(&long, "1h", set, &[four.frame("4h")], f64::INFINITY);
+    let (deep, shallow) = (run(&[]), run(&[("barsBack", 1000.0), ("tfBarsBack", 500.0)]));
+    assert!(values(&deep, "WaveTrend")[1500].is_finite() && values(&shallow, "WaveTrend")[1500].is_nan(), "less is worked out");
+    let n = long.time.len();
+    // Less of the longer timeframe leaves its older dots out.
+    let rails = |o: &Output| values(o, "4h")[..n - 2_100].iter().filter(|v| v.is_finite()).count();
+    assert!(rails(&deep) > rails(&shallow));
+    for title in ["WaveTrend", "Signal", "MFI up", "4h", "4h strong"] {
+        let (a, b) = (&values(&deep, title)[n - 300..], &values(&shallow, title)[n - 300..]);
+        assert!(a.iter().zip(b).all(|(a, b)| (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-6), "{title}");
+    }
+    for which in 0..8 {
+        let newest = |o: &Output| alerted(o, which).into_iter().filter(|i| *i >= n - 300).collect::<Vec<_>>();
+        assert_eq!(newest(&deep), newest(&shallow), "alert {which}");
+    }
+}
+
+/// A chart of `tf` with every longer timeframe the script may ask for, and both of Binance's markets.
+fn world(tf: &str, every: f64, set: &[(&str, f64)]) -> String {
+    let chart = swinging(1_200, every);
+    let longer: Vec<(&str, Made)> = [("1m", 1.0), ("3m", 3.0), ("5m", 5.0), ("15m", 15.0), ("30m", 30.0), ("1h", 60.0), ("2h", 120.0), ("4h", 240.0), ("6h", 360.0), ("12h", 720.0), ("1d", 1440.0), ("3d", 4320.0), ("1w", 10_080.0)].iter().map(|(t, minutes)| (*t, swinging(900, minutes * HOUR / 60.0))).collect();
+    let series: Vec<FrameBars> = longer.iter().filter(|(t, _)| *t != tf).map(|(t, m)| m.frame(t)).collect();
+    let spot: Vec<f64> = (0..chart.time.len()).map(|i| 50.0 + 20.0 * (i as f64 / 9.0).sin()).collect();
+    let perp: Vec<f64> = (0..chart.time.len()).map(|i| 50.0 + 15.0 * (i as f64 / 23.0).cos()).collect();
+    let volume = vec![100.0; chart.time.len()];
+    let market = |name, buy| Other { market: name, open: &chart.close, high: &chart.close, low: &chart.close, close: &chart.close, volume: &volume, buy };
+    let others = [market("binance-spot", &spot[..]), market("binance-perp", &perp[..])];
+    let bars = Bars { others: &others, ..chart.bars() };
+    // The last candle still forming.
+    let now = chart.time[chart.time.len() - 1] + every / 2.0;
+    format!("{:?}", run_frames(SOURCE, &settings(set), &bars, &Frames { chart: tf, now, forming: true, series: &series }, 1).unwrap_or_else(|e| panic!("{e}")))
+}
+
+#[test]
+fn no_setting_is_dead() {
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let every_tick: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
+    // As it comes, and with everything ticked; on the hour and on the minute.
+    let bases: [(&str, f64, Vec<(&str, f64)>); 4] = [("1h", HOUR, Vec::new()), ("1h", HOUR, every_tick.clone()), ("1m", HOUR / 60.0, Vec::new()), ("1m", HOUR / 60.0, every_tick)];
+    let plain: Vec<String> = bases.iter().map(|(tf, every, set)| world(tf, *every, set)).collect();
+    // Seen only at the right moment, or where a longer divergence falls within the chart: each has
+    // a test of its own (the previews, the stars, every_pane_line_tick_draws_its_timeframe).
+    const ELSEWHERE: [&str; 13] = ["tfBarsBack", "div1w", "rail1w", "showPreview", "divPreview", "divForecast", "htfForecast", "panelStars", "line15m", "line1h", "line4h", "line1d", "line1w"];
+    let mut dead = Vec::new();
+    for i in inputs.iter().filter(|i| !ELSEWHERE.contains(&i.name.as_str())) {
+        let tries: Vec<f64> = match i.kind {
+            InputKind::Bool => vec![0.0, 1.0],
+            InputKind::Choice => (0..i.options.len()).map(|v| v as f64).collect(),
+            InputKind::Colour => vec![f64::from(i.value as u32 ^ 0x00ff_ff00)],
+            _ => [i.min, i.max, Some(i.value + 1.0)].into_iter().flatten().collect(),
+        };
+        let alive = bases.iter().zip(&plain).any(|((tf, every, set), plain)| {
+            tries.iter().any(|v| {
+                let mut with: Vec<(&str, f64)> = set.iter().filter(|(n, _)| *n != i.name).copied().collect();
+                // What a setting needs switched on besides itself.
+                if i.name == "multiMin" || i.name == "multiScore" {
+                    with.push((if i.name == "multiMin" { "multiScore" } else { "multiMin" }, if i.name == "multiMin" { 0.0 } else { 1.0 }));
+                }
+                with.push((i.name.as_str(), *v));
+                let same: Vec<(&str, f64)> = with.iter().filter(|(n, _)| *n != i.name).copied().collect();
+                let before = if same.len() == set.len() && same == *set { plain.clone() } else { world(tf, *every, &same) };
+                world(tf, *every, &with) != before
+            })
+        });
+        if !alive {
+            dead.push(i.name.clone());
+        }
+    }
+    assert!(dead.is_empty(), "change nothing: {dead:?}");
+}
+
+#[test]
+fn every_longer_timeframes_ticks_do_something() {
+    let ticks = [("15m", "5m", 0.25, 3.0), ("1h", "15m", 1.0, 4.0), ("4h", "1h", 4.0, 4.0), ("1d", "4h", 24.0, 6.0), ("1w", "1d", 168.0, 7.0)];
+    for (frame, chart, hours, in_one) in ticks {
+        let longer = swinging(900, hours * HOUR);
+        let made = swinging(3_600, hours * HOUR / in_one);
+        let run = |set: &[(&str, f64)]| run_on(&made, chart, set, &[longer.frame(frame)], f64::INFINITY);
+        let ticked = |name: &str| run(&[(&format!("{name}{frame}"), 1.0), ("divKeep", 1.0)]);
+        let unticked = |name: &str| run(&[(&format!("{name}{frame}"), 0.0), ("divKeep", 1.0)]);
+        let pane = |o: &Output| o.lines.iter().filter(|l| !l.on_price).count();
+        let candles = |o: &Output| o.lines.iter().filter(|l| l.on_price).count();
+        let rails = |o: &Output| values(o, frame).iter().filter(|v| v.is_finite()).count() + values(o, &format!("{frame} strong")).iter().filter(|v| v.is_finite()).count();
+        assert!(pane(&ticked("line")) > pane(&unticked("line")), "line{frame}");
+        assert!(candles(&ticked("div")) > candles(&unticked("div")), "div{frame}");
+        assert!(rails(&ticked("rail")) > rails(&unticked("rail")), "rail{frame}");
+    }
+}
