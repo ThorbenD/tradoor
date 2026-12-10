@@ -23,6 +23,11 @@
       "limit": "30.5 kB"
     },
     {
+      "name": "history worker js",
+      "path": "dist/assets/fill-worker-*.js",
+      "limit": "9 kB"
+    },
+    {
       "name": "heatmap worker js",
       "path": "dist/assets/heat-worker-*.js",
       "limit": "4.5 kB"

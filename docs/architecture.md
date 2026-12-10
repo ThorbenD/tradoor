@@ -142,6 +142,16 @@ Bybit's 403) ten minutes at least; an exchange whose own count of this address
 alone until its window resets. Nothing is asked of a paused exchange, so the
 address is never asked on into a ban. CDN archives count nothing.
 
+Markets the server keeps no files of are kept in each visitor's browser
+instead (`web/src/engine/fill-worker.ts`): the chart in hand's market is
+fetched back month by month to its listing, straight from the browser to the
+exchange (never through the relay), inside a quarter of what the exchange
+allows that address and stopping at its first 429. Closed months are stored in
+IndexedDB as gzipped TDC1 partitions without quote volume or trade count
+(`candle-store.ts`, `tdc-write.ts`), so the chart worker reads them with the
+same decoder (`kept.ts`, loaded on the first page back). Capped at 500 MB by
+default, least recently read first out; Settings, General lists and deletes them.
+
 The file format is described in [format.md](format.md).
 
 ## Server

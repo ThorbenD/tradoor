@@ -10,6 +10,7 @@ import { WATERMARK_PARTS, WATERMARK_PLACES } from './Watermark';
 import { THEMES, themeOf, withTheme, type ThemePreset } from '../lib/themes';
 import { LayoutsMenu } from './LayoutsMenu';
 import { formatDateTime } from '../lib/timezone';
+import { historySettings, KEEP_MB, storeHistorySettings, type HistorySettings } from '../lib/history-settings';
 import { doc, resetWorkspace, setThemeValue, update } from '../workspace/store';
 import { AccountCard, Brand, clock, localServer } from './Account';
 import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from '../lib/fp-recorder';
@@ -979,6 +980,7 @@ function GeneralSection() {
       <LegendCard />
       <WatermarkCard />
       <BrowserFootprints />
+      <BrowserHistory />
     </>
   );
 }
@@ -1143,6 +1145,95 @@ function BrowserFootprints() {
                   <span class="num dim">{Math.round(m.minutes / 60)} {tl('h')}</span>
                   <span class="num">{megabytes(m.bytes)}</span>
                   <button class="dim" data-tip={tlf('Delete {0}\'s footprint', symbolOf(m.market))} aria-label={tlf('Delete {0}\'s footprint', symbolOf(m.market))} onClick={() => remove(m.market)}>
+                    ✕
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </>
+  );
+}
+
+/** Candle history kept in this browser (engine/fill-worker): whether, how much, and what — each deletable. */
+function BrowserHistory() {
+  type Kept = { market: string; lengths: string[]; from: number; bytes: number };
+  const [kept, setKept] = createSignal<Kept[] | null>(null);
+  const store = () => import('../engine/candle-store');
+  const refresh = () =>
+    void store()
+      .then((c) => c.allHeld())
+      .then((all) => {
+        const by = new Map<string, Kept>();
+        for (const h of all) {
+          const k = by.get(h.market) ?? { market: h.market, lengths: [], from: h.from, bytes: 0 };
+          k.lengths.push(h.interval);
+          k.from = Math.min(k.from, h.from);
+          k.bytes += h.bytes;
+          by.set(h.market, k);
+        }
+        setKept([...by.values()].sort((a, b) => b.bytes - a.bytes));
+      })
+      .catch(() => setKept([]));
+  refresh();
+  const total = () => (kept() ?? []).reduce((sum, m) => sum + m.bytes, 0);
+  const remove = (market?: string) => {
+    const what = market ? tlf('{0} ({1})', symbolOf(market), venueLabel(market)) : tl('every market');
+    if (!confirm(tlf('Delete the candle history of {0} kept in this browser? Charts fetch it again from the exchange.', what))) return;
+    void store()
+      .then((c) => c.forget(market))
+      .then(() => import('../lib/history-fill'))
+      .then((f) => f.forgotten())
+      .finally(refresh);
+  };
+  const set = (patch: Partial<HistorySettings>) => storeHistorySettings({ ...historySettings(), ...patch });
+  return (
+    <>
+      <h3 class="set-sub">{tl('Candle history in this browser')}</h3>
+      <p class="lead">{tl('For every market the server keeps no history of, the chart you are on fetches its older candles from the exchange into this browser, a month at a time back to its listing, within a quarter of what the exchange allows this network. Kept here alone; another device keeps its own.')}</p>
+      <div class="set-card">
+        <Row label="Fetch" tip="Off, charts page back through the exchange as they scroll, and keep nothing">
+          <label class="set-check">
+            <input type="checkbox" checked={historySettings().on} onChange={(e) => set({ on: e.currentTarget.checked })} />
+            <span>{historySettings().on ? tl('Fetching the history of the chart in hand') : tl('Not fetching')}</span>
+          </label>
+        </Row>
+        <Row label="Space" tip="Past it, the markets looked at longest ago are deleted first">
+          <select class="box wide" onChange={(e) => set({ mb: Number(e.currentTarget.value) })}>
+            <For each={KEEP_MB}>
+              {(mb) => (
+                <option value={mb} selected={historySettings().mb === mb}>
+                  {mb >= 1000 ? `${mb / 1000} GB` : `${mb} MB`}
+                </option>
+              )}
+            </For>
+          </select>
+        </Row>
+        <Row label="Stored here">
+          <div class="set-actions">
+            <span class="num">{kept() === null ? '…' : tlf('{0} · {1} market{2}', megabytes(total()), kept()!.length, kept()!.length === 1 ? '' : 's')}</span>
+            <Show when={(kept() ?? []).length > 0}>
+              <button class="btn danger" onClick={() => remove()}>
+                {tl('Delete all')}
+              </button>
+            </Show>
+          </div>
+        </Row>
+        <Show when={(kept() ?? []).length > 0}>
+          <div class="fp-used">
+            <For each={kept()!}>
+              {(m) => (
+                <div class="fp-used-row">
+                  <span class="sym">
+                    {symbolOf(m.market)} <span class="dim">{venueLabel(m.market)}</span>
+                  </span>
+                  <span class="num dim">
+                    {m.lengths.join(' ')} · {tl('from')} {formatDateTime(m.from).slice(0, 7)}
+                  </span>
+                  <span class="num">{megabytes(m.bytes)}</span>
+                  <button class="dim" data-tip={tlf("Delete {0}'s candle history", symbolOf(m.market))} aria-label={tlf("Delete {0}'s candle history", symbolOf(m.market))} onClick={() => remove(m.market)}>
                     ✕
                   </button>
                 </div>

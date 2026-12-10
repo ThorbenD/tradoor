@@ -3,16 +3,17 @@
  * canvases. The page sends input and settings; this sends back only what the
  * page shows in the DOM — legend, cursor, events and status.
  */
-import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
+import init, { ChartEngine, LiveFeedEngine, bar_start, decode_partition, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
 import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
 import secondsUrl from './seconds.ts?worker&url';
+import keptUrl from './kept.ts?worker&url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { same } from '../lib/same';
 import { errorText } from '../lib/error-text';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
-import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols } from './history';
+import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, readKept, sameCols, sliceCols, type CandleSeries, type Cols } from './history';
 import type { RatioSeries } from './ratio';
 import type { TradeSeries } from './seconds';
 import { lacksUtcOf, marketInterval } from './intervals';
@@ -200,6 +201,12 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
     : series.source === 'archive'
       ? Math.min(MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / tf.baseMs))
       : Math.min(intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
+
+// The candles this browser keeps, read by a file of its own the first time a chart pages back.
+readKept(async (key, before, want) => {
+  await import(/* @vite-ignore */ keptUrl);
+  return (self as unknown as { tradoorKept: typeof import('./kept').read }).tradoorKept(key, before, want, (b) => decode_partition(b) as unknown as Cols);
+});
 
 /** A chart's candles: one market's series, or one market priced in another. */
 async function openChartSeries(market: string, tf: TfInfo): Promise<CandleSeries> {

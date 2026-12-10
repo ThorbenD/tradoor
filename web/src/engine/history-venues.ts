@@ -10,7 +10,7 @@ import * as bitget from '../venues/bitget/candles';
 import * as hyperliquid from '../venues/hyperliquid/candles';
 import * as kraken from '../venues/kraken/candles';
 import * as lighter from '../venues/lighter/candles';
-import { intervalMs, type Range, type Row } from './history';
+import { intervalMs, type Range, type Row } from './exchange-rest';
 
 /** Each exchange's candle pages, from its module (venues/). */
 const ROWS: Record<string, Rows> = { okx: okx.rows, bitget: bitget.rows, hyperliquid: hyperliquid.rows, kraken: kraken.rows, lighter: lighter.rows };

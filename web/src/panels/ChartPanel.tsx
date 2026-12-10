@@ -50,7 +50,7 @@ import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert,
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // A desktop no longer kept paused: its charts, held off screen, are freed.
@@ -521,6 +521,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       progress: null,
     };
   };
+  /** What the history fill (lib/history-fill) is doing for this chart's market, said by it, when it is this chart's. */
+  const [fill, setFill] = createSignal<{ market: string; text: string; tip: string; warn?: true } | null>(null);
+  createEffect(() => {
+    const m = market();
+    const tf = timeframe();
+    if (focusedPanelId() !== id && focusedPanelId() !== null) return;
+    void import('../lib/history-fill').then((f) => f.follow(m, tf, setFill), () => undefined);
+  });
+  const fillNote = () => (fill()?.market === market() ? fill() : null);
   /** The line's share, held in an object: none done yet is still a line to show. */
   const fpProgress = () => {
     const share = fpNote()?.progress;
@@ -2377,7 +2386,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   {tfLabel(timeframe())}
                   {split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : ''} · {venueLabel(market())}
                 </Show>
-                <Show when={fpNote()}>
+                <Show when={fpNote() ?? fillNote()}>
                   {(note) => (
                     <span class="dim" classList={{ warn: note().warn }} data-tip={note().tip}>
                       {` · ${tl(note().text)}`}
