@@ -629,19 +629,19 @@ pub fn interval_of(bars: &Bars) -> f64 {
 }
 
 /// Run, ending with an error past `limit` steps (at most `MAX_STEPS`).
-pub fn run(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64) -> Result<Output, Error> {
+pub fn run<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames<'a>, decimals: u8, limit: u64) -> Result<Output, Error> {
     run_with(p, bars, frames, decimals, None, limit).map(|(out, _)| out)
 }
 
 /// What a `timeframe(…)` call gave on each of its bars, and which of them each chart bar reads.
 #[derive(Clone)]
 pub(crate) struct Read {
-    values: Vec<Vec<f64>>,
-    at: Vec<Option<usize>>,
+    pub(crate) values: Vec<Vec<f64>>,
+    pub(crate) at: Vec<Option<usize>>,
 }
 
 impl<'a> Machine<'a> {
-    fn new(p: &Program, bars: &'a Bars<'a>, decimals: u8, interval: f64, broker: Option<Broker<'a>>, limit: u64) -> Self {
+    pub(crate) fn new(p: &Program, bars: &'a Bars<'a>, decimals: u8, interval: f64, broker: Option<Broker<'a>>, limit: u64) -> Self {
         let n = bars.len();
         let empty: Rc<str> = Rc::from("");
         Machine {
@@ -716,13 +716,37 @@ impl<'a> Machine<'a> {
     }
 }
 
+/// The bars a `timeframe(…)` call of `tf` runs over: the series given for it, cut to the newest it
+/// may read; the chart's own where it is the chart's timeframe and none is given (`true`); else none.
+pub(crate) fn frame_bars<'a>(p: &Program, bars: &Bars<'a>, frames: &Frames<'a>, tf: ChartTimeframe) -> Result<(Bars<'a>, bool), Error> {
+    let most = p.frame_history.map_or(MAX_FRAME_BARS, |n| n.min(MAX_FRAME_BARS));
+    let given = frames.series.iter().find(|s| ChartTimeframe::parse(s.timeframe) == Some(tf));
+    let own = given.is_none() && ChartTimeframe::parse(frames.chart) == Some(tf);
+    let cut = |c: &'a [f64], from: usize| -> &'a [f64] { &c[from.min(c.len())..] };
+    let theirs = match given {
+        Some(s) => {
+            let n = s.time.len();
+            if [s.open.len(), s.high.len(), s.low.len(), s.close.len(), s.volume.len()].iter().any(|l| *l != n) {
+                return Err(Error::whole("the bars' columns differ in length"));
+            }
+            let from = n.saturating_sub(most);
+            Bars { time: cut(s.time, from), open: cut(s.open, from), high: cut(s.high, from), low: cut(s.low, from), close: cut(s.close, from), volume: cut(s.volume, from), buy: cut(s.buy, from), others: &[] }
+        }
+        None if own => {
+            let from = bars.len().saturating_sub(p.frame_history.unwrap_or(usize::MAX));
+            Bars { time: cut(bars.time, from), open: cut(bars.open, from), high: cut(bars.high, from), low: cut(bars.low, from), close: cut(bars.close, from), volume: cut(bars.volume, from), buy: cut(bars.buy, from), others: &[] }
+        }
+        None => Bars { time: &[], open: &[], high: &[], low: &[], close: &[], volume: &[], buy: &[], others: &[] },
+    };
+    Ok((theirs, own))
+}
+
 /// Each `timeframe(…)` call run over its bars, once, before the chart's: its function sees
 /// nothing of the chart, so its values stand whichever bar asks. The steps taken count on.
-pub(crate) fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64, steps: &mut u64, out: &mut (Vec<String>, Vec<String>)) -> Result<Vec<Read>, Error> {
+pub(crate) fn read_frames<'a>(p: &Program, bars: &Bars<'a>, frames: &Frames<'a>, decimals: u8, limit: u64, steps: &mut u64, out: &mut (Vec<String>, Vec<String>)) -> Result<Vec<Read>, Error> {
     let chart = ChartTimeframe::parse(frames.chart);
     let interval = interval_of(bars);
     let mut done = Vec::with_capacity(p.frames.len());
-    let most = p.frame_history.map_or(MAX_FRAME_BARS, |n| n.min(MAX_FRAME_BARS));
     for call in &p.frames {
         if call.timeframe.is_empty() {
             done.push(Read { values: vec![Vec::new(); call.gives.len()], at: vec![None; bars.len()] });
@@ -730,28 +754,10 @@ pub(crate) fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u
         }
         // Parsed when the script was compiled.
         let Some(tf) = ChartTimeframe::parse(&call.timeframe) else { return Err(Error::whole("not a timeframe")) };
-        let given = frames.series.iter().find(|s| ChartTimeframe::parse(s.timeframe) == Some(tf));
-        let own = given.is_none() && chart == Some(tf);
+        let (theirs, own) = frame_bars(p, bars, frames, tf)?;
         if !own && !out.0.contains(&call.timeframe) {
             out.0.push(call.timeframe.clone());
         }
-        let theirs = match given {
-            Some(s) => {
-                let n = s.time.len();
-                if [s.open.len(), s.high.len(), s.low.len(), s.close.len(), s.volume.len()].iter().any(|l| *l != n) {
-                    return Err(Error::whole("the bars' columns differ in length"));
-                }
-                let from = n.saturating_sub(most);
-                let cut = |c: &'_ [f64]| -> std::ops::Range<usize> { from.min(c.len())..c.len() };
-                Bars { time: &s.time[cut(s.time)], open: &s.open[cut(s.open)], high: &s.high[cut(s.high)], low: &s.low[cut(s.low)], close: &s.close[cut(s.close)], volume: &s.volume[cut(s.volume)], buy: &s.buy[cut(s.buy)], others: &[] }
-            }
-            None if own => {
-                let from = bars.len().saturating_sub(p.frame_history.unwrap_or(usize::MAX));
-                let cut = |c: &'_ [f64]| -> std::ops::Range<usize> { from.min(c.len())..c.len() };
-                Bars { time: &bars.time[cut(bars.time)], open: &bars.open[cut(bars.open)], high: &bars.high[cut(bars.high)], low: &bars.low[cut(bars.low)], close: &bars.close[cut(bars.close)], volume: &bars.volume[cut(bars.volume)], buy: &bars.buy[cut(bars.buy)], others: &[] }
-            }
-            None => Bars { time: &[], open: &[], high: &[], low: &[], close: &[], volume: &[], buy: &[], others: &[] },
-        };
         let mut m = Machine::new(&call.program, &theirs, decimals, tf.approx_ms() as f64, None, limit);
         m.steps = *steps;
         let mut values = vec![Vec::with_capacity(theirs.len()); call.gives.len()];
@@ -781,7 +787,7 @@ pub(crate) fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u
 }
 
 /// Run as a strategy: its orders filled by `broker` as the bars go by.
-pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: u8, broker: Option<Broker<'a>>, limit: u64) -> Result<(Output, Option<Report>), Error> {
+pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames<'a>, decimals: u8, broker: Option<Broker<'a>>, limit: u64) -> Result<(Output, Option<Report>), Error> {
     let limit = limit.min(MAX_STEPS);
     let mut steps = 0;
     let mut asked = (Vec::new(), Vec::new());
@@ -850,6 +856,26 @@ impl<'a> Machine<'a> {
     }
 
     /// About how many bytes it holds: what grows with the bars and the windows.
+    pub(crate) fn slot(&self, slot: usize) -> f64 {
+        self.nums[slot]
+    }
+
+    pub(crate) fn wanted_any(&self) -> bool {
+        !self.wanted.is_empty()
+    }
+
+    pub(crate) fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    pub(crate) fn set_steps(&mut self, steps: u64) {
+        self.steps = steps;
+    }
+
+    pub(crate) fn set_frames(&mut self, read: Vec<Read>) {
+        self.frames = read;
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         let per_bar = self.plots.len() * 8 + self.plot_colors.iter().flatten().count() * 4 + self.marks.len() + self.backgrounds.len() * 4 + if self.candles.is_some() { 44 } else { 0 } + if self.bar_colors.is_some() { 4 } else { 0 };
         let kept: usize = self.past.iter().map(|p| p.len() * 8).sum::<usize>() + self.lists.iter().map(|l| l.len() * 8).sum::<usize>();
