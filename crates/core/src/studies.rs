@@ -533,6 +533,8 @@ pub struct ArtLine {
     pub style: u8,
     /// 1 on past its first point, 2 past its second, 3 both.
     pub extend: u8,
+    /// On the candles, from a script with a pane of its own.
+    pub on_price: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -549,6 +551,8 @@ pub struct ArtLabel {
     pub size: u8,
     /// Its text alone, no box.
     pub plain: bool,
+    /// As `ArtLine`'s.
+    pub on_price: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

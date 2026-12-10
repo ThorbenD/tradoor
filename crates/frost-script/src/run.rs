@@ -1335,7 +1335,7 @@ impl Machine<'_> {
     fn shape(&mut self, op: ShapeOp, args: &[Ex], text: Option<&Tx>, _at: At) -> Result<f64, Error> {
         // A shape made, found or let go is a few steps' work.
         self.count(4, None)?;
-        let mut v = [NA; 8];
+        let mut v = [NA; 9];
         for (slot, a) in v.iter_mut().zip(args) {
             *slot = self.ex(a)?;
         }
@@ -1350,7 +1350,7 @@ impl Machine<'_> {
             ShapeOp::Line => {
                 let serial = s.next;
                 s.next += 1;
-                s.lines.push_back((serial, LineArt { x1: v[0], y1: v[1], x2: v[2], y2: v[3], color: colour(v[4]), width: width(v[5]), style: small(v[6], 2.0), extend: small(v[7], 3.0) }));
+                s.lines.push_back((serial, LineArt { x1: v[0], y1: v[1], x2: v[2], y2: v[3], color: colour(v[4]), width: width(v[5]), style: small(v[6], 2.0), extend: small(v[7], 3.0), on_price: truth(v[8]) }));
                 if s.lines.len() > MAX_LINES {
                     s.lines.pop_front();
                 }
@@ -1360,7 +1360,7 @@ impl Machine<'_> {
                 let serial = s.next;
                 s.next += 1;
                 let text = text.map_or_else(String::new, |t| t.to_string());
-                s.labels.push_back((serial, LabelArt { x: v[0], y: v[1], text, color: colour(v[2]), text_color: colour(v[3]), place: small(v[4], 4.0), size: small(v[5], 3.0), plain: !truth(v[6]) }));
+                s.labels.push_back((serial, LabelArt { x: v[0], y: v[1], text, color: colour(v[2]), text_color: colour(v[3]), place: small(v[4], 4.0), size: small(v[5], 3.0), plain: !truth(v[6]), on_price: truth(v[7]) }));
                 if s.labels.len() > MAX_LABELS {
                     s.labels.pop_front();
                 }
