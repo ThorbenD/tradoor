@@ -11,64 +11,89 @@ title("WaveTrend MTF")
 // that everything switched on stays within what a script may take.
 history(6000, 2000)
 
+tab("Wave")
+section("Wave & money flow")
 input showWave = true "Wave"
-input showMfi = true "Money flow (MFI) area"
-input mfiFrom4h = false "MFI area from 4h candles"
-input showRibbon = false "MFI colour strip at the bottom"
-input showLong = true "Long dots"
-input showShort = true "Short dots"
-input showStrong = true "Larger dots when confirmed"
-input showPreview = true "Hollow dot while the bar forms"
-input showDiv = true "Divergences"
-input divOnPrice = true "Divergence lines on the candles"
-input divOnWave = true "Divergence lines in the pane"
-input divLabels = true "Name them (Bull div / Bear div)"
+input showMfi = true "Money flow (MFI) area" hint "The Money Flow Index, a volume-weighted RSI, smoothed and centred on zero."
+input mfiFrom4h = false "MFI area from 4h candles" hint "Shows the area of the 4h chart on every timeframe. Dots still judge by this chart's own."
+input showRibbon = false "Colour strip at the bottom" hint "Green while the MFI area is above zero, red below."
+section("Entry dots")
+input showLong = true "Long dots" hint "Off: no long dots and no long dot alerts."
+input showShort = true "Short dots" hint "Off: no short dots and no short dot alerts."
+input showStrong = true "Larger dots when confirmed" hint "Our rule: larger where RSI is past 40 or 60 and the MFI area has turned."
+input showPreview = true "Hollow dot while the bar forms" hint "A dot is settled only once its candle has closed."
+
+tab("Divergences")
+section("Lines")
+input showDiv = true "Divergences" hint "Price makes a new high or low and the wave does not."
 input divPreview = true "Dotted line while one forms"
 input divKeep = true "Keep past divergences"
-input divWidth = 2 min 1 max 6 "Divergence line width"
-input divOpacity = 0 min 0 max 90 "Divergence line transparency"
-input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Divergence line style"
-input div5m = false "5m divergences, also for alerts"
-input div15m = true "15m divergences, also for alerts"
-input div1h = true "1h divergences, also for alerts"
-input div4h = true "4h divergences, also for alerts"
-input div1d = false "Daily divergences, also for alerts"
-input div1w = false "Weekly divergences, also for alerts"
-input divTfColours = false "Colour them by timeframe"
-input col5m = #9ccc65 "5m"
-input multiMin = 2 min 1 max 7 "Multiple divergence: timeframes"
-input multiScore = 0 min 0 max 6 "Multiple divergence: least stars score"
-input showPanel = true "Panel"
-input panelPlace = "Oscillator" from "Chart", "Oscillator" "Panel on"
-input panelCorner = "top right" from "top right", "top left", "bottom right", "bottom left" "Panel corner"
-input panelStyle = "Full" from "Full", "Compact" "Panel style"
-input row1w = true "Row 1w"
-input row1d = true "Row 1d"
-input row4h = true "Row 4h"
-input row1h = true "Row 1h"
-input row15m = true "Row 15m"
-input row5m = true "Row 5m"
-input rowA = false "Own row 1"
-input tfA = "30m" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 1 timeframe"
-input rowB = false "Own row 2"
-input tfB = "2h" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 2 timeframe"
-input signalAge = 12 min 1 max 100 "Show signals up to (candles old)"
-input showStrip = false "Spot vs perp strip (no alerts then)"
-input showSpread = false "Spot minus perp line (no alerts then)"
-input stripFrom = 3 min 0 max 50 "Strip from (percentage points)"
-input stripFull = 10 min 1 max 100 "Strip full strength at (points)"
-input colSpot = #26a69a "Spot buying"
-input colPerp = #ab47bc "Perp buying"
-input rail15m = true "15m signals on the rails"
-input rail1h = true "1h signals on the rails"
-input rail4h = true "4h signals on the rails"
-input rail1d = true "Daily signals on the rails"
-input rail1w = true "Weekly signals on the rails"
+input divOnWave = true "Lines in the oscillator"
+input divOnPrice = true "Lines on the candles"
+input divLabels = true "Name them on the candles"
+input divWidth = 2 min 1 max 6 "Line width"
+input divOpacity = 0 min 0 max 90 "Line transparency"
+input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Line style"
+section("Timeframes")
+input div5m = false "5m" hint "Which timeframes' divergences go on the candles and count towards a multiple one. Only ones longer than the chart's."
+input div15m = true "15m"
+input div1h = true "1h"
+input div4h = true "4h"
+input div1d = false "Daily"
+input div1w = false "Weekly"
+section("Alerts")
+input multiMin = 2 min 1 max 7 "Multiple: how many timeframes" hint "The multiple-divergence alert fires when this many timeframes diverge the same way."
+input multiScore = 0 min 0 max 6 "Multiple: least star score" hint "Our rule: count only divergences with at least this many points of the star score."
+
+tab("Higher TF")
+section("Rails")
+input rail15m = true "15m dots on the rails" hint "Long on the lower rail, short on the upper. Only timeframes longer than the chart's."
+input rail1h = true "1h dots on the rails"
+input rail4h = true "4h dots on the rails"
+input rail1d = true "Daily dots on the rails"
+input rail1w = true "Weekly dots on the rails"
+section("Oscillator lines")
+input divTfColours = false "Colour divergences by timeframe"
+section("Timeframe colours")
 input col15m = #4fc3f7 "15m"
 input col1h = #ff9800 "1h"
 input col4h = #e040fb "4h"
 input col1d = #ffffff "Daily"
 input col1w = #ffd54f "Weekly"
+input col5m = #9ccc65 "5m"
+
+tab("Panel")
+section("Display")
+input showPanel = true "Panel"
+input panelPlace = "Oscillator" from "Chart", "Oscillator" "Panel on"
+input panelCorner = "top right" from "top right", "top left", "bottom right", "bottom left" "Corner"
+input panelStyle = "Full" from "Full", "Compact" "View"
+section("Columns")
+input signalAge = 12 min 1 max 100 "Signals up to (candles old)"
+section("Rows")
+input row1w = true "Weekly"
+input row1d = true "Daily"
+input row4h = true "4h"
+input row1h = true "1h"
+input row15m = true "15m"
+input row5m = true "5m"
+input rowA = false "Own row 1"
+input tfA = "30m" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 1 timeframe"
+input rowB = false "Own row 2"
+input tfB = "2h" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 2 timeframe"
+
+tab("Spot/Perp")
+section("Strip")
+input showStrip = false "Strip: who buys harder" hint "Our rule: Binance spot against Binance perpetual, by the share bought at market. No alerts while on."
+input stripFrom = 3 min 0 max 50 "From (percentage points)"
+input stripFull = 10 min 1 max 100 "Full strength at (points)"
+input colSpot = #26a69a "Spot"
+input colPerp = #ab47bc "Perpetual"
+section("Line")
+input showSpread = false "Line: spot less perpetual" hint "No alerts while on."
+
+tab("Colours")
+section("Colours")
 input colWave = #90c9f8 "Wave"
 input colShadow = #3067b5 "Wave area"
 input colSignal = #2e7bf6 "Signal"
@@ -141,8 +166,9 @@ if mfiFrom4h {
 // ---------- divergences ----------
 // Our definition: a pivot is the wave's highest (lowest) of two bars either side.
 // A bear divergence joins two pivot highs at 45 or above, 60 bars apart at most,
-// where price made the higher high and the wave the lower one; a bull one is
-// mirrored at -45 and below.
+// where price made the higher high and the wave the lower one; a bull one two
+// pivot lows at -65 or below (the open Cipher B family's levels; with them
+// nothing is drawn where the original drew nothing, 4 to 13 November 2026).
 
 // Our definition: how much speaks for the turn, a point each: the second pivot
 // and the first past 53, the MFI area turning with it, RSI past 60 (40), the
@@ -172,7 +198,7 @@ fn divSide(bear, wt, area, r, volBase, longer) {
   t1 = na
   w1 = na
   p1 = na
-  if not isna(pivot) and side * pivot >= 45 {
+  if not isna(pivot) and (bear ? pivot >= 45 : pivot <= -65) {
     p = price[2]
     if not isna(lastBar) and bar - 2 - lastBar <= 60 and side * p > side * lastP and side * pivot < side * lastW {
       code = 1 + turnScore(bear, pivot, lastW, area[2], area[1], r[2], longer, volume[2] > volBase[2])
@@ -203,7 +229,7 @@ fn formsDiv(bear, back, wt, lastT, lastW, lastP) {
   w2 = back == 0 ? wt : wt[1]
   p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
   span = bar - back - barat(lastT)
-  return back >= 0 and side * w2 >= 45 and span <= 60 and span > 2 and side * p2 > side * lastP and side * w2 < side * lastW
+  return back >= 0 and (bear ? w2 >= 45 : w2 <= -65) and span <= 60 and span > 2 and side * p2 > side * lastP and side * w2 < side * lastW
 }
 
 // Our definition: the close of the forming candle at which the wave would meet
@@ -300,62 +326,62 @@ fn divsOn(bear) {
 }
 
 // ---------- the pane ----------
-plot(0, "Zero", color = na)
+plot(0, "Zero", color = na, legend = false)
 plot(showWave ? wt : na, "WaveTrend", colWave, 2)
 plot(showWave ? sig : na, "Signal", colSignal, 1)
 fill("WaveTrend", "Zero", alpha(colShadow, 0.75))
 fill("WaveTrend", "Signal", alpha(colWave, 0.55))
-plot(showMfi ? max(shownArea, 0) : na, "MFI up", alpha(colIn, 0.9), 1)
-plot(showMfi ? min(shownArea, 0) : na, "MFI down", alpha(colOut, 0.9), 1)
+plot(showMfi ? max(shownArea, 0) : na, "MFI up", shownArea > 0 ? alpha(colIn, 0.9) : na, 1)
+plot(showMfi ? min(shownArea, 0) : na, "MFI down", shownArea < 0 ? alpha(colOut, 0.9) : na, 1)
 fill("MFI up", "Zero", alpha(colIn, 0.75))
 fill("MFI down", "Zero", alpha(colOut, 0.75))
 
-hline(0, "Mid", #8a8a8a80, 1, dashed)
-hline(53, "Short zone", #9598a1aa, 1, dotted)
-hline(60, "Short zone 2", #9598a177, 1, dotted)
-hline(-53, "Long zone", #9598a1aa, 1, dotted)
-hline(-60, "Long zone 2", #9598a177, 1, dotted)
-hline(45, "Upper line", #c3c3c3, 2)
-hline(-45, "Lower line", #c3c3c3, 2)
-hline(98, "Short rail", #a13b39, 2)
-hline(-98, "Long rail", #1e7169, 2)
-plot(showRibbon ? -110 : na, "MFI strip", shownArea >= 0 ? colIn : colOut, 5)
+hline(0, "Mid", #8a8a8a80, 1, dashed, legend = false)
+hline(53, "Short zone", #9598a1aa, 1, dotted, legend = false)
+hline(60, "Short zone 2", #9598a177, 1, dotted, legend = false)
+hline(-53, "Long zone", #9598a1aa, 1, dotted, legend = false)
+hline(-60, "Long zone 2", #9598a177, 1, dotted, legend = false)
+hline(45, "Upper line", #c3c3c3, 2, line, legend = false)
+hline(-45, "Lower line", #c3c3c3, 2, line, legend = false)
+hline(98, "Short rail", #a13b39, 2, line, legend = false)
+hline(-98, "Long rail", #1e7169, 2, line, legend = false)
+plot(showRibbon ? -110 : na, "MFI strip", shownArea >= 0 ? colIn : colOut, 5, legend = false)
 
 // A dot is settled once its bar has closed; on the forming bar it is a hollow
 // preview. Alerts weigh closed bars alone, and never ask which bar is last.
 wanted = (dot > 0 and showLong) or (dot < 0 and showShort)
 strong = showStrong and abs(dot) == 2
 settled = wanted and not islast
-plot(settled and dot > 0 and not strong ? sig : na, "Long", colLong, 2.5, dots)
-plot(settled and dot < 0 and not strong ? sig : na, "Short", colShort, 2.5, dots)
-plot(settled and dot > 0 and strong ? sig : na, "Strong long", colLong, 5, dots)
-plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort, 5, dots)
+plot(settled and dot > 0 and not strong ? sig : na, "Long", colLong, 3.5, dots, legend = false)
+plot(settled and dot < 0 and not strong ? sig : na, "Short", colShort, 3.5, dots, legend = false)
+plot(settled and dot > 0 and strong ? sig : na, "Strong long", colLong, 7.5, dots, legend = false)
+plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort, 7.5, dots, legend = false)
 if islast and wanted and showPreview {
   label(bar, sig, "○", textcolor = dot > 0 ? colLong : colShort, place = center, size = large, box = false)
 }
 
 // ---------- higher timeframes on the rails ----------
 // Read for the rails, and for the divergences' stars: a rail switched off changes no score.
-code15, at15, side15 = timeframe(rail15m or showDiv ? "15m" : "", signalsOn())
-code1h, at1h, side1h = timeframe(rail1h or showDiv ? "1h" : "", signalsOn())
-code4h, at4h, side4h = timeframe(rail4h or showDiv ? "4h" : "", signalsOn())
-code1d, at1d, side1d = timeframe(rail1d or showDiv ? "1d" : "", signalsOn())
-code1w, at1w, side1w = timeframe(rail1w or showDiv ? "1w" : "", signalsOn())
+code15, at15, side15 = timeframe(rail15m or showDiv or multiScore > 0 ? "15m" : "", signalsOn())
+code1h, at1h, side1h = timeframe(rail1h or showDiv or multiScore > 0 ? "1h" : "", signalsOn())
+code4h, at4h, side4h = timeframe(rail4h or showDiv or multiScore > 0 ? "4h" : "", signalsOn())
+code1d, at1d, side1d = timeframe(rail1d or showDiv or multiScore > 0 ? "1d" : "", signalsOn())
+code1w, at1w, side1w = timeframe(rail1w or showDiv or multiScore > 0 ? "1w" : "", signalsOn())
 r15 = railCode(code15, at15, 900000, rail15m)
 r1h = railCode(code1h, at1h, 3600000, rail1h)
 r4h = railCode(code4h, at4h, 14400000, rail4h)
 r1d = railCode(code1d, at1d, 86400000, rail1d)
 r1w = railCode(code1w, at1w, 604800000, rail1w)
-plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -98 : 98) : na, "15m", col15m, 2.5, dots)
-plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -98 : 98) : na, "15m strong", col15m, 5, dots)
-plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -98 : 98) : na, "1h", col1h, 2.5, dots)
-plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -98 : 98) : na, "1h strong", col1h, 5, dots)
-plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -98 : 98) : na, "4h", col4h, 2.5, dots)
-plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -98 : 98) : na, "4h strong", col4h, 5, dots)
-plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -98 : 98) : na, "1d", col1d, 2.5, dots)
-plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -98 : 98) : na, "1d strong", col1d, 5, dots)
-plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na, "1w", col1w, 2.5, dots)
-plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots)
+plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -98 : 98) : na, "15m", col15m, 2.5, dots, legend = false)
+plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -98 : 98) : na, "15m strong", col15m, 5, dots, legend = false)
+plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -98 : 98) : na, "1h", col1h, 2.5, dots, legend = false)
+plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -98 : 98) : na, "1h strong", col1h, 5, dots, legend = false)
+plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -98 : 98) : na, "4h", col4h, 2.5, dots, legend = false)
+plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -98 : 98) : na, "4h strong", col4h, 5, dots, legend = false)
+plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -98 : 98) : na, "1d", col1d, 2.5, dots, legend = false)
+plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -98 : 98) : na, "1d strong", col1d, 5, dots, legend = false)
+plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na, "1w", col1w, 2.5, dots, legend = false)
+plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots, legend = false)
 
 // A confirmed divergence drawn, in the pane and on the candles, the oldest let go.
 // While the bar confirming it still forms (the last one), it is only a preview:
@@ -406,6 +432,8 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
 // Another timeframe's divergence drawn once, when it is first known; and whether
 // it still counts towards a multiple one: confirmed within 12 of its candles.
 fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
+  // Its name a line or more further from price than the chart's own, by how long it is.
+  gap = length <= 300000 ? "\n" : length <= 3600000 ? "\n\n" : length <= 14400000 ? "\n\n\n" : length <= 86400000 ? "\n\n\n\n" : "\n\n\n\n\n"
   state drawn = list()
   // Only longer timeframes: a shorter one's pivots fall inside the chart's bars.
   other = length > interval
@@ -425,7 +453,7 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
         drawn.push(line(x1, pa, x2, pb, color = faded, width = divWidth, style = divStyle, on_price = true))
         if divLabels {
           stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
-          drawn.push(label(x2, pb, (bearish ? "Bear div " : "Bull div ") + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
+          drawn.push(label(x2, pb, bearish ? "Bear div " + name + stars + gap : gap + "Bull div " + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
         }
       }
       while drawn.size() > most {
@@ -610,7 +638,7 @@ fn buyShare(market) {
 spread = buyShare(showStrip or showSpread ? "binance-spot" : "") - buyShare(showStrip or showSpread ? "binance-perp" : "")
 strength = min(1, abs(spread) / stripFull)
 plot(showSpread ? spread : na, "Spot - Perp", spread >= 0 ? colSpot : colPerp, 1)
-plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), 5, dots)
+plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), 5, dots, legend = false)
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")

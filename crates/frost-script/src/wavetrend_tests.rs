@@ -206,7 +206,8 @@ fn expected_divergences(out: &Output, made: &Made) -> Vec<(usize, usize, bool)> 
         for i in 2..wt.len().saturating_sub(2) {
             let v = wt[i];
             let pivot = [i - 2, i - 1, i + 1, i + 2].iter().all(|&j| side * wt[j] < side * v);
-            if !pivot || side * v < 45.0 {
+            // Bear pivots from 45 up, bull ones only from -65 down.
+            if !pivot || side * v < if bear { 45.0 } else { 65.0 } {
                 continue;
             }
             if let Some((at, w, p)) = last
@@ -294,7 +295,8 @@ const FOUR: u32 = 0xe040_fbff;
 
 #[test]
 fn a_4h_divergence_is_drawn_between_its_two_candles_on_the_1h_chart() {
-    let made = fixture();
+    // The fixture's four weeks hold none on 4h: swings long enough to leave some.
+    let made = swinging(4_000, HOUR);
     let four = fold(&made, 4.0);
     // As the script reads it on a 4h chart: its own divergences there, by the candles' open times.
     let own = run_on(&four, "4h", &[], &[], f64::INFINITY);
@@ -304,15 +306,15 @@ fn a_4h_divergence_is_drawn_between_its_two_candles_on_the_1h_chart() {
         .filter(|l| l.on_price && l.style != 2)
         .map(|l| (made.at(four.time[l.x1 as usize]), made.at(four.time[l.x2 as usize]), l.y1, l.y2))
         .collect();
-    assert!(!want.is_empty(), "the fixture's 4h has a divergence");
-    let out = ran(&[("divTfColours", 1.0)], &[four.frame("4h")]);
+    assert!(!want.is_empty(), "these 4h candles have a divergence");
+    let out = run_on(&made, "1h", &[("divTfColours", 1.0)], &[four.frame("4h")], f64::INFINITY);
     let got: Vec<(usize, usize, f64, f64)> = out.lines.iter().filter(|l| l.on_price && l.color == FOUR).map(|l| (l.x1 as usize, l.x2 as usize, l.y1, l.y2)).collect();
     let sorted = |mut v: Vec<(usize, usize, f64, f64)>| {
         v.sort_by_key(|d| (d.1, d.0));
         v
     };
     assert_eq!(sorted(got), sorted(want));
-    assert!(out.labels.iter().any(|l| l.text.starts_with("Bear div 4h") || l.text.starts_with("Bull div 4h")));
+    assert!(out.labels.iter().any(|l| l.text.contains("Bear div 4h") || l.text.contains("Bull div 4h")));
 }
 
 /// The bars alert `which` of the script held on.
@@ -708,4 +710,105 @@ fn an_alert_at_alert_depth_equals_the_chart_on_the_newest_bar() {
         }
     }
     assert!(said[..6].iter().all(|&n| n > 0), "every dot and divergence alert compared somewhere: {said:?}");
+}
+
+/// The settings that may change what is signalled; every other one changes only what is shown.
+const SIGNAL_SETTINGS: [&str; 12] = ["showLong", "showShort", "divChart", "div5m", "div15m", "div1h", "div4h", "div1d", "div1w", "multiMin", "multiScore", "barsBack"];
+
+const TABS: [&str; 6] = ["Wave", "Divergences", "Higher TF", "Panel", "Spot/Perp", "Colours"];
+
+#[test]
+fn every_setting_has_its_tab_and_section() {
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let mut tabs: Vec<&str> = Vec::new();
+    for i in &inputs {
+        assert!(!i.tab.is_empty() && !i.section.is_empty(), "{} stands nowhere", i.name);
+        if tabs.last() != Some(&i.tab.as_str()) {
+            tabs.push(&i.tab);
+        }
+        assert!(i.label.chars().count() <= 40 && i.hint.chars().count() <= 200, "{}", i.name);
+    }
+    assert_eq!(tabs, TABS, "each tab's settings together, in this order");
+}
+
+#[test]
+fn only_the_waves_and_money_flow_are_in_the_legend() {
+    let out = ran(&[], &[]);
+    let shown: Vec<&str> = out.plots.iter().enumerate().filter(|(i, _)| !out.quiet.contains(i)).map(|(_, p)| p.title.as_str()).collect();
+    assert_eq!(shown, ["WaveTrend", "Signal", "MFI up", "MFI down", "Spot - Perp"]);
+}
+
+#[test]
+fn labels_of_other_timeframes_stand_apart() {
+    let made = swinging(4_000, HOUR);
+    let four = fold(&made, 4.0);
+    let out = run_on(&made, "1h", &[], &[four.frame("4h")], f64::INFINITY);
+    let own: Vec<&str> = out.labels.iter().filter(|l| l.on_price && !l.text.contains(" 4h")).map(|l| l.text.as_str()).collect();
+    let theirs: Vec<&str> = out.labels.iter().filter(|l| l.on_price && l.text.contains(" 4h")).map(|l| l.text.as_str()).collect();
+    assert!(own.iter().all(|t| !t.contains('\n')) && !theirs.is_empty(), "{theirs:?}");
+    assert!(theirs.iter().all(|t| t.starts_with("\n\n\nBull") || t.ends_with("\n\n\n")), "{theirs:?}");
+}
+
+/// Everything signalled: each alert's bars, and the bars with a long or a short dot of either size.
+fn signalled(out: &Output) -> (Vec<Vec<usize>>, Vec<usize>, Vec<usize>) {
+    let alerts = (0..8).map(|w| alerted(out, w)).collect();
+    let dots = |a: &str, b: &str| (0..values(out, a).len()).filter(|&i| !values(out, a)[i].is_nan() || !values(out, b)[i].is_nan()).collect();
+    (alerts, dots("Long", "Strong long"), dots("Short", "Strong short"))
+}
+
+/// A setting changed to something else it takes.
+fn other(i: &InputSpec) -> f64 {
+    match i.kind {
+        InputKind::Bool => 1.0 - i.value,
+        InputKind::Choice => (i.value as usize + 1) as f64 % i.options.len() as f64,
+        InputKind::Colour => f64::from(i.value as u32 ^ 0x00ff_ff00),
+        _ => {
+            let up = i.value + if i.value.abs() < 5.0 { 1.0 } else { (i.value.abs() / 3.0).round() };
+            if i.max.is_none_or(|m| up <= m) { up } else { i.min.unwrap_or(0.0) }
+        }
+    }
+}
+
+#[test]
+fn display_settings_change_no_signal() {
+    let made = fixture();
+    let (four, day) = (fold(&made, 4.0), fold(&made, 24.0));
+    let long = swinging(3_000, HOUR);
+    let long_four = swinging(900, 4.0 * HOUR);
+    // One timeframe enough and some stars asked: what feeds a score shows in an alert.
+    let base = [("multiMin", 1.0), ("multiScore", 3.0)];
+    let inputs = describe(SOURCE).unwrap().inputs;
+    for (chart, series) in [(&made, vec![four.frame("4h"), day.frame("1d")]), (&long, vec![long_four.frame("4h")])] {
+        let said = signalled(&run_on(chart, "1h", &base, &series, f64::INFINITY));
+        for i in inputs.iter().filter(|i| !SIGNAL_SETTINGS.contains(&i.name.as_str()) && i.name != "tfBarsBack") {
+            let mut set = base.to_vec();
+            set.push((i.name.as_str(), other(i)));
+            assert!(said == signalled(&run_on(chart, "1h", &set, &series, f64::INFINITY)), "{} changes a signal", i.name);
+        }
+        // And with everything that only shows switched off at once.
+        let mut set = base.to_vec();
+        set.extend(inputs.iter().filter(|i| i.kind == InputKind::Bool && !SIGNAL_SETTINGS.contains(&i.name.as_str())).map(|i| (i.name.as_str(), 0.0)));
+        assert!(said == signalled(&run_on(chart, "1h", &set, &series, f64::INFINITY)), "all display ticks off");
+    }
+}
+
+#[test]
+fn between_4_and_13_november_no_divergence_is_drawn_as_the_original_drew_none() {
+    let (made, out) = (fixture(), ran(&[], &[]));
+    let in_view: Vec<(f64, f64)> = out.lines.iter().filter(|l| l.style != 2).map(|l| (made.time[l.x1 as usize], made.time[l.x2 as usize])).filter(|(_, x2)| *x2 >= nov(4, 0)).collect();
+    assert!(in_view.is_empty(), "{:?}", in_view.iter().map(|(a, b)| ((a - NOV1) / HOUR, (b - NOV1) / HOUR)).collect::<Vec<_>>());
+}
+
+#[test]
+fn rails_and_the_45_lines_are_solid_and_the_money_flow_draws_no_line_along_zero() {
+    let out = ran(&[], &[]);
+    for title in ["Upper line", "Lower line", "Short rail", "Long rail"] {
+        let level = out.plots.iter().find(|p| p.title == title).expect(title);
+        assert_eq!(level.style, PlotStyle::Line, "{title}: solid");
+    }
+    for (title, up) in [("MFI up", true), ("MFI down", false)] {
+        let plot = out.plots.iter().find(|p| p.title == title).expect(title);
+        let colours = plot.colors.as_ref().expect("a colour a bar");
+        assert!(plot.values.iter().zip(colours).all(|(v, c)| *v != 0.0 || *c == 0), "{title}: no line where its side is empty ({up})");
+    }
 }
