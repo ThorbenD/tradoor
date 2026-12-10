@@ -337,9 +337,11 @@ fn timeframes_diverging_together_raise_the_multiple_alert_once() {
     // Two needed: never with the chart alone, sometimes with 4h beside it.
     let alone = ran(&off, &[]);
     assert!(alerted(&alone, 6).is_empty() && alerted(&alone, 7).is_empty());
-    // The chart's own candles given as 5m as well: two timeframes then diverge on the very
-    // same bar, so two being enough, it fires exactly where the chart confirms one.
-    let two = ran(&[("div5m", 1.0), ("div15m", 0.0), ("div1h", 0.0), ("div4h", 0.0)], &[made.frame("5m")]);
+    // The chart's own candles given as 4h ones too, each ending as its chart bar does: both then
+    // diverge on the very same bar, so two being enough, it fires exactly where the chart confirms one.
+    let mut long = made.clone();
+    long.time.iter_mut().for_each(|t| *t -= 3.0 * HOUR);
+    let two = ran(&[("div15m", 0.0), ("div1h", 0.0)], &[long.frame("4h")]);
     for (confirmed, multiple) in [(4, 6), (5, 7)] {
         assert!(!alerted(&two, multiple).is_empty());
         assert_eq!(alerted(&two, multiple), alerted(&two, confirmed));
@@ -540,4 +542,44 @@ fn no_value_changes_when_more_bars_arrive() {
             }
         }
     }
+}
+
+#[test]
+fn a_divergence_is_only_dotted_while_the_bar_confirming_it_still_forms() {
+    let made = fixture();
+    let whole = expected_divergences(&ran(&[], &[]), &made);
+    for &(first, second, _) in whole.iter().filter(|d| d.1 > 400) {
+        // The confirming bar is the live one.
+        let cut = made.first(second + 3);
+        let out = run_on(&cut, "1h", &[], &[], cut.time[second + 2] + 0.3 * HOUR);
+        let ends = |solid: bool| out.lines.iter().filter(|l| l.x1 as usize == first && l.x2 as usize == second && (l.style != 2) == solid).count();
+        assert_eq!((ends(true), ends(false)), (0, 2), "bars {first} to {second}");
+        assert!(out.labels.iter().all(|l| l.x as usize != second), "no name until it is confirmed");
+        let row = panel(&out).into_iter().find(|r| r[0] == "1h").expect("the 1h row");
+        assert!(row[3].contains('◇') && !row[3].contains('◆'), "forming in the panel too: {row:?}");
+    }
+}
+
+#[test]
+fn only_longer_timeframes_divergences_are_drawn_and_counted() {
+    let made = fixture();
+    let day = fold(&made, 24.0);
+    let out = run_on(&day, "1d", &[("multiMin", 1.0)], &[made.frame("1h")], f64::INFINITY);
+    assert!(out.labels.iter().all(|l| !l.text.contains(" div 1h")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+    assert!(out.lines.iter().all(|l| l.x1 != l.x2), "no line of no length");
+}
+
+#[test]
+fn the_window_sliding_on_changes_no_dot_past_its_warm_up() {
+    let made = swinging(7_000, HOUR);
+    let (now, then) = (run_on(&made, "1h", &[], &[], f64::INFINITY), run_on(&made.first(6_999), "1h", &[], &[], f64::INFINITY));
+    // Worked out over the newest 6000, so from bar 1000 and from bar 999: past 200 bars of warm-up they agree.
+    for name in DOTS {
+        let (a, b) = (values(&now, name), values(&then, name));
+        assert!(a[..1000].iter().all(|v| v.is_nan()), "nothing before the window");
+        for i in 1200..6998 {
+            assert_eq!(a[i].is_nan(), b[i].is_nan(), "{name} at {i}");
+        }
+    }
+    assert!(DOTS.iter().any(|n| values(&now, n)[1200..].iter().any(|v| !v.is_nan())), "there are dots to compare");
 }
