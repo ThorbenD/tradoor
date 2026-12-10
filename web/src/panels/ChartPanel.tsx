@@ -32,7 +32,7 @@ import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from '../lib/format';
 import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readJson, readPref, writePref } from '../lib/prefs';
-import { parseView, VIEW_DEFAULT_KEY } from '../lib/chart-view';
+import { parseView, VIEW_FIELD, VIEW_KINDS, viewDefaultKey, type ViewKind } from '../lib/chart-view';
 import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 /** Loaded once a watermark is turned on: most charts never need it. */
 const Watermark = lazy(() => import('../components/Watermark'));
@@ -180,17 +180,11 @@ const WHEEL_NOTCH = 40;
 /** The share of a notch still to come that each frame takes: about a fifth of a second a notch. */
 const WHEEL_GLIDE = 0.35;
 
-/** The reader's default view, set from the chart menu; it goes to the worker once, with the first chart, and again when it changes. */
-const [viewDefault, setViewDefault] = createSignal(parseView(readPref(VIEW_DEFAULT_KEY)) ? readPref(VIEW_DEFAULT_KEY) : null);
-let viewDefaultSent = false;
-function sendViewDefault(raw: string | null): void {
-  const view = parseView(raw);
-  send({ t: 'viewDefault', spacing: view?.[0] ?? Number.NaN, right: view?.[1] ?? Number.NaN });
-}
-function keepViewDefault(raw: string | null): void {
-  writePref(VIEW_DEFAULT_KEY, raw ?? '');
-  setViewDefault(raw);
-  sendViewDefault(raw);
+/** The reader's default views, one for each kind of chart, set from the chart menu; each chart is told the one for what it draws. */
+const [viewDefaults, setViewDefaults] = createSignal(Object.fromEntries(VIEW_KINDS.map((k) => [k, parseView(readPref(viewDefaultKey(k))) ? readPref(viewDefaultKey(k)) : null])) as Record<ViewKind, string | null>);
+function keepViewDefault(kind: ViewKind, raw: string | null): void {
+  writePref(viewDefaultKey(kind), raw ?? '');
+  setViewDefaults((d) => ({ ...d, [kind]: raw }));
 }
 /** A finger's way with any tool but the brush: the crosshair pinned by a tap, moved by sliding, a tap for each point. */
 const TOUCH_STEPS = 'Tap for the crosshair, slide anywhere to aim it, tap to place each point';
@@ -777,12 +771,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         const feed = chart.feed.transferControlToOffscreen();
         send({ t: 'create', id: sid, gl, text, feed, width: rect.width, height: rect.height, dpr: devicePixelRatio, flat: forceFlatRenderer() }, [gl, text, feed]);
         chart.created = true;
-        if (!viewDefaultSent) {
-          viewDefaultSent = true;
-          sendViewDefault(viewDefault());
-        }
-        const saved = parseView(props.panel.view);
-        if (saved) send({ t: 'view', id: sid, spacing: saved[0], right: saved[1] });
         if (paused()) send({ t: 'visible', id: sid, value: false });
       } catch (e) {
         setStatus((s) => ({ ...s, loading: false, error: tlf('this browser cannot draw off the main thread ({0})', errorText(e)) }));
@@ -969,6 +957,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => send({ t: 'paneWeights', id: sid, value: paneWeightsSent() }));
   createEffect(() => send({ t: 'pctApart', id: sid, value: props.panel.pctApart === true }));
   createEffect(() => send({ t: 'footprintShown', id: sid, value: footprintOn() }));
+  // Candles, profiles and footprint each open at a view of their own, saved and default: sent after the style, so the engine has switched.
+  const viewKind = createMemo<ViewKind>(() => (split() ? 'tpo' : footprintOn() ? 'footprint' : 'candles'));
+  createEffect(
+    on(viewKind, (kind) => {
+      const saved = parseView(untrack(() => props.panel[VIEW_FIELD[kind]]));
+      send({ t: 'view', id: sid, kind, spacing: saved?.[0] ?? Number.NaN, right: saved?.[1] ?? Number.NaN });
+    }),
+  );
+  createEffect(() => {
+    const view = parseView(viewDefaults()[viewKind()]);
+    send({ t: 'viewDefault', id: sid, spacing: view?.[0] ?? Number.NaN, right: view?.[1] ?? Number.NaN });
+  });
   // The mode and what else a column carries, as the engine reads them.
   createEffect(() =>
     send({
@@ -1485,7 +1485,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         });
         break;
       case 'view':
-        patchPanel(id, { view: e.value });
+        patchPanel(id, { [VIEW_FIELD[e.kind]]: e.value });
         break;
       case 'footprintTable':
         patchPanel(id, { footprintStatsRow: e.value });
@@ -2643,19 +2643,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 </button>
                 <button
                   data-tip="A double-click on the time axis goes back to it"
-                  disabled={!parseView(props.panel.view)}
+                  disabled={!parseView(props.panel[VIEW_FIELD[viewKind()]])}
                   onClick={() => {
-                    keepViewDefault(props.panel.view ?? null);
+                    keepViewDefault(viewKind(), props.panel[VIEW_FIELD[viewKind()]] ?? null);
                     toast({ tone: 'info', title: tl('Default view set'), body: tl('Double-click the time axis to go back to it') }, 3_000);
                     setMenu(null);
                   }}
                 >
                   {tl('Set zoom and offset as default')}
                 </button>
-                <Show when={viewDefault()}>
+                <Show when={viewDefaults()[viewKind()]}>
                   <button
                     onClick={() => {
-                      keepViewDefault(null);
+                      keepViewDefault(viewKind(), null);
                       setMenu(null);
                     }}
                   >

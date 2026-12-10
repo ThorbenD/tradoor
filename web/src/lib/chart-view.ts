@@ -11,5 +11,14 @@ export function parseView(raw: string | null | undefined): [number, number] | nu
   return spacing > 0 && spacing < 10_000 && Number.isFinite(right) && Math.abs(right) < 1e7 ? [spacing, right] : null;
 }
 
-/** Where the reader's default view is kept, per browser: a zoom in pixels suits one screen. */
-export const VIEW_DEFAULT_KEY = 'chart.viewDefault';
+/** What a chart draws, each read at a zoom of its own: profiles and footprint cells want wider columns than candles. */
+export type ViewKind = 'candles' | 'tpo' | 'footprint';
+export const VIEW_KINDS: readonly ViewKind[] = ['candles', 'tpo', 'footprint'];
+
+/** The panel field each kind's view is saved in. */
+export const VIEW_FIELD = { candles: 'view', tpo: 'viewTpo', footprint: 'viewFootprint' } as const satisfies Record<ViewKind, string>;
+
+/** Where the reader's default view for a kind is kept, per browser: a zoom in pixels suits one screen. */
+export function viewDefaultKey(kind: ViewKind): string {
+  return kind === 'candles' ? 'chart.viewDefault' : `chart.viewDefault.${kind}`;
+}

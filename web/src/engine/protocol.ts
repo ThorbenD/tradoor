@@ -1,6 +1,7 @@
 /** Messages between the page and the engine worker. */
 import type { SocketState } from './streams';
 import type { AlertStyle } from '../lib/api';
+import type { ViewKind } from '../lib/chart-view';
 
 export type LiveStatus = 'off' | SocketState;
 
@@ -114,7 +115,7 @@ export type ChartEvent =
   | { type: 'needHistory'; before: number }
   | { type: 'paneWeights'; value: string }
   /** The zoom and right offset settled on, `spacing,right`, for the panel to keep. */
-  | { type: 'view'; value: string }
+  | { type: 'view'; kind: ViewKind; value: string }
   | { type: 'footprintTable'; value: number }
   /** Scrolled near the oldest footprint bar held, which opens at `before`: older ones are wanted. */
   | { type: 'footprintOlder'; before: number }
@@ -377,10 +378,10 @@ export type ToWorker =
   | { t: 'pointer'; id: string; kind: PointerKind; x: number; y: number; button: number; shift?: boolean; ctrl?: boolean; touch?: boolean }
   /** `all`: Alt held, every chart takes the zoom. */
   | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number; all?: boolean }
-  /** The zoom (pixels a bar) and right offset (bars) the panel saved, for its chart to open at. */
-  | { t: 'view'; id: string; spacing: number; right: number }
-  /** The reader's default view, which a double-click on the time axis goes to; NaN: none. */
-  | { t: 'viewDefault'; spacing: number; right: number }
+  /** What the chart draws now, and the zoom (pixels a bar) and right offset (bars) the panel saved for it; NaN: none. */
+  | { t: 'view'; id: string; kind: ViewKind; spacing: number; right: number }
+  /** The reader's default view for what the chart draws now, which a double-click on the time axis goes to; NaN: none. */
+  | { t: 'viewDefault'; id: string; spacing: number; right: number }
   | { t: 'theme'; key: string; value: string }
   /** A heatmap under the chart: the port its worker hears the view on (null: gone), and the background to draw (see-through while it is on). */
   | { t: 'heat'; id: string; port?: MessagePort | null; bg: string }

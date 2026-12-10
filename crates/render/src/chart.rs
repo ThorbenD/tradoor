@@ -1853,8 +1853,10 @@ impl Chart {
     }
 
     /// Zoom and right offset as saved; held for the opening while there are no bars.
+    /// None given (NaN), nothing held: the chart opens as it would.
     pub fn set_view(&mut self, spacing: f64, right: f64) {
         if !(spacing > 0.0 && right.is_finite()) {
+            self.view_wanted = None;
             return;
         }
         self.span = None;
@@ -2138,8 +2140,10 @@ impl Chart {
         // Zoomed out past a floor raised since — a wider plot, a shorter timeframe — it holds.
         self.time.bar_spacing = self.time.bar_spacing.max(self.time.min_spacing);
         let opening = !self.view_ready && self.time.bars > 0;
+        // A view saved or set as default: a TPO chart takes it as candles do, and skips its own fit.
+        let wanted = if opening { self.view_wanted.take() } else { None };
         if opening {
-            match self.view_wanted.take().filter(|_| self.tpo().is_none()) {
+            match wanted {
                 Some((spacing, right)) => {
                     self.time.bar_spacing = spacing.within(self.time.min_spacing, self.time.max_spacing());
                     self.time.right_offset = right;
@@ -2173,7 +2177,7 @@ impl Chart {
         // A TPO chart opens on square blocks: the fewest of the newest
         // profiles — a week's worth or more — whose prices fit at a row as tall as
         // a column is wide.
-        if let (true, Some(profiles)) = (opening && self.tpo().is_some(), self.tpo_profiles.as_ref()) {
+        if let (true, Some(profiles)) = (opening && wanted.is_none() && self.tpo().is_some(), self.tpo_profiles.as_ref()) {
             let tall = panes[0].scale.height * (1.0 - panes[0].scale.margins.0 - panes[0].scale.margins.1);
             let margin = self.opening_bars().1;
             let (mut hi, mut lo, mut columns) = (f64::NEG_INFINITY, f64::INFINITY, margin);
@@ -6423,6 +6427,26 @@ mod tests {
         c.reset_view();
         c.render(now);
         assert_ne!(c.time.bar_spacing, 20.0, "Reset view is the app's own opening");
+    }
+
+    #[test]
+    fn a_tpo_chart_opens_at_a_view_given_for_it_and_at_its_own_fit_without_one() {
+        let now = 1_800_000_000_000;
+        let mut c = Chart::new(ChartTimeframe::M30);
+        c.resize(1_200.0, 600.0, 1.0);
+        c.set_candles(candles(2_000));
+        c.render(now);
+        c.set_tpo("1d");
+        c.set_view(30.0, 4.0);
+        c.render(now);
+        assert_eq!((c.time.bar_spacing, c.time.right_offset), (30.0, 4.0), "profiles open at the view kept for them");
+        c.set_tpo("");
+        c.set_view(f64::NAN, f64::NAN);
+        c.render(now);
+        c.set_tpo("1d");
+        c.set_view(f64::NAN, f64::NAN);
+        c.render(now);
+        assert_ne!(c.time.bar_spacing, 30.0, "none kept: the square fit");
     }
 
     #[test]

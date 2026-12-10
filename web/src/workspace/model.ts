@@ -95,6 +95,9 @@ export interface ChartPanelState extends PanelBase {
   paneWeights: string;
   /** Zoom and right offset, `spacing,right` (see chart-view.ts): the chart opens at them again. */
   view?: string;
+  /** The same for the panel as TPO profiles, and as footprint: each kind reads at a zoom of its own. */
+  viewTpo?: string;
+  viewFootprint?: string;
   /** TPO period — see TPO_SPLITS — drawn in place of candles; empty, candles. */
   tpo: string;
   /** Volume by price in place of the candles, where the server records it. */
@@ -498,6 +501,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
     if (typeof raw.heatSettings === 'string' && raw.heatSettings.length <= 2_000) p.heatSettings = raw.heatSettings;
     p.paneWeights = str(raw.paneWeights, '');
     p.view = parseView(raw.view as string | undefined) ? (raw.view as string) : undefined;
+    p.viewTpo = parseView(raw.viewTpo as string | undefined) ? (raw.viewTpo as string) : undefined;
+    p.viewFootprint = parseView(raw.viewFootprint as string | undefined) ? (raw.viewFootprint as string) : undefined;
     // A TPO panel from before TPO was a chart style keeps its weekly split, as
     // does a chart saved while TPO was an on/off switch.
     if (raw.type === 'chart') p.tpo = TPO_SPLITS.some((t) => t.value === raw.tpo) ? (raw.tpo as string) : raw.tpo === true ? '1w' : '';

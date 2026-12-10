@@ -18,6 +18,7 @@ import type { TradeSeries } from './seconds';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
 import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, FromWorker, IndicatorValues, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
+import type { ViewKind } from '../lib/chart-view';
 import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
@@ -163,7 +164,6 @@ const theme = new Map<string, string>();
 /** The reader's time zone, minutes east of UTC; charts write intraday times in it. */
 let utcOffset = 0;
 /** The reader's default zoom (pixels a bar) and right offset (bars), which a double-click on the time axis goes to; NaN: none. */
-let viewDefault: [number, number] = [Number.NaN, Number.NaN];
 const slots = new Map<string, Slot>();
 /** The exchanges' marks, as the page sent them. */
 let marks: { index: number; box: number; spec: string }[] = [];
@@ -306,6 +306,8 @@ class Slot {
   private restore: [number, number] | null = null;
   /** The zoom and right offset last told the page, and the wait before telling it again. */
   private viewSent = '';
+  /** What the chart draws, as the page last said: each kind keeps a view of its own. */
+  viewKind: ViewKind = 'candles';
   private viewDue = '';
   private viewTimer: ReturnType<typeof setTimeout> | undefined;
   /** The closed bars of the market chosen are drawn: until they are, the
@@ -412,7 +414,6 @@ class Slot {
     this.engine.set_page_mark(true);
     for (const [key, value] of theme) this.engine.set_theme_value(key, value);
     this.engine.set_utc_offset(utcOffset);
-    this.engine.set_view_default(...viewDefault);
     // Every exchange's mark, once: a liquidation names the one it came from.
     for (const m of marks) this.engine.set_mark(m.index, m.box, m.spec);
   }
@@ -987,10 +988,16 @@ class Slot {
     this.restore = null;
   }
 
-  /** The panel's saved view: taken now if the bars are drawn, else held for them. */
-  setView(spacing: number, right: number): void {
+  /** The panel's saved view for what it draws now: taken now if the bars are drawn, else held for them. A view settled before the change is the old kind's: dropped. */
+  setView(kind: ViewKind, spacing: number, right: number): void {
+    if (kind !== this.viewKind) {
+      this.viewKind = kind;
+      clearTimeout(this.viewTimer);
+      this.viewDue = this.viewSent = '';
+    }
+    const saved = spacing > 0 && Number.isFinite(right);
     if (this.candlesIn && !this.fresh && !this.unviewed) this.engine.set_view(spacing, right);
-    else this.restore = [spacing, right];
+    else this.restore = saved ? [spacing, right] : null;
   }
 
   /** After a drawn frame: a zoom or offset of its own, settled, goes to the page to be saved. */
@@ -1005,7 +1012,7 @@ class Slot {
       this.viewDue = '';
       if (this.freed || view === this.viewSent) return;
       this.viewSent = view;
-      post({ t: 'event', id: this.id, event: { type: 'view', value: view } });
+      post({ t: 'event', id: this.id, event: { type: 'view', kind: this.viewKind, value: view } });
     }, VIEW_SAVE_MS);
   }
 
@@ -1696,11 +1703,6 @@ function handle(msg: ToWorker): void {
     void answer(msg.req, msg.name, msg.args);
     return;
   }
-  if (msg.t === 'viewDefault') {
-    viewDefault = [msg.spacing, msg.right];
-    for (const slot of slots.values()) slot.engine.set_view_default(msg.spacing, msg.right);
-    return;
-  }
   if (msg.t === 'timeZone') {
     utcOffset = msg.offsetMinutes;
     for (const slot of slots.values()) slot.engine.set_utc_offset(utcOffset);
@@ -1895,12 +1897,16 @@ function handle(msg: ToWorker): void {
       // Alt held: every chart takes the zoom, each keeping its own offset from its newest bar.
       if (msg.all) {
         const spacing = slot.engine.bar_spacing();
-        for (const other of slots.values()) if (other !== slot) other.engine.set_view(spacing, other.engine.right_room());
+        // Only charts drawing the same: profiles and footprint cells read at zooms of their own.
+        for (const other of slots.values()) if (other !== slot && other.viewKind === slot.viewKind) other.engine.set_view(spacing, other.engine.right_room());
       }
       slot.afterInput();
       break;
     case 'view':
-      slot.setView(msg.spacing, msg.right);
+      slot.setView(msg.kind, msg.spacing, msg.right);
+      break;
+    case 'viewDefault':
+      slot.engine.set_view_default(msg.spacing, msg.right);
       break;
   }
 }
