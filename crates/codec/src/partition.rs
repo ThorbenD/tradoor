@@ -127,6 +127,13 @@ impl TickCandles {
         self.open_time.is_empty()
     }
 
+    /// Without quote volume and trade count, which no chart reads (a quote
+    /// volume is taken as volume × close where it is missing): a stored minute
+    /// file is about half the bytes without them.
+    pub fn lean(&self) -> Self {
+        Self { quote_scale: 0, quote_volume: None, trades: None, ..self.clone() }
+    }
+
     /// Parse klines exactly. Scales are the finest precision any row carries;
     /// an optional column is kept only when every row has it.
     pub fn from_raw(interval: Interval, rows: &[RawCandle<'_>]) -> Result<Self, CodecError> {

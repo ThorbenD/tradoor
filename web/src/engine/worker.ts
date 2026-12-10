@@ -199,7 +199,7 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
   series.source === 'ratio'
     ? bars
     : series.source === 'archive'
-      ? Math.min(MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / tf.baseMs))
+      ? Math.min(MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)))
       : Math.min(intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
 
 // The candles this browser keeps, read by a file of its own the first time a chart pages back.

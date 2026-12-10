@@ -142,6 +142,16 @@ Bybit's 403) ten minutes at least; an exchange whose own count of this address
 alone until its window resets. Nothing is asked of a paused exchange, so the
 address is never asked on into a ban. CDN archives count nothing.
 
+Every exchange's past bars are read one way (`tradoor_venues::source`): a
+request for one page-wide window, and a parser; ingest has no exchange in it
+but Binance's archives. Files keep no quote volume or trade count (taken as
+volume × close where read), about half the bytes. An exchange that keeps only
+its last bars (Hyperliquid, 5,000 of each length) is recorded forward from
+the minutes it still has, and its 5m, 15m, 1h, 4h and 1d are kept once as it
+serves them, so a chart at those lengths reads its own files and still reaches
+the listing where the exchange did (HYPE's 4h, every day); later roll-ups
+merge with them rather than replace them.
+
 Markets the server keeps no files of are kept in each visitor's browser
 instead (`web/src/engine/fill-worker.ts`): the chart in hand's market is
 fetched back month by month to its listing, straight from the browser to the

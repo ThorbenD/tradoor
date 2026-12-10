@@ -13,7 +13,11 @@ use tradoor_venues::MarketRef;
 use crate::{now_ms, sha256_hex, StoreError};
 
 /// The bases history is kept at. Every chart timeframe folds from one of them.
-pub const BASES: [Interval; 3] = [Interval::M1, Interval::H1, Interval::D1];
+/// Stored lengths. Minutes, hours and days for every market; five and fifteen
+/// minutes and four hours too where the exchange keeps few bars of each
+/// (Hyperliquid), so a chart at those lengths still reaches as far back as the
+/// exchange served them.
+pub const BASES: [Interval; 6] = [Interval::M1, Interval::M5, Interval::M15, Interval::H1, Interval::H4, Interval::D1];
 
 #[derive(Clone, Debug)]
 pub struct DataDir {
@@ -55,7 +59,7 @@ impl DataDir {
         let path = self.path(market, base, period);
         fs::create_dir_all(path.parent().expect("partition paths have a parent"))?;
         let tmp = path.with_extension("gz.tmp");
-        fs::write(&tmp, ticks.encode_gz()?)?;
+        fs::write(&tmp, ticks.lean().encode_gz()?)?;
         fs::rename(&tmp, &path)?;
         Ok(())
     }

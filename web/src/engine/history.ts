@@ -485,17 +485,20 @@ function probeUtc(market: string, ref: MarketRef): Promise<void> {
 }
 
 /**
- * The series behind a chart: stored partitions at `base` when the market has
- * them, the exchange at `interval` when it does not.
+ * The series behind a chart: stored partitions at `interval`, or at `base`,
+ * when the market has them, the exchange at `interval` when it does not.
  */
 export async function openSeries(market: string, base: string, interval: string): Promise<Series> {
   const ref = parseMarket(market);
   if (!ref) throw new Error(`not a market: ${market}`);
-  const stored = (await manifest(ref))?.bases[base] ?? [];
+  const bases = (await manifest(ref))?.bases;
+  // The chart's own length where it is kept (an exchange that keeps few bars of each: Hyperliquid), else the base.
+  const kept = bases?.[interval]?.length ? interval : base;
+  const stored = bases?.[kept] ?? [];
   const source: SeriesSource = stored.length > 0 ? 'archive' : 'exchange';
   if (source === 'exchange') await probeUtc(market, ref);
   // A length the exchange lacks is fetched shorter and folded by the chart.
-  const at = source === 'archive' ? base : marketInterval(market, ref.venue, interval);
+  const at = source === 'archive' ? kept : marketInterval(market, ref.venue, interval);
   const key = `${market}|${at}`;
   let series = registry.get(key);
   if (!series) {
