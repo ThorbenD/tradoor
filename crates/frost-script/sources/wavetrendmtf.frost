@@ -16,6 +16,16 @@ input showLong = true "Long dots"
 input showShort = true "Short dots"
 input showStrong = true "Larger dots when confirmed"
 input showPreview = true "Hollow dot while the bar forms"
+input rail15m = true "15m signals on the rails"
+input rail1h = true "1h signals on the rails"
+input rail4h = true "4h signals on the rails"
+input rail1d = true "Daily signals on the rails"
+input rail1w = true "Weekly signals on the rails"
+input col15m = #4fc3f7 "15m"
+input col1h = #ff9800 "1h"
+input col4h = #e040fb "4h"
+input col1d = #ffffff "Daily"
+input col1w = #ffd54f "Weekly"
 input colWave = #90c9f8 "Wave"
 input colShadow = #3067b5 "Wave area"
 input colSignal = #2e7bf6 "Signal"
@@ -55,6 +65,27 @@ fn dotCode() {
   down = crossunder(wt, sig) and sig >= 53
   code = up ? (strongLong(r, area, area[1]) ? 2 : 1) : down ? (strongShort(r, area, area[1]) ? -2 : -1) : 0
   return code, wt, sig, area
+}
+
+// What a longer timeframe last signalled, when that candle opened, and where
+// its wave stands against its signal now.
+fn signalsOn() {
+  state last = 0
+  state at = na
+  code, wt, sig, area = dotCode()
+  if code != 0 {
+    last = code
+    at = time
+  }
+  return last, at, wt - sig
+}
+
+// The signal a rail shows on this bar, 0 for none: on the first chart bar
+// opening once the longer candle has closed. Only longer timeframes have rails.
+fn railCode(code, at, length) {
+  closed = at + length
+  due = interval < length and time >= closed and time[1] < closed
+  return due and ((code > 0 and showLong) or (code < 0 and showShort)) ? code : 0
 }
 
 dot, wt, sig, area = dotCode()
@@ -98,6 +129,28 @@ plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort, 5, dot
 if islast and wanted and showPreview {
   label(bar, sig, "○", textcolor = dot > 0 ? colLong : colShort, place = center, size = large, box = false)
 }
+
+// ---------- higher timeframes on the rails ----------
+code15, at15, side15 = timeframe(rail15m ? "15m" : "", signalsOn())
+code1h, at1h, side1h = timeframe(rail1h ? "1h" : "", signalsOn())
+code4h, at4h, side4h = timeframe(rail4h ? "4h" : "", signalsOn())
+code1d, at1d, side1d = timeframe(rail1d ? "1d" : "", signalsOn())
+code1w, at1w, side1w = timeframe(rail1w ? "1w" : "", signalsOn())
+r15 = railCode(code15, at15, 900000)
+r1h = railCode(code1h, at1h, 3600000)
+r4h = railCode(code4h, at4h, 14400000)
+r1d = railCode(code1d, at1d, 86400000)
+r1w = railCode(code1w, at1w, 604800000)
+plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -98 : 98) : na, "15m", col15m, 2.5, dots)
+plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -98 : 98) : na, "15m strong", col15m, 5, dots)
+plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -98 : 98) : na, "1h", col1h, 2.5, dots)
+plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -98 : 98) : na, "1h strong", col1h, 5, dots)
+plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -98 : 98) : na, "4h", col4h, 2.5, dots)
+plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -98 : 98) : na, "4h strong", col4h, 5, dots)
+plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -98 : 98) : na, "1d", col1d, 2.5, dots)
+plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -98 : 98) : na, "1d strong", col1d, 5, dots)
+plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na, "1w", col1w, 2.5, dots)
+plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots)
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
