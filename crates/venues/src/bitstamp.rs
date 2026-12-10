@@ -126,3 +126,53 @@ mod tests {
         assert_eq!((perps.len(), perps[0].last_price, perps[1].price_decimals), (2, None, Some(1)));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 1000;
+
+/// The bars of `native` (`btcusd`, `btcusd-perp`) from `from` on, `limit` of them.
+pub fn klines_url(native: &str, interval: tradoor_core::Interval, from: i64, limit: u32) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let step = match interval {
+        I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::H6 | I::H12 | I::D1 => interval.ms()? / 1000,
+        _ => return None,
+    };
+    Some(format!("{REST}/ohlc/{native}/?step={step}&limit={limit}&start={}", from.div_euclid(1000)))
+}
+
+/// `{data: {ohlc: [{timestamp s, open, high, low, close, volume}]}}`. A minute
+/// nobody traded in has a bar of its own, flat at the last price.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    let v: Value = serde_json::from_str(body)?;
+    let Some(rows) = v["data"]["ohlc"].as_array() else {
+        let message = v["errors"].to_string();
+        return Err(VenueError::Api { code: -1, message: if message == "null" { "Bitstamp refused the candle request".into() } else { message } });
+    };
+    let mut out = rows
+        .iter()
+        .map(|k| {
+            let s = |key: &str| k[key].as_str().map(str::to_string).ok_or_else(|| shape(format!("bitstamp candle {key}")));
+            let time: i64 = s("timestamp")?.parse().map_err(|_| shape("bitstamp candle time"))?;
+            Ok(crate::OwnedKline { open_time: time * 1000, open: s("open")?, high: s("high")?, low: s("low")?, close: s("close")?, volume: s("volume")?, quote_volume: None, taker_buy_volume: None, trades: None })
+        })
+        .collect::<Result<Vec<_>, VenueError>>()?;
+    out.sort_by_key(|k| k.open_time);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod candle_tests {
+    use super::*;
+
+    #[test]
+    fn candles() {
+        let body = r#"{"data":{"pair":"BTC/USD","ohlc":[{"timestamp":"1667306760","open":"20551.00","high":"20560.00","low":"20551.00","close":"20560.00","volume":"2.18166882"}]}}"#;
+        let k = parse_klines(body).unwrap();
+        assert_eq!((k[0].open_time, k[0].close.as_str(), k[0].volume.as_str()), (1_667_306_760_000, "20560.00", "2.18166882"));
+        assert_eq!(klines_url("btcusd", tradoor_core::Interval::H4, 1_667_306_760_000, 1000).unwrap(), "https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=14400&limit=1000&start=1667306760");
+        assert!(parse_klines(r#"{"errors":[{"field":"step","message":"bad"}]}"#).is_err());
+    }
+}

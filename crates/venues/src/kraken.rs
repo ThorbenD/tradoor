@@ -233,3 +233,63 @@ mod tests {
         assert_eq!(p[0].last_price, Some(86591.0));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars a futures chart request returns at most.
+pub const FUTURES_CANDLES: u32 = 2000;
+
+fn minutes(interval: tradoor_core::Interval) -> Option<u32> {
+    use tradoor_core::Interval as I;
+    Some(match interval {
+        I::M1 => 1,
+        I::M5 => 5,
+        I::M15 => 15,
+        I::M30 => 30,
+        I::H1 => 60,
+        I::H4 => 240,
+        I::D1 => 1440,
+        _ => return None,
+    })
+}
+
+/// Futures bars of `native` (`PF_XBTUSD`) opening in `[from, to]`.
+pub fn futures_klines_url(native: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    let name = match interval {
+        tradoor_core::Interval::H12 => "12h",
+        other => {
+            minutes(other)?;
+            other.as_str()
+        }
+    };
+    Some(format!("{FUTURES}/api/charts/v1/trade/{native}/{name}?from={}&to={}", from.div_euclid(1000), to.div_euclid(1000)))
+}
+
+/// `{candles: [{time ms, open, high, low, close, volume}]}`, volume in coins.
+pub fn parse_futures_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    let v: Value = serde_json::from_str(body)?;
+    let rows = v["candles"].as_array().ok_or_else(|| shape("kraken futures candles"))?;
+    let mut out = rows
+        .iter()
+        .map(|k| {
+            let s = |key: &str| k[key].as_str().map(str::to_string).ok_or_else(|| shape(format!("kraken futures candle {key}")));
+            let volume = crate::kline::rounded(&s("volume")?).ok_or_else(|| shape("kraken futures volume"))?;
+            Ok(crate::OwnedKline { open_time: k["time"].as_i64().ok_or_else(|| shape("kraken futures time"))?, open: s("open")?, high: s("high")?, low: s("low")?, close: s("close")?, volume, quote_volume: None, taker_buy_volume: None, trades: None })
+        })
+        .collect::<Result<Vec<_>, VenueError>>()?;
+    out.sort_by_key(|k| k.open_time);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod candle_tests {
+    use super::*;
+
+    #[test]
+    fn futures_candles() {
+        let futures = r#"{"candles":[{"time":1762346640000,"open":"102747","high":"102749","low":"102718","close":"102733","volume":"3.372300000000001"}]}"#;
+        let k = parse_futures_klines(futures).unwrap();
+        assert_eq!((k[0].open_time, k[0].volume.as_str()), (1_762_346_640_000, "3.3723"), "float noise rounded off");
+    }
+}

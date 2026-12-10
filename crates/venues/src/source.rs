@@ -9,7 +9,7 @@
 use tradoor_core::Interval;
 
 use crate::kline::OwnedKline;
-use crate::{binance, bingx, bitget, bybit, hyperliquid, okx, MarketRef, Venue, VenueError};
+use crate::{binance, bingx, bitget, bitstamp, bybit, coinbase, hyperliquid, kraken, okx, MarketRef, Venue, VenueError};
 
 /// An exchange request: most are a GET, Hyperliquid's a POST.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +80,18 @@ fn bingx_request(market: &MarketRef, native: &str, interval: Interval, _: i64, t
     bingx::klines_url(market.venue, native, interval, to, page).map(Request::Get)
 }
 
+fn coinbase_request(_: &MarketRef, native: &str, interval: Interval, from: i64, to: i64, _: u32) -> Option<Request> {
+    coinbase::klines_url(native, interval, from, to).map(Request::Get)
+}
+
+fn kraken_request(_: &MarketRef, native: &str, interval: Interval, from: i64, to: i64, _: u32) -> Option<Request> {
+    kraken::futures_klines_url(native, interval, from, to).map(Request::Get)
+}
+
+fn bitstamp_request(_: &MarketRef, native: &str, interval: Interval, from: i64, _: i64, page: u32) -> Option<Request> {
+    bitstamp::klines_url(native, interval, from, page).map(Request::Get)
+}
+
 fn hyperliquid_request(_: &MarketRef, native: &str, interval: Interval, _: i64, to: i64, page: u32) -> Option<Request> {
     hyperliquid::candles_body(native, interval, to, page).map(|body| Request::Post { url: hyperliquid::INFO.to_string(), body })
 }
@@ -94,6 +106,11 @@ pub fn kline_source(venue: Venue) -> Option<KlineSource> {
         Venue::BingxSpot | Venue::BingxPerp => KlineSource { page: bingx::max_candles(venue), keeps: (venue == Venue::BingxSpot).then_some(Keeps::Days(7)), request: bingx_request, parse: |_, b| bingx::parse_klines(b) },
         // Keeps its last 5,000 bars of each length: recorded forward, not filled back.
         Venue::HyperliquidPerp => KlineSource { page: hyperliquid::MAX_CANDLES, keeps: Some(Keeps::Bars(hyperliquid::MAX_CANDLES)), request: hyperliquid_request, parse: |_, b| hyperliquid::parse_klines(b) },
+        Venue::CoinbaseSpot => KlineSource { page: coinbase::MAX_CANDLES, keeps: None, request: coinbase_request, parse: |_, b| coinbase::parse_klines(b) },
+        // Not Kraken spot: it serves its latest 720 minutes, half a day, and a
+        // day is written once it has closed, so half of each would be missing.
+        Venue::KrakenPerp => KlineSource { page: kraken::FUTURES_CANDLES, keeps: None, request: kraken_request, parse: |_, b| kraken::parse_futures_klines(b) },
+        Venue::BitstampSpot | Venue::BitstampPerp => KlineSource { page: bitstamp::MAX_CANDLES, keeps: None, request: bitstamp_request, parse: |_, b| bitstamp::parse_klines(b) },
         _ => return None,
     })
 }
@@ -113,8 +130,12 @@ pub fn native_name(venue: Venue, symbol: &str) -> String {
     let split = ["USDT", "USDC", "USD"].iter().find_map(|q| symbol.strip_suffix(q).filter(|b| !b.is_empty()).map(|b| (b, *q)));
     match (venue, split) {
         (Venue::OkxPerp, Some((base, quote))) => format!("{base}-{quote}-SWAP"),
-        (Venue::OkxSpot | Venue::BingxSpot | Venue::BingxPerp, Some((base, quote))) => format!("{base}-{quote}"),
+        (Venue::OkxSpot | Venue::BingxSpot | Venue::BingxPerp | Venue::CoinbaseSpot, Some((base, quote))) => format!("{base}-{quote}"),
         (Venue::HyperliquidPerp, Some((base, _))) => base.to_string(),
+        (Venue::BitstampSpot, _) => symbol.to_lowercase(),
+        (Venue::BitstampPerp, _) => format!("{}-perp", symbol.to_lowercase()),
+        // Kraken spells bitcoin XBT.
+        (Venue::KrakenPerp, Some((base, "USD"))) => format!("PF_{}USD", if base == "BTC" { "XBT" } else { base }),
         _ => symbol.to_string(),
     }
 }
@@ -141,7 +162,7 @@ mod tests {
         assert!(ask("bingx-perp:BTCUSDT").url().contains("symbol=BTC-USDT&interval=1m&limit=100&endTime=1700005940000"));
         let Request::Post { body, .. } = ask("hyperliquid-perp:BTCUSD") else { panic!("Hyperliquid is asked by POST") };
         assert!(body.contains("\"coin\":\"BTC\""));
-        assert!(kline_source(Venue::KrakenSpot).is_none());
+        assert!(kline_source(Venue::Index).is_none());
     }
 
     #[test]
@@ -151,5 +172,7 @@ mod tests {
         assert_eq!(native_name(Venue::BitgetPerp, "BTCUSDT"), "BTCUSDT");
         assert_eq!(native_name(Venue::HyperliquidPerp, "HYPEUSD"), "HYPE");
         assert_eq!(native_name(Venue::HyperliquidPerp, "GOLDUSD"), "xyz:GOLD");
+        assert_eq!(native_name(Venue::KrakenPerp, "BTCUSD"), "PF_XBTUSD");
+        assert_eq!(native_name(Venue::BitstampPerp, "BTCUSD"), "btcusd-perp");
     }
 }
