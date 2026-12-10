@@ -254,3 +254,13 @@ fn on_price_marks_lines_and_labels() {
     assert_eq!(out.lines.iter().map(|l| l.on_price).collect::<Vec<_>>(), [true, false]);
     assert_eq!(out.labels.iter().map(|l| l.on_price).collect::<Vec<_>>(), [true, false]);
 }
+
+#[test]
+fn the_references_example_runs() {
+    let page = include_str!("../../../web/public/doc.html");
+    let from = page.find("<h2 id=\"timeframes\">").expect("the section");
+    let code = &page[from..];
+    let code = &code[code.find("<pre><code>").expect("an example") + 11..code.find("</code></pre>").expect("its end")];
+    let d = describe(code).unwrap_or_else(|e| panic!("{e}\n{code}"));
+    assert!(d.own_pane);
+}

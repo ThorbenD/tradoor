@@ -169,6 +169,19 @@ open high low close volume delta cvd ("bybit-perp"): the chart's coin there;
 ("okx-spot:ETH") that coin; ("coinbase-spot:BTCUSD") that market. Pine's
 request.security of another symbol on the chart's timeframe becomes this.
 
+OTHER TIMEFRAMES (the chart's market; 8 timeframes at most)
+
+x = timeframe("4h", f(len))     a, b = timeframe("1d", g(), forming=true)
+Runs a function of this script on that timeframe's candles: inside it close,
+ema, state, [n], bar and time are that timeframe's. request.security(
+syminfo.tickerid, "240", expr) becomes fn f() { return expr } and
+timeframe("4h", f()). It reads closed candles, as lookahead_off on history;
+forming=true lets the newest chart bar see the running one. The timeframe is a
+text or a choice setting (no seconds). The function takes numbers and settings
+only, sees its own names and the settings, draws nothing, reads no other
+market and no further timeframe, and returns numbers. barat(t) places a
+returned time on the chart.
+
 MATHS (anywhere)
 
 abs sqrt log log10 exp pow round(x) round(x, digits) floor ceil sign
@@ -230,6 +243,8 @@ lb = label(x, y, text, color, textcolor, place, size, box)
      place above below left right center (label_down is above, label_up below);
      size tiny small normal large; box=false is style_none (text alone, in
      color or textcolor)
+on_price=true on line and label draws them on the candles from a "pane own"
+script (Pine's force_overlay=true).
 bx = box(x1, y1, x2, y2, color, border, width)     y1 top, y2 bottom
 delete(id)
 set_x1 set_y1 set_x2 set_y2 (id, v)   set_xy1 set_xy2 (id, x, y)
@@ -290,8 +305,8 @@ table.cell(t, c, r, text, text_color=x, bgcolor=y)   cell(c, r, text, x, y)
 
 NOT AVAILABLE: SAY SO, DO NOT FAKE IT
 
-request.security of another timeframe (another symbol on the chart's
-timeframe is OTHER MARKETS above); strategy.* beyond the orders above
+request.security of another symbol on another timeframe; request.security of
+another timeframe in a strategy (the tester does not run it); strategy.* beyond the orders above
 (pyramiding, several named entries at once, partial exits, strategy.equity and
 the trade lists); alert.freq_* (an alert is told once a closed bar);
 timenow and the clock (use the newest bar's time instead); polyline.*;
