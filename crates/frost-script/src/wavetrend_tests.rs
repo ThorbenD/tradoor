@@ -1,0 +1,158 @@
+//! WaveTrend MTF (sources/wavetrendmtf.frost), checked against what the paid
+//! original showed on BINANCE BTCUSDT.P, 1h, in November 2026: the candles in
+//! testdata/ are Binance's own, the expected dots read off a screenshot.
+use super::*;
+
+const HOUR: f64 = 3_600_000.0;
+/// 2026-11-01 00:00 UTC.
+const NOV1: f64 = 1_793_491_200_000.0;
+const SOURCE: &str = include_str!("../sources/wavetrendmtf.frost");
+
+/// A moment in November 2026, UTC.
+fn nov(day: u32, hour: u32) -> f64 {
+    NOV1 + f64::from(day - 1) * 24.0 * HOUR + f64::from(hour) * HOUR
+}
+
+#[derive(Clone, Default)]
+struct Made {
+    time: Vec<f64>,
+    open: Vec<f64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
+    volume: Vec<f64>,
+    buy: Vec<f64>,
+}
+
+impl Made {
+    fn bars(&self) -> Bars<'_> {
+        Bars { time: &self.time, open: &self.open, high: &self.high, low: &self.low, close: &self.close, volume: &self.volume, buy: &self.buy, others: &[] }
+    }
+
+    fn frame<'a>(&'a self, timeframe: &'a str) -> FrameBars<'a> {
+        FrameBars { timeframe, time: &self.time, open: &self.open, high: &self.high, low: &self.low, close: &self.close, volume: &self.volume, buy: &self.buy }
+    }
+
+    fn push(&mut self, row: [f64; 7]) {
+        for (column, v) in [&mut self.time, &mut self.open, &mut self.high, &mut self.low, &mut self.close, &mut self.volume, &mut self.buy].into_iter().zip(row) {
+            column.push(v);
+        }
+    }
+
+    /// The first `n` bars.
+    fn first(&self, n: usize) -> Made {
+        let cut = |v: &Vec<f64>| v[..n].to_vec();
+        Made { time: cut(&self.time), open: cut(&self.open), high: cut(&self.high), low: cut(&self.low), close: cut(&self.close), volume: cut(&self.volume), buy: cut(&self.buy) }
+    }
+
+    fn at(&self, time: f64) -> usize {
+        self.time.iter().position(|&t| t == time).unwrap_or_else(|| panic!("no bar at {time}"))
+    }
+}
+
+fn fixture() -> Made {
+    let mut made = Made::default();
+    for line in include_str!("../testdata/btcusdt_perp_1h_2026-11.csv").lines().skip(1) {
+        let v: Vec<f64> = line.split(',').map(|x| x.parse().expect("a number")).collect();
+        made.push([v[0], v[1], v[2], v[3], v[4], v[5], v[6]]);
+    }
+    made
+}
+
+/// Bars folded into ones `hours` long, whole ones only.
+fn fold(of: &Made, hours: f64) -> Made {
+    let long = hours * HOUR;
+    let mut out = Made::default();
+    let mut i = 0;
+    while i < of.time.len() {
+        let start = (of.time[i] / long).floor() * long;
+        let j = (i..of.time.len()).take_while(|&k| of.time[k] < start + long).last().unwrap_or(i);
+        if of.time[i] == start && (j - i + 1) as f64 == hours {
+            let high = of.high[i..=j].iter().copied().fold(f64::MIN, f64::max);
+            let low = of.low[i..=j].iter().copied().fold(f64::MAX, f64::min);
+            out.push([start, of.open[i], high, low, of.close[j], of.volume[i..=j].iter().sum(), of.buy[i..=j].iter().sum()]);
+        }
+        i = j + 1;
+    }
+    out
+}
+
+/// The script's settings, those named set as given.
+fn settings(set: &[(&str, f64)]) -> Vec<f64> {
+    let inputs = describe(SOURCE).unwrap_or_else(|e| panic!("{e}")).inputs;
+    for (name, _) in set {
+        assert!(inputs.iter().any(|i| i.name == *name), "no setting {name}");
+    }
+    inputs.iter().map(|i| set.iter().find(|(n, _)| *n == i.name).map_or(i.value, |(_, v)| *v)).collect()
+}
+
+fn run_on(chart: &Made, tf: &str, set: &[(&str, f64)], series: &[FrameBars], now: f64) -> Output {
+    run_frames(SOURCE, &settings(set), &chart.bars(), &Frames { chart: tf, now, forming: true, series }, 1).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Over the whole fixture, every bar closed.
+fn ran(set: &[(&str, f64)], series: &[FrameBars]) -> Output {
+    run_on(&fixture(), "1h", set, series, f64::INFINITY)
+}
+
+fn values<'a>(out: &'a Output, title: &str) -> &'a [f64] {
+    &out.plots.iter().find(|p| p.title == title).unwrap_or_else(|| panic!("no plot {title}")).values
+}
+
+const DOTS: [&str; 4] = ["Long", "Short", "Strong long", "Strong short"];
+
+/// Every chart dot from 8 November 12:00 to the screenshot's last bar: when, and which.
+fn dots(out: &Output, made: &Made) -> Vec<(f64, &'static str)> {
+    let mut found = Vec::new();
+    for i in 0..made.time.len() {
+        if made.time[i] < nov(8, 12) {
+            continue;
+        }
+        for name in DOTS {
+            if !values(out, name)[i].is_nan() {
+                found.push((made.time[i], name));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_screenshots_seven_chart_dots_and_no_others() {
+    let out = ran(&[], &[]);
+    assert_eq!(
+        dots(&out, &fixture()),
+        [(nov(8, 16), "Short"), (nov(9, 0), "Long"), (nov(9, 9), "Strong long"), (nov(10, 18), "Long"), (nov(11, 22), "Short"), (nov(12, 16), "Strong long"), (nov(13, 6), "Strong long")]
+    );
+}
+
+#[test]
+fn the_wave_and_signal_match_the_screenshot() {
+    let (out, made) = (ran(&[], &[]), fixture());
+    let signal = values(&out, "Signal");
+    assert!((signal[made.at(nov(13, 6))] + 88.1).abs() < 1.5, "{}", signal[made.at(nov(13, 6))]);
+    assert!((signal[made.at(nov(11, 22))] - 57.1).abs() < 1.5, "{}", signal[made.at(nov(11, 22))]);
+    // The dot sits on the signal line.
+    assert_eq!(values(&out, "Short")[made.at(nov(11, 22))], signal[made.at(nov(11, 22))]);
+}
+
+#[test]
+fn the_live_bar_previews_a_dot_instead_of_plotting_it() {
+    let made = fixture();
+    let cut = made.first(made.at(nov(13, 6)) + 1);
+    let out = run_on(&cut, "1h", &[], &[], nov(13, 6) + 0.5 * HOUR);
+    let last = cut.time.len() - 1;
+    assert!(DOTS.iter().all(|name| values(&out, name)[last].is_nan()));
+    assert_eq!(out.labels.iter().filter(|l| l.text == "○").count(), 1);
+    let off = run_on(&cut, "1h", &[("showPreview", 0.0)], &[], nov(13, 6) + 0.5 * HOUR);
+    assert!(off.labels.iter().all(|l| l.text != "○"));
+}
+
+#[test]
+fn switched_off_parts_draw_nothing() {
+    let out = ran(&[("showLong", 0.0)], &[]);
+    assert_eq!(dots(&out, &fixture()), [(nov(8, 16), "Short"), (nov(11, 22), "Short")]);
+    let plain = ran(&[("showStrong", 0.0)], &[]);
+    assert!(dots(&plain, &fixture()).iter().all(|(_, n)| !n.starts_with("Strong")));
+    assert_eq!(dots(&plain, &fixture()).len(), 7, "strong ones are drawn as plain ones then");
+}
