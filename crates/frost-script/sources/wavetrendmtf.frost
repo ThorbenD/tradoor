@@ -28,12 +28,12 @@ input divKeep = true "Keep past divergences"
 input divWidth = 2 min 1 max 6 "Divergence line width"
 input divOpacity = 0 min 0 max 90 "Divergence line transparency"
 input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Divergence line style"
-input div5m = false "5m divergences (charts under 5m)"
-input div15m = true "15m divergences (shorter charts)"
-input div1h = true "1h divergences (shorter charts)"
-input div4h = true "4h divergences (shorter charts)"
-input div1d = false "Daily divergences (shorter charts)"
-input div1w = false "Weekly divergences (shorter charts)"
+input div5m = false "5m divergences, also for alerts"
+input div15m = true "15m divergences, also for alerts"
+input div1h = true "1h divergences, also for alerts"
+input div4h = true "4h divergences, also for alerts"
+input div1d = false "Daily divergences, also for alerts"
+input div1w = false "Weekly divergences, also for alerts"
 input divTfColours = false "Colour them by timeframe"
 input col5m = #9ccc65 "5m"
 input multiMin = 2 min 1 max 7 "Multiple divergence: timeframes"
@@ -110,8 +110,8 @@ fn dotCode() {
   return code, wt, sig, area
 }
 
-// What a longer timeframe last signalled, when that candle opened, and where
-// its wave stands against its signal now.
+// What a longer timeframe last signalled, when that candle opened, and which
+// way its wave is running now.
 fn signalsOn() {
   state last = 0
   state at = na
@@ -120,14 +120,14 @@ fn signalsOn() {
     last = code
     at = time
   }
-  return last, at, wt - sig
+  return last, at, wt - wt[1]
 }
 
 // The signal a rail shows on this bar, 0 for none: on the first chart bar
 // opening once the longer candle has closed. Only longer timeframes have rails.
-fn railCode(code, at, length) {
+fn railCode(code, at, length, shown) {
   closed = at + length
-  due = interval < length and time >= closed and time[1] < closed
+  due = shown and interval < length and time >= closed and time[1] < closed
   return due and ((code > 0 and showLong) or (code < 0 and showShort)) ? code : 0
 }
 
@@ -146,7 +146,7 @@ if mfiFrom4h {
 
 // Our definition: how much speaks for the turn, a point each: the second pivot
 // and the first past 53, the MFI area turning with it, RSI past 60 (40), the
-// next longer timeframe's wave already on that side, and heavy volume.
+// next longer timeframe's wave already running that way, and heavy volume.
 fn turnScore(bear, second, first, areaAt, areaAfter, rsiAt, longer, heavy) {
   side = bear ? -1 : 1
   n = abs(second) >= 53 ? 1 : 0
@@ -335,16 +335,17 @@ if islast and wanted and showPreview {
 }
 
 // ---------- higher timeframes on the rails ----------
-code15, at15, side15 = timeframe(rail15m ? "15m" : "", signalsOn())
-code1h, at1h, side1h = timeframe(rail1h ? "1h" : "", signalsOn())
-code4h, at4h, side4h = timeframe(rail4h ? "4h" : "", signalsOn())
-code1d, at1d, side1d = timeframe(rail1d ? "1d" : "", signalsOn())
-code1w, at1w, side1w = timeframe(rail1w ? "1w" : "", signalsOn())
-r15 = railCode(code15, at15, 900000)
-r1h = railCode(code1h, at1h, 3600000)
-r4h = railCode(code4h, at4h, 14400000)
-r1d = railCode(code1d, at1d, 86400000)
-r1w = railCode(code1w, at1w, 604800000)
+// Read for the rails, and for the divergences' stars: a rail switched off changes no score.
+code15, at15, side15 = timeframe(rail15m or showDiv ? "15m" : "", signalsOn())
+code1h, at1h, side1h = timeframe(rail1h or showDiv ? "1h" : "", signalsOn())
+code4h, at4h, side4h = timeframe(rail4h or showDiv ? "4h" : "", signalsOn())
+code1d, at1d, side1d = timeframe(rail1d or showDiv ? "1d" : "", signalsOn())
+code1w, at1w, side1w = timeframe(rail1w or showDiv ? "1w" : "", signalsOn())
+r15 = railCode(code15, at15, 900000, rail15m)
+r1h = railCode(code1h, at1h, 3600000, rail1h)
+r4h = railCode(code4h, at4h, 14400000, rail4h)
+r1d = railCode(code1d, at1d, 86400000, rail1d)
+r1w = railCode(code1w, at1w, 604800000, rail1w)
 plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -98 : 98) : na, "15m", col15m, 2.5, dots)
 plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -98 : 98) : na, "15m strong", col15m, 5, dots)
 plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -98 : 98) : na, "1h", col1h, 2.5, dots)
@@ -543,7 +544,8 @@ fn signalText(dc, da, dv, dva, df) {
 fn panelRow(at, shown, name, side, flip, timing, dc, da, dv, dva, df) {
   if shown {
     ink = isna(side) ? gray : side > 0 ? colLong : colShort
-    trend = isna(side) ? "—" : arrow(side) + " " + str(flip, decimals)
+    // No price answers where it would take a negative one, or none at all.
+    trend = isna(side) ? "—" : arrow(side) + " " + (isna(flip) or flip <= 0 ? "—" : str(flip, decimals))
     found = signalText(dc, da, dv, dva, df)
     cell(0, at, name, white, #000000cc)
     cell(1, at, trend, ink, #000000cc)
@@ -591,7 +593,10 @@ if showPanel and islast {
     cell(1, at, "price: flips there", gray, #000000cc)
     cell(2, at, "● dot ◆ div", gray, #000000cc)
     cell(3, at, "○◇ forming ★ strong", gray, #000000cc)
+    at = at + 1
   }
+  cell(1, at, "not tested for profit", gray, #000000cc)
+  cell(panelStyle == "Full" ? 3 : 2, at, "own rules: big dots, stars, verdict", gray, #000000cc)
 }
 
 // ---------- spot against perpetual ----------
