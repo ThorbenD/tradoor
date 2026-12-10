@@ -479,15 +479,24 @@ struct Cap {
 }
 
 fn market_cap(data: &Value) -> Option<(i64, Cap)> {
-    let total = data["total_market_cap"]["usd"].as_f64().filter(|t| *t > 0.0)?;
+    let counted = data["total_market_cap"]["usd"].as_f64().filter(|t| *t > 0.0)?;
     let shares = data["market_cap_percentage"].as_object()?;
-    let part = |coin: &str| shares.get(coin).and_then(Value::as_f64).unwrap_or(0.0) * total / 100.0;
-    let mut largest: Vec<f64> = shares.values().filter_map(Value::as_f64).collect();
+    // What CoinGecko counts some hours of the day and not others, taken out whenever it is in.
+    let left_out: f64 = NO_COINS.iter().filter_map(|(_, key)| shares.get(*key).and_then(Value::as_f64)).sum::<f64>() * counted / 100.0;
+    let total = counted - left_out;
+    let part = |coin: &str| shares.get(coin).and_then(Value::as_f64).unwrap_or(0.0) * counted / 100.0;
+    let mut largest: Vec<f64> = shares.iter().filter(|(k, _)| NO_COINS.iter().all(|(_, key)| key != k)).filter_map(|(_, v)| v.as_f64()).collect();
     largest.sort_by(|a, b| b.total_cmp(a));
-    let top10 = largest.iter().take(10).sum::<f64>() * total / 100.0;
+    let top10 = largest.iter().take(10).sum::<f64>() * counted / 100.0;
     let at = data["updated_at"].as_i64().map_or_else(now_ms, |s| s * 1000);
     Some((at, Cap { total, btc: part("btc"), eth: part("eth"), usdt: part("usdt"), top10 }))
 }
+
+/// Listed by CoinGecko but no crypto market's: tokenised loans and the like,
+/// by their id in `/coins/markets` and their key in `/global`'s shares.
+/// Figure's HELOC pool (29 billion) comes and goes from CoinGecko's total
+/// through the day: counted, it stepped TOTAL 2% and BTC.D a point.
+const NO_COINS: [(&str, &str); 1] = [("figure-heloc", "figr_heloc")];
 
 /// What `/coins/markets` says the 250 largest coins are worth, by the parts
 /// CoinGecko's figures are made of.
@@ -508,7 +517,12 @@ fn coins_of(list: &Value) -> Option<Coins> {
     let cap = |c: &Value| c["market_cap"].as_f64().filter(|v| *v > 0.0);
     let of = |id: &str| list.iter().find(|c| c["id"] == id).and_then(cap);
     let (btc, eth, usdt) = (of("bitcoin")?, of("ethereum")?, of("tether")?);
-    let mut caps: Vec<f64> = list.iter().filter(|c| c["id"] == "bitcoin" || cap(c).is_some_and(|v| v < btc)).filter_map(cap).collect();
+    let mut caps: Vec<f64> = list
+        .iter()
+        .filter(|c| NO_COINS.iter().all(|(id, _)| c["id"] != *id))
+        .filter(|c| c["id"] == "bitcoin" || cap(c).is_some_and(|v| v < btc))
+        .filter_map(cap)
+        .collect();
     caps.sort_by(|a, b| b.total_cmp(a));
     Some(Coins { all: caps.iter().sum(), btc, eth, usdt, top10: caps.iter().take(10).sum() })
 }
@@ -958,13 +972,20 @@ mod tests {
         let (at, cap) = market_cap(&data).unwrap();
         assert_eq!(at, 1_792_235_000_000);
         assert_eq!(cap, Cap { total: 2000.0, btc: 1200.0, eth: 200.0, usdt: 100.0, top10: 1740.0 });
+        // The hours CoinGecko counts the loan pool in: out of the total and the ten largest.
+        let counted: Value = serde_json::from_str(
+            r#"{"total_market_cap": {"usd": 2000.0}, "updated_at": 1792235000,
+                "market_cap_percentage": {"btc": 60.0, "eth": 10.0, "usdt": 5.0, "figr_heloc": 4.0, "bnb": 3.0, "xrp": 2.0, "usdc": 2.0, "sol": 2.0, "trx": 1.0, "doge": 1.0}}"#,
+        )
+        .unwrap();
+        assert_eq!(market_cap(&counted).unwrap().1, Cap { total: 1920.0, btc: 1200.0, eth: 200.0, usdt: 100.0, top10: 1720.0 });
     }
 
     #[test]
     fn a_coin_listed_above_bitcoin_is_left_out() {
         let list: Value = serde_json::from_str(
             r#"[{"id": "bitcoin", "market_cap": 1600.0}, {"id": "ethereum", "market_cap": 300.0}, {"id": "tether", "market_cap": 100.0},
-                {"id": "dust", "market_cap": null}, {"id": "glitch", "market_cap": 235000000.0}]"#,
+                {"id": "dust", "market_cap": null}, {"id": "glitch", "market_cap": 235000000.0}, {"id": "figure-heloc", "market_cap": 29.0}]"#,
         )
         .unwrap();
         assert_eq!(coins_of(&list), Some(Coins { all: 2000.0, btc: 1600.0, eth: 300.0, usdt: 100.0, top10: 2000.0 }));
