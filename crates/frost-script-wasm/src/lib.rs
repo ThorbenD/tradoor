@@ -42,7 +42,7 @@
 //! `TRADE` a trade (see `trade`), the equity a bar, and the bars decided as stopped.
 use std::cell::RefCell;
 
-use tradoor_frost_script::{backtest, describe, run_frames, Bars, FrameBars, Frames, Other, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
+use tradoor_frost_script::{backtest, describe, run_frames, Bars, FrameBars, Frames, Other, Session, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
 
 #[derive(Default)]
 struct Out {
@@ -52,6 +52,8 @@ struct Out {
 
 thread_local! {
     static OUT: RefCell<Out> = RefCell::new(Out::default());
+    /// The scripts gone on from tick to tick, by the page's key, the newest used last.
+    static SESSIONS: RefCell<Vec<(u32, Session)>> = const { RefCell::new(Vec::new()) };
     static REPORT: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -235,6 +237,29 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     (t, values)
 }
 
+/// Sessions kept at most, and the memory they may hold together.
+const MAX_SESSIONS: usize = 16;
+const SESSION_BYTES: usize = 128 << 20;
+
+/// `src` run in the session `key`, made anew where it is another script's or other settings'.
+fn in_session(key: u32, src: &str, inputs: &[f64], bars: &Bars, frames: &Frames, decimals: u8) -> Result<Output, Error> {
+    SESSIONS.with(|all| {
+        let mut all = all.borrow_mut();
+        let held = all.iter().position(|(k, _)| *k == key).map(|i| all.remove(i).1);
+        let mut session = match held.filter(|s| s.of(src, inputs)) {
+            Some(s) => s,
+            None => Session::new(src, inputs)?,
+        };
+        let out = session.run(bars, frames, decimals);
+        all.push((key, session));
+        // The least lately used go first; one too large on its own is not kept.
+        while all.len() > MAX_SESSIONS || all.iter().map(|(_, s)| s.bytes()).sum::<usize>() > SESSION_BYTES {
+            all.remove(0);
+        }
+        out
+    })
+}
+
 /// The columns a bar is given in, one after another.
 const COLUMNS: usize = 7;
 
@@ -252,7 +277,7 @@ const COLUMNS: usize = 7;
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn fx_run(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64) -> u32 {
-    unsafe { ran(src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &Frames::NONE) }
+    unsafe { ran(None, src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &Frames::NONE) }
 }
 
 /// As `fx_run`, with the bars of the timeframes the script reads (`timeframe(…)`):
@@ -266,6 +291,24 @@ pub unsafe extern "C" fn fx_run(src: *const u8, src_len: usize, inputs: *const f
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn fx_run_frames(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, chart: *const u8, chart_len: usize, now: f64, forming: u32, spec: *const u8, spec_len: usize, data: *const f64, data_len: usize) -> u32 {
+    unsafe { framed(None, src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, chart, chart_len, now, forming, spec, spec_len, data, data_len) }
+}
+
+/// As `fx_run_frames`, going on from the last run under `key` where only the last bar
+/// has moved: the same text and numbers, for far less work (`Session`).
+///
+/// # Safety
+/// As `fx_run_frames`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fx_run_session(key: u32, src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, chart: *const u8, chart_len: usize, now: f64, forming: u32, spec: *const u8, spec_len: usize, data: *const f64, data_len: usize) -> u32 {
+    unsafe { framed(Some(key), src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, chart, chart_len, now, forming, spec, spec_len, data, data_len) }
+}
+
+/// # Safety
+/// As `fx_run_frames`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn framed(key: Option<u32>, src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, chart: *const u8, chart_len: usize, now: f64, forming: u32, spec: *const u8, spec_len: usize, data: *const f64, data_len: usize) -> u32 {
     let (chart, spec, data) = unsafe { (text(chart, chart_len), text(spec, spec_len), numbers(data, data_len)) };
     let mut at = 0usize;
     // Data cut short reads as empty columns.
@@ -283,13 +326,13 @@ pub unsafe extern "C" fn fx_run_frames(src: *const u8, src_len: usize, inputs: *
         })
         .collect();
     let frames = Frames { chart, now, forming: forming != 0, series: &series };
-    unsafe { ran(src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &frames) }
+    unsafe { ran(key, src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &frames) }
 }
 
 /// # Safety
 /// As `fx_run`.
 #[allow(clippy::too_many_arguments)]
-unsafe fn ran(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, frames: &Frames) -> u32 {
+unsafe fn ran(key: Option<u32>, src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, frames: &Frames) -> u32 {
     let (src, inputs, all, names) = unsafe { (text(src, src_len), numbers(inputs, inputs_len), numbers(bars, n.saturating_mul(COLUMNS)), text(names, names_len)) };
     let names: Vec<&str> = names.split('\n').filter(|m| !m.is_empty()).collect();
     let theirs = unsafe { numbers(others, n.saturating_mul(6).saturating_mul(names.len())) };
@@ -297,7 +340,12 @@ unsafe fn ran(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: us
     let their = |m: usize, k: usize| theirs.get((m * 6 + k) * n..(m * 6 + k + 1) * n).unwrap_or(&[]);
     let others: Vec<Other> = names.iter().enumerate().map(|(m, market)| Other { market, open: their(m, 0), high: their(m, 1), low: their(m, 2), close: their(m, 3), volume: their(m, 4), buy: their(m, 5) }).collect();
     let bars = Bars { time: column(0), open: column(1), high: column(2), low: column(3), close: column(4), volume: column(5), buy: column(6), others: &others };
-    let (text, values, ok) = match run_frames(src, inputs, &bars, frames, decimals.min(12) as u8) {
+    let decimals = decimals.min(12) as u8;
+    let out = match key {
+        Some(key) => in_session(key, src, inputs, &bars, frames, decimals),
+        None => run_frames(src, inputs, &bars, frames, decimals),
+    };
+    let (text, values, ok) = match out {
         Ok(out) => {
             let (t, values) = drawing(&out, n);
             (t, values, 1)

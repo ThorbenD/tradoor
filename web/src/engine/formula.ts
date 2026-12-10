@@ -15,6 +15,7 @@ interface Exports {
   fx_free(ptr: number, len: number): void;
   fx_run(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number): number;
   fx_run_frames(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number, chart: number, chartLen: number, now: number, forming: number, spec: number, specLen: number, data: number, dataLen: number): number;
+  fx_run_session(key: number, src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number, chart: number, chartLen: number, now: number, forming: number, spec: number, specLen: number, data: number, dataLen: number): number;
   fx_describe(src: number, srcLen: number): number;
   fx_backtest(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, settings: number, settingsLen: number, inner: number, innerN: number, funding: number, fundingN: number): number;
   fx_report_ptr(): number;
@@ -112,8 +113,8 @@ function parseError(t: string): { line: number; col: number; message: string } {
   return { line: Number(line) || 0, col: Number(col) || 0, message: message ?? 'the script did not run' };
 }
 
-/** `fx_run_frames`: `fx_run`'s arguments, then the timeframes' own, freed after. */
-function runFrames(x: Exports, run: [number, number, number, number, number, number, number, number, number, number], frames: FrameInput): boolean {
+/** `fx_run_frames`, or `fx_run_session` under `session`: `fx_run`'s arguments, then the timeframes' own, freed after. */
+function runFrames(x: Exports, run: [number, number, number, number, number, number, number, number, number, number], frames: FrameInput, session?: number): boolean {
   const chart = encoder.encode(frames.chart);
   const spec = encoder.encode(frames.series.map((s) => `${s.timeframe}\t${s.cols.time.length}`).join('\n'));
   const values = frames.series.reduce((sum, s) => sum + s.cols.time.length * COLUMNS, 0);
@@ -128,14 +129,15 @@ function runFrames(x: Exports, run: [number, number, number, number, number, num
       writeBars(x, at, s.cols, n);
       at += n * COLUMNS * 8;
     }
-    return x.fx_run_frames(...run, cp, chart.length, frames.now, frames.forming ? 1 : 0, sp, spec.length, dp, values) === 1;
+    const rest = [cp, chart.length, frames.now, frames.forming ? 1 : 0, sp, spec.length, dp, values] as const;
+    return (session === undefined ? x.fx_run_frames(...run, ...rest) : x.fx_run_session(session, ...run, ...rest)) === 1;
   } finally {
     [cp, sp, dp].forEach((p, k) => x.fx_free(p, sizes[k]!));
   }
 }
 
 /** What it gives for the chart engine: its text and values as they are, or why it did not run. */
-export function runFormula(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, others: OtherBars | null = null, frames: FrameInput | null = null): { meta: string; values: Float64Array } | { error: string } {
+export function runFormula(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, others: OtherBars | null = null, frames: FrameInput | null = null, session?: number): { meta: string; values: Float64Array } | { error: string } {
   const n = bars.time.length;
   const names = encoder.encode(others?.names ?? '');
   const theirs = others?.cols.length ?? 0;
@@ -150,7 +152,7 @@ export function runFormula(x: Exports, src: string, inputs: readonly number[], b
       new Uint8Array(x.memory.buffer, np, names.length).set(names);
       if (others) new Float64Array(x.memory.buffer, op, theirs).set(others.cols);
       const places = Math.max(0, Math.min(12, Math.round(decimals)));
-      const ok = frames ? runFrames(x, [sp, sl, ip, inputs.length, bp, n, places, np, names.length, op], frames) : x.fx_run(sp, sl, ip, inputs.length, bp, n, places, np, names.length, op) === 1;
+      const ok = frames ? runFrames(x, [sp, sl, ip, inputs.length, bp, n, places, np, names.length, op], frames, session) : x.fx_run(sp, sl, ip, inputs.length, bp, n, places, np, names.length, op) === 1;
       const meta = text(x);
       // Copied out: the module's memory is written again by the next.
       return ok ? { meta, values: new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len()).slice() } : { error: meta };
