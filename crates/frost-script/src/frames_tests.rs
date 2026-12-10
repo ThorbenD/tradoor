@@ -304,3 +304,38 @@ fn a_table_may_stand_on_the_candles() {
     assert!(!table("table(\"top right\", on_price = false)").on_price);
     assert!(!table("table(\"bottom left\")").on_price);
 }
+
+#[test]
+fn history_limits_a_script_to_its_newest_bars() {
+    let chart = made(MONDAY, HOUR, 30);
+    let src = "history(10)\nstate n = 0\nn = n + 1\nplot(close, \"C\")\nplot(n, \"N\")\nplot(bar, \"B\")\nplot(isfirst ? 1 : 0, \"F\")\nplot(close[1], \"P\")";
+    let out = run(src, &[], &chart.bars(), 2).unwrap();
+    let c = plotted(&out, "C");
+    assert!(c[..20].iter().all(|v| v.is_nan()) && c[20] == 20.0 && c[29] == 29.0, "{c:?}");
+    assert_eq!((plotted(&out, "N")[29], plotted(&out, "B")[29]), (10.0, 29.0), "state from there, bar as the chart counts");
+    assert_eq!((plotted(&out, "F")[20], plotted(&out, "F")[21]), (1.0, 0.0));
+    assert_eq!(plotted(&out, "P")[20], 19.0, "the chart's own values before it are still read");
+    // A chart shorter than that is run whole.
+    let short = made(MONDAY, HOUR, 5);
+    assert_eq!(plotted(&run(src, &[], &short.bars(), 2).unwrap(), "N")[4], 5.0);
+}
+
+#[test]
+fn history_limits_each_timeframes_bars_too() {
+    let (chart, four) = (made(MONDAY, HOUR, 12), made(MONDAY, 4.0 * HOUR, 3));
+    let src = "history(100, 2)\nfn f() {\n state n = 0\n n = n + 1\n return n, bar\n}\nn, b = timeframe(\"4h\", f())\nplot(n, \"N\")\nplot(b, \"B\")\nplot(timeframe(\"1h\", f2()), \"Own\")\nfn f2() {\n state n = 0\n n = n + 1\n return n\n}";
+    let out = ran(src, &chart, "1h", &[four.frame("4h")], f64::INFINITY, false);
+    assert_eq!((plotted(&out, "N")[11], plotted(&out, "B")[11]), (2.0, 1.0));
+    let own = plotted(&out, "Own");
+    assert!(own[..10].iter().all(|v| v.is_nan()) && own[10] == 1.0 && own[11] == 2.0, "{own:?}");
+}
+
+#[test]
+fn a_scripts_own_history_function_still_works_and_history_says_what_it_takes() {
+    let chart = made(MONDAY, HOUR, 3);
+    let own = run("fn history(x) {\n return x\n}\nplot(history(2), \"x\")", &[], &chart.bars(), 2).unwrap();
+    assert_eq!(plotted(&own, "x"), [2.0; 3]);
+    for src in ["history(close)", "history(0)", "if close > 0 {\n history(10)\n}"] {
+        assert!(describe(src).is_err(), "{src}");
+    }
+}

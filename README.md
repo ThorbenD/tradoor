@@ -258,6 +258,7 @@ tradoor's own language for indicators.
 - **Language:** texts, lists, your own functions, loops, and colours as `#hex` or `rgb()`.
 - **Settings:** numbers, tick boxes, colours, choices and dates, like any built-in.
 - **Alerts:** `alert(condition, "Text")` marks the bars where it held and makes the script an alert of its own, on one market or a watchlist, weighed at each close on the server or in your tab.
+- **WaveTrend MTF:** a built-in momentum oscillator with a money flow (MFI) area, entry dots, the signals and divergences of other timeframes and a panel, written in Frost Script and open to read and change.
 - **Other timeframes:** `timeframe("1d", f())` computes on the exchange's own daily, 4h or 5m candles from any chart, without looking ahead; and a script with its own pane can draw lines and labels on the candles.
 - **Other markets:** `cvd("bybit-perp")`, `close("okx-spot:ETH")` and the like read another exchange's market on the chart's bars, loaded and streamed when first read.
 - **Built-ins as source:** most built-ins are written in Frost Script, EMA Cross and SMA Cross with their alerts among them. Open one's settings and the Source tab shows it, giving the same numbers. The five that need more than candles and their buyers say why.

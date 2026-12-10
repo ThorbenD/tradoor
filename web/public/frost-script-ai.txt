@@ -208,6 +208,7 @@ alert(condition, "Text")         alert() and alertcondition(): told on a closed
                                  counted as a mark
 background(color)                               bgcolor; opaque is shaded
 barcolor(color)                                 barcolor
+history(6000, 2000)  work out the newest 6000 bars only (and 2000 of each timeframe): indicator(calc_bars_count=)
 pane own                                        overlay=false
 Each plot, histogram and hline needs its own title (40 characters). At most
 64 lines, 16 fills, 16 marks, 4 backgrounds. plot(x, "T", color=na) draws
