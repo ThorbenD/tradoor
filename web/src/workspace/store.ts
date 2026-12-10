@@ -10,7 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
-import { aheadOf, keepMarkets, merge, moveTo, pack, unpack } from './desktops';
+import { aheadOf, keepMarkets, merge, merge3, moveTo, pack, sameDoc, unpack } from './desktops';
 import { allTimeframes } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
@@ -123,6 +123,8 @@ export const timeframeOf = (p: Panel): string => panelTimeframe(doc.links, p);
 // ---------------------------------------------------------------- changes
 
 let serverVersion = 0;
+/** The last copy this page and the server agreed on: what each side changed since is told against it. */
+let base: WorkspaceDoc | null = null;
 let localTimer: ReturnType<typeof setTimeout> | undefined;
 let serverTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -360,10 +362,11 @@ function open(next: WorkspaceDoc, keep = false): void {
 
 /** The server's copy merged with ours; true when ours added to it, and so is still to save. */
 function adopt(server: WorkspaceDoc, keep = false): boolean {
-  const merged = merge(packed(), server);
+  const merged = merge3(packed(), server, base);
+  base = server;
   open(merged, keep);
   saveLocal();
-  return aheadOf(merged, server);
+  return !sameDoc(merged, server);
 }
 
 async function saveServer(): Promise<void> {
@@ -375,9 +378,11 @@ async function saveServer(): Promise<void> {
   setSaveState('saving');
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const res = await api.saveWorkspace(SERVER_ID, { name: doc.name, doc: packed(), version: serverVersion });
+      const sent = packed();
+      const res = await api.saveWorkspace(SERVER_ID, { name: doc.name, doc: sent, version: serverVersion });
       serverVersion = res.version;
       if (!res.conflict) {
+        base = sent;
         setSaveState('saved');
         break;
       }
@@ -410,11 +415,37 @@ export async function syncWithServer(): Promise<void> {
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
       serverVersion = 0;
+      base = null;
       void saveServer();
     } else {
       setSaveState('local');
     }
   }
+}
+
+/**
+ * What another PC saved, taken in while this page is open: when it comes back
+ * into view and every half minute while it is in view. Not while a change of
+ * ours waits to be saved: that save meets theirs and the two merge then.
+ */
+async function refresh(): Promise<void> {
+  if (saving || saveState() !== 'saved' || document.visibilityState !== 'visible') return;
+  try {
+    const res = await api.workspace(SERVER_ID, serverVersion);
+    if (res.version === serverVersion || !res.doc || saving || saveState() !== 'saved') return;
+    serverVersion = res.version;
+    const server = validate(res.doc);
+    // This PC keeps the markets on its charts, as another tab does.
+    if (server && adopt(server, true)) void saveServer();
+  } catch {
+    // Offline for a moment: the next look tries again.
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => void refresh());
+  addEventListener('focus', () => void refresh());
+  setInterval(() => void refresh(), 30_000);
 }
 
 addEventListener('pagehide', saveLocal);

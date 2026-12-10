@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { addDesktop, freshLayout, removeDesktop } from './desktop-edits.ts';
-import { aheadOf, keepMarkets, merge, moveTo, pack, unpack } from './desktops.ts';
+import { aheadOf, keepMarkets, merge, merge3, moveTo, pack, sameDoc, unpack } from './desktops.ts';
 import { defaultWorkspace, MAX_DESKTOPS, validate, type WorkspaceDoc } from './model.ts';
 
 const stored = (doc: WorkspaceDoc): WorkspaceDoc => validate(JSON.parse(JSON.stringify(doc)))!;
@@ -48,6 +48,35 @@ Deno.test('two tabs on two desktops merge, neither undoing the other', () => {
   assertEquals(m.theme, {}, 'desktop 1 keeps its own');
   assertEquals(m.desktops[1]!.savedAt, 30);
   assert(aheadOf(m, pack(b.doc, b.active)), 'B still needs A’s desktop');
+});
+
+/** As the server hands a copy back: every object's keys sorted. */
+const sorted = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v;
+
+Deno.test('two PCs on one desktop: a watchlist symbol from one survives a market switch on the other', () => {
+  const base = sorted(stored(defaultWorkspace())) as WorkspaceDoc;
+  const pc = (at: number, edit: (doc: WorkspaceDoc) => void) => {
+    const u = unpack(structuredClone(base), null);
+    edit(u.doc);
+    u.doc.savedAt = at;
+    u.doc.desktops.find((d) => d.id === u.active)!.savedAt = at;
+    return pack(u.doc, u.active);
+  };
+  const ofType = (doc: WorkspaceDoc, type: string) => Object.values(doc.panels).find((p) => p.type === type)! as { id: string; markets?: string[]; market?: string; studies?: string };
+  // PC A adds a symbol at 20 and saves; PC B, not yet told, switches its chart at 30.
+  const a = pc(20, (d) => ofType(d, 'watchlist').markets!.push('binance-perp:SOLUSDT'));
+  const b = pc(30, (d) => void (ofType(d, 'chart').market = 'binance-perp:ETHUSDT'));
+  const m = merge3(b, sorted(a) as WorkspaceDoc, base);
+  assert(ofType(m, 'watchlist').markets!.includes('binance-perp:SOLUSDT'), 'A’s symbol kept');
+  assertEquals(ofType(m, 'chart').market, 'binance-perp:ETHUSDT', 'B’s market kept');
+  assertEquals(m.desktops[0]!.panels, m.panels, 'the first desktop mirrored on top');
+  assert(validate(JSON.parse(JSON.stringify(m))), 'a document that opens');
+  // Both changed one chart: the newer one's.
+  const a2 = pc(40, (d) => void (ofType(d, 'chart').studies = 'rsi:14'));
+  assertEquals(ofType(merge3(b, a2, base), 'chart').studies, 'rsi:14');
+  // Nothing changed here: the server's copy as it is, with no save owed.
+  assert(sameDoc(merge3(base, a, base), a));
 });
 
 Deno.test('ten at most; the last one and the one on screen stay', () => {

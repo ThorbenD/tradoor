@@ -48,6 +48,61 @@ export function merge(a: WorkspaceDoc, b: WorkspaceDoc): WorkspaceDoc {
   return { ...newer, savedAt: Math.max(a.savedAt, b.savedAt), desktopsAt: Math.max(a.desktopsAt, b.desktopsAt), desktops, ...own(desktops[0] as Desktop & Own) };
 }
 
+/** JSON with every object's keys in order: the server hands a copy back with its keys sorted. */
+const stable = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
+
+/** Whether two copies, or two parts of them, hold the same. */
+export const sameDoc = (a: unknown, b: unknown): boolean => stable(a) === stable(b);
+
+/** One part of two copies, against the copy both began from: the side that changed it, or the newer when both did. */
+function pick<T>(ours: T, theirs: T, base: T | undefined, oursNewer: boolean): T {
+  if (base !== undefined) {
+    if (sameDoc(ours, base)) return theirs;
+    if (sameDoc(theirs, base)) return ours;
+  }
+  return oursNewer ? ours : theirs;
+}
+
+const OWN_KEYS = new Set(['root', 'panels', 'theme', 'desktops', 'savedAt', 'desktopsAt']);
+
+/**
+ * Two copies as one, against `base`, the last copy this page and the server
+ * agreed on: of each shared setting, the list of desktops, and each desktop's
+ * layout, colours and every panel, the side that changed it, or the newer
+ * copy when both did. So a symbol one PC adds to a watchlist survives another
+ * PC switching a chart's market on the same desktop. With no base, `merge`.
+ */
+export function merge3(ours: WorkspaceDoc, theirs: WorkspaceDoc, base: WorkspaceDoc | null): WorkspaceDoc {
+  if (!base) return merge(ours, theirs);
+  const newer = ours.savedAt >= theirs.savedAt;
+  const out: Record<string, unknown> = { ...(newer ? ours : theirs) };
+  const [o, t, b] = [ours, theirs, base] as unknown as Record<string, unknown>[];
+  for (const key of new Set([...Object.keys(o!), ...Object.keys(t!)])) {
+    if (!OWN_KEYS.has(key)) out[key] = pick(o![key], t![key], b![key], newer);
+  }
+  const listOf = (d: WorkspaceDoc) => d.desktops.map((x) => ({ id: x.id, name: x.name }));
+  const lo = listOf(ours);
+  const useOurs = pick(lo, listOf(theirs), listOf(base), ours.desktopsAt >= theirs.desktopsAt) === lo;
+  const desktops = (useOurs ? ours : theirs).desktops.map((d) => {
+    const od = ours.desktops.find((x) => x.id === d.id);
+    const td = theirs.desktops.find((x) => x.id === d.id);
+    if (!od || !holds(od)) return td && holds(td) ? { ...td, name: d.name } : d;
+    if (!td || !holds(td)) return { ...od, name: d.name };
+    const bd = base.desktops.find((x) => x.id === d.id);
+    const bb = bd && holds(bd) ? bd : undefined;
+    const dNewer = od.savedAt >= td.savedAt;
+    const root = pick(od.root, td.root, bb?.root, dNewer);
+    // The panels the chosen layout holds, each from the side that changed it.
+    const from = root === od.root ? od : td;
+    const panels = Object.fromEntries(
+      Object.keys(from.panels).map((id) => [id, pick(od.panels[id] ?? td.panels[id]!, td.panels[id] ?? od.panels[id]!, bb?.panels[id], dNewer)]),
+    );
+    return { id: d.id, name: d.name, savedAt: Math.max(od.savedAt, td.savedAt), root, panels, theme: pick(od.theme, td.theme, bb?.theme, dNewer) };
+  });
+  return { ...(out as unknown as WorkspaceDoc), savedAt: Math.max(ours.savedAt, theirs.savedAt), desktopsAt: Math.max(ours.desktopsAt, theirs.desktopsAt), desktops, ...own(desktops[0] as Desktop & Own) };
+}
+
 /**
  * Another tab's copy opened here with this tab's markets and timeframes kept,
  * so two tabs can watch two markets while the layout and settings still follow.
