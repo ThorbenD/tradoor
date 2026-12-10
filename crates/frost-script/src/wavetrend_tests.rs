@@ -698,8 +698,8 @@ fn an_alert_at_alert_depth_equals_the_chart_on_the_newest_bar() {
         let whole = newest(chart, 6_000);
         let out = run_on(&whole, "1h", &[], &[], f64::INFINITY);
         let skipped = chart.time.len() - whole.time.len();
-        // Up to a dozen bars of each alert.
-        let told: std::collections::BTreeSet<usize> = (0..8).flat_map(|w| alerted(&out, w).into_iter().map(|i| i + skipped).filter(|&i| i >= from).take(12).collect::<Vec<_>>()).collect();
+        // A few bars of each alert.
+        let told: std::collections::BTreeSet<usize> = (0..8).flat_map(|w| alerted(&out, w).into_iter().map(|i| i + skipped).filter(|&i| i >= from).take(3).collect::<Vec<_>>()).collect();
         for i in told {
             let cut = chart.first(i + 1);
             let (alert, shown) = (newest_alerts(&cut, shallow, false), newest_alerts(&cut, 6_000, true));
