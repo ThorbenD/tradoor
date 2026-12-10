@@ -42,7 +42,7 @@
 //! `TRADE` a trade (see `trade`), the equity a bar, and the bars decided as stopped.
 use std::cell::RefCell;
 
-use tradoor_frost_script::{backtest, describe, run, Bars, Other, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
+use tradoor_frost_script::{backtest, describe, run_frames, Bars, FrameBars, Frames, Other, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
 
 #[derive(Default)]
 struct Out {
@@ -223,6 +223,12 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     for r in &out.read {
         row(&mut t, "read", &[&clean(r)]);
     }
+    for f in &out.frames {
+        row(&mut t, "frame", &[&clean(f)]);
+    }
+    for l in &out.late {
+        row(&mut t, "late", &[&clean(l)]);
+    }
     for a in &out.alerts {
         row(&mut t, "alert", &[&a.mark, &u8::from(a.text.is_some()), &clean(a.text.as_deref().unwrap_or(""))]);
     }
@@ -246,6 +252,44 @@ const COLUMNS: usize = 7;
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn fx_run(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64) -> u32 {
+    unsafe { ran(src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &Frames::NONE) }
+}
+
+/// As `fx_run`, with the bars of the timeframes the script reads (`timeframe(…)`):
+/// `chart` the chart's own timeframe, `now` the present or a replay's cursor,
+/// `forming` 0 for an alert; `spec` a line a series, its timeframe and how many
+/// bars, tab-split; `data` seven columns a series as the chart's, one series
+/// after another in that order.
+///
+/// # Safety
+/// The pointers are the page's allocations, of the lengths given.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fx_run_frames(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, chart: *const u8, chart_len: usize, now: f64, forming: u32, spec: *const u8, spec_len: usize, data: *const f64, data_len: usize) -> u32 {
+    let (chart, spec, data) = unsafe { (text(chart, chart_len), text(spec, spec_len), numbers(data, data_len)) };
+    let mut at = 0usize;
+    // Data cut short reads as empty columns.
+    let mut column = |len: usize| {
+        let part = data.get(at..at.saturating_add(len)).unwrap_or(&[]);
+        at = at.saturating_add(len);
+        part
+    };
+    let series: Vec<FrameBars> = spec
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(timeframe, len)| {
+            let len = len.parse::<usize>().unwrap_or(0).min(data.len());
+            FrameBars { timeframe, time: column(len), open: column(len), high: column(len), low: column(len), close: column(len), volume: column(len), buy: column(len) }
+        })
+        .collect();
+    let frames = Frames { chart, now, forming: forming != 0, series: &series };
+    unsafe { ran(src, src_len, inputs, inputs_len, bars, n, decimals, names, names_len, others, &frames) }
+}
+
+/// # Safety
+/// As `fx_run`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn ran(src: *const u8, src_len: usize, inputs: *const f64, inputs_len: usize, bars: *const f64, n: usize, decimals: u32, names: *const u8, names_len: usize, others: *const f64, frames: &Frames) -> u32 {
     let (src, inputs, all, names) = unsafe { (text(src, src_len), numbers(inputs, inputs_len), numbers(bars, n.saturating_mul(COLUMNS)), text(names, names_len)) };
     let names: Vec<&str> = names.split('\n').filter(|m| !m.is_empty()).collect();
     let theirs = unsafe { numbers(others, n.saturating_mul(6).saturating_mul(names.len())) };
@@ -253,7 +297,7 @@ pub unsafe extern "C" fn fx_run(src: *const u8, src_len: usize, inputs: *const f
     let their = |m: usize, k: usize| theirs.get((m * 6 + k) * n..(m * 6 + k + 1) * n).unwrap_or(&[]);
     let others: Vec<Other> = names.iter().enumerate().map(|(m, market)| Other { market, open: their(m, 0), high: their(m, 1), low: their(m, 2), close: their(m, 3), volume: their(m, 4), buy: their(m, 5) }).collect();
     let bars = Bars { time: column(0), open: column(1), high: column(2), low: column(3), close: column(4), volume: column(5), buy: column(6), others: &others };
-    let (text, values, ok) = match run(src, inputs, &bars, decimals.min(12) as u8) {
+    let (text, values, ok) = match run_frames(src, inputs, &bars, frames, decimals.min(12) as u8) {
         Ok(out) => {
             let (t, values) = drawing(&out, n);
             (t, values, 1)

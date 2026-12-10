@@ -5,6 +5,11 @@ export function othersOf(meta: string, wanted: Set<string>, read: Set<string>): 
   for (const m of meta.matchAll(/^(want|read)\t(.+)$/gm)) (m[1] === 'want' ? wanted : read).add(m[2]!);
 }
 
+/** The timeframes a run reads (`frame`), and those whose bar due is not given yet (`late`). */
+export function framesOf(meta: string, frames: Set<string>, late: Set<string>): void {
+  for (const m of meta.matchAll(/^(frame|late)\t(.+)$/gm)) (m[1] === 'frame' ? frames : late).add(m[2]!);
+}
+
 /** Its name in the legend: the title it gives itself in place of its name and settings, its author's mark kept. */
 export function labelOf(meta: string, label: string): string {
   const title = /^title\t(.+)$/m.exec(meta)?.[1];

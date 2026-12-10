@@ -6,13 +6,14 @@
  * market's bars after them, six columns each, as engine/others gives them.
  */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { labelOf, othersOf } from './formula-meta.ts';
+import { framesOf, labelOf, othersOf } from './formula-meta.ts';
 
 interface Exports {
   memory: WebAssembly.Memory;
   fx_alloc(len: number): number;
   fx_free(ptr: number, len: number): void;
   fx_run(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number): number;
+  fx_run_frames(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number, chart: number, chartLen: number, now: number, forming: number, spec: number, specLen: number, data: number, dataLen: number): number;
   fx_text_ptr(): number;
   fx_text_len(): number;
   fx_values_ptr(): number;
@@ -81,4 +82,45 @@ Deno.test('a script that names itself is named so in the legend, its author kept
   const out = run(src, [time, [1, 1], [2, 2], [0, 0], [1, 1], [5, 5], [-1, -1]]);
   assertEquals(labelOf(out.text, 'Mine 14 · @tradoor'), 'CVD · Perp · @tradoor');
   assertEquals(labelOf('pane\t0\n', 'Mine 14'), 'Mine 14', 'one with no title keeps its name and settings');
+});
+
+/** `fx_run_frames`: the chart's timeframe, the moment, and each series' seven columns after a line naming it. */
+function runWithFrames(src: string, columns: number[][], chart: string, series: { timeframe: string; columns: number[][] }[]): { ok: boolean; text: string; values: number[] } {
+  const n = columns[0]!.length;
+  const spec = series.map((s) => `${s.timeframe}\t${s.columns[0]!.length}`).join('\n');
+  const data = series.flatMap((s) => s.columns.flat());
+  const [bytes, named, lines] = [src, chart, spec].map((t) => new TextEncoder().encode(t)) as [Uint8Array, Uint8Array, Uint8Array];
+  const sizes = [bytes.length, n * columns.length * 8, named.length, lines.length, data.length * 8];
+  const [sp, bp, cp, lp, dp] = sizes.map((s) => x.fx_alloc(s)) as [number, number, number, number, number];
+  new Uint8Array(x.memory.buffer, sp, bytes.length).set(bytes);
+  new Float64Array(x.memory.buffer, bp, n * columns.length).set(columns.flat());
+  new Uint8Array(x.memory.buffer, cp, named.length).set(named);
+  new Uint8Array(x.memory.buffer, lp, lines.length).set(lines);
+  new Float64Array(x.memory.buffer, dp, data.length).set(data);
+  const ok = x.fx_run_frames(sp, bytes.length, 0, 0, bp, n, 2, 0, 0, 0, cp, named.length, Number.POSITIVE_INFINITY, 0, lp, lines.length, dp, data.length) === 1;
+  const text = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.fx_text_ptr(), x.fx_text_len()));
+  const values = [...new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len())];
+  [sp, bp, cp, lp, dp].forEach((p, k) => x.fx_free(p, sizes[k]!));
+  return { ok, text, values };
+}
+
+Deno.test('a timeframe is asked for by name, then read from its own columns', () => {
+  const monday = 1_767_571_200_000;
+  const bars = (every: number, n: number) => {
+    const place = Array.from({ length: n }, (_, i) => i);
+    return [place.map((i) => monday + i * every), place, place, place, place, place.map(() => 10), place.map(() => -1)];
+  };
+  const src = 'fn f() {\n return close\n}\nplot(timeframe("4h", f()), "C")';
+  const first = run(src, bars(3_600_000, 12));
+  const [frames, late] = [new Set<string>(), new Set<string>()];
+  framesOf(first.text, frames, late);
+  assertEquals([[...frames], [...late], first.values.every(Number.isNaN)], [['4h'], [], true]);
+
+  const second = runWithFrames(src, bars(3_600_000, 12), '1h', [{ timeframe: '4h', columns: bars(14_400_000, 3) }]);
+  assertEquals(second.ok, true, second.text);
+  const nan = Number.NaN;
+  assertEquals(second.values, [nan, nan, nan, 0, 0, 0, 0, 1, 1, 1, 1, 2]);
+
+  framesOf(runWithFrames(src, bars(3_600_000, 12), '1h', [{ timeframe: '4h', columns: bars(14_400_000, 2) }]).text, frames, late);
+  assertEquals([...late], ['4h']);
 });
