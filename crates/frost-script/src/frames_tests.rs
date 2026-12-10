@@ -224,3 +224,24 @@ fn months_on_weeks_and_two_hours_on_three_follow_close_times() {
     let out = ran(src, &chart, "3h", &[two.frame("2h")], f64::INFINITY, false);
     same(&plotted(&out, "H"), &[0.0, 2.0]);
 }
+
+#[test]
+fn reads_timeframes_sees_calls_not_names_or_comments() {
+    assert!(reads_timeframes(SRC));
+    assert!(reads_timeframes("x = timeframe (\"1d\", f())"));
+    assert!(!reads_timeframes("timeframe = 1\nplot(timeframe)"));
+    assert!(!reads_timeframes("// timeframe(\"1d\", f())\nplot(close, \"timeframe(\")"));
+    assert!(!reads_timeframes("fn timeframe(a) {\n return a\n}\nplot(timeframe(1))"));
+    assert!(!reads_timeframes("\"unclosed"));
+}
+
+#[test]
+fn a_backtest_and_a_server_alert_refuse_timeframes() {
+    let chart = made(MONDAY, HOUR, 12);
+    let src = "fn f() {\n return close\n}\nx = timeframe(\"4h\", f())\nlong(x > 0)\nalert(x > 0, \"a\")";
+    let bars = chart.bars();
+    let e = backtest(src, &[], &bars, 2, Settings::default(), Inner { time: &[], open: &[], high: &[], low: &[], close: &[] }, Funding { time: &[], rate: &[] }).expect_err("refused");
+    assert!(e.message.contains("the strategy tester does not run timeframe(…) yet"), "{e}");
+    let e = run_alerts(src, &[], &bars, 2, ALERT_STEPS).expect_err("refused");
+    assert!(e.message.contains("timeframe(…) runs in the page only"), "{e}");
+}

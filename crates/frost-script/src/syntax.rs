@@ -292,6 +292,23 @@ struct Parser {
     depth: usize,
 }
 
+/// Whether the script calls `timeframe(…)`, read off its words alone: one with a
+/// function of that name of its own calls that instead.
+pub fn reads_timeframes(src: &str) -> bool {
+    let Ok(toks) = lex(src) else { return false };
+    let word = |t: &Tok, w: &str| matches!(t, Tok::Word(x) if x == w);
+    let mut calls = false;
+    for (i, pair) in toks.windows(2).enumerate() {
+        if word(&pair[0].0, "timeframe") && pair[1].0 == Tok::Sign("(") {
+            if i > 0 && word(&toks[i - 1].0, "fn") {
+                return false;
+            }
+            calls = true;
+        }
+    }
+    calls
+}
+
 pub fn parse(src: &str) -> Result<Vec<Line>, Error> {
     let mut p = Parser { toks: lex(src)?, i: 0, depth: 0 };
     let lines = p.lines(false)?;

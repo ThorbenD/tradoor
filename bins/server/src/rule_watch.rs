@@ -174,13 +174,20 @@ pub struct Asked {
     pub markets: Vec<String>,
     pub script: bool,
     pub timeframe: String,
+    /// A script reading other timeframes (`timeframe(…)`), whose bars only the page gives it.
+    pub timeframes: bool,
 }
 
 impl Asked {
     /// From an alert row (`alerts::COLUMNS`).
     pub fn of(r: &tokio_postgres::Row) -> Self {
-        Self { id: r.get(0), markets: alerts::markets(r), script: r.get::<_, String>(2) == "script", timeframe: r.get::<_, Option<String>>(12).unwrap_or_default() }
+        Self { id: r.get(0), markets: alerts::markets(r), script: r.get::<_, String>(2) == "script", timeframe: r.get::<_, Option<String>>(12).unwrap_or_default(), timeframes: reads_timeframes(r.get(17)) }
     }
+}
+
+/// Whether a script alert's source, where it has one, reads other timeframes.
+fn reads_timeframes(source: Option<&str>) -> bool {
+    source.is_some_and(tradoor_frost_script::reads_timeframes)
 }
 
 /// Which markets of one owner's active alerts weighed at closes, oldest first,
@@ -196,6 +203,9 @@ pub fn served(alerts: &[Asked], account: bool) -> HashMap<i64, Vec<String>> {
     }
     let mut used = 0;
     for a in alerts {
+        if a.timeframes {
+            continue;
+        }
         let shortest = if a.script { SCRIPT_MIN_MS } else { RULE_MIN_MS };
         if !ChartTimeframe::parse(&a.timeframe).is_some_and(|tf| tf.approx_ms() >= shortest) {
             continue;
@@ -295,7 +305,7 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let mut by_owner: HashMap<String, Vec<Asked>> = HashMap::new();
     for r in &rows {
         let markets: Vec<String> = r.get::<_, Option<Vec<String>>>(7).unwrap_or_else(|| vec![r.get(2)]);
-        by_owner.entry(r.get(1)).or_default().push(Asked { id: r.get(0), markets, script: r.get::<_, String>(9) == "script", timeframe: r.get(4) });
+        by_owner.entry(r.get(1)).or_default().push(Asked { id: r.get(0), markets, script: r.get::<_, String>(9) == "script", timeframe: r.get(4), timeframes: reads_timeframes(r.get(11)) });
     }
     let keep: HashMap<i64, Vec<String>> = by_owner.values().flat_map(|list| served(list, true)).collect();
     let mut out = Vec::new();
@@ -672,7 +682,7 @@ mod tests {
     fn an_account_has_its_oldest_markets_read_here_weighed() {
         let one = |m: &str| vec![m.to_string()];
         let many = |n: usize| (0..n).map(|i| format!("binance-perp:C{i}USDT")).collect::<Vec<_>>();
-        let asked = |id: i64, markets: Vec<String>| Asked { id, markets, script: false, timeframe: "1h".into() };
+        let asked = |id: i64, markets: Vec<String>| Asked { id, markets, script: false, timeframe: "1h".into(), timeframes: false };
         let mut list: Vec<Asked> = (1..=QUOTA as i64 + 5).map(|i| asked(i, one(if i == 2 { "kraken-spot:BTCUSD" } else { "binance-perp:BTCUSDT" }))).collect();
         let got = served(&list, true);
         assert_eq!(got.len(), QUOTA);
@@ -693,7 +703,7 @@ mod tests {
         assert!(got.contains_key(&6), "one more does");
 
         // A script counts twice, and only from 5m up.
-        let script = |id: i64, n: usize, tf: &str| Asked { id, markets: many(n), script: true, timeframe: tf.into() };
+        let script = |id: i64, n: usize, tf: &str| Asked { id, markets: many(n), script: true, timeframe: tf.into(), timeframes: false };
         let got = served(&[script(1, 3, "5m"), script(2, QUOTA / SCRIPT_WEIGHT, "15m"), script(3, 1, "4h"), asked(4, one("binance-perp:BTCUSDT"))], true);
         assert!(!got.contains_key(&1), "a 5m script runs in the page");
         assert_eq!(got[&2].len(), QUOTA / SCRIPT_WEIGHT);
@@ -701,6 +711,13 @@ mod tests {
         let got = served(&[asked(1, one("binance-spot:BTCUSDT")), Asked { timeframe: "5m".into(), ..asked(2, one("binance-spot:BTCUSDT")) }], true);
         assert!(got.contains_key(&1) && !got.contains_key(&2), "under 15m is the page's alone");
         assert!(readable("bybit-spot:ETHUSDT") && readable("binance-spot:ETHUSDT") && !readable("kraken-perp:BTCUSD"));
+    }
+
+    #[test]
+    fn a_script_reading_timeframes_is_left_to_the_page() {
+        let one = Asked { id: 1, markets: vec!["binance-perp:BTCUSDT".into()], script: true, timeframe: "1h".into(), timeframes: false };
+        assert_eq!(served(std::slice::from_ref(&one), true).len(), 1);
+        assert!(served(&[Asked { timeframes: true, ..one }], true).is_empty());
     }
 
     #[test]
