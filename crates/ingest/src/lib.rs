@@ -17,7 +17,7 @@ use tradoor_core::time::DAY;
 use tradoor_core::Interval;
 use tradoor_store::{DataDir, Db};
 use tradoor_venues::kline::to_ticks;
-use tradoor_venues::source::{kline_source, native_name, Request};
+use tradoor_venues::source::{kline_source, native_name, Keeps, Request};
 use tradoor_venues::{binance, Exchange, MarketRef, OwnedKline};
 
 const MINUTE: i64 = 60_000;
@@ -416,11 +416,11 @@ impl Ingest {
         // in it, and its hours and days from before as it serves them.
         let keeps = kline_source(market.venue).and_then(|s| s.keeps);
         let minutes_from = match keeps {
-            Some(n) => {
-                let horizon = Interval::D1.align(now - i64::from(n) * MINUTE) + DAY;
+            Some(keeps) => {
+                let horizon = Interval::D1.align(now - keeps.span(MINUTE)) + DAY;
                 let since = kept.unwrap_or(horizon).max(from);
                 for base in KEPT_AS_SERVED {
-                    self.served(market, base, from, since, i64::from(n), now, &mut stats).await?;
+                    self.served(market, base, from, since, keeps, now, &mut stats).await?;
                 }
                 since
             }
@@ -481,12 +481,17 @@ impl Ingest {
     /// is stored. Each is kept in the file a roll-up would put it in, so the
     /// roll-ups of later minutes merge with it.
     #[allow(clippy::too_many_arguments)]
-    async fn served(&self, market: &MarketRef, base: Interval, from: i64, until: i64, keeps: i64, now: i64, stats: &mut SyncStats) -> Result<(), IngestError> {
+    async fn served(&self, market: &MarketRef, base: Interval, from: i64, until: i64, keeps: Keeps, now: i64, stats: &mut SyncStats) -> Result<(), IngestError> {
         let step = base.ms().expect("hours and days are fixed");
         if self.data.periods(market, base)?.first().is_some_and(|p| p.start() < until) {
             return Ok(());
         }
-        let start = base.align(now - (keeps - 1) * step).max(from);
+        // A length the exchange does not serve (BingX spot's days) is only rolled up.
+        let serves = kline_source(market.venue).is_some_and(|s| (s.request)(market, &self.native(market), base, from, from, s.page).is_some());
+        if !serves {
+            return Ok(());
+        }
+        let start = base.align(now - keeps.span(step) + step).max(from);
         if start >= until {
             return Ok(());
         }

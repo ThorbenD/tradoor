@@ -26,14 +26,33 @@ impl Request {
     }
 }
 
+/// What an exchange that lets old bars go still serves of a length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeps {
+    /// Its last bars, so many of each length (Hyperliquid, 5,000).
+    Bars(u32),
+    /// Its last days, whatever the length (BingX spot, 7).
+    Days(u32),
+}
+
+impl Keeps {
+    /// How far back from now it serves bars `step` long.
+    pub fn span(self, step: i64) -> i64 {
+        match self {
+            Self::Bars(n) => i64::from(n) * step,
+            Self::Days(n) => i64::from(n) * 86_400_000,
+        }
+    }
+}
+
 /// How to read one exchange's past bars.
 pub struct KlineSource {
     /// Bars one request returns at most: a window is this many bars wide.
     pub page: u32,
-    /// Bars of each length the exchange keeps, where it lets older ones go
-    /// (Hyperliquid, 5,000): what it no longer has is not asked for, and its
-    /// minutes are recorded forward from what it still has.
-    pub keeps: Option<u32>,
+    /// How much of each length the exchange keeps, where it lets older bars
+    /// go: what it no longer has is not asked for, and its minutes are
+    /// recorded forward from what it still has.
+    pub keeps: Option<Keeps>,
     /// The request for the bars opening in `[from, to]`, by the exchange's own
     /// name for the market (`native`); `None` for a length it does not serve.
     pub request: fn(market: &MarketRef, native: &str, interval: Interval, from: i64, to: i64, page: u32) -> Option<Request>,
@@ -72,9 +91,9 @@ pub fn kline_source(venue: Venue) -> Option<KlineSource> {
         Venue::BybitSpot | Venue::BybitPerp => KlineSource { page: bybit::MAX_KLINES, keeps: None, request: bybit_request, parse: |_, b| bybit::parse_klines(b) },
         Venue::OkxSpot | Venue::OkxPerp => KlineSource { page: okx::MAX_CANDLES, keeps: None, request: okx_request, parse: okx::parse_klines },
         Venue::BitgetSpot | Venue::BitgetPerp => KlineSource { page: bitget::MAX_CANDLES, keeps: None, request: bitget_request, parse: |_, b| bitget::parse_klines(b) },
-        Venue::BingxSpot | Venue::BingxPerp => KlineSource { page: bingx::max_candles(venue), keeps: None, request: bingx_request, parse: |_, b| bingx::parse_klines(b) },
+        Venue::BingxSpot | Venue::BingxPerp => KlineSource { page: bingx::max_candles(venue), keeps: (venue == Venue::BingxSpot).then_some(Keeps::Days(7)), request: bingx_request, parse: |_, b| bingx::parse_klines(b) },
         // Keeps its last 5,000 bars of each length: recorded forward, not filled back.
-        Venue::HyperliquidPerp => KlineSource { page: hyperliquid::MAX_CANDLES, keeps: Some(hyperliquid::MAX_CANDLES), request: hyperliquid_request, parse: |_, b| hyperliquid::parse_klines(b) },
+        Venue::HyperliquidPerp => KlineSource { page: hyperliquid::MAX_CANDLES, keeps: Some(Keeps::Bars(hyperliquid::MAX_CANDLES)), request: hyperliquid_request, parse: |_, b| hyperliquid::parse_klines(b) },
         _ => return None,
     })
 }
