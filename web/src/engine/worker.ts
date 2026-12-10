@@ -28,7 +28,9 @@ import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type S
 import { onWake } from './reach';
 import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
-import { labelOf, othersOf } from './formula-meta';
+import { framesOf, labelOf, othersOf } from './formula-meta';
+import { WARMUP } from './frame-cols';
+import { TimeframeFeed } from './frames';
 import { OtherMarkets } from './others';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
@@ -353,6 +355,8 @@ class Slot {
   private freed = false;
   /** Markets the formulas read besides this chart's: see others.ts. Null until one asks. */
   private others: OtherMarkets | null = null;
+  /** The other timeframes the formulas read: see frames.ts. Null until one asks. */
+  private frames: TimeframeFeed | null = null;
   /** The strategy tester's: its bars are handed to the page as they change, and its trades drawn as it says. */
   private watching = false;
   /** The formula ids its drawing goes under now. */
@@ -551,8 +555,9 @@ class Slot {
     const closed = this.formulaBars;
     const run = this.running();
     if (run.length === 0 || !closed) {
-      // The last shown one hidden: the markets it read are not needed now.
+      // The last shown one hidden: the markets and timeframes it read are not needed now.
       this.others?.keep(new Set());
+      this.frames?.keep(new Set());
       return;
     }
     const x = formulaModule();
@@ -566,17 +571,22 @@ class Slot {
     const bars = live ? withBar(closed, b) : closed;
     const start = performance.now();
     const others = this.others?.held.size ? this.others.columns(bars.time) : null;
+    const frames = { chart: this.timeframe, now: this.replayAt ?? Date.now(), forming: true, series: this.frames?.series(bars, this.replayAt) ?? [] };
     const [wanted, read] = [new Set<string>(), new Set<string>()];
+    const [timeframes, late] = [new Set<string>(), new Set<string>()];
     let failed = false;
     for (const f of run) {
-      const out = runFormula(x, f.source, f.inputs, bars, this.engine.precision(), others);
+      const out = runFormula(x, f.source, f.inputs, bars, this.engine.precision(), others, frames);
       this.formulasRan.add(f.id);
       if ('error' in out) {
         failed = true;
         this.engine.set_formula(f.id, f.label, out.error, EMPTY, false);
       } else {
         // A hidden one, run for its legend, asks for no market.
-        if (!this.hiddenLayers.has(f.id)) othersOf(out.meta, wanted, read);
+        if (!this.hiddenLayers.has(f.id)) {
+          othersOf(out.meta, wanted, read);
+          framesOf(out.meta, timeframes, late);
+        }
         this.engine.set_formula(f.id, labelOf(out.meta, f.label), out.meta, out.values, live);
       }
     }
@@ -584,6 +594,35 @@ class Slot {
     this.formulaCost = this.formulasAt - start;
     this.metaDirty = true;
     if (wanted.size > 0 || this.others) this.wantOthers(wanted, failed ? null : read, n);
+    if (timeframes.size > 0 || this.frames) this.wantFrames(timeframes, late, failed, bars.time[0] ?? Date.now());
+  }
+
+  /** Timeframes the formulas read loaded, and the ones none reads any more let go. */
+  private wantFrames(timeframes: Set<string>, late: Set<string>, failed: boolean, first: number): void {
+    if (!this.frames) {
+      const [gen, market] = [this.gen, this.market];
+      this.frames = new TimeframeFeed({
+        hub,
+        market,
+        info,
+        start: (timeframe, at) => bar_start(timeframe, at),
+        open: (timeframe) => openChartSeries(market, info(timeframe)),
+        deepen: (series, timeframe, bars) => {
+          const tf = info(timeframe);
+          // On the chart's own series, what a chart of the usual depth would need and no more: sized
+          // to the chart's bars, it gave the chart more, which asked for more again (see wantOthers).
+          const usual = Math.ceil((CHART_BARS * info(this.timeframe).barMs) / tf.barMs) + WARMUP;
+          return series.ensure(baseBars(series, tf, series === this.series ? Math.min(bars, usual) : bars));
+        },
+        fold: (timeframe, c) => fold_candles(timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols,
+        combiner,
+        due: () => gen === this.gen && this.formulasDue(),
+      });
+    }
+    // A script that stopped says nothing of what it reads: nothing is let go then.
+    if (!failed) this.frames.keep(timeframes);
+    this.frames.want(timeframes, first);
+    this.frames.chase(late);
   }
 
   /** Markets the formulas asked for loaded, and the ones none read any more let go. */
@@ -801,6 +840,8 @@ class Slot {
     this.gen += 1;
     this.others?.keep(new Set());
     this.others = null;
+    this.frames?.keep(new Set());
+    this.frames = null;
     // Another market's bars: a hidden formula's run is of the last one's.
     this.formulasRan.clear();
     for (const fn of this.cleanup.splice(0)) fn();
