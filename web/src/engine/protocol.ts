@@ -56,6 +56,8 @@ export interface StudyLine {
   color: string;
   /** 0: not stroked, it only carries values for the legend and the axis. */
   width: number;
+  /** A script's `legend = false`: listed for its style, not among the legend's values. */
+  quiet?: boolean;
 }
 
 export interface StudyMeta {

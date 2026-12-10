@@ -1671,7 +1671,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       onRemove={() => (s.id === 'bt' ? patchTester({ open: false, alerts: false }) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
       // VWAP levels are read off their labels: two dozen figures would fill the row.
-      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
+      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !line.quiet && !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
       stats={s.hidden || !shows(LEGEND.values) || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
     />
   );

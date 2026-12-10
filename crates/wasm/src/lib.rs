@@ -713,12 +713,13 @@ impl ChartEngine {
                 let lines: Array = s
                     .lines
                     .into_iter()
-                    .map(|(id, label, color, width)| {
+                    .map(|(id, label, color, width, quiet)| {
                         let l = obj();
                         set(&l, "id", id);
                         set(&l, "label", label);
                         set(&l, "color", color.css());
                         set(&l, "width", width);
+                        set(&l, "quiet", quiet);
                         JsValue::from(l)
                     })
                     .collect();

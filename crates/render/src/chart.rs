@@ -270,10 +270,10 @@ pub struct StudyMeta {
     pub label: String,
     pub group: &'static str,
     pub hidden: bool,
-    /// `(studyId:lineKey, label, colour, width)` as they draw now, the reader's
+    /// `(studyId:lineKey, label, colour, width, quiet)` as they draw now, the reader's
     /// style applied. A width of 0 is not stroked: it only carries values for
     /// the legend and the axis.
-    pub lines: Vec<(String, String, Color, f32)>,
+    pub lines: Vec<(String, String, Color, f32, bool)>,
     pub stats: Vec<(String, String)>,
 }
 
@@ -627,6 +627,8 @@ pub struct Chart {
     axis_left: bool,
     /// The lower panes' order, top first, as the last weights named them; one not named goes after.
     pane_order: Vec<Group>,
+    /// Whether the reader has set pane heights: theirs are then kept as they are.
+    sized: bool,
     /// Stoch RSI in a pane of its own rather than in RSI's.
     pct_apart: bool,
     time: TimeScale,
@@ -739,6 +741,7 @@ impl Chart {
             invert_scale: false,
             axis_left: false,
             pane_order: Vec::new(),
+            sized: false,
             pct_apart: false,
             time: TimeScale::new(),
             view_ready: false,
@@ -1112,6 +1115,8 @@ impl Chart {
         let mut marks = 0;
         // The marks `alert(…)` calls draw, by their place among the script's marks.
         let mut alerting: Vec<usize> = Vec::new();
+        // The plots kept out of the legend, by their place.
+        let mut hushed: Vec<usize> = Vec::new();
         for row in meta.lines() {
             let f: Vec<&str> = row.split('\t').collect();
             match f.as_slice() {
@@ -1244,6 +1249,8 @@ impl Chart {
                     art.table_on_price = *head == "price-table";
                 }
                 ["alert", mark, ..] => alerting.extend(mark.parse::<usize>().ok()),
+                ["table-size", size] => art.table_size = Some(small(size)),
+                ["quiet", plot] => hushed.extend(plot.parse::<usize>().ok()),
                 ["overlay", height, gap] => art.overlay = Some((int(height).min(80) as f32 / 100.0, int(gap).min(50) as f32 / 100.0)),
                 ["cell", col, row, color, background, words] => art.cells.push(ArtCell { col: small(col), row: small(row), text: text(words), color: int(color), background: int(background) }),
                 ["error", line, _, message] => study.stats.push(("Error", if *line == "0" { (*message).to_string() } else { format!("line {line}: {message}") })),
@@ -1254,6 +1261,12 @@ impl Chart {
         // nothing there, a stray dot where it lands in view. Its alert fires all the same.
         if study.group != Group::Price {
             study.markers.retain(|m| !alerting.iter().any(|&a| FORMULA_MARKS[a.min(FORMULA_MARKS.len() - 1)] == m.plot));
+        }
+        for i in hushed {
+            if let Some(line) = study.lines.get_mut(i) {
+                line.badge = false;
+                art.quiet.push(line.key);
+            }
         }
         if art != FormulaArt::default() {
             study.art = Some(Box::new(art));
@@ -1717,6 +1730,7 @@ impl Chart {
         }
         if !order.is_empty() {
             self.pane_order = order;
+            self.sized = true;
         }
         self.touch();
     }
@@ -2051,6 +2065,37 @@ impl Chart {
         (self.height - TIME_AXIS_HEIGHT).max(20.0)
     }
 
+    /// Until the reader sets heights, a script's pane with a table in it is as tall as the table
+    /// needs, half the chart at most, the room taken from the candles.
+    fn room_for_tables(&self, groups: &[Group], heights: &mut [f32], avail: f32) {
+        let Some(price) = groups.iter().position(|g| *g == Group::Price) else { return };
+        for (i, g) in groups.iter().enumerate() {
+            let needed = self
+                .formulas
+                .iter()
+                .filter(|s| s.group == *g && *g != Group::Price && !self.hidden.contains(&s.id))
+                .filter_map(|s| s.art.as_deref())
+                .filter(|a| a.table.is_some() && !a.table_on_price)
+                .map(|a| {
+                    let rows = a.cells.iter().map(|c| usize::from(c.row) + 1).max().unwrap_or(0);
+                    let size = (self.theme.font_px - 1.0) * match a.table_size {
+                        Some(0) => 0.85,
+                        Some(2) => 1.2,
+                        _ => 1.0,
+                    };
+                    // The table and its margins, above and below.
+                    rows as f32 * size * 1.6 + 16.0
+                })
+                .fold(0.0f32, f32::max)
+                .min(avail / 2.0);
+            let more = (needed - heights[i]).min(heights[price] - MIN_PANE_HEIGHT);
+            if heights[i] > 0.0 && more > 0.0 {
+                heights[i] += more;
+                heights[price] -= more;
+            }
+        }
+    }
+
     fn layout(&mut self) {
         let overlays = self.overlays();
         let mut groups = vec![Group::Price];
@@ -2090,10 +2135,20 @@ impl Chart {
         let mut panes = Vec::with_capacity(groups.len());
         // The last pane with any weight takes what is left; one weighed at nothing (another maximized) has no height.
         let last = groups.iter().rposition(|g| self.weight(*g) > 0.0).unwrap_or(0);
+        let mut heights = Vec::with_capacity(groups.len());
         let mut y = 0.0f32;
         for (i, g) in groups.iter().enumerate() {
             let w = self.weight(*g);
             let h = if w <= 0.0 { 0.0 } else if i == last { avail - y } else { ((f64::from(avail) * w / total) as f32).max(MIN_PANE_HEIGHT) };
+            heights.push(h);
+            y += h;
+        }
+        if !self.sized {
+            self.room_for_tables(&groups, &mut heights, avail);
+        }
+        let mut y = 0.0f32;
+        for (i, g) in groups.iter().enumerate() {
+            let h = heights[i];
             let state = self.pane_state[g];
             let mode = if *g == Group::Price && self.log_scale { ScaleMode::Log } else { ScaleMode::Normal };
             let mut margins = state.margins;
@@ -2656,7 +2711,11 @@ impl Chart {
             }
         }
         if let (Some((down, across)), false, true) = (art.table, art.cells.is_empty(), on_price.is_none_or(|p| p == art.table_on_price)) {
-            let size = t.font_px - 1.0;
+            let size = (t.font_px - 1.0) * match art.table_size {
+                Some(0) => 0.85,
+                Some(2) => 1.2,
+                _ => 1.0,
+            };
             let cols = art.cells.iter().map(|c| usize::from(c.col) + 1).max().unwrap_or(0);
             let rows = art.cells.iter().map(|c| usize::from(c.row) + 1).max().unwrap_or(0);
             let mut widths = vec![0f32; cols];
@@ -3946,7 +4005,8 @@ impl Chart {
             .visible_studies()
             .flat_map(|(_, s)| {
                 let levels = if s.kind == StudyKind::VisibleProfile { self.profile_levels.get() } else { None };
-                s.lines.iter().map(move |l| {
+                let quiet = s.art.as_ref().map_or(&[][..], |a| &a.quiet[..]);
+                s.lines.iter().filter(move |l| !quiet.contains(&l.key)).map(move |l| {
                     // A series that runs into the forming bar is read there.
                     let i = if l.values.len() > self.candles.len() { index } else { at };
                     let value = levels.map_or_else(|| l.values.get(i).copied().flatten(), |p| ["poc", "vah", "val"].iter().position(|k| *k == l.key).and_then(|at| p[at]));
@@ -4021,7 +4081,7 @@ impl Chart {
                     lines: lines
                         .iter()
                         .enumerate()
-                        .map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.line_color(&s.id, l, index, li), if l.style == LineStyle::None { 0.0 } else { self.styles.of(&s.id, l.key).width.unwrap_or(l.width) }))
+                        .map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.line_color(&s.id, l, index, li), if l.style == LineStyle::None { 0.0 } else { self.styles.of(&s.id, l.key).width.unwrap_or(l.width) }, s.art.as_ref().is_some_and(|a| a.quiet.contains(&l.key))))
                         .collect(),
                     stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
                 }
@@ -4039,7 +4099,7 @@ impl Chart {
                 label: s.label.clone(),
                 group: s.group.as_str(),
                 hidden,
-                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.shown_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
+                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.shown_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width), s.art.as_ref().is_some_and(|a| a.quiet.contains(&l.key)))).collect(),
                 stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
             });
         }
@@ -4588,7 +4648,10 @@ impl Chart {
                     }
                 }
             }
-            Drag::Separator { .. } => self.events.push(Event::PaneWeightsChanged(self.pane_weights())),
+            Drag::Separator { .. } => {
+                self.sized = true;
+                self.events.push(Event::PaneWeightsChanged(self.pane_weights()));
+            }
             Drag::Table { .. } => self.events.push(Event::FootprintTableChanged(self.footprint_table_row)),
             _ => {}
         }
@@ -6144,6 +6207,62 @@ mod tests {
         assert_eq!(drawn("1", "alert\t0\t0\t\n"), (0, 0));
         assert!(drawn("0", "alert\t0\t0\t\n").1 == 1, "on the candles it stays");
         assert!(drawn("1", "").1 == 1, "a plain mark() is kept as before");
+    }
+
+    /// A script of two plots in a pane of its own with `more` rows, and a table of twelve rows where asked.
+    fn scripted(c: &mut Chart, more: &str, table_rows: usize) {
+        let n = c.candles().len();
+        let cells: String = (0..table_rows).map(|r| format!("cell\t0\t{r}\t0\t0\trow {r}\n")).collect();
+        let table = if table_rows > 0 { format!("table\t0\t2\n{cells}") } else { String::new() };
+        let meta = format!("pane\t1\nplot\tline\t-\t15\t0\t0\t0\tShown\nplot\tline\t-\t15\t0\t0\t0\tHushed\n{table}{more}");
+        c.set_formula("fx-q", "Q", &meta, &vec![1.0; 2 * n], false);
+        c.render(1_800_000_000_000);
+    }
+
+    #[test]
+    fn a_quiet_line_is_not_in_the_legend() {
+        let mut c = chart();
+        scripted(&mut c, "quiet\t1\n", 0);
+        let meta = c.studies_meta().into_iter().find(|m| m.id == "fx-q").expect("listed");
+        assert_eq!(meta.lines.iter().map(|l| l.4).collect::<Vec<_>>(), [false, true], "both listed for their styles");
+        let values = c.legend().values;
+        let keys: Vec<&String> = values.iter().map(|(k, _)| k).filter(|k| k.starts_with("fx-q:")).collect();
+        assert_eq!(keys, [&meta.lines[0].0]);
+        assert!(!c.formulas[0].lines[1].badge, "nor on the scale");
+    }
+
+    #[test]
+    fn a_large_table_writes_larger() {
+        let size = |more: &str| {
+            let mut c = chart();
+            scripted(&mut c, more, 1);
+            c.render(1_800_000_000_000).texts.iter().find(|t| t.text == "row 0").expect("the cell").size
+        };
+        assert!(size("table-size\t2\n") > size("") && size("") == size("table-size\t1\n") && size("table-size\t0\n") < size(""));
+    }
+
+    #[test]
+    fn a_pane_makes_room_for_its_table() {
+        let mut c = chart();
+        scripted(&mut c, "", 0);
+        let plain = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane").plot.h;
+        let mut c = chart();
+        scripted(&mut c, "", 12);
+        let own = *c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane");
+        assert!(plain < 200.0 && own.plot.h >= 12.0 * (c.theme.font_px - 1.0) * 1.6, "{plain} without, {} with", own.plot.h);
+        let frame = c.render(1_800_000_000_000);
+        let last = frame.texts.iter().find(|t| t.text == "row 11").expect("the last row");
+        assert!(last.y < own.plot.y + own.plot.h, "inside the pane");
+        assert!(own.plot.h <= c.time_axis_top() / 2.0 + 1.0, "half the chart at most");
+    }
+
+    #[test]
+    fn heights_the_reader_set_are_kept() {
+        let mut c = chart();
+        c.set_pane_weights("price:3,fx0:1");
+        scripted(&mut c, "", 12);
+        let own = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane").plot.h;
+        assert!((own - c.time_axis_top() / 4.0).abs() < 2.0, "{own}");
     }
 
     #[test]
