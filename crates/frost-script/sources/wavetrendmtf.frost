@@ -50,6 +50,12 @@ input tfA = "30m" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 1 tim
 input rowB = false "Own row 2"
 input tfB = "2h" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 2 timeframe"
 input signalAge = 12 min 1 max 100 "Show signals up to (candles old)"
+input showStrip = false "Spot vs perp strip (no alerts then)"
+input showSpread = false "Spot minus perp line (no alerts then)"
+input stripFrom = 3 min 0 max 50 "Strip from (percentage points)"
+input stripFull = 10 min 1 max 100 "Strip full strength at (points)"
+input colSpot = #26a69a "Spot buying"
+input colPerp = #ab47bc "Perp buying"
 input rail15m = true "15m signals on the rails"
 input rail1h = true "1h signals on the rails"
 input rail4h = true "4h signals on the rails"
@@ -569,6 +575,19 @@ if showPanel and islast {
     cell(3, at, "○◇ forming ★ strong", gray, #000000cc)
   }
 }
+
+// ---------- spot against perpetual ----------
+// Our definition: the share of each market's volume taken by market buyers (the
+// exchange's own figures), spot less perpetual, in percentage points. Read only
+// when switched on: a script reading another market cannot be alerted on.
+fn buyShare(market) {
+  v = volume(market)
+  return (v + delta(market)) / 2 / v * 100
+}
+spread = buyShare(showStrip or showSpread ? "binance-spot" : "") - buyShare(showStrip or showSpread ? "binance-perp" : "")
+strength = min(1, abs(spread) / stripFull)
+plot(showSpread ? spread : na, "Spot - Perp", spread >= 0 ? colSpot : colPerp, 1)
+plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), 5, dots)
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")

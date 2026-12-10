@@ -441,3 +441,53 @@ fn the_flip_price_of_a_cheap_coin_keeps_its_decimals() {
     assert!(price > 0.005 && price < 0.02, "{text}");
     assert_eq!(text.split_whitespace().nth(1).and_then(|p| p.split('.').nth(1)).map(str::len), Some(6), "{text}");
 }
+
+const SPOT: u32 = 0x26a6_9aff;
+const PERP: u32 = 0xab47_bcff;
+
+/// The fixture with spot and perpetual markets beside it, `spot` and `perp` percent of each bar's volume bought.
+fn with_markets(set: &[(&str, f64)], spot: Option<f64>, perp: f64) -> Output {
+    let made = fixture();
+    let n = made.time.len();
+    let volume = vec![100.0; n];
+    let bought = |share: f64| vec![share; n];
+    let (spot_buy, perp_buy) = (spot.map(bought).unwrap_or_default(), bought(perp));
+    let market = |name: &'static str, buy: &'static [f64], v: &'static [f64], like: &'static [f64]| Other { market: name, open: like, high: like, low: like, close: like, volume: v, buy };
+    let keep = |v: Vec<f64>| -> &'static [f64] { v.leak() };
+    let like = keep(made.close.clone());
+    let spot_volume = keep(if spot.is_some() { volume.clone() } else { Vec::new() });
+    let others = [
+        market("binance-spot", keep(spot_buy), spot_volume, if spot.is_some() { like } else { &[] }),
+        market("binance-perp", keep(perp_buy), keep(volume), like),
+    ];
+    let bars = Bars { others: &others, ..made.bars() };
+    run_frames(SOURCE, &settings(set), &bars, &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, 1).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn the_strip_takes_the_stronger_buyers_colour_from_three_points() {
+    let on = [("showStrip", 1.0), ("showSpread", 1.0)];
+    let out = with_markets(&on, Some(60.0), 50.0);
+    assert!(values(&out, "Spot - Perp").iter().all(|v| (v - 10.0).abs() < 1e-9));
+    let strip = out.plots.iter().find(|p| p.title == "Strip").expect("a strip");
+    assert!(strip.values.iter().all(|v| *v == 110.0) && strip.colors.as_ref().expect("coloured").iter().all(|c| *c == SPOT), "{:?}", strip.colors.as_ref().map(|c| c[0]));
+    let perp = with_markets(&on, Some(45.0), 50.0);
+    let strip = perp.plots.iter().find(|p| p.title == "Strip").expect("a strip");
+    let colour = strip.colors.as_ref().expect("coloured")[0];
+    assert!(colour & 0xffff_ff00 == PERP & 0xffff_ff00 && colour & 0xff < 0xff, "perp's colour, half strength at 5 of 10: {colour:08x}");
+    let little = with_markets(&on, Some(52.0), 50.0);
+    assert!(values(&little, "Strip").iter().all(|v| v.is_nan()), "2 points are under 3");
+}
+
+#[test]
+fn switched_off_the_strip_asks_for_no_market() {
+    assert!(ran(&[], &[]).wanted.is_empty());
+    assert_eq!(ran(&[("showStrip", 1.0)], &[]).wanted, ["binance-spot", "binance-perp"]);
+}
+
+#[test]
+fn a_coin_with_no_spot_market_draws_the_rest() {
+    let out = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0)], None, 50.0);
+    assert!(values(&out, "Strip").iter().all(|v| v.is_nan()) && values(&out, "Spot - Perp").iter().all(|v| v.is_nan()));
+    assert_eq!(dots(&out, &fixture()).len(), 7);
+}
