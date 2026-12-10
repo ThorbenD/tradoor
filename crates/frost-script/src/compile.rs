@@ -573,6 +573,8 @@ pub struct Program {
     pub backgrounds: usize,
     pub bar_colors: bool,
     pub table: (u8, u8),
+    /// The table on the candles, from a script with a pane of its own.
+    pub table_on_price: bool,
     /// Whether it draws shapes, shades the background, colours candles, or fills a table.
     pub draws: bool,
     /// `overlay(height, gap)`: drawn in the candle pane along its foot, this share of it tall, the candles kept the other share above it.
@@ -1343,9 +1345,18 @@ impl<'a> Compiler<'a> {
         // Where the table stands, from a text: table("top right"), or a choice setting's.
         if name == "table" {
             let words = match args.as_slice() {
-                [pos] if named.is_empty() => title_of(pos, self),
+                [pos] => title_of(pos, self),
                 _ => None,
             };
+            let mut on_price = false;
+            for (n, value) in named {
+                let e = self.num(value, false)?;
+                match (n.as_str(), constant(&e)) {
+                    ("on_price", Some(v)) => on_price = truth(v),
+                    _ => return Err(Error::at(value.at, "table(…) takes on_price = true or false by name, and nothing else")),
+                }
+            }
+            self.program.table_on_price = on_price;
             let Some(words) = words else { return Err(Error::at(node.at, "table(\"top right\"): top, middle or bottom, then left, center or right")) };
             let (mut down, mut across) = (0u8, 2u8);
             for w in words.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()) {
@@ -1774,7 +1785,8 @@ impl<'a> Compiler<'a> {
         }
         let wrong = || Error::at(tf.at, "timeframe(…) takes a timeframe such as \"4h\", \"1d\" or \"1w\"");
         let Any::T(Tx::Lit(timeframe)) = self.any(tf, top)? else { return Err(wrong()) };
-        if ChartTimeframe::parse(&timeframe).is_none_or(|t| t.source().interval == Interval::S1) {
+        // No timeframe named: switched off, as `volume("")` is a market switched off.
+        if !timeframe.is_empty() && ChartTimeframe::parse(&timeframe).is_none_or(|t| t.source().interval == Interval::S1) {
             return Err(wrong());
         }
         let Expr::Call(function, fargs, fnamed) = &call.expr else {
@@ -1794,10 +1806,10 @@ impl<'a> Compiler<'a> {
                 return Err(Error::at(node.at, "timeframe(…) hands its function settings and numbers, not values of the chart's bars"));
             }
         }
-        let mut seen: Vec<&str> = self.program.frames.iter().map(|c| c.timeframe.as_str()).filter(|t| *t != &*timeframe).collect();
+        let mut seen: Vec<&str> = self.program.frames.iter().map(|c| c.timeframe.as_str()).filter(|t| *t != &*timeframe && !t.is_empty()).collect();
         seen.sort_unstable();
         seen.dedup();
-        if seen.len() >= MAX_TIMEFRAMES {
+        if !timeframe.is_empty() && seen.len() >= MAX_TIMEFRAMES {
             return Err(Error::at(at, format!("a script reads {MAX_TIMEFRAMES} timeframes at most")));
         }
         if self.program.frames.len() >= MAX_FRAME_CALLS {

@@ -308,6 +308,7 @@ if islast {
       <li>Shorter timeframes work too: the last one closed inside the chart's bar. Return the <code>time</code> of what happened to catch what came between two chart bars.</li>
       <li>The timeframe is written out or a choice setting: <code>"15m"</code>, <code>"3h"</code>, <code>"1d"</code>, <code>"1w"</code>, <code>"1M"</code>; no seconds. The function is handed numbers and settings, not the chart's values, and sees its own names and the settings.</li>
       <li>Inside it nothing draws, and no other market or timeframe is read. It gives back numbers; <code>barat(time)</code> turns a returned <code>time</code> into a place on your chart.</li>
+      <li><code>timeframe("", f())</code> is switched off: it reads <code>na</code> and loads nothing, as in <code>timeframe(show ? "4h" : "", f())</code>.</li>
       <li>Alerts on such a script run while tradoor is open. The strategy tester does not run it yet.</li>
     </ul>
 
@@ -426,7 +427,7 @@ if islast {
   cell(1, 0, str(averageRange, decimals), white, alpha(blue, 0.4))
 }</code></pre>
     <ul>
-      <li><code>table("top right")</code>, once at the top level, says where the table stands: <code>top middle bottom</code>, then <code>left center right</code>. It may be a choice setting: <code>table(position)</code>.</li>
+      <li><code>table("top right")</code>, once at the top level, says where the table stands: <code>top middle bottom</code>, then <code>left center right</code>. It may be a choice setting: <code>table(position)</code>. In a script with a pane of its own, <code>table("top right", on_price = true)</code> stands it on the candles.</li>
       <li><code>cell(column, row, text, color, background)</code> sets one cell, anywhere: columns 0 to 3, rows 0 to 15. Set them on the last bar, with <code>if islast</code>.</li>
     </ul>
 
@@ -468,6 +469,7 @@ alert(crossunder(fastLine, slowLine), "Crossed down at " + str(close))</code></p
       <li>An alert's script reads its own market alone: one that reads another, as <code>cvd("bybit-perp")</code> does, cannot be set as an alert.</li>
       <li>On the server a script has a smaller budget for each close: 5 million steps. One that runs past it, or ends in an error, is stopped, and the alert list says why.</li>
       <li>The built-in <b>EMA Cross</b> and <b>SMA Cross</b> are written this way: open their <b>Source</b> tab to start from one.</li>
+      <li>In a script with a pane of its own, an alert's mark is not drawn: the alert fires all the same.</li>
     </ul>
 
     <h2 id="examples">Examples</h2>

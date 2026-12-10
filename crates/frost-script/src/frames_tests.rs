@@ -283,3 +283,24 @@ fn the_charts_own_timeframe_on_the_live_bar_equals_a_direct_call_too() {
     let out = ran(src, &chart, "1h", &[], MONDAY + 11.5 * HOUR, true);
     same(&plotted(&out, "A"), &plotted(&out, "B"));
 }
+
+#[test]
+fn a_timeframe_switched_off_reads_na_and_asks_for_nothing() {
+    let chart = made(MONDAY, HOUR, 3);
+    let src = "fn f() {\n return close, time\n}\na, b = timeframe(\"\", f())\nplot(a, \"A\")\nplot(b, \"B\")";
+    let out = run(src, &[], &chart.bars(), 2).unwrap();
+    assert!(plotted(&out, "A").iter().chain(&plotted(&out, "B")).all(|v| v.is_nan()));
+    assert!(out.frames.is_empty() && out.late.is_empty());
+    // Switched off, it is none of the eight a script may read.
+    let eight: String = ["1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", ""].iter().enumerate().map(|(i, tf)| format!("x{i} = timeframe(\"{tf}\", g())\n")).collect();
+    describe(&format!("fn g() {{\n return 1\n}}\n{eight}")).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_table_may_stand_on_the_candles() {
+    let chart = made(MONDAY, HOUR, 3);
+    let table = |first: &str| run(&format!("pane own\n{first}\ncell(0, 0, \"x\")"), &[], &chart.bars(), 2).unwrap().table.expect("a table");
+    assert!(table("table(\"top right\", on_price = true)").on_price);
+    assert!(!table("table(\"top right\", on_price = false)").on_price);
+    assert!(!table("table(\"bottom left\")").on_price);
+}

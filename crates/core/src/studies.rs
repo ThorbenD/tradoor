@@ -510,6 +510,8 @@ pub struct FormulaArt {
     pub boxes: Vec<ArtBox>,
     /// Down (top, middle, bottom) and across (left, centre, right).
     pub table: Option<(u8, u8)>,
+    /// The table on the candles, from a script with a pane of its own.
+    pub table_on_price: bool,
     pub cells: Vec<ArtCell>,
     /// `overlay(height, gap)`: drawn in the candle pane along its foot, this share of it tall, the candles kept the gap above.
     pub overlay: Option<(f32, f32)>,

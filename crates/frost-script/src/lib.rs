@@ -351,6 +351,8 @@ pub struct Table {
     /// 0 left, 1 centre, 2 right.
     pub across: u8,
     pub cells: Vec<Cell>,
+    /// On the candles, from a script with a pane of its own.
+    pub on_price: bool,
 }
 
 /// One `alert(…)` of the script: the mark it draws (in `Output::marks`, its

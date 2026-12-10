@@ -206,7 +206,7 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
         values.extend([b.x1, b.y1, b.x2, b.y2]);
     }
     if let Some(table) = &out.table {
-        row(&mut t, "table", &[&table.down, &table.across]);
+        row(&mut t, if table.on_price { "price-table" } else { "table" }, &[&table.down, &table.across]);
         for c in &table.cells {
             row(&mut t, "cell", &[&c.col, &c.row, &c.color, &c.background, &multiline(&c.text)]);
         }
