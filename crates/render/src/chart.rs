@@ -1704,9 +1704,11 @@ impl Chart {
         self.pane_state.get(&group).map_or(PaneState::default_for(group).weight, |s| s.weight)
     }
 
-    /// `price:3,pct:1` — pane heights as relative weights.
+    /// `price:3,pct:1` — pane heights as relative weights. One written `~3` is the page's own default,
+    /// not a height the reader set.
     pub fn set_pane_weights(&mut self, raw: &str) {
         let mut order = Vec::new();
+        let mut own = false;
         for (key, weight) in raw.split(',').filter_map(|p| p.split_once(':')) {
             let group = match key.trim() {
                 "price" => Group::Price,
@@ -1724,13 +1726,16 @@ impl Chart {
                 },
             };
             order.push(group);
-            if let Some(w) = tradoor_core::format::parse_number(weight.trim()) {
+            let weight = weight.trim();
+            let set = !weight.starts_with('~');
+            own |= set;
+            if let Some(w) = tradoor_core::format::parse_number(weight.trim_start_matches('~')) {
                 self.pane_state.entry(group).weight = if w <= 0.0 { 0.0 } else { w.within(0.1, 50.0) };
             }
         }
         if !order.is_empty() {
             self.pane_order = order;
-            self.sized = true;
+            self.sized = own;
         }
         self.touch();
     }
@@ -6239,6 +6244,23 @@ mod tests {
             c.render(1_800_000_000_000).texts.iter().find(|t| t.text == "row 0").expect("the cell").size
         };
         assert!(size("table-size\t2\n") > size("") && size("") == size("table-size\t1\n") && size("table-size\t0\n") < size(""));
+    }
+
+    #[test]
+    fn the_pages_own_defaults_still_leave_room_for_a_table() {
+        let mut c = chart();
+        scripted(&mut c, "", 12);
+        let roomy = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane").plot.h;
+        // What the page sends for a layout whose heights nobody set.
+        c.set_pane_weights("price:~3,fx0:~1");
+        c.render(1_800_000_000_000);
+        let own = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane").plot.h;
+        assert_eq!(own, roomy);
+        c.set_pane_weights("price:3,fx0:1");
+        c.set_pane_weights("price:~3,fx0:~1");
+        c.render(1_800_000_000_000);
+        let again = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its pane").plot.h;
+        assert_eq!(again, roomy, "heights taken back give room again");
     }
 
     #[test]

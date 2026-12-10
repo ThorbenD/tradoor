@@ -1228,7 +1228,7 @@ table.venues tr.off td { color: var(--dim); }
 .dfold { display: flex; flex-shrink: 0; flex-direction: column; gap: 8px; }
 .dfold > summary { cursor: pointer; user-select: none; padding: 4px 0; }
 .dfold > .drow { margin-top: 8px; }
-.dinfo { color: var(--dim); }
+.dinfo { background: none; border: 0; padding: 0 0 0 6px; font: inherit; color: var(--dim); cursor: pointer; }
 .ticket { display: flex; flex-direction: column; gap: 10px; }
 .tgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tgrid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }

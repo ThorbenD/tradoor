@@ -749,7 +749,7 @@ fn labels_of_other_timeframes_stand_apart() {
     let own: Vec<&str> = out.labels.iter().filter(|l| l.on_price && !l.text.contains(" 4h")).map(|l| l.text.as_str()).collect();
     let theirs: Vec<&str> = out.labels.iter().filter(|l| l.on_price && l.text.contains(" 4h")).map(|l| l.text.as_str()).collect();
     assert!(own.iter().all(|t| !t.contains('\n')) && !theirs.is_empty(), "{theirs:?}");
-    assert!(theirs.iter().all(|t| t.starts_with("\n\n\nBull") || t.ends_with("\n\n\n")), "{theirs:?}");
+    assert!(theirs.iter().all(|t| t.starts_with("\n\n\n\nBull") || t.ends_with("\n\n\n\n")), "{theirs:?}");
 }
 
 /// Everything signalled: each alert's bars, and the bars with a long or a short dot of either size.
@@ -1148,4 +1148,30 @@ fn every_longer_timeframes_ticks_do_something() {
         assert!(candles(&ticked("div")) > candles(&unticked("div")), "div{frame}");
         assert!(rails(&ticked("rail")) > rails(&unticked("rail")), "rail{frame}");
     }
+}
+
+#[test]
+fn every_timeframes_label_has_a_line_of_its_own() {
+    let made = swinging(3_600, HOUR / 12.0);
+    let (quarter, hour) = (swinging(900, HOUR / 4.0), swinging(900, HOUR));
+    let out = run_on(&made, "5m", &[("divKeep", 1.0)], &[quarter.frame("15m"), hour.frame("1h")], f64::INFINITY);
+    let gaps = |tf: &str| {
+        let mut found: Vec<usize> = out.labels.iter().filter(|l| l.on_price && l.text.contains(&format!(" div {tf}"))).map(|l| l.text.matches('\n').count()).collect();
+        found.dedup();
+        found
+    };
+    assert_eq!((gaps("15m"), gaps("1h")), (vec![2], vec![3]));
+}
+
+#[test]
+fn each_side_earns_the_depth_points_past_its_own_level() {
+    // A bear pivot counts from 45 and scores past 53, eight beyond; a bull one counts from -65.
+    let probe = [("bear 52", "true, 52, 52"), ("bear 54", "true, 54, 54"), ("bull 72", "false, -72, -72"), ("bull 74", "false, -74, -74")];
+    let mut src = SOURCE.to_string();
+    for (title, pivots) in probe {
+        src += &format!("\nplot(turnScore({pivots}, 0, 0, 50, 0, false), \"{title}\")");
+    }
+    let out = run_frames(&src, &settings(&[]), &fixture().bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, 1).unwrap_or_else(|e| panic!("{e}"));
+    let score = |title: &str| *values(&out, title).last().expect("bars");
+    assert_eq!([score("bear 52"), score("bear 54"), score("bull 72"), score("bull 74")], [0.0, 2.0, 0.0, 2.0]);
 }
