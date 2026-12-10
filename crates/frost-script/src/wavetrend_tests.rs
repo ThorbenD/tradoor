@@ -193,3 +193,98 @@ fn lower_timeframes_and_the_charts_own_draw_no_rail_dots() {
     }
     assert_eq!(out.plots.iter().filter(|p| RAILS.contains(&p.title.as_str())).count(), 5);
 }
+
+/// The rule of the spec, written out again here: from the wave and the fixture's highs and
+/// lows, each divergence as (first pivot's bar, second's, whether bearish).
+fn expected_divergences(out: &Output, made: &Made) -> Vec<(usize, usize, bool)> {
+    let wt = values(out, "WaveTrend");
+    let mut found = Vec::new();
+    for bear in [true, false] {
+        let side = if bear { 1.0 } else { -1.0 };
+        let price = if bear { &made.high } else { &made.low };
+        let mut last: Option<(usize, f64, f64)> = None;
+        for i in 2..wt.len().saturating_sub(2) {
+            let v = wt[i];
+            let pivot = [i - 2, i - 1, i + 1, i + 2].iter().all(|&j| side * wt[j] < side * v);
+            if !pivot || side * v < 45.0 {
+                continue;
+            }
+            if let Some((at, w, p)) = last
+                && i - at <= 60
+                && side * price[i] > side * p
+                && side * v < side * w
+            {
+                found.push((at, i, bear));
+            }
+            last = Some((i, v, price[i]));
+        }
+    }
+    found.sort_by_key(|d| (d.1, d.2));
+    found
+}
+
+/// The divergence lines a run drew in its pane (`false`) or on the candles (`true`).
+fn drawn(out: &Output, on_price: bool) -> Vec<(usize, usize, bool)> {
+    let mut found: Vec<_> = out.lines.iter().filter(|l| l.on_price == on_price && l.style != 2).map(|l| (l.x1 as usize, l.x2 as usize, l.color >> 24 > 0x80)).collect();
+    found.sort_by_key(|d| (d.1, d.2));
+    found
+}
+
+#[test]
+fn divergences_are_where_the_rule_says_in_the_pane_and_on_the_candles() {
+    let (made, out) = (fixture(), ran(&[], &[]));
+    let want = expected_divergences(&out, &made);
+    assert!(want.iter().any(|d| d.2) && want.iter().any(|d| !d.2), "the fixture has both kinds: {want:?}");
+    // The newest 60 of each kind are kept.
+    assert_eq!(drawn(&out, false), want);
+    assert_eq!(drawn(&out, true), want);
+    for l in out.lines.iter().filter(|l| l.on_price) {
+        let bear = l.color >> 24 > 0x80;
+        let price = if bear { &made.high } else { &made.low };
+        assert_eq!((l.y1, l.y2), (price[l.x1 as usize], price[l.x2 as usize]));
+    }
+    let said = |start: &str| out.labels.iter().filter(|l| l.on_price && l.text.starts_with(start)).count();
+    assert_eq!((said("Bear div"), said("Bull div")), (want.iter().filter(|d| d.2).count(), want.iter().filter(|d| !d.2).count()));
+}
+
+#[test]
+fn a_divergence_alerts_on_the_bar_that_confirms_it() {
+    let (made, out) = (fixture(), ran(&[], &[]));
+    for (text, bear) in [("Bullish divergence", false), ("Bearish divergence", true)] {
+        let alert = out.alerts.iter().enumerate().find(|(i, _)| *i == if bear { 5 } else { 4 }).expect(text).1;
+        let hits: Vec<usize> = out.marks[alert.mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect();
+        let want: Vec<usize> = expected_divergences(&out, &made).iter().filter(|d| d.2 == bear).map(|d| d.1 + 2).collect();
+        assert_eq!(hits, want, "{text}");
+    }
+}
+
+#[test]
+fn an_unconfirmed_divergence_is_previewed_dotted_on_the_live_bar_only() {
+    let made = fixture();
+    let preview = |n: usize, set: &[(&str, f64)]| {
+        let cut = made.first(n);
+        let now = cut.time[n - 1] + 0.5 * HOUR;
+        run_on(&cut, "1h", set, &[], now).lines.iter().filter(|l| l.style == 2).map(|l| (l.x2 as usize, l.on_price)).collect::<Vec<_>>()
+    };
+    let n = (700..made.time.len()).find(|&n| !preview(n, &[]).is_empty()).expect("some bar previews one");
+    assert!(preview(n, &[]).iter().all(|(x2, _)| x2 + 2 >= n), "at the newest bars");
+    assert!(preview(n, &[("divPreview", 0.0)]).is_empty());
+}
+
+#[test]
+fn divergences_do_not_repaint() {
+    let made = fixture();
+    let whole = drawn(&ran(&[("divPreview", 0.0)], &[]), false);
+    for n in (600..made.time.len()).step_by(37) {
+        let then = drawn(&run_on(&made.first(n), "1h", &[("divPreview", 0.0)], &[], f64::INFINITY), false);
+        assert!(then.iter().all(|d| whole.contains(d)), "at {n}: {then:?}");
+    }
+}
+
+#[test]
+fn without_history_only_the_latest_of_each_kind_stays() {
+    let out = ran(&[("divKeep", 0.0), ("divPreview", 0.0)], &[]);
+    let kept = drawn(&out, false);
+    assert_eq!((kept.iter().filter(|d| d.2).count(), kept.iter().filter(|d| !d.2).count()), (1, 1));
+    assert!(ran(&[("showDiv", 0.0)], &[]).lines.is_empty());
+}
