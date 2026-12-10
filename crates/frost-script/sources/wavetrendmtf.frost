@@ -83,9 +83,17 @@ section("Display")
 input showPanel = true "Panel"
 input panelPlace = "Oscillator" from "Chart", "Oscillator" "Panel on"
 input panelCorner = "top right" from "top right", "top left", "bottom right", "bottom left" "Corner"
-input panelStyle = "Full" from "Full", "Compact" "View"
+input panelStyle = "Standard" from "Standard", "Minimal", "Mobile", "Symbols" "View" hint "Minimal: direction and signals. Mobile: two narrow columns. Symbols: no words. They are fixed; the ticks below act in Standard."
+input panelSize = "normal" from "small", "normal", "large" "Text size"
 section("Columns")
+input panelHeader = true "Day and Swing line" hint "Our rule: Day from the 4h and 1h waves, Swing from the weekly and daily ones."
+input panelTitles = true "Column titles"
+input panelFlip = true "Flip price" hint "Our rule: the close of the forming candle at which its wave would cross."
+input panelTiming = true "Timing column" hint "Our rule: the side of the last close beyond the latest swing high or low."
+input panelSignals = true "Signals column"
 input signalAge = 12 min 1 max 100 "Signals up to (candles old)"
+input panelStars = true "Stars on divergences" hint "Our rule: a point score for how much speaks for the turn."
+input panelAid = true "Reading aid"
 section("Rows")
 input row1w = true "Weekly"
 input row1d = true "Daily"
@@ -597,7 +605,7 @@ bears = bears + (divChart and bearNear <= 12 and bearScore >= multiScore ? 1 : 0
 bulls = bulls + (divChart and bullNear <= 12 and bullScore >= multiScore ? 1 : 0)
 
 // ---------- the panel ----------
-table(panelCorner, on_price = panelPlace == "Chart")
+table(panelCorner, on_price = panelPlace == "Chart", size = panelSize)
 
 s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w, ft1w, fw1w, fu1w, fv1w = timeframe(showPanel or (showDiv and htfLines and htfForecast and line1w) ? "1w" : "", panelOn(), forming = true)
 s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d, ft1d, fw1d, fu1d, fv1d = timeframe(showPanel or (showDiv and htfLines and htfForecast and line1d) ? "1d" : "", panelOn(), forming = true)
@@ -631,13 +639,13 @@ fn signalText(dc, da, dv, dva, df) {
     text = dv > 0 ? "◇▲" : "◇▼"
   }
   if abs(dv) > 0 and dva > 0 and dva <= signalAge {
-    text = (dv > 0 ? "◆▲" : "◆▼") + starMark(abs(dv) - 1)
+    text = (dv > 0 ? "◆▲" : "◆▼") + (panelStyle != "Standard" or panelStars ? starMark(abs(dv) - 1) : "")
   }
   if abs(df) > 0 and not (abs(dv) > 0 and dva == 0) {
-    text = text + " " + (df > 0 ? "◇▲" : "◇▼")
+    text = text + (text == "" ? "" : " ") + (df > 0 ? "◇▲" : "◇▼")
   }
   if abs(dc) > 0 and da <= signalAge {
-    text = text + " " + (da == 0 ? "○" : "●") + (dc > 0 ? "▲" : "▼")
+    text = text + (text == "" ? "" : " ") + (da == 0 ? "○" : "●") + (dc > 0 ? "▲" : "▼")
   }
   return text
 }
@@ -646,16 +654,26 @@ fn signalText(dc, da, dv, dva, df) {
 fn panelRow(at, shown, name, side, flip, timing, dc, da, dv, dva, df) {
   if shown {
     ink = isna(side) ? gray : side > 0 ? colLong : colShort
+    priced = panelStyle == "Mobile" or (panelStyle == "Standard" and panelFlip)
     // No price answers where it would take a negative one, or none at all.
-    trend = isna(side) ? "—" : arrow(side) + " " + (isna(flip) or flip <= 0 ? "—" : str(flip, decimals))
+    price = priced ? " " + (isna(flip) or flip <= 0 ? "—" : str(flip, decimals)) : ""
+    trend = isna(side) ? "—" : arrow(side) + price
     found = signalText(dc, da, dv, dva, df)
     cell(0, at, name, white, #000000cc)
-    cell(1, at, trend, ink, #000000cc)
-    if panelStyle == "Full" {
-      cell(2, at, arrow(timing), timing > 0 ? colLong : timing < 0 ? colShort : gray, #000000cc)
-      cell(3, at, found, white, #000000cc)
+    if panelStyle == "Mobile" {
+      cell(1, at, found == "" ? trend : trend + " " + found, ink, #000000cc)
     } else {
-      cell(2, at, found, white, #000000cc)
+      cell(1, at, trend, ink, #000000cc)
+      if panelStyle == "Standard" {
+        if panelTiming {
+          cell(2, at, arrow(timing), timing > 0 ? colLong : timing < 0 ? colShort : gray, #000000cc)
+        }
+        if panelSignals {
+          cell(panelTiming ? 3 : 2, at, found, white, #000000cc)
+        }
+      } else {
+        cell(2, at, found, white, #000000cc)
+      }
     }
   }
   return shown ? at + 1 : at
@@ -671,16 +689,35 @@ fn verdictInk(a, b) {
   return a > 0 and b > 0 ? colLong : a < 0 and b < 0 ? colShort : gray
 }
 
+// The header: both verdicts; "*" on a view that has no room to say the rules are our own.
+fn leaning(a, b) {
+  return a > 0 and b > 0 ? "▲" : a < 0 and b < 0 ? "▼" : "—"
+}
+
 if showPanel and islast {
-  cell(0, 0, "Day " + verdict(s4h, s1h), verdictInk(s4h, s1h), #000000e6)
-  cell(1, 0, "Swing " + verdict(s1w, s1d), verdictInk(s1w, s1d), #000000e6)
-  at = 1
-  if panelStyle == "Full" {
-    cell(0, 1, "TF", gray, #000000cc)
-    cell(1, 1, "Trend", gray, #000000cc)
-    cell(2, 1, "Timing", gray, #000000cc)
-    cell(3, 1, "Signals", gray, #000000cc)
-    at = 2
+  standard = panelStyle == "Standard"
+  at = 0
+  if not standard or panelHeader {
+    if panelStyle == "Symbols" {
+      cell(0, 0, "D " + leaning(s4h, s1h) + " *", verdictInk(s4h, s1h), #000000e6)
+      cell(1, 0, "S " + leaning(s1w, s1d), verdictInk(s1w, s1d), #000000e6)
+    } else {
+      cell(0, 0, "Day " + verdict(s4h, s1h) + (standard ? "" : " *"), verdictInk(s4h, s1h), #000000e6)
+      cell(1, 0, "Swing " + verdict(s1w, s1d), verdictInk(s1w, s1d), #000000e6)
+    }
+    at = 1
+  }
+  sigCol = panelTiming ? 3 : 2
+  if standard and panelTitles {
+    cell(0, at, "TF", gray, #000000cc)
+    cell(1, at, "Trend", gray, #000000cc)
+    if panelTiming {
+      cell(2, at, "Timing", gray, #000000cc)
+    }
+    if panelSignals {
+      cell(sigCol, at, "Signals", gray, #000000cc)
+    }
+    at = at + 1
   }
   at = panelRow(at, row1w, "1w", s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w)
   at = panelRow(at, row1d, "1d", s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d)
@@ -690,15 +727,29 @@ if showPanel and islast {
   at = panelRow(at, row5m, "5m", s5, f5, t5, d5, da5, v5, va5, vf5)
   at = panelRow(at, rowA, tfA, sA, fA, tA, dA, daA, vA, vaA, vfA)
   at = panelRow(at, rowB, tfB, sB, fB, tB, dB, daB, vB, vaB, vfB)
-  if panelStyle == "Full" {
-    cell(0, at, "▲▼ wave/signal", gray, #000000cc)
-    cell(1, at, "price: flips there", gray, #000000cc)
-    cell(2, at, "● dot ◆ div", gray, #000000cc)
-    cell(3, at, "○◇ forming ★ strong", gray, #000000cc)
-    at = at + 1
+  if standard {
+    if panelAid {
+      cell(0, at, "▲▼ wave/signal", gray, #000000cc)
+      if panelFlip {
+        cell(1, at, "price: flips there", gray, #000000cc)
+      }
+      if panelTiming {
+        cell(2, at, "swing break", gray, #000000cc)
+      }
+      if panelSignals {
+        cell(sigCol, at, "● dot ◆ div ○◇ forming", gray, #000000cc)
+      }
+      at = at + 1
+    }
+    // The warning in the second column and the last: the first stays narrow.
+    last = (panelTiming ? 1 : 0) + (panelSignals ? 1 : 0) + 1
+    cell(1, at, "not tested for profit", gray, #000000cc)
+    if last > 1 {
+      cell(last, at, "own rules: big dots, stars, verdict", gray, #000000cc)
+    } else {
+      cell(1, at + 1, "own rules: big dots, stars, verdict", gray, #000000cc)
+    }
   }
-  cell(1, at, "not tested for profit", gray, #000000cc)
-  cell(panelStyle == "Full" ? 3 : 2, at, "own rules: big dots, stars, verdict", gray, #000000cc)
 }
 
 // ---------- spot against perpetual ----------
