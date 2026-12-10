@@ -31,7 +31,7 @@ pub use strategy::{Exit, Funding, Inner, Reason, Report, Settings, Size, Trade, 
 pub use syntax::At;
 
 /// The longest script, in bytes.
-pub const MAX_SOURCE: usize = 40_000;
+pub const MAX_SOURCE: usize = 64_000;
 pub const MAX_TOKENS: usize = 12_000;
 /// How deep brackets and blocks nest.
 pub const MAX_DEPTH: usize = 40;
@@ -63,7 +63,7 @@ pub const ALERT_STEPS: u64 = 5_000_000;
 const _: () = assert!(tradoor_core::studies::FORMULA_LINES.len() > MAX_PLOTS && tradoor_core::studies::FORMULA_FILLS.len() >= MAX_FILLS && tradoor_core::studies::FORMULA_MARKS.len() >= MAX_MARKS);
 pub const MAX_BACKGROUNDS: usize = 4;
 /// Variables, counting each use of a function's own.
-pub const MAX_VARS: usize = 1_000;
+pub const MAX_VARS: usize = 4_000;
 pub const MAX_FUNCTIONS: usize = 64;
 /// How large a script may grow once every function is written out where it is called.
 pub const MAX_NODES: usize = 60_000;
@@ -149,6 +149,10 @@ pub struct InputSpec {
     pub step: f64,
     /// A choice's texts.
     pub options: Vec<String>,
+    /// Where the settings show it, and what they say of it; empty where the script says nothing.
+    pub tab: String,
+    pub section: String,
+    pub hint: String,
     /// What it was run with.
     pub value: f64,
 }
@@ -354,6 +358,8 @@ pub struct Table {
     pub cells: Vec<Cell>,
     /// On the candles, from a script with a pane of its own.
     pub on_price: bool,
+    /// Its text: 0 small, 1 normal, 2 large; none where not said.
+    pub size: Option<u8>,
 }
 
 /// One `alert(…)` of the script: the mark it draws (in `Output::marks`, its
@@ -393,6 +399,8 @@ pub struct Output {
     pub frames: Vec<String>,
     /// Of those given, the ones whose bar due on the newest chart bar is not in them yet.
     pub late: Vec<String>,
+    /// The plots kept out of the legend, by their place.
+    pub quiet: Vec<usize>,
 }
 
 /// What a script offers and draws, read without running it: for its settings and the editor.

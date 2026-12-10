@@ -575,6 +575,10 @@ pub struct Program {
     pub table: (u8, u8),
     /// The table on the candles, from a script with a pane of its own.
     pub table_on_price: bool,
+    /// The table's text: 0 small, 1 normal, 2 large; none where not said.
+    pub table_size: Option<u8>,
+    /// The plots kept out of the legend, by their place.
+    pub quiet: Vec<usize>,
     /// `history(…)`: the newest chart bars it is worked out over, and the newest of each timeframe.
     pub history: Option<usize>,
     pub frame_history: Option<usize>,
@@ -654,9 +658,36 @@ struct Compiler<'a> {
 /// `given` are the inputs' values in the order they are written; missing ones take their default.
 pub fn compile(lines: &[Line], given: &[f64]) -> Result<Program, Error> {
     let mut c = Compiler { program: Program { table: (0, 2), ..Program::default() }, globals: Vec::new(), frames: Vec::new(), functions: Vec::new(), calling: Vec::new(), loops: 0, nodes: 0, level: 0, kept: 0, framed: false };
+    // The script's own functions of these names win, wherever they are written.
+    let own = |name: &str| lines.iter().any(|l| matches!(&l.stmt, Stmt::Fn { name: n, .. } if n == name));
+    let (own_tab, own_section) = (own("tab"), own("section"));
+    let (mut tab, mut section) = (String::new(), String::new());
     for line in lines {
         match &line.stmt {
-            Stmt::Input(input) => c.input(input, line.at, given)?,
+            Stmt::Input(input) => {
+                c.input(input, line.at, given)?;
+                if let Some(spec) = c.program.inputs.last_mut() {
+                    (spec.tab, spec.section) = (tab.clone(), section.clone());
+                    spec.hint = input.hint.clone().unwrap_or_default();
+                }
+            }
+            // `tab("…")` and `section("…")`: where the settings after them are shown.
+            Stmt::Do(node) => {
+                if let Expr::Call(name, args, named) = &node.expr
+                    && ((name == "tab" && !own_tab) || (name == "section" && !own_section))
+                {
+                    let ([title], []) = (args.as_slice(), named.as_slice()) else { return Err(Error::at(node.at, format!("{name}(\"Name\")"))) };
+                    let Expr::Text(title) = &title.expr else { return Err(Error::at(node.at, format!("{name}(\"Name\") takes a text in quotes"))) };
+                    if title.chars().count() > MAX_TITLE {
+                        return Err(Error::at(node.at, format!("a {name}'s name is {MAX_TITLE} characters at most")));
+                    }
+                    if name == "tab" {
+                        (tab, section) = (title.clone(), String::new());
+                    } else {
+                        section = title.clone();
+                    }
+                }
+            }
             Stmt::Pane(own) => c.program.own_pane = *own,
             Stmt::Table(down, across) => c.program.table = (*down, *across),
             Stmt::Fn { name, params, body } => {
@@ -989,7 +1020,7 @@ impl<'a> Compiler<'a> {
         }
         let given = given.get(self.program.inputs.len()).copied().filter(|v| v.is_finite());
         let label = input.label.clone().unwrap_or_else(|| input.name.clone());
-        let mut spec = InputSpec { name: input.name.clone(), label, kind: InputKind::Number, default: 0.0, min: None, max: None, step: 1.0, options: Vec::new(), value: 0.0 };
+        let mut spec = InputSpec { name: input.name.clone(), label, kind: InputKind::Number, default: 0.0, min: None, max: None, step: 1.0, options: Vec::new(), value: 0.0, tab: String::new(), section: String::new(), hint: String::new() };
         let bind = match &input.default {
             Given::Choice(first, options) => {
                 if options.len() < 2 || options.len() > MAX_CHOICES {
@@ -1346,6 +1377,10 @@ impl<'a> Compiler<'a> {
             return Ok(self.draw(node, name, args, named)?.into_iter().collect());
         }
         // Where the table stands, from a text: table("top right"), or a choice setting's.
+        // Read before the settings were (`compile`): here only checked to stand at the top.
+        if (name == "tab" || name == "section") && !self.functions.iter().any(|f| f.name == *name) {
+            return if top && self.frames.is_empty() { Ok(Vec::new()) } else { Err(Error::at(node.at, format!("{name}(…) goes at the top level, outside if, for, while and functions"))) };
+        }
         // `history(chart, timeframes)`: the newest bars the script is worked out over.
         if name == "history" && !self.functions.iter().any(|f| f.name == *name) {
             let wrong = || Error::at(node.at, "history(bars) or history(bars, timeframe bars), once at the top level: whole numbers from 1");
@@ -1371,10 +1406,19 @@ impl<'a> Compiler<'a> {
             };
             let mut on_price = false;
             for (n, value) in named {
-                let e = self.num(value, false)?;
-                match (n.as_str(), constant(&e)) {
-                    ("on_price", Some(v)) => on_price = truth(v),
-                    _ => return Err(Error::at(value.at, "table(…) takes on_price = true or false by name, and nothing else")),
+                let wrong = || Error::at(value.at, "table(…) takes on_price = true or false, and size = small, normal or large, by name");
+                match n.as_str() {
+                    "on_price" => {
+                        let e = self.num(value, false)?;
+                        on_price = truth(constant(&e).ok_or_else(wrong)?);
+                    }
+                    "size" => {
+                        let e = self.word(Some(value), &SIZES, 2.0)?;
+                        // `small`, `normal` and `large` as a label counts them, from 1.
+                        let v = constant(&e).filter(|v| (1.0..=3.0).contains(v)).ok_or_else(wrong)?;
+                        self.program.table_size = Some(v as u8 - 1);
+                    }
+                    _ => return Err(wrong()),
                 }
             }
             self.program.table_on_price = on_price;
@@ -1497,9 +1541,9 @@ impl<'a> Compiler<'a> {
         match name {
             "plot" | "histogram" | "hline" => {
                 let spec: &[&str] = match name {
-                    "plot" => &["value", "title", "color", "width", "style", "offset"],
+                    "plot" => &["value", "title", "color", "width", "style", "offset", "legend"],
                     "histogram" => &["value", "title", "color", "offset"],
-                    _ => &["value", "title", "color", "width", "style"],
+                    _ => &["value", "title", "color", "width", "style", "legend"],
                 };
                 let a = self.bind(node.at, name, spec, args, named)?;
                 let Some(value_node) = a[0] else { return Err(Error::at(node.at, shape(name, spec))) };
@@ -1530,6 +1574,22 @@ impl<'a> Compiler<'a> {
                         constant(&e).ok_or_else(|| Error::at(n.at, "a style is line, steps, dots, dashed or dotted, the same on every bar"))?
                     }
                 };
+                // `legend = false`: its value kept out of the pane's legend and off the scale.
+                let legend_at = match name {
+                    "plot" => Some(6),
+                    "hline" => Some(5),
+                    _ => None,
+                };
+                let quiet = match legend_at.and_then(|i| a[i]) {
+                    None => false,
+                    Some(n) => {
+                        let e = self.num(n, false)?;
+                        !truth(constant(&e).ok_or_else(|| Error::at(n.at, "legend = true or false, the same on every bar"))?)
+                    }
+                };
+                if quiet {
+                    self.program.quiet.push(self.program.plots.len());
+                }
                 let offset = self.fixed_num(offset_at.and_then(|i| a[i]), 0.0, -500.0..=500.0, "an offset")?.round() as i32;
                 let kind = match name {
                     "plot" => PlotKind::Line,

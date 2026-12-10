@@ -167,3 +167,13 @@ Deno.test('a session answers a tick as a fresh run does, two charts kept apart',
     assertEquals([kept.ok, kept.text, kept.values], [true, fresh.text, fresh.values], `tick ${k}`);
   }
 });
+
+Deno.test('a described setting carries its tab, section and hint', () => {
+  const src = new TextEncoder().encode('tab("A")\nsection("S")\ninput x = 1 "X" hint "why"\nplot(close, "C")');
+  const sp = x.fx_alloc(src.length);
+  new Uint8Array(x.memory.buffer, sp, src.length).set(src);
+  assertEquals((x as unknown as { fx_describe(s: number, l: number): number }).fx_describe(sp, src.length), 1);
+  const row = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.fx_text_ptr(), x.fx_text_len())).split('\n').find((r) => r.startsWith('input\t'))!;
+  x.fx_free(sp, src.length);
+  assertEquals(row.split('\t').slice(9), ['A', 'S', 'why']);
+});

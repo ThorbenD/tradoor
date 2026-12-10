@@ -339,3 +339,37 @@ fn a_scripts_own_history_function_still_works_and_history_says_what_it_takes() {
         assert!(describe(src).is_err(), "{src}");
     }
 }
+
+#[test]
+fn settings_carry_their_tab_section_and_hint() {
+    let src = "tab(\"A\")\nsection(\"S\")\ninput x = 1 \"X\" hint \"why\"\ninput y = true\ntab(\"B\")\ninput z = 2 min 0 max 9 \"Z\"\nsection(\"T\")\ninput w = #ffffff hint \"colour\" \"W\"\nplot(close, \"C\")";
+    let got: Vec<(String, String, String, String)> = describe(src).unwrap_or_else(|e| panic!("{e}")).inputs.into_iter().map(|i| (i.name, i.tab, i.section, i.hint)).collect();
+    let s = String::from;
+    assert_eq!(got, [(s("x"), s("A"), s("S"), s("why")), (s("y"), s("A"), s("S"), s("")), (s("z"), s("B"), s(""), s("")), (s("w"), s("B"), s("T"), s("colour"))]);
+}
+
+#[test]
+fn a_scripts_own_tab_and_section_still_work() {
+    let chart = made(MONDAY, HOUR, 3);
+    let out = run("section = 3\nplot(tab(section), \"x\")\nfn tab(a) {\n return a + 1\n}", &[], &chart.bars(), 2).unwrap();
+    assert_eq!(plotted(&out, "x"), [4.0; 3]);
+    for src in ["tab(close)", "if close > 0 {\n section(\"a\")\n}", "tab()"] {
+        assert!(describe(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn plots_and_hlines_may_stay_out_of_the_legend() {
+    let chart = made(MONDAY, HOUR, 3);
+    let out = run("plot(close, \"A\")\nplot(close, \"B\", legend = false)\nhline(1, \"C\", legend = false)\nhline(2, \"D\")", &[], &chart.bars(), 2).unwrap();
+    assert_eq!(out.quiet, [1, 2]);
+}
+
+#[test]
+fn a_table_takes_a_text_size() {
+    let chart = made(MONDAY, HOUR, 3);
+    let size = |first: &str| run(&format!("{first}\ncell(0, 0, \"x\")"), &[], &chart.bars(), 2).unwrap().table.expect("a table").size;
+    assert_eq!(size("table(\"top right\")"), None);
+    assert_eq!(size("table(\"top right\", size = small)"), Some(0));
+    assert_eq!(size("input s = \"large\" from \"small\", \"normal\", \"large\"\ntable(\"top right\", size = s, on_price = true)"), Some(2));
+}
