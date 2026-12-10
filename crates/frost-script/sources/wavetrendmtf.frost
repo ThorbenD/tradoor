@@ -1,0 +1,105 @@
+// WaveTrend MTF
+// A momentum oscillator for several timeframes. The wave is WaveTrend(hlc3, 9,
+// 12) with a 3-bar signal line, as in the open "Cipher B" family of scripts: how
+// far price has run from its average, scaled by how far it usually does. The
+// area is the Money Flow Index (14), a volume-weighted RSI, smoothed and centred
+// on zero. A dot marks the wave crossing its signal while the signal is past
+// 53 or -53. Written anew for tradoor.
+pane own
+title("WaveTrend MTF")
+
+input showWave = true "Wave"
+input showMfi = true "Money flow (MFI) area"
+input mfiFrom4h = false "MFI area from 4h candles"
+input showRibbon = false "MFI colour strip at the bottom"
+input showLong = true "Long dots"
+input showShort = true "Short dots"
+input showStrong = true "Larger dots when confirmed"
+input showPreview = true "Hollow dot while the bar forms"
+input colWave = #90c9f8 "Wave"
+input colShadow = #3067b5 "Wave area"
+input colSignal = #2e7bf6 "Signal"
+input colIn = #3abd67 "MFI above zero"
+input colOut = #c14a57 "MFI below zero"
+input colLong = #01e676 "Long"
+input colShort = #f23645 "Short"
+
+// ---------- the wave, the money flow and the dots ----------
+fn wave() {
+  esa = ema(hlc3, 9)
+  d = ema(abs(hlc3 - esa), 9)
+  wt = ema(d > 0 ? (hlc3 - esa) / (0.015 * d) : 0, 12)
+  return wt, sma(wt, 3), esa, d
+}
+
+fn mfiArea() {
+  return (ema(mfi(hlc3, 14), 5) - 50) * 1.75
+}
+
+// Our definition: a long dot is a strong one where RSI(14) is under 40 and the
+// MFI area, below zero, has turned up; a short one mirrored (over 60, above
+// zero, turned down).
+fn strongLong(r, area, before) {
+  return r < 40 and area < 0 and area > before
+}
+fn strongShort(r, area, before) {
+  return r > 60 and area > 0 and area < before
+}
+
+// 1 long, 2 strong long, -1 short, -2 strong short, 0 none.
+fn dotCode() {
+  wt, sig, esa, d = wave()
+  area = mfiArea()
+  r = rsi(close, 14)
+  up = crossover(wt, sig) and sig <= -53
+  down = crossunder(wt, sig) and sig >= 53
+  code = up ? (strongLong(r, area, area[1]) ? 2 : 1) : down ? (strongShort(r, area, area[1]) ? -2 : -1) : 0
+  return code, wt, sig, area
+}
+
+dot, wt, sig, area = dotCode()
+shownArea = area
+fourHour = timeframe(mfiFrom4h ? "4h" : "", mfiArea())
+if mfiFrom4h {
+  shownArea = fourHour
+}
+
+// ---------- the pane ----------
+plot(0, "Zero", color = na)
+plot(showWave ? wt : na, "WaveTrend", colWave, 2)
+plot(showWave ? sig : na, "Signal", colSignal, 1)
+fill("WaveTrend", "Zero", alpha(colShadow, 0.75))
+fill("WaveTrend", "Signal", alpha(colWave, 0.55))
+plot(showMfi ? max(shownArea, 0) : na, "MFI up", alpha(colIn, 0.9), 1)
+plot(showMfi ? min(shownArea, 0) : na, "MFI down", alpha(colOut, 0.9), 1)
+fill("MFI up", "Zero", alpha(colIn, 0.75))
+fill("MFI down", "Zero", alpha(colOut, 0.75))
+
+hline(0, "Mid", #8a8a8a80, 1, dashed)
+hline(53, "Short zone", #9598a1aa, 1, dotted)
+hline(60, "Short zone 2", #9598a177, 1, dotted)
+hline(-53, "Long zone", #9598a1aa, 1, dotted)
+hline(-60, "Long zone 2", #9598a177, 1, dotted)
+hline(45, "Upper line", #c3c3c3, 2)
+hline(-45, "Lower line", #c3c3c3, 2)
+hline(98, "Short rail", #a13b39, 2)
+hline(-98, "Long rail", #1e7169, 2)
+plot(showRibbon ? -110 : na, "MFI strip", shownArea >= 0 ? colIn : colOut, 5)
+
+// A dot is settled once its bar has closed; on the forming bar it is a hollow
+// preview. Alerts weigh closed bars alone, and never ask which bar is last.
+wanted = (dot > 0 and showLong) or (dot < 0 and showShort)
+strong = showStrong and abs(dot) == 2
+settled = wanted and not islast
+plot(settled and dot > 0 and not strong ? sig : na, "Long", colLong, 2.5, dots)
+plot(settled and dot < 0 and not strong ? sig : na, "Short", colShort, 2.5, dots)
+plot(settled and dot > 0 and strong ? sig : na, "Strong long", colLong, 5, dots)
+plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort, 5, dots)
+if islast and wanted and showPreview {
+  label(bar, sig, "○", textcolor = dot > 0 ? colLong : colShort, place = center, size = large, box = false)
+}
+
+alert(dot > 0 and showLong, "Long dot")
+alert(dot < 0 and showShort, "Short dot")
+alert(dot == 2 and showLong, "Strong long dot")
+alert(dot == -2 and showShort, "Strong short dot")

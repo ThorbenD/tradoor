@@ -505,3 +505,6 @@ mod frames_tests;
 
 #[cfg(test)]
 mod strategy_tests;
+
+#[cfg(test)]
+mod wavetrend_tests;
