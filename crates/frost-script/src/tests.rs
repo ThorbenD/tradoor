@@ -924,3 +924,12 @@ fn upcolor_and_downcolor_are_the_themes_own() {
     assert_eq!(out.plots.iter().find(|p| p.title == "Up").unwrap().color, Some(crate::compile::UPCOLOR));
     fails("upcolor = 1\nplot(close, \"C\")", 1, "");
 }
+
+#[test]
+fn a_function_gives_back_sixteen_values_at_most() {
+    let names = |n: usize| (0..n).map(|i| format!("v{i}")).collect::<Vec<_>>().join(", ");
+    let values = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+    let src = |n: usize| format!("fn f() {{\n  return {}\n}}\n{} = f()\nplot(v{})", values(n), names(n), n - 1);
+    assert!(check(&src(16)).is_ok(), "{:?}", check(&src(16)).err());
+    fails(&src(17), 2, "16 values at most");
+}

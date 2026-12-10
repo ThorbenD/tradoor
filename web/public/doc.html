@@ -287,7 +287,7 @@ fn band(x, width) {
 base = middle(26)
 upper, lower = band(base, atr(14))</code></pre>
     <ul>
-      <li><code>fn name(a, b) { … }</code> at the top level; <code>return</code> gives back a value, or several: <code>p, q = f(x)</code>. One that gives back nothing is called on a line of its own.</li>
+      <li><code>fn name(a, b) { … }</code> at the top level; <code>return</code> gives back a value, or several (16 at most): <code>p, q = f(x)</code>. One that gives back nothing is called on a line of its own.</li>
       <li>A function's names are its own. It reads the script's names, but setting one inside makes a new one of the function's: to change the script's, give the value back, or keep it in a list.</li>
       <li>Each call has its own <code>state</code> and its own memory for <code>ema()</code> and the rest, as Pine's do. A function may call others, but not itself. Plots, settings and the pane are not inside functions.</li>
     </ul>
