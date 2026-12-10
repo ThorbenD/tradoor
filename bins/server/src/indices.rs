@@ -4,9 +4,10 @@
 //!
 //! CoinGecko's free `/global` gives what every coin it follows is worth
 //! together and the share each of the ten largest holds, but moves only about
-//! every ten minutes. Its `/coins/markets` moves every minute: the 250 largest
-//! coins' worth, read beside it, carries CoinGecko's figures from one update to
-//! the next — each part moved as its own coins have since. Kept a row a minute
+//! every ten minutes, and in steps of a percent or two as it recounts the
+//! coins it follows. Its `/coins/markets` moves every minute: the 250 largest
+//! coins' worth, each part scaled by the median of what CoinGecko's figures
+//! were to it over the last day (`Scale`), so a recount moves no bar. Kept a row a minute
 //! (`market_cap`), it is drawn as candles of any length, from when the
 //! recording began, CoinGecko keeping its own history for paying subscribers;
 //! the year before it is read once from CoinMarketCap's and DefiLlama's free
@@ -76,6 +77,12 @@ const HISTORY_EVERY: u32 = 60;
 const MAX_BARS: i64 = 2000;
 /// Minutes of the coins' worth kept, to pair CoinGecko's next figures with the minute they are of.
 const RECENT: usize = 30;
+/// A pairing further from CoinGecko's time than this is no pairing.
+const PAIRED_WITHIN: i64 = 5 * MINUTE;
+/// A part moved more than this in a minute is a bad read, not the market.
+const STEP_AT_MOST: f64 = 0.05;
+/// Minutes in a row held back before a move that large is taken as real.
+const HELD_AT_MOST: u32 = 5;
 /// Answers kept in memory at most; past it they all go, to be asked again.
 const CACHED: usize = 512;
 /// Indices one `latest` request may name.
@@ -141,12 +148,15 @@ pub struct Indices {
     answers: std::sync::Mutex<HashMap<String, (u64, Bytes)>>,
 }
 
-/// CoinGecko's latest figures with the coins' worth then, and the last
-/// minutes' worth to pair its next ones with.
+/// The last minutes' worth to pair CoinGecko's next figures with, what its
+/// figures were to the coins' worth over the last day, and the last minute
+/// written, to hold back one out of line with it.
 #[derive(Default)]
 struct Caps {
-    anchor: Option<Anchor>,
     recent: VecDeque<(i64, Coins)>,
+    scale: Scale,
+    last: Option<(i64, Cap)>,
+    held: u32,
 }
 
 impl Indices {
@@ -236,8 +246,8 @@ impl Indices {
         Ok(())
     }
 
-    /// This minute's market cap: CoinGecko's figures, moved since they were
-    /// made as the coins have — or as they are, while the coins do not answer.
+    /// This minute's market cap: the coins' worth at the scale of CoinGecko's
+    /// figures — or its figures as they are, until they have been paired with the coins.
     async fn read_market_cap(&self) -> anyhow::Result<()> {
         let (global, list) = tokio::join!(self.text(GLOBAL), self.text(COINS));
         let global = global.ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()).and_then(|v| market_cap(&v["data"]));
@@ -252,17 +262,31 @@ impl Indices {
                 }
             }
             if let Some((at, cap)) = global {
-                if caps.anchor.is_none_or(|a| a.at != at) {
-                    // New figures, paired with the coins' worth nearest their time.
-                    if let Some(&(_, then)) = caps.recent.iter().min_by_key(|(m, _)| (m - at).abs()) {
-                        caps.anchor = Some(Anchor { at, cap, coins: then });
+                // New figures, paired with the coins' worth nearest their time.
+                if let Some(&(m, then)) = caps.recent.iter().min_by_key(|(m, _)| (m - at).abs()) {
+                    if (m - at).abs() <= PAIRED_WITHIN {
+                        caps.scale.add(at, &cap, &then);
                     }
                 }
             }
-            match (caps.anchor, coins) {
-                (Some(anchor), Some(c)) => (minute, anchor.now(&c)),
-                _ => global.ok_or_else(|| anyhow!("neither of CoinGecko's answers came"))?,
+            let (at, cap) = match (caps.scale.median(), coins) {
+                (Some(scale), Some(c)) => (minute, scale.of(&c)),
+                // Its figures as they are would step from the scaled ones: no minute rather than a step.
+                (Some(_), None) => bail!("CoinGecko's coins did not answer"),
+                (None, _) => global.ok_or_else(|| anyhow!("neither of CoinGecko's answers came"))?,
+            };
+            match caps.last {
+                Some((t, last)) if at - t <= 10 * MINUTE && caps.held < HELD_AT_MOST && out_of_line(&last, &cap) => {
+                    caps.held += 1;
+                    tracing::warn!(?last, ?cap, "a market cap minute out of line with the last: held back");
+                    return Ok(());
+                }
+                _ => {
+                    caps.held = 0;
+                    caps.last = Some((at, cap));
+                }
             }
+            (at, cap)
         };
         let stable = *self.stable.lock().await;
         let client = self.pool.get().await?;
@@ -476,37 +500,74 @@ struct Coins {
     top10: f64,
 }
 
+/// The list without Bitcoin, Ether or Tether is no list; a coin listed above
+/// Bitcoin's worth is a bad figure of CoinGecko's (one was, at hundreds of
+/// trillions, for four minutes) and is left out.
 fn coins_of(list: &Value) -> Option<Coins> {
     let list = list.as_array()?;
     let cap = |c: &Value| c["market_cap"].as_f64().filter(|v| *v > 0.0);
-    let of = |id: &str| list.iter().find(|c| c["id"] == id).and_then(cap).unwrap_or(0.0);
-    let mut caps: Vec<f64> = list.iter().filter_map(cap).collect();
+    let of = |id: &str| list.iter().find(|c| c["id"] == id).and_then(cap);
+    let (btc, eth, usdt) = (of("bitcoin")?, of("ethereum")?, of("tether")?);
+    let mut caps: Vec<f64> = list.iter().filter(|c| c["id"] == "bitcoin" || cap(c).is_some_and(|v| v < btc)).filter_map(cap).collect();
     caps.sort_by(|a, b| b.total_cmp(a));
-    let all: f64 = caps.iter().sum();
-    (all > 0.0).then(|| Coins { all, btc: of("bitcoin"), eth: of("ethereum"), usdt: of("tether"), top10: caps.iter().take(10).sum() })
+    Some(Coins { all: caps.iter().sum(), btc, eth, usdt, top10: caps.iter().take(10).sum() })
 }
 
-/// CoinGecko's figures as of `at`, and the coins' worth then.
-#[derive(Clone, Copy, Debug)]
-struct Anchor {
-    at: i64,
-    cap: Cap,
-    coins: Coins,
+/// What CoinGecko's figures were to the coins' worth at each of its updates
+/// of the last day. Each part of a minute is its coins' worth times the
+/// median of these: CoinGecko's level, without its steps — a recount it
+/// keeps for a few hours of the day moves no bar.
+#[derive(Default)]
+struct Scale {
+    ratios: VecDeque<(i64, Cap)>,
 }
 
-impl Anchor {
-    /// The figures now: each part moved as its coins have since — the whole
-    /// as the 250 have, Bitcoin as Bitcoin has.
-    fn now(&self, c: &Coins) -> Cap {
-        let moved = |figure: f64, then: f64, now: f64| if then > 0.0 && now > 0.0 { figure * now / then } else { figure };
-        Cap {
-            total: moved(self.cap.total, self.coins.all, c.all),
-            btc: moved(self.cap.btc, self.coins.btc, c.btc),
-            eth: moved(self.cap.eth, self.coins.eth, c.eth),
-            usdt: moved(self.cap.usdt, self.coins.usdt, c.usdt),
-            top10: moved(self.cap.top10, self.coins.top10, c.top10),
+impl Scale {
+    fn add(&mut self, at: i64, cap: &Cap, coins: &Coins) {
+        if self.ratios.back().is_some_and(|(t, _)| *t >= at) {
+            return;
+        }
+        let r = |figure: f64, worth: f64| if figure > 0.0 && worth > 0.0 { Some(figure / worth) } else { None };
+        let (Some(total), Some(btc), Some(eth), Some(usdt), Some(top10)) =
+            (r(cap.total, coins.all), r(cap.btc, coins.btc), r(cap.eth, coins.eth), r(cap.usdt, coins.usdt), r(cap.top10, coins.top10))
+        else {
+            return;
+        };
+        self.ratios.push_back((at, Cap { total, btc, eth, usdt, top10 }));
+        while self.ratios.front().is_some_and(|(t, _)| *t < at - DAY) {
+            self.ratios.pop_front();
         }
     }
+
+    fn median(&self) -> Option<Ratios> {
+        if self.ratios.is_empty() {
+            return None;
+        }
+        let of = |f: fn(&Cap) -> f64| {
+            let mut v: Vec<f64> = self.ratios.iter().map(|(_, c)| f(c)).collect();
+            v.sort_by(f64::total_cmp);
+            let n = v.len();
+            if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+        };
+        Some(Ratios(Cap { total: of(|c| c.total), btc: of(|c| c.btc), eth: of(|c| c.eth), usdt: of(|c| c.usdt), top10: of(|c| c.top10) }))
+    }
+}
+
+/// The median ratios: CoinGecko's figure for each part over its coins' worth.
+#[derive(Clone, Copy, Debug)]
+struct Ratios(Cap);
+
+impl Ratios {
+    fn of(&self, c: &Coins) -> Cap {
+        let r = self.0;
+        Cap { total: c.all * r.total, btc: c.btc * r.btc, eth: c.eth * r.eth, usdt: c.usdt * r.usdt, top10: c.top10 * r.top10 }
+    }
+}
+
+/// Whether a part moved further than a minute moves it.
+fn out_of_line(last: &Cap, now: &Cap) -> bool {
+    let far = |a: f64, b: f64| a > 0.0 && (b / a - 1.0).abs() > STEP_AT_MOST;
+    far(last.total, now.total) || far(last.btc, now.btc) || far(last.eth, now.eth) || far(last.usdt, now.usdt) || far(last.top10, now.top10)
 }
 
 /// A worth has no session to open: each bar opens where the one before
@@ -900,19 +961,41 @@ mod tests {
     }
 
     #[test]
-    fn the_coins_carry_coingecko_s_figures_between_its_updates() {
+    fn a_coin_listed_above_bitcoin_is_left_out() {
         let list: Value = serde_json::from_str(
-            r#"[{"id": "bitcoin", "market_cap": 1600.0}, {"id": "ethereum", "market_cap": 300.0}, {"id": "tether", "market_cap": 100.0}, {"id": "dust", "market_cap": null}]"#,
+            r#"[{"id": "bitcoin", "market_cap": 1600.0}, {"id": "ethereum", "market_cap": 300.0}, {"id": "tether", "market_cap": 100.0},
+                {"id": "dust", "market_cap": null}, {"id": "glitch", "market_cap": 235000000.0}]"#,
         )
         .unwrap();
-        let then = coins_of(&list).unwrap();
-        assert_eq!(then, Coins { all: 2000.0, btc: 1600.0, eth: 300.0, usdt: 100.0, top10: 2000.0 });
-        let anchor = Anchor { at: 0, cap: Cap { total: 2100.0, btc: 1590.0, eth: 310.0, usdt: 100.0, top10: 2050.0 }, coins: then };
-        // Bitcoin up 10%, the rest still.
-        let now = Coins { all: 2160.0, btc: 1760.0, ..then };
-        let cap = anchor.now(&now);
-        assert!((cap.total - 2268.0).abs() < 1e-9 && (cap.btc - 1749.0).abs() < 1e-9, "{cap:?}");
-        assert_eq!((cap.eth, cap.usdt), (310.0, 100.0), "the parts that did not move stay as CoinGecko had them");
+        assert_eq!(coins_of(&list), Some(Coins { all: 2000.0, btc: 1600.0, eth: 300.0, usdt: 100.0, top10: 2000.0 }));
+        let no_tether: Value = serde_json::from_str(r#"[{"id": "bitcoin", "market_cap": 1600.0}, {"id": "ethereum", "market_cap": 300.0}]"#).unwrap();
+        assert_eq!(coins_of(&no_tether), None, "a list missing a part is no list");
+    }
+
+    #[test]
+    fn coingecko_s_recounts_move_no_bar() {
+        let coins = Coins { all: 2000.0, btc: 1000.0, eth: 200.0, usdt: 100.0, top10: 1600.0 };
+        let figures = |total: f64, btc: f64| Cap { total, btc, eth: 200.0, usdt: 100.0, top10: 1600.0 };
+        let mut scale = Scale::default();
+        // Most of the day CoinGecko counts the whole at 0.97 of the coins; for a few hours at 0.99.
+        for (i, total) in [1940.0, 1940.0, 1980.0, 1940.0, 1980.0, 1940.0, 1940.0].into_iter().enumerate() {
+            scale.add(i as i64 * 10 * MINUTE, &figures(total, 1000.0), &coins);
+        }
+        let cap = scale.median().unwrap().of(&Coins { all: 2200.0, btc: 1100.0, ..coins });
+        assert!((cap.total - 2134.0).abs() < 1e-9 && (cap.btc - 1100.0).abs() < 1e-9, "{cap:?}");
+        // The same figures again are no new update; a day on, the first are let go.
+        scale.add(6 * 10 * MINUTE, &figures(2000.0, 1000.0), &coins);
+        assert_eq!(scale.ratios.len(), 7);
+        scale.add(DAY + 25 * MINUTE, &figures(1980.0, 1000.0), &coins);
+        assert_eq!(scale.ratios.len(), 5);
+    }
+
+    #[test]
+    fn a_minute_far_from_the_last_is_out_of_line() {
+        let last = Cap { total: 1750.0, btc: 968.0, eth: 180.0, usdt: 171.0, top10: 1500.0 };
+        assert!(!out_of_line(&last, &Cap { total: 1760.0, btc: 975.0, ..last }));
+        assert!(out_of_line(&last, &Cap { total: 237_553.0, ..last }));
+        assert!(out_of_line(&last, &Cap { btc: 11.0, ..last }));
     }
 
     #[test]

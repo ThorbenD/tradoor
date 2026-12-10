@@ -38,6 +38,12 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
 
   createEffect(() => {
     const q = { coin: coin(), window: props.panel.window, span: props.panel.span, rows: rows(), lev: props.panel.lev };
+    // An index (TOTAL, BTC.D, the VIX) is no coin anyone is liquidated in: Bitcoin's map is not its.
+    if (marketOf(props.panel).startsWith('index:')) {
+      setMap(null);
+      setError(tl('An index has no liquidations: choose a coin\'s market'));
+      return;
+    }
     let current = true;
     const load = async () => {
       try {

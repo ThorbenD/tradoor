@@ -660,7 +660,9 @@ class Slot {
 
   /** Open interest follows the chart's market, bars and the study's venues. */
   private syncOpenInterest(): void {
-    const ref = parseMarket(this.market);
+    const market = parseMarket(this.market);
+    // An index has neither: TOTAL or BTC.D read as a coin would draw Bitcoin's.
+    const ref = market?.venue === 'index' ? null : market;
     // A window's first bar moves as it widens and narrows: open interest keeps
     // to the first bar of the history behind it instead, and is not fetched again.
     const from = Number.isFinite(this.window) ? this.series?.cols.time : this.closed.time;
