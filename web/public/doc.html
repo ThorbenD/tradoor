@@ -90,6 +90,7 @@
       <li><a href="#flow">if, for and while</a></li>
       <li><a href="#lists">Lists</a></li>
       <li><a href="#functions">Functions of your own</a></li>
+      <li><a href="#timeframes">Other timeframes</a></li>
       <li><a href="#remember">Functions over bars</a></li>
       <li><a href="#math">Maths</a></li>
       <li><a href="#colours">Colours</a></li>
@@ -289,6 +290,27 @@ upper, lower = band(base, atr(14))</code></pre>
       <li>Each call has its own <code>state</code> and its own memory for <code>ema()</code> and the rest, as Pine's do. A function may call others, but not itself. Plots, settings and the pane are not inside functions.</li>
     </ul>
 
+    <h2 id="timeframes">Other timeframes</h2>
+    <p><code>timeframe("4h", f(…))</code> runs a function of yours on the chart's market at another timeframe: inside it <code>close</code>, <code>ema()</code>, <code>state</code>, <code>[n]</code> and <code>bar</code> count that timeframe's candles, loaded from the exchange.</p>
+<pre><code>pane own
+fn trend(len) {
+  return ema(close, len), time
+}
+daily, since = timeframe("1d", trend(50))
+now, _ = timeframe("1d", trend(50), forming = true)
+plot(close - daily, "Above the daily EMA")
+if islast {
+  line(barat(since), daily, bar, daily, on_price = true)
+}</code></pre>
+    <ul>
+      <li><b>Closed candles.</b> A bar of your chart reads the last candle of that timeframe that had closed by its own close, so nothing past ever changes. A candle due and not loaded yet reads <code>na</code>.</li>
+      <li><code>forming = true</code> lets the newest chart bar read the candle still running. Alerts never see it.</li>
+      <li>Shorter timeframes work too: the last one closed inside the chart's bar. Return the <code>time</code> of what happened to catch what came between two chart bars.</li>
+      <li>The timeframe is written out or a choice setting: <code>"15m"</code>, <code>"3h"</code>, <code>"1d"</code>, <code>"1w"</code>, <code>"1M"</code>; no seconds. The function is handed numbers and settings, not the chart's values, and sees its own names and the settings.</li>
+      <li>Inside it nothing draws, and no other market or timeframe is read. It gives back numbers; <code>barat(time)</code> turns a returned <code>time</code> into a place on your chart.</li>
+      <li>Alerts on such a script run while tradoor is open. The strategy tester does not run it yet.</li>
+    </ul>
+
     <h2 id="remember">Functions over bars</h2>
     <p>These remember the bars before: an average needs the last <i>length</i> values. So each one is worked out on <b>every</b> bar, which is why they go outside <code>if</code>, <code>for</code> and <code>while</code> — and why both sides of <code>c ? a : b</code> are always worked out. A length is from 1 to 5,000: a number, a setting, or maths on them such as <code>length * 2</code> or <code>round(length / 2)</code>, rounded to a whole number. It cannot be a variable.</p>
     <table>
@@ -387,6 +409,7 @@ if not isna(ph) {
       <tr><th>Write</th><th>Draws</th></tr>
       <tr><td><code>line(x1, y1, x2, y2, color, width, style, extend)</code></td><td>A straight line. <code>style</code>: <code>solid dashed dotted</code>. <code>extend</code>: <code>none left right both</code>, on past its points.</td></tr>
       <tr><td><code>label(x, y, text, color, textcolor, place, size, box)</code></td><td>A text at a point, in a box pointing at it. <code>place</code>: <code>above below left right center</code>; <code>size</code>: <code>tiny small normal large</code>; <code>box = false</code> draws the text alone. Its text may run over several lines.</td></tr>
+      <tr><td><code>on_price = true</code></td><td>For <code>line</code> and <code>label</code> in a script with a pane of its own: drawn on the candles, <code>y</code> a price. The candles' scale is not moved to take it in.</td></tr>
       <tr><td><code>box(x1, y1, x2, y2, color, border, width)</code></td><td>A rectangle, filled and outlined.</td></tr>
       <tr><td><code>delete(id)</code></td><td>Lets one go. <code>na</code>, or one already gone, is left alone.</td></tr>
       <tr><td><code>set_x1 set_y1 set_x2 set_y2</code> (id, v), <code>set_xy1 set_xy2</code> (id, x, y)</td><td>Moves one end. For a label, <code>set_x set_y set_xy</code>.</td></tr>
@@ -540,6 +563,7 @@ if islast {
       <tr><td>Table</td><td>4 columns, 16 rows</td></tr>
       <tr><td>A length (sma, ema, highest…)</td><td>5,000</td></tr>
       <tr><td>Looking back with x[n]</td><td>5,000 bars</td></tr>
+      <tr><td>Timeframes a script reads · calls of <code>timeframe(…)</code> · candles of one</td><td>8 · 64 · 5,000</td></tr>
       <tr><td>One loop</td><td>10,000 rounds</td></tr>
       <tr><td>All the work of one run over the chart</td><td>40 million steps</td></tr>
       <tr><td>Titles and names · mark text · a text in quotes · a text made</td><td>40 · 12 · 200 · 1,000 characters</td></tr>
