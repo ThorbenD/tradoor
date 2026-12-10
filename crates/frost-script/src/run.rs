@@ -752,7 +752,7 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
             return Err(Error::whole("another market is not used inside timeframe(…)"));
         }
         *steps = m.steps;
-        let (at, late) = frames::closed(bars.time, chart, interval, theirs.time, tf, frames.now);
+        let (at, late) = frames::rows(bars.time, chart, interval, theirs.time, tf, frames.now, call.forming && frames.forming);
         if late && !out.1.contains(&call.timeframe) {
             out.1.push(call.timeframe.clone());
         }

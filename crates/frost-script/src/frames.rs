@@ -7,13 +7,22 @@ use tradoor_core::ChartTimeframe;
 /// open) it reads, and whether the newest chart bar's is late: due, and not
 /// among them yet. A bar due and not given reads nothing, never the one before.
 /// `chart` is the chart's timeframe where known, else its bars are `interval` long.
-pub(crate) fn closed(time: &[f64], chart: Option<ChartTimeframe>, interval: f64, opens: &[f64], tf: ChartTimeframe, now: f64) -> (Vec<Option<usize>>, bool) {
+/// With `forming`, the newest chart bar reads the timeframe bar running at that moment.
+pub(crate) fn rows(time: &[f64], chart: Option<ChartTimeframe>, interval: f64, opens: &[f64], tf: ChartTimeframe, now: f64, forming: bool) -> (Vec<Option<usize>>, bool) {
     let mut late = false;
     let at = time
         .iter()
-        .map(|&t| {
+        .enumerate()
+        .map(|(i, &t)| {
             let end = chart.map_or(t + interval, |c| c.end(t as i64) as f64);
             let x = end.min(now);
+            if forming && i + 1 == time.len() {
+                // The one that holds the moment just before `x`.
+                let open = tf.align(x as i64 - 1) as f64;
+                let j = opens.iter().rposition(|&o| o == open);
+                late = j.is_none() && !opens.is_empty();
+                return j;
+            }
             let j = opens.partition_point(|&o| tf.end(o as i64) as f64 <= x).checked_sub(1);
             // The newest given, and a later one has closed since: not here yet.
             late = j.is_some_and(|j| j + 1 == opens.len() && (opens[j] as i64) < tf.align(tf.align(x as i64) - 1));
