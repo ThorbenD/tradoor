@@ -209,6 +209,9 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     }
     if let Some(table) = &out.table {
         row(&mut t, if table.on_price { "price-table" } else { "table" }, &[&table.down, &table.across]);
+        if let Some(size) = table.size {
+            row(&mut t, "table-size", &[&size]);
+        }
         for c in &table.cells {
             row(&mut t, "cell", &[&c.col, &c.row, &c.color, &c.background, &multiline(&c.text)]);
         }
@@ -218,6 +221,9 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     }
     if let Some((height, gap)) = out.overlay {
         row(&mut t, "overlay", &[&(height.round() as u32), &(gap.round() as u32)]);
+    }
+    for q in &out.quiet {
+        row(&mut t, "quiet", &[q]);
     }
     for w in &out.wanted {
         row(&mut t, "want", &[&clean(w)]);
@@ -487,7 +493,7 @@ pub unsafe extern "C" fn fx_describe(src: *const u8, src_len: usize) -> u32 {
             let opt = |v: Option<f64>| v.map_or(String::new(), num);
             for i in &d.inputs {
                 let options: Vec<String> = i.options.iter().map(|o| clean(o)).collect();
-                row(&mut t, "input", &[&i.name, &num(i.default), &opt(i.min), &opt(i.max), &num(i.step), &clean(&i.label), &input_kind(i.kind), &options.join("\u{1f}")]);
+                row(&mut t, "input", &[&i.name, &num(i.default), &opt(i.min), &opt(i.max), &num(i.step), &clean(&i.label), &input_kind(i.kind), &options.join("\u{1f}"), &clean(&i.tab), &clean(&i.section), &clean(&i.hint)]);
             }
             for (title, k, color) in &d.plots {
                 row(&mut t, "plot", &[&kind(*k), &colour(*color), &clean(title)]);

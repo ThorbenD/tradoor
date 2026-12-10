@@ -430,7 +430,7 @@ fn every_limit_holds() {
     let deep_blocks = format!("{}x = 1{}", "if close > 0 {\n".repeat(200), "\n}".repeat(200));
     assert!(check(&deep_blocks).unwrap_err().message.contains("nested more than"));
     // Too long, too many words.
-    assert!(check(&"x = 1\n".repeat(7_000)).unwrap_err().message.contains("characters at most"));
+    assert!(check(&"x = 1\n".repeat(MAX_SOURCE / 6 + 10)).unwrap_err().message.contains("characters at most"));
     // A loop past its rounds, and loops that together ask too much.
     fails("for i = 1 to 50000 {\n  x = i\n}", 1, "10000 times at most");
     fails("i = 0\nwhile true {\n  i = i + 1\n}", 2, "10000 times at most");

@@ -201,6 +201,10 @@ export interface FormulaInput {
   step: number;
   kind: FormulaInputKind;
   options: string[];
+  /** Where the settings show it and what they say of it; empty where the script says nothing. */
+  tab: string;
+  section: string;
+  hint: string;
 }
 
 /** A formula checked (crates/frost-script): what it offers and draws, or its first mistake, by line and column. */

@@ -181,6 +181,8 @@ input start = date(2024, 1, 1) "Range start"</code></pre>
       <li>A setting is the same on every bar: use it anywhere a number goes, and as a length. Up to 32, at the top level.</li>
     </ul>
 
+    <p><code>input x = 1 "Label" hint "What it does"</code> adds an explanation beside the setting. <code>tab("Panel")</code> and <code>section("Rows")</code>, at the top level, put the settings after them under a sub-tab and a folding heading.</p>
+
     <h2 id="variables">Variables and state</h2>
 <pre><code>range = high - low                 <span class="c">// set on every bar</span>
 state count = 0                    <span class="c">// starts at 0 the first time…</span>
@@ -397,6 +399,8 @@ if islast {
     </table>
     <div class="note">A colour as solid as can be is shaded lightly in <code>fill</code> and <code>background</code>, so the candles show through; give one an opacity of its own with <code>alpha()</code>. <code>plot(x, "X", color = na)</code> keeps a line's values, for a fill, without drawing it. Up to 64 lines, 16 fills, 16 marks and 4 backgrounds.</div>
 
+    <p><code>plot(…, legend = false)</code> and <code>hline(…, legend = false)</code> keep a value out of the pane's legend and off the price scale. <code>table(place, size = small)</code> sets the table's text: <code>small normal large</code>.</p>
+
     <h2 id="shapes">Lines, labels and boxes</h2>
 <pre><code>state last = na
 ph = pivothigh(5, 5)
@@ -554,10 +558,10 @@ if islast {
     <p>Every script ends, and quickly. One that asks for more than these stops with a message saying where.</p>
     <table>
       <tr><th>Limit</th><th>At most</th></tr>
-      <tr><td>Length of a script</td><td>40,000 characters, 12,000 words and signs</td></tr>
+      <tr><td>Length of a script</td><td>64,000 characters, 12,000 words and signs</td></tr>
       <tr><td>Brackets and blocks inside each other</td><td>40 deep</td></tr>
       <tr><td>Settings · a choice's options</td><td>200 · 16</td></tr>
-      <tr><td>Variables, counting each function call's own</td><td>1,000</td></tr>
+      <tr><td>Variables, counting each function call's own</td><td>4,000</td></tr>
       <tr><td>Functions · lists · a list's values</td><td>64 · 32 · 5,000</td></tr>
       <tr><td>Lines, histograms and levels · fills · marks · backgrounds</td><td>64 · 16 · 16 · 4</td></tr>
       <tr><td>Alerts, each counted as a mark · steps an alert's run takes on the server at a close</td><td>8 · 5 million</td></tr>

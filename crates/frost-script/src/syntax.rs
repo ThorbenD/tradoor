@@ -259,6 +259,8 @@ pub struct Input {
     pub max: Option<f64>,
     pub step: Option<f64>,
     pub label: Option<String>,
+    /// `hint "…"`: what the settings say of it.
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -444,7 +446,7 @@ impl Parser {
         } else {
             Default::Value(self.unary()?)
         };
-        let mut input = Input { name, default, min: None, max: None, step: None, label: None };
+        let mut input = Input { name, default, min: None, max: None, step: None, label: None, hint: None };
         loop {
             if self.take_word("min") {
                 input.min = Some(self.signed()?);
@@ -452,6 +454,9 @@ impl Parser {
                 input.max = Some(self.signed()?);
             } else if self.take_word("step") {
                 input.step = Some(self.signed()?);
+            } else if self.take_word("hint") {
+                let Tok::Text(t) = self.bump() else { return Err(Error::at(self.was(), "hint \"what it does\"")) };
+                input.hint = Some(t);
             } else if let Tok::Text(t) = self.peek().clone() {
                 self.i += 1;
                 input.label = Some(t);

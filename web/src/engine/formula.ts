@@ -229,7 +229,7 @@ export function describeFormula(x: Exports, src: string): FormulaDescription {
     else if (f[0] === 'input') {
       const num = (s?: string) => (s === undefined || s === '' ? undefined : Number(s));
       const kind = (kinds.has(f[7] ?? '') ? f[7] : 'number') as FormulaInput['kind'];
-      const input: FormulaInput = { name: f[1]!, default: Number(f[2]), min: num(f[3]), max: num(f[4]), step: Number(f[5]) || 1, label: f[6] ?? f[1]!, kind, options: f[8] ? f[8].split('\x1f') : [] };
+      const input: FormulaInput = { name: f[1]!, default: Number(f[2]), min: num(f[3]), max: num(f[4]), step: Number(f[5]) || 1, label: f[6] ?? f[1]!, kind, options: f[8] ? f[8].split('\x1f') : [], tab: f[9] ?? '', section: f[10] ?? '', hint: f[11] ?? '' };
       d.inputs.push(input);
     } else if (f[0] === 'plot') d.plots.push({ kind: f[1]!, color: f[2] === '-' || f[2] === undefined ? null : Number(f[2]), title: f[3] ?? '' });
     else if (f[0] === 'mark') d.marks.push(f[1] ?? '');
