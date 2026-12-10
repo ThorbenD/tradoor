@@ -245,3 +245,12 @@ fn a_backtest_and_a_server_alert_refuse_timeframes() {
     let e = run_alerts(src, &[], &bars, 2, ALERT_STEPS).expect_err("refused");
     assert!(e.message.contains("timeframe(…) runs in the page only"), "{e}");
 }
+
+#[test]
+fn on_price_marks_lines_and_labels() {
+    let chart = made(MONDAY, HOUR, 3);
+    let src = "pane own\nif islast {\n line(0, 1, 1, 2, on_price = true)\n label(1, 2, \"a\", on_price = true)\n line(0, 1, 1, 2)\n label(1, 2, \"b\")\n}";
+    let out = run(src, &[], &chart.bars(), 2).unwrap();
+    assert_eq!(out.lines.iter().map(|l| l.on_price).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(out.labels.iter().map(|l| l.on_price).collect::<Vec<_>>(), [true, false]);
+}

@@ -194,11 +194,11 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
         values.extend(b.iter().map(|c| f64::from(*c)));
     }
     for l in &out.lines {
-        row(&mut t, "line", &[&l.color, &tenths(l.width), &l.style, &l.extend]);
+        row(&mut t, if l.on_price { "price-line" } else { "line" }, &[&l.color, &tenths(l.width), &l.style, &l.extend]);
         values.extend([l.x1, l.y1, l.x2, l.y2]);
     }
     for l in &out.labels {
-        row(&mut t, "label", &[&l.color, &l.text_color, &l.place, &l.size, &u8::from(l.plain), &multiline(&l.text)]);
+        row(&mut t, if l.on_price { "price-label" } else { "label" }, &[&l.color, &l.text_color, &l.place, &l.size, &u8::from(l.plain), &multiline(&l.text)]);
         values.extend([l.x, l.y]);
     }
     for b in &out.boxes {

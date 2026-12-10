@@ -297,6 +297,8 @@ pub struct LineArt {
     pub style: u8,
     /// 0 its own length, 1 on to the left, 2 to the right, 3 both ways.
     pub extend: u8,
+    /// Drawn on the candles, `y` a price, from a script with a pane of its own.
+    pub on_price: bool,
 }
 
 /// A text at a point.
@@ -315,6 +317,8 @@ pub struct LabelArt {
     pub size: u8,
     /// Text alone, no box.
     pub plain: bool,
+    /// As `LineArt`'s.
+    pub on_price: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

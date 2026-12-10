@@ -2179,7 +2179,7 @@ impl<'a> Compiler<'a> {
         let at = node.at;
         let op = match name {
             "line" => {
-                let spec = ["x1", "y1", "x2", "y2", "color", "width", "style", "extend"];
+                let spec = ["x1", "y1", "x2", "y2", "color", "width", "style", "extend", "on_price"];
                 let a = self.bind(at, name, &spec, args, named)?;
                 if a[..4].iter().any(Option::is_none) {
                     return Err(Error::at(at, shape(name, &spec)));
@@ -2192,10 +2192,11 @@ impl<'a> Compiler<'a> {
                 v.push(self.opt_num(a[5], 1.0)?);
                 v.push(self.word(a[6], &LINE_STYLES, 0.0)?);
                 v.push(self.word(a[7], &EXTENDS, 0.0)?);
+                v.push(self.word(a[8], &YES_NO, 0.0)?);
                 return Ok(Any::N(Ex::Shape(ShapeOp::Line, v, None, at)));
             }
             "label" => {
-                let spec = ["x", "y", "text", "color", "textcolor", "place", "size", "box"];
+                let spec = ["x", "y", "text", "color", "textcolor", "place", "size", "box", "on_price"];
                 let a = self.bind(at, name, &spec, args, named)?;
                 let (Some(x), Some(y)) = (a[0], a[1]) else { return Err(Error::at(at, shape(name, &spec))) };
                 let mut v = vec![self.num(x, false)?, self.num(y, false)?];
@@ -2208,6 +2209,7 @@ impl<'a> Compiler<'a> {
                 v.push(self.word(a[5], &PLACES, 0.0)?);
                 v.push(self.word(a[6], &SIZES, 1.0)?);
                 v.push(self.word(a[7], &YES_NO, 1.0)?);
+                v.push(self.word(a[8], &YES_NO, 0.0)?);
                 return Ok(Any::N(Ex::Shape(ShapeOp::Label, v, Some(Box::new(text)), at)));
             }
             "box" => {

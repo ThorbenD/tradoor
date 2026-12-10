@@ -1225,13 +1225,13 @@ impl Chart {
                     let Some(c) = take(n) else { return };
                     art.bar_colors = colours(c);
                 }
-                ["line", color, width, style, extend] => {
+                [head @ ("line" | "price-line"), color, width, style, extend] => {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
-                    art.lines.push(ArtLine { x1, y1, x2, y2, color: int(color), width: int(width) as f32 / 10.0, style: small(style), extend: small(extend) });
+                    art.lines.push(ArtLine { x1, y1, x2, y2, color: int(color), width: int(width) as f32 / 10.0, style: small(style), extend: small(extend), on_price: *head == "price-line" });
                 }
-                ["label", color, text_color, place, size, plain, words] => {
+                [head @ ("label" | "price-label"), color, text_color, place, size, plain, words] => {
                     let Some(&[x, y]) = take(2) else { return };
-                    art.labels.push(ArtLabel { x, y, text: text(words), color: int(color), text_color: int(text_color), place: small(place), size: small(size), plain: *plain == "1" });
+                    art.labels.push(ArtLabel { x, y, text: text(words), color: int(color), text_color: int(text_color), place: small(place), size: small(size), plain: *plain == "1", on_price: *head == "price-label" });
                 }
                 ["box", fill, border, width] => {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
@@ -2553,12 +2553,16 @@ impl Chart {
     }
 
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
-    fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt) {
+    /// `on_price` picks the lines and labels for the candles (`true`, and nothing else with them) or
+    /// those for its own pane (`false`); `None` draws all of it.
+    fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt, on_price: Option<bool>) {
+        let here = |mine: bool| on_price.is_none_or(|p| p == mine);
+        let candles_only = on_price == Some(true);
         let t = &self.theme;
         let x = |l: f64| self.time.x(l) as f32;
         let y = |p: f64| pane.scale.y(p) as f32;
         let newest = self.candles.len() as f64 - 1.0;
-        for b in &art.boxes {
+        for b in art.boxes.iter().filter(|_| !candles_only) {
             let (x0, x1, y0, y1) = (x(b.x1).min(x(b.x2)), x(b.x1).max(x(b.x2)), y(b.y1).min(y(b.y2)), y(b.y1).max(y(b.y2)));
             if b.fill != 0 {
                 f.rect(x0, y0, x1 - x0, y1 - y0, Color::rgba(b.fill));
@@ -2567,7 +2571,7 @@ impl Chart {
                 f.stroke_rect(x0, y0, x1 - x0, y1 - y0, b.width, Color::rgba(b.border));
             }
         }
-        for l in &art.lines {
+        for l in art.lines.iter().filter(|l| here(l.on_price)) {
             if l.color == 0 {
                 continue;
             }
@@ -2591,7 +2595,7 @@ impl Chart {
                 _ => f.line(a.0, a.1, b.0, b.1, l.width, color),
             }
         }
-        for l in &art.labels {
+        for l in art.labels.iter().filter(|l| here(l.on_price)) {
             let size = t.font_px * [0.8, 0.9, 1.0, 1.25][usize::from(l.size.min(3))];
             let lines: Vec<&str> = l.text.split('\n').collect();
             let widest = lines.iter().map(|s| s.chars().count()).max().unwrap_or(0) as f32;
@@ -2640,7 +2644,7 @@ impl Chart {
                 f.text(left + w / 2.0, top + pad_y + leading * (k as f32 + 0.5), (*line).to_string(), ink, Align::Center, Baseline::Middle, size, None, Some(pane.plot));
             }
         }
-        if let (Some((down, across)), false) = (art.table, art.cells.is_empty()) {
+        if let (Some((down, across)), false, false) = (art.table, art.cells.is_empty(), candles_only) {
             let size = t.font_px - 1.0;
             let cols = art.cells.iter().map(|c| usize::from(c.col) + 1).max().unwrap_or(0);
             let rows = art.cells.iter().map(|c| usize::from(c.row) + 1).max().unwrap_or(0);
@@ -3031,7 +3035,14 @@ impl Chart {
                 }
             }
             if let Some(art) = study.art.as_ref() {
-                self.paint_art(f, &pane, art);
+                // In a pane of its own, what it puts on the candles is left for them, below.
+                self.paint_art(f, &pane, art, (pane.group != Group::Price).then_some(false));
+            }
+        }
+        for (_, study) in self.visible_studies() {
+            if let Some(art) = study.art.as_ref().filter(|_| study.group != Group::Price) {
+                f.clip(Some(price.plot));
+                self.paint_art(f, &price, art, Some(true));
             }
         }
 
@@ -6029,6 +6040,70 @@ mod tests {
         assert_eq!(c.formulas[1].stats, vec![("Error", "line 3: ema(value, length)".to_string())]);
         c.keep_formulas("fx-bad");
         assert!(c.formulas.iter().all(|s| s.id != "fx-abc:14"));
+    }
+
+    /// A line the script's pane draws on the candles, between the last twenty bars at `price`.
+    fn price_line(c: &mut Chart, pane: &str, price: f64) -> Color {
+        let (n, ink) = (c.candles().len() as f64, 0x12ab_34ff_u32);
+        c.set_formula("fx-p", "P", &format!("pane\t{pane}\nprice-line\t{ink}\t20\t0\t0\n"), &[n - 20.0, price, n - 2.0, price], false);
+        Color::rgba(ink)
+    }
+
+    /// The heights of the vertices painted in exactly `color`.
+    fn heights(frame: &Frame, color: Color) -> Vec<f32> {
+        frame.colors.chunks(4).zip(frame.positions.chunks(2)).filter(|(c, _)| **c == [color.r, color.g, color.b, color.a]).map(|(_, p)| p[1]).collect()
+    }
+
+    #[test]
+    fn a_scripts_price_line_is_drawn_in_the_candle_pane() {
+        let mut c = chart();
+        let price = c.candles()[490].close;
+        let ink = price_line(&mut c, "1", price);
+        let ys = heights(c.render(1_800_000_000_000), ink);
+        let (pane, own) = (c.panes[0], *c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its own pane"));
+        let y = pane.scale.y(price) as f32;
+        assert!(!ys.is_empty() && ys.iter().all(|v| (v - y).abs() < 3.0), "at its price on the candles: {y} {ys:?}");
+        assert!(ys.iter().all(|v| *v < own.plot.y), "none in the script's pane");
+        let labelled = format!("pane\t1\nprice-label\t{0}\t0\t0\t1\t0\tBull div\n", 0x12ab_34ff_u32);
+        c.set_formula("fx-p", "P", &labelled, &[490.0, price], false);
+        let frame = c.render(1_800_000_000_000);
+        let said = frame.texts.iter().find(|t| t.text == "Bull div").expect("its label");
+        assert!(said.y < own.plot.y, "on the candles too");
+    }
+
+    #[test]
+    fn a_price_line_leaves_the_price_scale_alone() {
+        let mut c = chart();
+        let high = c.candles().iter().fold(0.0_f64, |m, k| m.max(k.high));
+        // The script's pane is there both times, so the candle pane is the same size.
+        price_line(&mut c, "1", high);
+        c.render(1_800_000_000_000);
+        let before = c.panes[0].scale.y(high);
+        price_line(&mut c, "1", high * 10.0);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.panes[0].scale.y(high), before);
+    }
+
+    #[test]
+    fn a_hidden_script_draws_no_price_line() {
+        let mut c = chart();
+        let price = c.candles()[490].close;
+        let ink = price_line(&mut c, "1", price);
+        assert!(painted(c.render(1_800_000_000_000), ink) > 0);
+        c.set_hidden("fx-p");
+        assert_eq!(painted(c.render(1_800_000_000_000), ink), 0);
+    }
+
+    #[test]
+    fn without_a_pane_of_its_own_on_price_changes_nothing() {
+        let mut c = chart();
+        let price = c.candles()[490].close;
+        let ink = price_line(&mut c, "0", price);
+        let on_price = painted(c.render(1_800_000_000_000), ink);
+        let n = c.candles().len() as f64;
+        c.set_formula("fx-p", "P", &format!("pane\t0\nline\t{}\t20\t0\t0\n", 0x12ab_34ff_u32), &[n - 20.0, price, n - 2.0, price], false);
+        assert_eq!(painted(c.render(1_800_000_000_000), ink), on_price, "drawn once, as any line of its");
+        assert!(on_price > 0);
     }
 
     #[test]
