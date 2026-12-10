@@ -36,7 +36,7 @@ fn colour(v: f64) -> u32 {
 }
 
 /// The simple average, as the chart's: a running sum, worked out afresh every `len` bars so it does not drift.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Sma {
     len: usize,
     window: VecDeque<f64>,
@@ -78,7 +78,7 @@ impl Sma {
 }
 
 /// Exponential smoothing seeded with the simple average of the first `len` values: EMA and Wilder's RMA.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Smooth {
     len: usize,
     alpha: f64,
@@ -118,7 +118,7 @@ impl Smooth {
 }
 
 /// The last `len` values in a row with a value.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Window {
     len: usize,
     values: VecDeque<f64>,
@@ -153,7 +153,7 @@ impl Window {
 }
 
 /// The last `len` values, a missing one kept as missing: what `x[n]`-like functions read.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Past {
     len: usize,
     values: VecDeque<f64>,
@@ -172,7 +172,7 @@ impl Past {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Wma(Window);
 
 impl Wma {
@@ -181,7 +181,7 @@ impl Wma {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum State {
     Sma(Sma),
     Smooth(Smooth),
@@ -546,7 +546,7 @@ fn extreme(w: &mut Window, a: f64, max: bool) -> (f64, u64) {
 }
 
 /// The shapes a script keeps: each a serial number, the oldest let go past its kind's limit.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Shapes {
     lines: VecDeque<(u64, LineArt)>,
     labels: VecDeque<(u64, LabelArt)>,
@@ -577,7 +577,7 @@ enum Flow {
     Return,
 }
 
-struct Machine<'a> {
+pub(crate) struct Machine<'a> {
     bars: &'a Bars<'a>,
     n: usize,
     i: usize,
@@ -634,7 +634,8 @@ pub fn run(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64) 
 }
 
 /// What a `timeframe(…)` call gave on each of its bars, and which of them each chart bar reads.
-struct Read {
+#[derive(Clone)]
+pub(crate) struct Read {
     values: Vec<Vec<f64>>,
     at: Vec<Option<usize>>,
 }
@@ -679,7 +680,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The script's lines run on bar `i`, and what it keeps of it kept.
-    fn bar(&mut self, p: &Program, i: usize) -> Result<(), Error> {
+    pub(crate) fn bar(&mut self, p: &Program, i: usize) -> Result<(), Error> {
         let bars = self.bars;
         self.i = i;
         if let Some(b) = &mut self.broker {
@@ -717,7 +718,7 @@ impl<'a> Machine<'a> {
 
 /// Each `timeframe(…)` call run over its bars, once, before the chart's: its function sees
 /// nothing of the chart, so its values stand whichever bar asks. The steps taken count on.
-fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64, steps: &mut u64, out: &mut (Vec<String>, Vec<String>)) -> Result<Vec<Read>, Error> {
+pub(crate) fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u64, steps: &mut u64, out: &mut (Vec<String>, Vec<String>)) -> Result<Vec<Read>, Error> {
     let chart = ChartTimeframe::parse(frames.chart);
     let interval = interval_of(bars);
     let mut done = Vec::with_capacity(p.frames.len());
@@ -782,18 +783,86 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
 /// Run as a strategy: its orders filled by `broker` as the bars go by.
 pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: u8, broker: Option<Broker<'a>>, limit: u64) -> Result<(Output, Option<Report>), Error> {
     let limit = limit.min(MAX_STEPS);
-    let n = bars.len();
     let mut steps = 0;
     let mut asked = (Vec::new(), Vec::new());
     let read = read_frames(p, bars, frames, decimals, limit, &mut steps, &mut asked)?;
-    let mut m = Machine::new(p, bars, decimals, interval_of(bars), broker, limit);
-    m.steps = steps;
-    m.frames = read;
-    // A strategy is filled over every bar, whatever history the script asks for.
-    m.from = if m.broker.is_some() { 0 } else { n.saturating_sub(p.history.unwrap_or(usize::MAX)) };
-    for i in m.from..n {
+    let mut m = Machine::ready(p, bars, decimals, broker, limit, read, steps);
+    for i in m.from..m.n {
         m.bar(p, i)?;
     }
+    Ok(finish(m, p, asked))
+}
+
+impl<'a> Machine<'a> {
+    /// The first bar it is to be run over.
+    pub(crate) fn from(&self) -> usize {
+        self.from
+    }
+
+    /// Ready for the chart's first bar: its timeframes read, the steps they took counted.
+    pub(crate) fn ready(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Option<Broker<'a>>, limit: u64, read: Vec<Read>, steps: u64) -> Self {
+        let n = bars.len();
+        let mut m = Machine::new(p, bars, decimals, interval_of(bars), broker, limit);
+        m.steps = steps;
+        m.frames = read;
+        // A strategy is filled over every bar, whatever history the script asks for.
+        m.from = if m.broker.is_some() { 0 } else { n.saturating_sub(p.history.unwrap_or(usize::MAX)) };
+        m
+    }
+
+    /// A copy of where it stands, to go on over `bars`: the same bars as far as it has run.
+    /// Every field named, so that one added is not forgotten. A backtest is never copied.
+    pub(crate) fn copy_onto<'b>(&self, bars: &'b Bars<'b>) -> Machine<'b> {
+        let Machine { bars: _, n, i, decimals, interval, nums, texts, started, started_texts, past, states, steps, limit, alerts, plots, plot_colors, candles, candle_paint, marks, backgrounds, bar_colors, lists, shapes, cells, empty, broker: _, signals, wanted, read, frames, from } = self;
+        Machine {
+            bars,
+            n: *n,
+            i: *i,
+            decimals: *decimals,
+            interval: *interval,
+            nums: nums.clone(),
+            texts: texts.clone(),
+            started: started.clone(),
+            started_texts: started_texts.clone(),
+            past: past.clone(),
+            states: states.clone(),
+            steps: *steps,
+            limit: *limit,
+            alerts: alerts.clone(),
+            plots: plots.clone(),
+            plot_colors: plot_colors.clone(),
+            candles: candles.clone(),
+            candle_paint: candle_paint.clone(),
+            marks: marks.clone(),
+            backgrounds: backgrounds.clone(),
+            bar_colors: bar_colors.clone(),
+            lists: lists.clone(),
+            shapes: shapes.clone(),
+            cells: cells.clone(),
+            empty: empty.clone(),
+            broker: None,
+            signals: *signals,
+            wanted: wanted.clone(),
+            read: read.clone(),
+            frames: frames.clone(),
+            from: *from,
+        }
+    }
+
+    /// About how many bytes it holds: what grows with the bars and the windows.
+    pub(crate) fn bytes(&self) -> usize {
+        let per_bar = self.plots.len() * 8 + self.plot_colors.iter().flatten().count() * 4 + self.marks.len() + self.backgrounds.len() * 4 + if self.candles.is_some() { 44 } else { 0 } + if self.bar_colors.is_some() { 4 } else { 0 };
+        let kept: usize = self.past.iter().map(|p| p.len() * 8).sum::<usize>() + self.lists.iter().map(|l| l.len() * 8).sum::<usize>();
+        let frames: usize = self.frames.iter().map(|f| f.at.len() * 16 + f.values.iter().map(|v| v.len() * 8).sum::<usize>()).sum();
+        // The windows inside the averages are not walked: counted as a few hundred values each.
+        per_bar * self.n + kept + frames + self.states.len() * 4096 + self.nums.len() * 16
+    }
+}
+
+/// What the run gave, once it has been over its last bar.
+pub(crate) fn finish<'a>(m: Machine<'a>, p: &Program, asked: (Vec<String>, Vec<String>)) -> (Output, Option<Report>) {
+    let n = m.n;
+    let bars = m.bars;
     let plots = p
         .plots
         .iter()
@@ -811,7 +880,7 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: 
     let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells, on_price: p.table_on_price });
     let report = m.broker.map(|b| b.finish(bars));
-    Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1 }, report))
+    (Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1 }, report)
 }
 
 /// `v` as a text: a whole number bare, else up to eight decimals with no zeros left over.
