@@ -213,12 +213,14 @@ if mfiFrom4h {
 // nothing is drawn where the original drew nothing, 4 to 13 November 2026).
 
 // Our definition: how much speaks for the turn, a point each: the second pivot
-// and the first past 53, the MFI area turning with it, RSI past 60 (40), the
+// and the first past 53 (bear) or -73 (bull), each eight beyond the level its
+// side counts from, the MFI area turning with it, RSI past 60 (40), the
 // next longer timeframe's wave already running that way, and heavy volume.
 fn turnScore(bear, second, first, areaAt, areaAfter, rsiAt, longer, heavy) {
   side = bear ? -1 : 1
-  n = abs(second) >= 53 ? 1 : 0
-  n = n + (abs(first) >= 53 ? 1 : 0)
+  deep = bear ? 53 : 73
+  n = abs(second) >= deep ? 1 : 0
+  n = n + (abs(first) >= deep ? 1 : 0)
   n = n + (side * (areaAfter - areaAt) > 0 ? 1 : 0)
   n = n + ((bear ? rsiAt > 60 : rsiAt < 40) ? 1 : 0)
   n = n + (side * longer > 0 ? 1 : 0)
@@ -504,7 +506,7 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
     x2 = barat(b)
     if not isna(x1) and not isna(x2) {
       // Its name a line or more further from price than the chart's own, by how long it is.
-      gap = length <= 300000 ? "\n" : length <= 3600000 ? "\n\n" : length <= 14400000 ? "\n\n\n" : length <= 86400000 ? "\n\n\n\n" : "\n\n\n\n\n"
+      gap = length <= 300000 ? "\n" : length <= 900000 ? "\n\n" : length <= 3600000 ? "\n\n\n" : length <= 14400000 ? "\n\n\n\n" : length <= 86400000 ? "\n\n\n\n\n" : "\n\n\n\n\n\n"
       ticked = length <= 300000 ? div5m : length <= 900000 ? div15m : length <= 3600000 ? div1h : length <= 14400000 ? div4h : length <= 86400000 ? div1d : div1w
       paned = length <= 300000 ? div5m : length <= 900000 ? line15m : length <= 3600000 ? line1h : length <= 14400000 ? line4h : length <= 86400000 ? line1d : line1w
       ink = htfByColour ? colour : bearish ? colBearDiv : colBullDiv

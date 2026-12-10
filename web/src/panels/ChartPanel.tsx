@@ -43,6 +43,7 @@ import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
+import { weightsSent } from '../lib/pane-weights';
 import { NAKED_TIP, serializeTpo, TPO_PRESET_TIPS, TPO_PRESETS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
@@ -1627,14 +1628,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     return order.map((g) => [g, Number(weight.get(g)) || (g === 'price' ? 3 : 1)] as const);
   };
   const shut = () => splitList(props.panel.paneShut ?? '');
-  /** What the engine is sent: every pane in order, a folded one as small as a pane goes, a maximized one alone.
-   *  Always the whole list: the engine keeps a pane's last weight, so "restored" sent as nothing left the others at 0. */
-  const paneWeightsSent = () => {
-    const max = maxed();
-    return savedWeights()
-      .map(([g, w]) => `${g}:${max ? (g === max ? 50 : 0) : shut().includes(g) ? 0.1 : w}`)
-      .join(',');
-  };
+  const paneWeightsSent = () => weightsSent(props.panel.paneWeights, stacking(), maxed(), shut());
   /** A pane up or down past the next, the price pane's too. */
   const movePane = (group: string, step: number) => {
     const order = stacking();

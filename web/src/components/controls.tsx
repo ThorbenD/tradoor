@@ -1,6 +1,6 @@
 /** The page's small controls, one look each, in one file so they share a chunk:
  * NumField, Tabs, Segmented, Switch. */
-import { createEffect, For, mergeProps, type JSX } from 'solid-js';
+import { createEffect, createSignal, For, mergeProps, Show, type JSX } from 'solid-js';
 import { tl } from '../lib/i18n';
 
 /**
@@ -85,17 +85,30 @@ export function Switch(props: { on: boolean; label: string; onChange: (on: boole
   );
 }
 
-/** A settings row: its label, in the reader's language, and the controls; `tip` says more on hover. */
-/** `info` marks a row whose tip explains the setting, so it is seen to have one. */
+/**
+ * A settings row: its label, in the reader's language, and the controls; `tip` says more on hover.
+ * `info` marks a row whose tip explains the setting: its ⓘ also opens it under the row, as a finger
+ * has nothing to hover with.
+ */
 export function SettingRow(props: { label: string; tip?: string; info?: boolean; children: JSX.Element }) {
+  const [open, setOpen] = createSignal(false);
   return (
-    <div class="drow" data-tip={props.tip ? tl(props.tip) : undefined}>
-      <span class="dlabel">
-        {tl(props.label)}
-        {props.info ? <span class="dinfo" aria-hidden="true"> ⓘ</span> : null}
-      </span>
-      <div class="dctl">{props.children}</div>
-    </div>
+    <>
+      <div class="drow" data-tip={props.tip ? tl(props.tip) : undefined}>
+        <span class="dlabel">
+          {tl(props.label)}
+          <Show when={props.info}>
+            <button type="button" class="dinfo" aria-label={tl(props.tip ?? '')} aria-expanded={open()} onClick={() => setOpen(!open())}>
+              ⓘ
+            </button>
+          </Show>
+        </span>
+        <div class="dctl">{props.children}</div>
+      </div>
+      <Show when={open() && props.tip}>
+        <div class="dnote">{tl(props.tip!)}</div>
+      </Show>
+    </>
   );
 }
 
