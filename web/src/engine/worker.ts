@@ -141,8 +141,10 @@ const post = (msg: FromWorker): void => scope.postMessage(msg);
 const againAt = (e: unknown): number =>
   (e as { until?: number } | null)?.until || (/answered (429|5\d\d)|timed out|abort|fetch|network|load failed/i.test(errorText(e)) ? Date.now() + 15_000 : 0);
 const EMPTY = new Float64Array(0);
+/** Sessions' keys in the formula module, one a formula a chart. */
+let sessionKeys = 0;
 /** The least time between formula runs within one forming bar. */
-const FORMULA_MS = 250;
+const FORMULA_MS = 100;
 
 /** The closed bars' columns with the forming bar after them. */
 function withBar(k: FormulaBars, b: Bar): FormulaBars {
@@ -347,9 +349,13 @@ class Slot {
   private formulaBars: FormulaBars | null = null;
   /** The forming bar as the engine last had it, which formulas run over too. */
   private liveBar: Bar | null = null;
-  /** When formulas last ran and how long they took: a tick within a bar runs them again after the longer of FORMULA_MS and four times that. */
+  /** When formulas last ran and how long they took: a tick within a bar runs them again after the longer of FORMULA_MS and four
+   *  times that, the cheaper of the last two runs: one over every bar does not slow the ticks after it. */
   private formulasAt = 0;
   private formulaCost = 0;
+  private lastCost = 0;
+  /** The module's session for each formula of this chart, by its id. */
+  private readonly sessions = new Map<string, number>();
   private formulaTimer: ReturnType<typeof setTimeout> | undefined;
   /** Destroyed: its engine is freed, and nothing may call it again. */
   private freed = false;
@@ -576,7 +582,9 @@ class Slot {
     const [timeframes, late] = [new Set<string>(), new Set<string>()];
     let failed = false;
     for (const f of run) {
-      const out = runFormula(x, f.source, f.inputs, bars, this.engine.precision(), others, frames);
+      let session = this.sessions.get(f.id);
+      if (session === undefined) this.sessions.set(f.id, (session = ++sessionKeys));
+      const out = runFormula(x, f.source, f.inputs, bars, this.engine.precision(), others, frames, session);
       this.formulasRan.add(f.id);
       if ('error' in out) {
         failed = true;
@@ -591,7 +599,9 @@ class Slot {
       }
     }
     this.formulasAt = performance.now();
-    this.formulaCost = this.formulasAt - start;
+    const cost = this.formulasAt - start;
+    this.formulaCost = Math.min(cost, this.lastCost || cost);
+    this.lastCost = cost;
     this.metaDirty = true;
     if (wanted.size > 0 || this.others) this.wantOthers(wanted, failed ? null : read, n);
     if (timeframes.size > 0 || this.frames) this.wantFrames(timeframes, late, failed, bars.time[0] ?? Date.now());

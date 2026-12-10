@@ -14,6 +14,7 @@ interface Exports {
   fx_free(ptr: number, len: number): void;
   fx_run(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number): number;
   fx_run_frames(src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number, chart: number, chartLen: number, now: number, forming: number, spec: number, specLen: number, data: number, dataLen: number): number;
+  fx_run_session(key: number, src: number, srcLen: number, inputs: number, inputsLen: number, bars: number, n: number, decimals: number, names: number, namesLen: number, others: number, chart: number, chartLen: number, now: number, forming: number, spec: number, specLen: number, data: number, dataLen: number): number;
   fx_text_ptr(): number;
   fx_text_len(): number;
   fx_values_ptr(): number;
@@ -123,4 +124,46 @@ Deno.test('a timeframe is asked for by name, then read from its own columns', ()
 
   framesOf(runWithFrames(src, bars(3_600_000, 12), '1h', [{ timeframe: '4h', columns: bars(14_400_000, 2) }]).text, frames, late);
   assertEquals([...late], ['4h']);
+});
+
+/** One run through `fx_run_frames`, or through `fx_run_session` under `key`. */
+function runKeyed(key: number | null, src: string, columns: number[][], series: { timeframe: string; columns: number[][] }[], now: number): { ok: boolean; text: string; values: number[] } {
+  const n = columns[0]!.length;
+  const spec = series.map((s) => `${s.timeframe}\t${s.columns[0]!.length}`).join('\n');
+  const data = series.flatMap((s) => s.columns.flat());
+  const [bytes, named, lines] = [src, '1h', spec].map((t) => new TextEncoder().encode(t)) as [Uint8Array, Uint8Array, Uint8Array];
+  const sizes = [bytes.length, n * columns.length * 8, named.length, lines.length, data.length * 8];
+  const [sp, bp, cp, lp, dp] = sizes.map((s) => x.fx_alloc(s)) as [number, number, number, number, number];
+  new Uint8Array(x.memory.buffer, sp, bytes.length).set(bytes);
+  new Float64Array(x.memory.buffer, bp, n * columns.length).set(columns.flat());
+  new Uint8Array(x.memory.buffer, cp, named.length).set(named);
+  new Uint8Array(x.memory.buffer, lp, lines.length).set(lines);
+  new Float64Array(x.memory.buffer, dp, data.length).set(data);
+  const args = [sp, bytes.length, 0, 0, bp, n, 2, 0, 0, 0, cp, named.length, now, 1, lp, lines.length, dp, data.length] as const;
+  const ok = (key === null ? x.fx_run_frames(...args) : x.fx_run_session(key, ...args)) === 1;
+  const text = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.fx_text_ptr(), x.fx_text_len()));
+  const values = [...new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len())];
+  [sp, bp, cp, lp, dp].forEach((p, k) => x.fx_free(p, sizes[k]!));
+  return { ok, text, values };
+}
+
+Deno.test('a session answers a tick as a fresh run does, two charts kept apart', () => {
+  const monday = 1_767_571_200_000;
+  const bars = (every: number, n: number, up: number) => {
+    const close = Array.from({ length: n }, (_, i) => up + 100 + (i % 9));
+    return [close.map((_, i) => monday + i * every), close, close.map((c) => c + 1), close.map((c) => c - 1), [...close], close.map(() => 10), close.map(() => -1)];
+  };
+  const src = 'state n = 0\nn = n + 1\nfn f() {\n return ema(close, 3)\n}\nplot(timeframe("4h", f(), forming = true), "F")\nplot(ema(close, 5) + n, "E")\nif islast {\n label(bar, close, str(close))\n}';
+  const charts = [{ chart: bars(3_600_000, 40, 0), four: bars(14_400_000, 10, 0) }, { chart: bars(3_600_000, 40, 500), four: bars(14_400_000, 10, 500) }];
+  const now = monday + 39.5 * 3_600_000;
+  for (let k = 0; k < 10; k += 1) {
+    const which = k % 2;
+    const c = charts[which]!;
+    c.chart[4]![39]! += 0.5;
+    c.four[4]![9]! += 0.25;
+    const series = [{ timeframe: '4h', columns: c.four }];
+    const kept = runKeyed(7 + which, src, c.chart, series, now);
+    const fresh = runKeyed(null, src, c.chart, series, now);
+    assertEquals([kept.ok, kept.text, kept.values], [true, fresh.text, fresh.values], `tick ${k}`);
+  }
 });
