@@ -1110,6 +1110,8 @@ impl Chart {
         let colours = |xs: &[f64]| -> Vec<u32> { xs.iter().map(|v| if *v >= 0.0 && *v <= 4_294_967_295.0 { *v as u32 } else { 0 }).collect() };
         let text = |s: &str| s.replace('\u{1f}', "\n");
         let mut marks = 0;
+        // The marks `alert(…)` calls draw, by their place among the script's marks.
+        let mut alerting: Vec<usize> = Vec::new();
         for row in meta.lines() {
             let f: Vec<&str> = row.split('\t').collect();
             match f.as_slice() {
@@ -1237,12 +1239,21 @@ impl Chart {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
                     art.boxes.push(ArtBox { x1, y1, x2, y2, fill: int(fill), border: int(border), width: int(width) as f32 / 10.0 });
                 }
-                ["table", down, across] => art.table = Some((small(down), small(across))),
+                [head @ ("table" | "price-table"), down, across] => {
+                    art.table = Some((small(down), small(across)));
+                    art.table_on_price = *head == "price-table";
+                }
+                ["alert", mark, ..] => alerting.extend(mark.parse::<usize>().ok()),
                 ["overlay", height, gap] => art.overlay = Some((int(height).min(80) as f32 / 100.0, int(gap).min(50) as f32 / 100.0)),
                 ["cell", col, row, color, background, words] => art.cells.push(ArtCell { col: small(col), row: small(row), text: text(words), color: int(color), background: int(background) }),
                 ["error", line, _, message] => study.stats.push(("Error", if *line == "0" { (*message).to_string() } else { format!("line {line}: {message}") })),
                 _ => {}
             }
+        }
+        // An alert's mark stands at its candle's high: in a pane of its own that is a value of
+        // nothing there, a stray dot where it lands in view. Its alert fires all the same.
+        if study.group != Group::Price {
+            study.markers.retain(|m| !alerting.iter().any(|&a| FORMULA_MARKS[a.min(FORMULA_MARKS.len() - 1)] == m.plot));
         }
         if art != FormulaArt::default() {
             study.art = Some(Box::new(art));
@@ -2644,7 +2655,7 @@ impl Chart {
                 f.text(left + w / 2.0, top + pad_y + leading * (k as f32 + 0.5), (*line).to_string(), ink, Align::Center, Baseline::Middle, size, None, Some(pane.plot));
             }
         }
-        if let (Some((down, across)), false, false) = (art.table, art.cells.is_empty(), candles_only) {
+        if let (Some((down, across)), false, true) = (art.table, art.cells.is_empty(), on_price.is_none_or(|p| p == art.table_on_price)) {
             let size = t.font_px - 1.0;
             let cols = art.cells.iter().map(|c| usize::from(c.col) + 1).max().unwrap_or(0);
             let rows = art.cells.iter().map(|c| usize::from(c.row) + 1).max().unwrap_or(0);
@@ -6104,6 +6115,35 @@ mod tests {
         c.set_formula("fx-p", "P", &format!("pane\t0\nline\t{}\t20\t0\t0\n", 0x12ab_34ff_u32), &[n - 20.0, price, n - 2.0, price], false);
         assert_eq!(painted(c.render(1_800_000_000_000), ink), on_price, "drawn once, as any line of its");
         assert!(on_price > 0);
+    }
+
+    #[test]
+    fn a_price_table_is_drawn_over_the_candles() {
+        let mut c = chart();
+        c.set_formula("fx-t", "T", "pane\t1\nprice-table\t0\t2\ncell\t0\t0\t0\t0\tHi\n", &[], false);
+        let frame = c.render(1_800_000_000_000);
+        let said: Vec<f32> = frame.texts.iter().filter(|t| t.text == "Hi").map(|t| t.y).collect();
+        let own = c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its own pane");
+        assert!(said.len() == 1 && said[0] < own.plot.y, "once, over the candles: {said:?}");
+    }
+
+    #[test]
+    fn an_alerts_mark_is_not_drawn_in_a_pane_of_its_own() {
+        let ink = 0x12ab_34ff_u32;
+        // The vertices in the mark's colour: an alert's mark and a plain one, one bar each.
+        let drawn = |pane: &str, alerts: &str| {
+            let mut c = chart();
+            let n = c.candles().len();
+            let mut values = vec![0.0; n];
+            values[n - 5] = 1.0;
+            c.set_formula("fx-a", "A", &format!("pane\t{pane}\nmark\t1\t{ink}\t\n{alerts}"), &values, false);
+            // An own pane reads the candle's price as its value: shown as the price pane is, so a mark would be in sight.
+            let markers = c.formulas[0].markers.len();
+            (painted(c.render(1_800_000_000_000), Color::rgba(ink)), markers)
+        };
+        assert_eq!(drawn("1", "alert\t0\t0\t\n"), (0, 0));
+        assert!(drawn("0", "alert\t0\t0\t\n").1 == 1, "on the candles it stays");
+        assert!(drawn("1", "").1 == 1, "a plain mark() is kept as before");
     }
 
     #[test]

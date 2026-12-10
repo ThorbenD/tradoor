@@ -180,7 +180,8 @@ forming=true lets the newest chart bar see the running one. The timeframe is a
 text or a choice setting (no seconds). The function takes numbers and settings
 only, sees its own names and the settings, draws nothing, reads no other
 market and no further timeframe, and returns numbers. barat(t) places a
-returned time on the chart.
+returned time on the chart. timeframe("", f()) is switched off: na, and
+nothing loaded.
 
 MATHS (anywhere)
 
@@ -259,6 +260,8 @@ get_x1 get_y1 get_x2 get_y2(id)  get_text(id)
 
 TABLE (Pine's table.*)
 
+table("top right", on_price=true)  (on_price: on the candles from a "pane
+own" script)
 table("top right")   once, at the top level: top middle bottom, left center
                      right; or from a choice setting: table(positionSetting)
 cell(col, row, text, color, background)   anywhere; col 0 to 3, row 0 to 15.

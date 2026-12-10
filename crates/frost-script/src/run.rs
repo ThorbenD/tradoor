@@ -719,6 +719,10 @@ fn read_frames(p: &Program, bars: &Bars, frames: &Frames, decimals: u8, limit: u
     let interval = interval_of(bars);
     let mut done = Vec::with_capacity(p.frames.len());
     for call in &p.frames {
+        if call.timeframe.is_empty() {
+            done.push(Read { values: vec![Vec::new(); call.gives.len()], at: vec![None; bars.len()] });
+            continue;
+        }
         // Parsed when the script was compiled.
         let Some(tf) = ChartTimeframe::parse(&call.timeframe) else { return Err(Error::whole("not a timeframe")) };
         let given = frames.series.iter().find(|s| ChartTimeframe::parse(s.timeframe) == Some(tf));
@@ -794,7 +798,7 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames, decimals: 
     let lines = m.shapes.lines.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x1, l.y1, l.x2, l.y2])).map(|l| LineArt { x1: reach(l.x1), x2: reach(l.x2), ..l }).collect();
     let labels = m.shapes.labels.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x, l.y])).map(|l| LabelArt { x: reach(l.x), ..l }).collect();
     let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
-    let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells });
+    let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells, on_price: p.table_on_price });
     let report = m.broker.map(|b| b.finish(bars));
     Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1 }, report))
 }
