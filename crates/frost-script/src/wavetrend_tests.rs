@@ -656,3 +656,56 @@ fn the_longer_timeframe_is_read_for_the_stars_with_its_rail_off() {
     let frames = ran(&off, &[]).frames;
     assert!(frames.contains(&"4h".to_string()), "{frames:?}");
 }
+
+/// The bars a script alert in the page runs over (web/src/lib/rule-watch LOOKBACK).
+const ALERT_DEPTH: usize = 1_000;
+
+/// The last `n` of `of`'s bars.
+fn newest(of: &Made, n: usize) -> Made {
+    let from = of.time.len().saturating_sub(n);
+    let cut = |v: &Vec<f64>| v[from..].to_vec();
+    Made { time: cut(&of.time), open: cut(&of.open), high: cut(&of.high), low: cut(&of.low), close: cut(&of.close), volume: cut(&of.volume), buy: cut(&of.buy) }
+}
+
+/// Which alerts held on the newest bar, run as an alert (`forming` off) or as the chart,
+/// over `depth` chart bars, each timeframe as deep as the app loads it for them.
+fn newest_alerts(chart: &Made, depth: usize, forming: bool) -> Vec<bool> {
+    let bars = newest(chart, depth);
+    let first = bars.time[0];
+    let end = bars.time[bars.time.len() - 1] + HOUR;
+    let held: Vec<(&str, Made)> = [("4h", 4.0), ("1d", 24.0)]
+        .into_iter()
+        .map(|(name, hours)| {
+            let all = fold(chart, hours);
+            let rows = (((end - first) / (hours * HOUR)).ceil() as usize + 1000).min(5000);
+            (name, newest(&all, rows))
+        })
+        .collect();
+    let series: Vec<FrameBars> = held.iter().map(|(n, m)| m.frame(n)).collect();
+    let out = run_on(&bars, "1h", &[], &series, end);
+    let out = if forming { out } else { run_frames(SOURCE, &settings(&[]), &bars.bars(), &Frames { chart: "1h", now: end, forming: false, series: &series }, 1).unwrap_or_else(|e| panic!("{e}")) };
+    (0..8).map(|which| out.marks[out.alerts[which].mark].hits.last() == Some(&true)).collect()
+}
+
+#[test]
+fn an_alert_at_alert_depth_equals_the_chart_on_the_newest_bar() {
+    // Cut where something is said, or there is nothing to compare: on 9000 swinging bars past
+    // the 7000th, so the chart's 6000 are all there, and on the real candles.
+    let long = swinging(9_000, HOUR);
+    let made = fixture();
+    let mut said = [0usize; 8];
+    for (chart, from, shallow) in [(&long, 7_000, ALERT_DEPTH), (&made, 400, 300)] {
+        let whole = newest(chart, 6_000);
+        let out = run_on(&whole, "1h", &[], &[], f64::INFINITY);
+        let skipped = chart.time.len() - whole.time.len();
+        // Up to a dozen bars of each alert.
+        let told: std::collections::BTreeSet<usize> = (0..8).flat_map(|w| alerted(&out, w).into_iter().map(|i| i + skipped).filter(|&i| i >= from).take(12).collect::<Vec<_>>()).collect();
+        for i in told {
+            let cut = chart.first(i + 1);
+            let (alert, shown) = (newest_alerts(&cut, shallow, false), newest_alerts(&cut, 6_000, true));
+            assert_eq!(alert, shown, "at bar {i}");
+            shown.iter().enumerate().for_each(|(w, &hit)| said[w] += usize::from(hit));
+        }
+    }
+    assert!(said[..6].iter().all(|&n| n > 0), "every dot and divergence alert compared somewhere: {said:?}");
+}
