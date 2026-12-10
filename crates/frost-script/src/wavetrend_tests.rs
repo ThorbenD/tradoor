@@ -156,3 +156,40 @@ fn switched_off_parts_draw_nothing() {
     assert!(dots(&plain, &fixture()).iter().all(|(_, n)| !n.starts_with("Strong")));
     assert_eq!(dots(&plain, &fixture()).len(), 7, "strong ones are drawn as plain ones then");
 }
+
+const RAILS: [&str; 5] = ["15m", "1h", "4h", "1d", "1w"];
+
+/// Every bar from 8 November 12:00 where a rail plot has a value: when, and the value.
+fn rail(out: &Output, made: &Made, title: &str) -> Vec<(f64, f64)> {
+    let v = values(out, title);
+    (0..made.time.len()).filter(|&i| made.time[i] >= nov(8, 12) && !v[i].is_nan()).map(|i| (made.time[i], v[i])).collect()
+}
+
+#[test]
+fn the_screenshots_two_4h_dots_on_the_long_rail() {
+    let made = fixture();
+    let four = fold(&made, 4.0);
+    let out = ran(&[], &[four.frame("4h")]);
+    assert_eq!(rail(&out, &made, "4h"), [(nov(9, 16), -98.0), (nov(11, 4), -98.0)]);
+    assert!(rail(&out, &made, "4h strong").is_empty());
+    assert_eq!(dots(&out, &made).len(), 7, "the chart's own dots are as before");
+}
+
+#[test]
+fn rails_switched_off_ask_for_no_timeframe() {
+    assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w"], "1h is the chart's own");
+    let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w"].iter().map(|n| (*n, 0.0)).collect();
+    assert!(ran(&off, &[]).frames.is_empty());
+}
+
+#[test]
+fn lower_timeframes_and_the_charts_own_draw_no_rail_dots() {
+    let made = fixture();
+    let (day, four) = (fold(&made, 24.0), fold(&made, 4.0));
+    let out = run_on(&day, "1d", &[], &[four.frame("4h"), made.frame("1h")], f64::INFINITY);
+    for tf in ["15m", "1h", "4h", "1d"] {
+        assert!(values(&out, tf).iter().all(|v| v.is_nan()), "{tf}");
+        assert!(values(&out, &format!("{tf} strong")).iter().all(|v| v.is_nan()), "{tf}");
+    }
+    assert_eq!(out.plots.iter().filter(|p| RAILS.contains(&p.title.as_str())).count(), 5);
+}
