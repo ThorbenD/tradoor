@@ -7,9 +7,6 @@
 // 53 or -53. Written anew for tradoor.
 pane own
 title("WaveTrend MTF")
-// Worked out over the newest 6000 candles, and 2000 of each other timeframe, so
-// that everything switched on stays within what a script may take.
-history(6000, 2000)
 
 tab("Wave")
 section("Wave & money flow")
@@ -17,11 +14,15 @@ input showWave = true "Wave"
 input showMfi = true "Money flow (MFI) area" hint "The Money Flow Index, a volume-weighted RSI, smoothed and centred on zero."
 input mfiFrom4h = false "MFI area from 4h candles" hint "Shows the area of the 4h chart on every timeframe. Dots still judge by this chart's own."
 input showRibbon = false "Colour strip at the bottom" hint "Green while the MFI area is above zero, red below."
+input stripShows = "This timeframe" from "This timeframe", "4h" "Strip shows" hint "Our option: the strip may follow the 4h money flow while the area stays this chart's."
 section("Entry dots")
 input showLong = true "Long dots" hint "Off: no long dots and no long dot alerts."
 input showShort = true "Short dots" hint "Off: no short dots and no short dot alerts."
 input showStrong = true "Larger dots when confirmed" hint "Our rule: larger where RSI is past 40 or 60 and the MFI area has turned."
 input showPreview = true "Hollow dot while the bar forms" hint "A dot is settled only once its candle has closed."
+section("Calculation")
+input barsBack = 6000 min 1000 max 6000 "Chart candles worked out" hint "The newest ones. Fewer is lighter; older dots and divergences are then not drawn."
+input tfBarsBack = 2000 min 500 max 2000 "Candles of each longer timeframe"
 
 tab("Divergences")
 section("Lines")
@@ -111,10 +112,12 @@ section("Strip")
 input showStrip = false "Strip: who buys harder" hint "Our rule: Binance spot against Binance perpetual, by the share bought at market. No alerts while on."
 input stripFrom = 3 min 0 max 50 "From (percentage points)"
 input stripFull = 10 min 1 max 100 "Full strength at (points)"
+input stripWidth = 5 min 1 max 12 "Strip width"
 input colSpot = #26a69a "Spot"
 input colPerp = #ab47bc "Perpetual"
 section("Line")
 input showSpread = false "Line: spot less perpetual" hint "No alerts while on."
+input spreadWidth = 1 min 1 max 6 "Line width"
 
 tab("Colours")
 section("Colours")
@@ -127,6 +130,19 @@ input colLong = #01e676 "Long"
 input colShort = #f23645 "Short"
 input colBullDiv = #01e676 "Bullish divergence"
 input colBearDiv = #f23645 "Bearish divergence"
+input colLong2 = #01e676 "Strong long"
+input colShort2 = #f23645 "Strong short"
+input colLine45 = #c3c3c3 "Lines at 45"
+section("Levels")
+input lvl53 = 53 min 20 max 90 "Zone lines" hint "Moves the drawn lines only: dots stay at 53 and -53, divergences at 45 and -65."
+input lvl60 = 60 min 20 max 95 "Second zone lines"
+input lvl45 = 45 min 10 max 90 "Solid lines"
+input lvl98 = 98 min 70 max 120 "Rails" hint "The longer timeframes' dots move with them."
+
+// Worked out over the newest candles the two settings say (6000, and 2000 of
+// each other timeframe), so that everything switched on stays within what a
+// script may take.
+history(barsBack, tfBarsBack)
 
 // ---------- the wave, the money flow and the dots ----------
 fn wave() {
@@ -184,7 +200,7 @@ fn railCode(code, at, length, shown) {
 
 dot, wt, sig, area = dotCode()
 shownArea = area
-fourHour = timeframe(mfiFrom4h ? "4h" : "", mfiArea())
+fourHour = timeframe(mfiFrom4h or (showRibbon and stripShows == "4h") ? "4h" : "", mfiArea())
 if mfiFrom4h {
   shownArea = fourHour
 }
@@ -378,15 +394,15 @@ fill("MFI up", "Zero", alpha(colIn, 0.75))
 fill("MFI down", "Zero", alpha(colOut, 0.75))
 
 hline(0, "Mid", #8a8a8a80, 1, dashed, legend = false)
-hline(53, "Short zone", #9598a1aa, 1, dotted, legend = false)
-hline(60, "Short zone 2", #9598a177, 1, dotted, legend = false)
-hline(-53, "Long zone", #9598a1aa, 1, dotted, legend = false)
-hline(-60, "Long zone 2", #9598a177, 1, dotted, legend = false)
-hline(45, "Upper line", #c3c3c3, 2, line, legend = false)
-hline(-45, "Lower line", #c3c3c3, 2, line, legend = false)
-hline(98, "Short rail", #a13b39, 2, line, legend = false)
-hline(-98, "Long rail", #1e7169, 2, line, legend = false)
-plot(showRibbon ? -110 : na, "MFI strip", shownArea >= 0 ? colIn : colOut, 5, legend = false)
+hline(lvl53, "Short zone", #9598a1aa, 1, dotted, legend = false)
+hline(lvl60, "Short zone 2", #9598a177, 1, dotted, legend = false)
+hline(-lvl53, "Long zone", #9598a1aa, 1, dotted, legend = false)
+hline(-lvl60, "Long zone 2", #9598a177, 1, dotted, legend = false)
+hline(lvl45, "Upper line", colLine45, 2, line, legend = false)
+hline(-lvl45, "Lower line", colLine45, 2, line, legend = false)
+hline(lvl98, "Short rail", #a13b39, 2, line, legend = false)
+hline(-lvl98, "Long rail", #1e7169, 2, line, legend = false)
+plot(showRibbon ? -110 : na, "MFI strip", (stripShows == "4h" ? fourHour : shownArea) >= 0 ? colIn : colOut, 5, legend = false)
 
 // A dot is settled once its bar has closed; on the forming bar it is a hollow
 // preview. Alerts weigh closed bars alone, and never ask which bar is last.
@@ -395,8 +411,8 @@ strong = showStrong and abs(dot) == 2
 settled = wanted and not islast
 plot(settled and dot > 0 and not strong ? sig : na, "Long", colLong, 3.5, dots, legend = false)
 plot(settled and dot < 0 and not strong ? sig : na, "Short", colShort, 3.5, dots, legend = false)
-plot(settled and dot > 0 and strong ? sig : na, "Strong long", colLong, 7.5, dots, legend = false)
-plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort, 7.5, dots, legend = false)
+plot(settled and dot > 0 and strong ? sig : na, "Strong long", colLong2, 7.5, dots, legend = false)
+plot(settled and dot < 0 and strong ? sig : na, "Strong short", colShort2, 7.5, dots, legend = false)
 if islast and wanted and showPreview {
   label(bar, sig, "○", textcolor = dot > 0 ? colLong : colShort, place = center, size = large, box = false)
 }
@@ -413,16 +429,16 @@ r1h = railCode(code1h, at1h, 3600000, rail1h)
 r4h = railCode(code4h, at4h, 14400000, rail4h)
 r1d = railCode(code1d, at1d, 86400000, rail1d)
 r1w = railCode(code1w, at1w, 604800000, rail1w)
-plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -98 : 98) : na, "15m", col15m, 2.5, dots, legend = false)
-plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -98 : 98) : na, "15m strong", col15m, 5, dots, legend = false)
-plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -98 : 98) : na, "1h", col1h, 2.5, dots, legend = false)
-plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -98 : 98) : na, "1h strong", col1h, 5, dots, legend = false)
-plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -98 : 98) : na, "4h", col4h, 2.5, dots, legend = false)
-plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -98 : 98) : na, "4h strong", col4h, 5, dots, legend = false)
-plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -98 : 98) : na, "1d", col1d, 2.5, dots, legend = false)
-plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -98 : 98) : na, "1d strong", col1d, 5, dots, legend = false)
-plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na, "1w", col1w, 2.5, dots, legend = false)
-plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots, legend = false)
+plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -lvl98 : lvl98) : na, "15m", col15m, 2.5, dots, legend = false)
+plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -lvl98 : lvl98) : na, "15m strong", col15m, 5, dots, legend = false)
+plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -lvl98 : lvl98) : na, "1h", col1h, 2.5, dots, legend = false)
+plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -lvl98 : lvl98) : na, "1h strong", col1h, 5, dots, legend = false)
+plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -lvl98 : lvl98) : na, "4h", col4h, 2.5, dots, legend = false)
+plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -lvl98 : lvl98) : na, "4h strong", col4h, 5, dots, legend = false)
+plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -lvl98 : lvl98) : na, "1d", col1d, 2.5, dots, legend = false)
+plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -lvl98 : lvl98) : na, "1d strong", col1d, 5, dots, legend = false)
+plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -lvl98 : lvl98) : na, "1w", col1w, 2.5, dots, legend = false)
+plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -lvl98 : lvl98) : na, "1w strong", col1w, 5, dots, legend = false)
 
 // A confirmed divergence drawn, in the pane and on the candles, the oldest let go.
 // While the bar confirming it still forms (the last one), it is only a preview:
@@ -762,8 +778,8 @@ fn buyShare(market) {
 }
 spread = buyShare(showStrip or showSpread ? "binance-spot" : "") - buyShare(showStrip or showSpread ? "binance-perp" : "")
 strength = min(1, abs(spread) / stripFull)
-plot(showSpread ? spread : na, "Spot - Perp", spread >= 0 ? colSpot : colPerp, 1)
-plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), 5, dots, legend = false)
+plot(showSpread ? spread : na, "Spot - Perp", spread >= 0 ? colSpot : colPerp, spreadWidth)
+plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), stripWidth, dots, legend = false)
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
