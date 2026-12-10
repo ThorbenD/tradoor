@@ -28,12 +28,12 @@ input divKeep = true "Keep past divergences"
 input divWidth = 2 min 1 max 6 "Divergence line width"
 input divOpacity = 0 min 0 max 90 "Divergence line transparency"
 input divStyle = "Solid" from "Solid", "Dashed", "Dotted" "Divergence line style"
-input div5m = false "5m divergences too"
-input div15m = true "15m divergences too"
-input div1h = true "1h divergences too"
-input div4h = true "4h divergences too"
-input div1d = false "Daily divergences too"
-input div1w = false "Weekly divergences too"
+input div5m = false "5m divergences (charts under 5m)"
+input div15m = true "15m divergences (shorter charts)"
+input div1h = true "1h divergences (shorter charts)"
+input div4h = true "4h divergences (shorter charts)"
+input div1d = false "Daily divergences (shorter charts)"
+input div1w = false "Weekly divergences (shorter charts)"
 input divTfColours = false "Colour them by timeframe"
 input col5m = #9ccc65 "5m"
 input multiMin = 2 min 1 max 7 "Multiple divergence: timeframes"
@@ -357,11 +357,21 @@ plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -98 : 98) : na,
 plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -98 : 98) : na, "1w strong", col1w, 5, dots)
 
 // A confirmed divergence drawn, in the pane and on the candles, the oldest let go.
+// While the bar confirming it still forms (the last one), it is only a preview:
+// dotted, unnamed and not kept, as the wave there still moves.
 fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
   state inPane = list()
   state onChart = list()
   state names = list()
-  if code > 0 and showDiv and bar > lastbar - 6000 {
+  if code > 0 and showDiv and islast and divPreview {
+    if divOnWave {
+      line(barat(t1), w1, bar - 2, w2, color = ink, width = divWidth, style = dotted)
+    }
+    if divOnPrice {
+      line(barat(t1), p1, bar - 2, p2, color = ink, width = divWidth, style = dotted, on_price = true)
+    }
+  }
+  if code > 0 and showDiv and not islast and bar > lastbar - 6000 {
     x1 = barat(t1)
     x2 = bar - 2
     most = divKeep ? 60 : 1
@@ -396,7 +406,8 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
 // it still counts towards a multiple one: confirmed within 12 of its candles.
 fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
   state drawn = list()
-  other = length != interval
+  // Only longer timeframes: a shorter one's pivots fall inside the chart's bars.
+  other = length > interval
   fresh = code > 0 and at != nz(at[1], 0)
   if fresh and other and showDiv and bar > lastbar - 6000 {
     x1 = barat(a)
@@ -512,10 +523,14 @@ fn starMark(score) {
 // ◆ divergence, ◇ one forming, ● dot, ○ one on the forming candle.
 fn signalText(dc, da, dv, dva, df) {
   text = ""
-  if abs(dv) > 0 and dva <= signalAge {
+  // One confirmed on the forming candle (no age yet) may still go: shown as forming.
+  if abs(dv) > 0 and dva == 0 {
+    text = dv > 0 ? "◇▲" : "◇▼"
+  }
+  if abs(dv) > 0 and dva > 0 and dva <= signalAge {
     text = (dv > 0 ? "◆▲" : "◆▼") + starMark(abs(dv) - 1)
   }
-  if abs(df) > 0 {
+  if abs(df) > 0 and not (abs(dv) > 0 and dva == 0) {
     text = text + " " + (df > 0 ? "◇▲" : "◇▼")
   }
   if abs(dc) > 0 and da <= signalAge {

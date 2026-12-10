@@ -568,7 +568,7 @@ if islast {
       <tr><td>Timeframes a script reads · calls of <code>timeframe(…)</code> · candles of one</td><td>8 · 64 · 5,000</td></tr>
       <tr><td>One loop</td><td>10,000 rounds</td></tr>
       <tr><td>All the work of one run over the chart</td><td>40 million steps</td></tr>
-      <tr><td colspan="2"><code>history(bars, timeframe bars)</code>, once at the top level, works a script out over the newest <code>bars</code> of the chart alone (and as many of each other timeframe as the second says), older ones drawing nothing: what keeps a large script within its steps however far back the chart is scrolled. <code>state</code> and averages start there.</td></tr>
+      <tr><td colspan="2"><code>history(bars, timeframe bars)</code>, once at the top level, works a script out over the newest <code>bars</code> of the chart alone (and as many of each other timeframe as the second says), older ones drawing nothing: what keeps a large script within its steps however far back the chart is scrolled. <code>state</code> and averages start there, and as the chart gains bars that start moves on: values in the first bars of the stretch warm up anew. <code>isfirst</code> is its first bar; <code>bar</code> still counts as the chart does.</td></tr>
       <tr><td>Titles and names · mark text · a text in quotes · a text made</td><td>40 · 12 · 200 · 1,000 characters</td></tr>
     </table>
 
