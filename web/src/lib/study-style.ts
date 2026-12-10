@@ -67,8 +67,9 @@ export const serializeStyles = (styles: StudyStyles | undefined): string =>
     .map(([key, value]) => `${key}=${value}`)
     .join(';');
 
-// A Frost Script's owner is `fx-<id>:<inputs…>`: a dash, and room for a few long inputs (a date is 13 digits).
-const KEY = /^[a-z0-9.:-]{1,160}\/[A-Za-z0-9]{1,20}$/;
+// A Frost Script's owner is `fx-<id>:<inputs…>`: a dash, and room for every input it may have, a hundred of
+// them a colour or a date each.
+const KEY = /^[a-z0-9.:-]{1,2400}\/[A-Za-z0-9]{1,20}$/;
 const VALUE = /^[#0-9a-fA-F.,]{0,32}$/;
 
 /** A stored chart's styles, with what cannot be one left out. */

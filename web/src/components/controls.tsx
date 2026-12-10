@@ -86,10 +86,14 @@ export function Switch(props: { on: boolean; label: string; onChange: (on: boole
 }
 
 /** A settings row: its label, in the reader's language, and the controls; `tip` says more on hover. */
-export function SettingRow(props: { label: string; tip?: string; children: JSX.Element }) {
+/** `info` marks a row whose tip explains the setting, so it is seen to have one. */
+export function SettingRow(props: { label: string; tip?: string; info?: boolean; children: JSX.Element }) {
   return (
     <div class="drow" data-tip={props.tip ? tl(props.tip) : undefined}>
-      <span class="dlabel">{tl(props.label)}</span>
+      <span class="dlabel">
+        {tl(props.label)}
+        {props.info ? <span class="dinfo" aria-hidden="true"> ⓘ</span> : null}
+      </span>
       <div class="dctl">{props.children}</div>
     </div>
   );

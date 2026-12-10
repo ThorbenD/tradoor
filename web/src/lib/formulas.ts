@@ -200,7 +200,7 @@ export async function formulaDefinition(kind: string): Promise<StudyDefinition |
         return [i.min ?? -1e12, i.max ?? 1e12];
     }
   };
-  const params = d.ok ? d.inputs.map((i) => ({ name: i.name, default: i.default, min: range(i)[0], max: range(i)[1], step: i.kind === 'number' ? i.step : 1, kind: i.kind, options: i.options })) : [];
+  const params = d.ok ? d.inputs.map((i) => ({ name: i.name, default: i.default, min: range(i)[0], max: range(i)[1], step: i.kind === 'number' ? i.step : 1, kind: i.kind, options: i.options, tab: i.tab, section: i.section, hint: i.hint })) : [];
   return { kind, short: f.name, group: d.ok && d.ownPane ? 'formula' : 'price', params };
 }
 
