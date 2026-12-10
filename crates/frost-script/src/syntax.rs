@@ -562,8 +562,8 @@ impl Parser {
             if !(matches!(self.peek(), Tok::End) || self.is_sign(";") || self.is_sign("}")) {
                 loop {
                     values.push(self.expr()?);
-                    if values.len() > 8 {
-                        return Err(Error::at(self.at(), "a function gives back 8 values at most"));
+                    if values.len() > 16 {
+                        return Err(Error::at(self.at(), "a function gives back 16 values at most"));
                     }
                     if !self.is_sign(",") {
                         break;
@@ -592,7 +592,7 @@ impl Parser {
                         _ => break,
                     }
                 }
-                if self.is_sign("=") && names.len() <= 8 {
+                if self.is_sign("=") && names.len() <= 16 {
                     self.i += 1;
                     return Ok(Stmt::SetMany { names, value: self.expr()? });
                 }

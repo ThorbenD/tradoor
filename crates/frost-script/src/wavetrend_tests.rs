@@ -269,7 +269,10 @@ fn an_unconfirmed_divergence_is_previewed_dotted_on_the_live_bar_only() {
     };
     let n = (700..made.time.len()).find(|&n| !preview(n, &[]).is_empty()).expect("some bar previews one");
     assert!(preview(n, &[]).iter().all(|(x2, _)| x2 + 2 >= n), "at the newest bars");
-    assert!(preview(n, &[("divPreview", 0.0)]).is_empty());
+    // The pane's and the candles' each have their own switch.
+    assert!(preview(n, &[("divPreview", 0.0)]).iter().all(|(_, on_price)| *on_price));
+    assert!(preview(n, &[("divForecast", 0.0)]).iter().all(|(_, on_price)| !on_price));
+    assert!(preview(n, &[("divPreview", 0.0), ("divForecast", 0.0)]).is_empty());
 }
 
 #[test]
@@ -307,7 +310,7 @@ fn a_4h_divergence_is_drawn_between_its_two_candles_on_the_1h_chart() {
         .map(|l| (made.at(four.time[l.x1 as usize]), made.at(four.time[l.x2 as usize]), l.y1, l.y2))
         .collect();
     assert!(!want.is_empty(), "these 4h candles have a divergence");
-    let out = run_on(&made, "1h", &[("divTfColours", 1.0)], &[four.frame("4h")], f64::INFINITY);
+    let out = run_on(&made, "1h", &[("htfByColour", 1.0)], &[four.frame("4h")], f64::INFINITY);
     let got: Vec<(usize, usize, f64, f64)> = out.lines.iter().filter(|l| l.on_price && l.color == FOUR).map(|l| (l.x1 as usize, l.x2 as usize, l.y1, l.y2)).collect();
     let sorted = |mut v: Vec<(usize, usize, f64, f64)>| {
         v.sort_by_key(|d| (d.1, d.0));
@@ -811,4 +814,120 @@ fn rails_and_the_45_lines_are_solid_and_the_money_flow_draws_no_line_along_zero(
         let colours = plot.colors.as_ref().expect("a colour a bar");
         assert!(plot.values.iter().zip(colours).all(|(v, c)| *v != 0.0 || *c == 0), "{title}: no line where its side is empty ({up})");
     }
+}
+
+/// Long swings on 1h with their 4h candles: both kinds of divergence on both.
+fn diverging() -> (Made, Made) {
+    let made = swinging(4_000, HOUR);
+    let four = fold(&made, 4.0);
+    (made, four)
+}
+
+fn with_four(set: &[(&str, f64)]) -> Output {
+    let (made, four) = diverging();
+    run_on(&made, "1h", set, &[four.frame("4h")], f64::INFINITY)
+}
+
+/// 4h's divergence lines, told apart by its colour.
+fn four_lines(out: &Output, on_price: bool) -> usize {
+    out.lines.iter().filter(|l| l.on_price == on_price && l.color == FOUR && l.style != 2).count()
+}
+
+fn labelled(out: &Output, text: &str) -> usize {
+    out.labels.iter().filter(|l| !l.on_price && l.text == text).count()
+}
+
+const BY_COLOUR: (&str, f64) = ("htfByColour", 1.0);
+
+#[test]
+fn unticking_chart_takes_its_candle_lines_and_its_count_but_not_its_alerts() {
+    let (made, _) = diverging();
+    let run = |set: &[(&str, f64)]| run_on(&made, "1h", set, &[], f64::INFINITY);
+    let base = [("multiMin", 1.0)];
+    let (on, off) = (run(&base), run(&[base[0], ("divChart", 0.0)]));
+    assert!(on.lines.iter().any(|l| l.on_price) && !off.lines.iter().any(|l| l.on_price));
+    assert!(!off.labels.iter().any(|l| l.text.contains(" div")), "its names go with its lines");
+    assert!(off.lines.iter().any(|l| !l.on_price), "the pane keeps its own");
+    for which in [4, 5] {
+        assert!(!alerted(&on, which).is_empty());
+        assert_eq!(alerted(&on, which), alerted(&off, which));
+    }
+    assert!(!alerted(&on, 6).is_empty() && alerted(&off, 6).is_empty() && alerted(&off, 7).is_empty());
+}
+
+#[test]
+fn a_rail_side_switched_off_draws_none() {
+    let long = swinging(4_000, HOUR);
+    let four = fold(&long, 4.0);
+    let rails = |set: &[(&str, f64)]| {
+        let out = run_on(&long, "1h", set, &[four.frame("4h")], f64::INFINITY);
+        let at = |y: f64| ["4h", "4h strong"].iter().map(|t| values(&out, t).iter().filter(|v| **v == y).count()).sum::<usize>();
+        (at(-98.0), at(98.0))
+    };
+    let (l, s) = rails(&[]);
+    assert!(l > 0 && s > 0);
+    assert_eq!(rails(&[("railLong", 0.0)]), (0, s));
+    assert_eq!(rails(&[("railShort", 0.0)]), (l, 0));
+    assert_eq!(rails(&[("htfDots", 0.0)]), (0, 0));
+}
+
+#[test]
+fn pane_lines_follow_their_own_ticks() {
+    let on = with_four(&[BY_COLOUR]);
+    assert!(four_lines(&on, false) > 0 && four_lines(&on, true) > 0);
+    for off in [("line4h", 0.0), ("htfLines", 0.0)] {
+        let out = with_four(&[BY_COLOUR, off]);
+        assert_eq!((four_lines(&out, false), four_lines(&out, true)), (0, four_lines(&on, true)), "{off:?}");
+    }
+    let out = with_four(&[BY_COLOUR, ("div4h", 0.0)]);
+    assert_eq!((four_lines(&out, false), four_lines(&out, true)), (four_lines(&on, false), 0), "the two ticks are apart");
+    assert!(on.lines.iter().any(|l| !l.on_price && l.color == FOUR && l.style == 1), "dashed unless asked otherwise");
+    let solid = with_four(&[BY_COLOUR, ("htfStyle", 0.0)]);
+    assert!(solid.lines.iter().filter(|l| !l.on_price && l.color == FOUR).all(|l| l.style != 1));
+}
+
+#[test]
+fn endpoints_and_tag_are_drawn_when_asked() {
+    let on = with_four(&[BY_COLOUR]);
+    let lines = four_lines(&on, false);
+    assert!(lines > 0);
+    assert_eq!((labelled(&on, "●"), labelled(&on, "DIV")), (2 * lines, lines));
+    assert_eq!(labelled(&with_four(&[("htfEnds", 0.0)]), "●"), 0);
+    assert_eq!(labelled(&with_four(&[("htfTag", 0.0)]), "DIV"), 0);
+}
+
+#[test]
+fn old_longer_lines_are_dropped_unless_kept() {
+    let latest = with_four(&[BY_COLOUR]);
+    let kept = with_four(&[BY_COLOUR, ("htfKeep", 1.0)]);
+    assert!(four_lines(&latest, false) <= 2, "the latest of each kind");
+    assert!(four_lines(&kept, false) > four_lines(&latest, false));
+    assert!(labelled(&kept, "DIV") == four_lines(&kept, false) && labelled(&latest, "DIV") == four_lines(&latest, false));
+}
+
+#[test]
+fn a_forming_longer_divergence_is_dotted_on_the_live_bar_only() {
+    let (made, four) = diverging();
+    // The first 4h candle, still forming, on which the 4h chart itself warns of one.
+    let (n, own) = (300..four.time.len())
+        .map(|n| (n, run_on(&four.first(n), "4h", &[], &[], four.time[n - 1] + HOUR)))
+        .find(|(_, o)| o.lines.iter().any(|l| !l.on_price && l.style == 2))
+        .expect("a warning somewhere in these swings");
+    let warned: Vec<(f64, f64)> = own.lines.iter().filter(|l| !l.on_price && l.style == 2).map(|l| (l.y1, l.y2)).collect();
+    let chart = made.first(made.at(four.time[n - 1]) + 1);
+    let now = four.time[n - 1] + HOUR;
+    let run = |set: &[(&str, f64)]| run_on(&chart, "1h", set, &[four.first(n).frame("4h")], now);
+    let theirs = |o: &Output| o.lines.iter().filter(|l| !l.on_price && l.style == 2 && warned.contains(&(l.y1, l.y2))).count();
+    assert!(theirs(&run(&[])) > 0, "{warned:?}");
+    assert_eq!(theirs(&run(&[("htfForecast", 0.0)])), 0);
+}
+
+#[test]
+fn everything_on_keeps_under_the_shape_limits() {
+    let long = swinging(6_000, HOUR / 60.0);
+    let longer: Vec<(&str, Made)> = [("5m", HOUR / 12.0), ("15m", HOUR / 4.0), ("1h", HOUR), ("4h", 4.0 * HOUR), ("1d", 24.0 * HOUR), ("1w", 168.0 * HOUR)].iter().map(|(t, every)| (*t, swinging(2_000, *every))).collect();
+    let series: Vec<FrameBars> = longer.iter().map(|(t, m)| m.frame(t)).collect();
+    let all = [("div5m", 1.0), ("div1d", 1.0), ("div1w", 1.0), ("htfKeep", 1.0)];
+    let out = run_on(&long, "1m", &all, &series, f64::INFINITY);
+    assert!(out.lines.len() < 500 && out.labels.len() < 500, "{} lines, {} labels", out.lines.len(), out.labels.len());
 }

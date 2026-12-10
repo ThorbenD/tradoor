@@ -137,7 +137,7 @@ FUNCTIONS (Pine's f(x) =>)
 
 fn name(a, b) {
   ...
-  return value          or  return a, b
+  return value          or  return a, b      (16 at most)
 }
 x = name(1, close)      p, q = name(1, close)      name(1, close) on its own line
 - A function's own names are its own; it reads the script's names but setting
