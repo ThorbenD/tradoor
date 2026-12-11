@@ -304,7 +304,7 @@ const SHAPES: [&str; 22] = [
     "line", "label", "box", "delete", "set_x1", "set_y1", "set_x2", "set_y2", "set_xy1", "set_xy2", "set_x", "set_y", "set_xy", "set_text", "set_color", "set_textcolor", "set_width", "get_x1", "get_y1", "get_x2", "get_y2",
     "get_text",
 ];
-const OTHERS: [&str; 6] = ["list", "cell", "table", "str", "duration", "barat"];
+const OTHERS: [&str; 7] = ["list", "cell", "table", "str", "duration", "barat", "intrapoc"];
 /// A strategy's orders, at its top level: what a backtest fills (strategy.rs).
 const ORDERS: [(&str, Order); 5] = [("long", Order::Long), ("short", Order::Short), ("exit", Order::Exit), ("stop", Order::Stop), ("target", Order::Target)];
 const KEYWORDS: [&str; 18] = ["input", "state", "if", "else", "for", "to", "while", "break", "continue", "fn", "return", "and", "or", "not", "pane", "na", "true", "false"];
@@ -437,6 +437,8 @@ pub enum Ex {
     Shape(ShapeOp, Vec<Ex>, Option<Box<Tx>>, At),
     /// The place of the bar that holds a moment.
     BarAt(Box<Ex>),
+    /// The point of control inside the chart bar that opened at a time, from its one-minute candles.
+    IntraPoc(Box<Ex>),
     /// The value a `timeframe(…)` call gives on this bar: which call, and which of its values.
     Frame(usize, usize),
     /// Another market's value on this bar, the market named by the text: `close("bybit-perp")`.
@@ -2118,6 +2120,10 @@ impl<'a> Compiler<'a> {
                 let [t] = args else { return Err(Error::at(node.at, "barat(time)")) };
                 return Ok(Any::N(Ex::BarAt(Box::new(self.num(t, top)?))));
             }
+            "intrapoc" => {
+                let [t] = args else { return Err(Error::at(node.at, "intrapoc(time)")) };
+                return Ok(Any::N(Ex::IntraPoc(Box::new(self.num(t, top)?))));
+            }
             _ => {}
         }
         if SHAPES.contains(&name) {
@@ -2401,7 +2407,7 @@ fn join(a: Tx, b: Tx) -> Tx {
 fn has_keep(e: &Ex) -> bool {
     match e {
         Ex::Keep(..) | Ex::Call(..) => true,
-        Ex::Back(_, a, _) | Ex::Neg(a) | Ex::Not(a) | Ex::BarAt(a) => has_keep(a),
+        Ex::Back(_, a, _) | Ex::Neg(a) | Ex::Not(a) | Ex::BarAt(a) | Ex::IntraPoc(a) => has_keep(a),
         Ex::Bin(_, a, b) => has_keep(a) || has_keep(b),
         Ex::Pick(c, a, b) => has_keep(c) || has_keep(a) || has_keep(b),
         Ex::Math(_, args) | Ex::List(_, _, args, _) | Ex::Shape(_, args, _, _) => args.iter().any(has_keep),

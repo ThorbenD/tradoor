@@ -175,6 +175,8 @@ impl Session {
             }
         };
         if n > 0 {
+            // Read on the newest bar alone, so what came since the last run needs nothing run again.
+            machine.set_minutes(frames);
             machine.bar(p, n - 1)?;
         }
         let (out, _) = finish(machine, p, asked);
