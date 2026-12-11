@@ -34,6 +34,7 @@ const STUDIES: Record<string, Described> = {
   keltner: { name: 'Keltner Channels', category: 'Volatility', keywords: 'kc atr bands channel squeeze', about: 'An EMA with a band at a multiple of ATR, shaded between them. Smoother than Bollinger Bands, as it follows range rather than closes.' },
   atr: { name: 'Average True Range', category: 'Volatility', keywords: 'stop distance', about: 'Average range of a bar, in the instrument’s own price units. A stop distance, not a direction.' },
   keylevels: { name: 'Historical Key Levels', category: 'Levels and structure', keywords: 'weekly monthly yearly open monday high low', about: 'Weekly, monthly and yearly opens plus Monday’s high and low: the prices the week is measured against.' },
+  svp: { name: 'Session Volume Profile', category: 'Levels and structure', keywords: 'svp session volume profile daily poc vah val value area asia london new york breakout range', about: 'A volume profile for every day, or for its Asian, European and US stretch, from one-minute candles: point of control and value area, yesterday’s levels carried into today, and where the last closed candle stands against them.' },
   vpvr: { name: 'Volume Profile, Visible Range', category: 'Levels and structure', keywords: 'vp vrvp vpvr poc value area vah val', about: 'Volume by price over the bars on screen, split by whether each bar closed up or down, with its point of control and value area. It redraws as you scroll. Each bar’s volume is spread evenly over its range, so the levels are zones.' },
   swingmap: { name: 'Range Swing Structure Map', category: 'Levels and structure', keywords: 'pivot zigzag hh hl lh ll market structure', about: 'Zigzag of confirmed pivots tagged HH/HL/LH/LL, with each leg’s move and duration, and the averages across the window.' },
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
@@ -208,7 +209,7 @@ export function anotherId(def: StudyDefinition, active: readonly string[], start
     return null;
   }
   const first = def.params[0];
-  if (!first || def.kind === 'oi' || def.kind === 'vpvr' || def.kind === 'liqmap') return null;
+  if (!first || def.kind === 'oi' || def.kind === 'vpvr' || def.kind === 'svp' || def.kind === 'liqmap') return null;
   const rest = start.slice(1);
   const values = def.kind === 'vwap' ? [1, 2, 3] : def.kind === 'volumedelta' ? [0, 1] : def.kind === 'cvd' ? [0, 1, 2, 3, 5, 4] : def.kind === 'ema' || def.kind === 'sma' ? ANOTHER_AVERAGE : [2, 3, 4, 5, 6, 7, 8].map((k) => first.default * k);
   for (const v of values) {
@@ -275,6 +276,18 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     width: { label: 'Width, % of pane' },
     side: { label: 'Side', options: ['Right', 'Left'] },
     lev: { label: 'Leverage', options: ['All (5–100×)', '5–10×', '20–25×', '50–100×'], hint: 'The part of the assumed leverage mix to draw' },
+  },
+  svp: {
+    split: { label: 'Sessions', options: ['Whole day', 'Asia, Europe, US'], hint: 'A day is 00:00 to 24:00 UTC. Apart: Asia until London opens, Europe until New York does, then the US.' },
+    days: { label: 'Days shown' },
+    rows: { label: 'Rows a profile' },
+    va: { label: 'Value area, %', hint: 'From the point of control outwards until this share of the volume is inside.' },
+    width: { label: 'Width, % of the session' },
+    tones: { label: 'Colours', options: ['One', 'Buys and sells'] },
+    area: { label: 'Shade the range', options: ['Off', 'On'] },
+    prior: { label: 'Yesterday’s levels', options: ['Off', 'On'] },
+    state: { label: 'Standing against yesterday', options: ['Off', 'On'], hint: 'By the last closed candle: in range, back in range, above or below yesterday’s value area.' },
+    names: { label: 'Names', options: ['Off', 'On'] },
   },
   vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
@@ -366,7 +379,7 @@ export function toHex(css: string): string {
 }
 
 /** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
-const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
+const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'svp', 'liqmap', 'sessions', 'moon', 'flow']);
 
 /** Its Style rows and, where it has values on the axis, one to keep them off it. */
 export const withScaleRow = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, { key: 'scale', label: 'Labels on price scale', onlyToggle: true }]);
@@ -395,6 +408,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });
+  if (kind === 'svp') out.push({ key: 'value', label: 'Rows in the value area', color: '#26a69a80', noWidth: true }, { key: 'profile', label: 'Rows outside it', theme: 'text', alpha: '30', noWidth: true }, { key: 'buy', label: 'Bought (two colours)', theme: 'bull', noWidth: true }, { key: 'sell', label: 'Sold (two colours)', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', color: '#ef5350', noWidth: true }, { key: 'edges', label: 'Value area edges', color: '#9598a1c0', noWidth: true }, { key: 'shade', label: 'Range shade', color: '#26a69a12', noWidth: true }, { key: 'prior', label: 'Yesterday’s lines', theme: 'text', onlyToggle: true });
   if (kind === 'vpvr') out.push({ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true }, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
   if (kind === 'liqmap') out.push({ key: 'long', label: 'Longs liquidated', theme: 'bear', noWidth: true }, { key: 'short', label: 'Shorts liquidated', theme: 'bull', noWidth: true });
   if (kind === 'swingmap') out.push({ key: 'labels', label: 'Swing labels', onlyToggle: true }, { key: 'stats', label: 'Averages in the legend', onlyToggle: true });
