@@ -322,3 +322,65 @@ fn gaps_follow_their_looks() {
     assert_eq!(alpha(&out), (51, 191), "80% and 25% see-through");
     assert_eq!(alpha(&ran(&[("fvgFill", 0.0), ("fvgBorder", 100.0)])), (255, 0));
 }
+
+fn delta(made: &Made, i: usize) -> f64 {
+    2.0 * made.buy[i] - made.volume[i]
+}
+
+#[test]
+fn the_sum_starts_again_each_day_week_or_month() {
+    let made = four();
+    let n = made.time.len();
+    let day = |i: usize| (made.time[i] / (24.0 * HOUR)).floor() as i64;
+    let out = ran(&[]);
+    assert_eq!(out.overlay, Some((20.0, 5.0)), "a strip in the chart as it comes");
+    let sum = values(&out, "CVD");
+    let mut total = 0.0;
+    for i in n - 400..n {
+        total = if day(i) != day(i - 1) { delta(&made, i) } else { total + delta(&made, i) };
+        if i > n - 390 {
+            assert!((sum[i] - total).abs() < 1e-6, "bar {i}: {} against {total}", sum[i]);
+        }
+    }
+    let never = ran(&[("cvdReset", 3.0)]);
+    let starts = (n - 400..n).filter(|&i| (values(&never, "CVD")[i] - delta(&made, i)).abs() < 1e-9).count();
+    assert!(starts < 3, "never started again");
+}
+
+#[test]
+fn candles_run_from_the_sum_before_to_the_sum_after() {
+    let out = ran(&[("cvdStyle", 1.0)]);
+    let line = ran(&[]);
+    let bars = &out.candles.as_ref().expect("candles").bars;
+    let sum = values(&line, "CVD");
+    let made = four();
+    for i in made.time.len() - 100..made.time.len() {
+        let [o, h, l, c] = bars[i];
+        assert!((c - sum[i]).abs() < 1e-9 && (c - o - delta(&made, i)).abs() < 1e-6 && h == o.max(c) && l == o.min(c), "bar {i}");
+    }
+    assert!(values(&out, "CVD").iter().all(|v| v.is_nan()), "no line over them");
+    assert!(line.candles.as_ref().is_none_or(|c| c.bars.iter().all(|b| b[3].is_nan())));
+}
+
+#[test]
+fn off_draws_nothing_below_and_takes_no_room() {
+    let out = ran(&[("cvdPlace", 2.0)]);
+    assert_eq!(out.overlay, Some((0.0, 0.0)));
+    for title in ["CVD", "Zero"] {
+        assert!(values(&out, title).iter().all(|v| v.is_nan()), "{title}");
+    }
+    let own = ran(&[("cvdPlace", 1.0)]);
+    assert!(own.overlay.is_none() && own.own_pane);
+    assert_eq!(ran(&[("cvdHeight", 35.0)]).overlay, Some((35.0, 5.0)));
+}
+
+#[test]
+fn where_the_cvd_stands_changes_no_level() {
+    let priced = |set: &[(&str, f64)]| {
+        let out = ran(set);
+        let plots: Vec<_> = out.priced.iter().map(|&p| format!("{:?}", out.plots[p].values)).collect();
+        (plots, format!("{:?}{:?}{:?}", out.lines, out.boxes, out.labels))
+    };
+    let usual = priced(&[]);
+    assert!(priced(&[("cvdPlace", 1.0)]) == usual && priced(&[("cvdPlace", 2.0)]) == usual && priced(&[("cvdStyle", 1.0)]) == usual);
+}
