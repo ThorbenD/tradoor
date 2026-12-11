@@ -97,9 +97,21 @@ fn run_on(chart: &Made, tf: &str, set: &[(&str, f64)], series: &[FrameBars], now
     run_frames(SOURCE, &settings(set), &chart.bars(), &Frames { chart: tf, now, forming: true, series }, 2).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The daily candles, and the one of the chart's newest day as far as its hours have made it.
+fn days_to(chart: &Made) -> Made {
+    let today = (chart.time[chart.time.len() - 1] / DAY).floor() * DAY;
+    let mut daily = days();
+    let n = daily.time.iter().take_while(|&&t| t < today).count();
+    daily = daily.first(n);
+    let from = chart.time.iter().position(|&t| t >= today).expect("hours of that day");
+    let to = chart.time.len();
+    daily.push([today, chart.open[from], chart.high[from..to].iter().copied().fold(f64::MIN, f64::max), chart.low[from..to].iter().copied().fold(f64::MAX, f64::min), chart.close[to - 1], chart.volume[from..to].iter().sum(), -1.0]);
+    daily
+}
+
 /// Over the 1h candles with the daily ones beside, every bar closed.
 fn ran(set: &[(&str, f64)]) -> Output {
-    let daily = days();
+    let daily = days_to(&hours());
     run_on(&hours(), "1h", set, &[daily.frame("1d")], f64::INFINITY)
 }
 
@@ -631,4 +643,185 @@ fn an_unconfirmed_turn_is_not_asked_about() {
     let early = run_on(&made.first(at + 3), "1h", &[], &[], f64::INFINITY);
     assert!(!early.minutes.contains(&made.time[at]), "{:?}", early.minutes);
     assert!(run_on(&made.first(at + 4), "1h", &[], &[], f64::INFINITY).minutes.contains(&made.time[at]));
+}
+
+/// Bars `from..to`.
+fn span(of: &Made, from: usize, to: usize) -> Made {
+    let cut = |v: &Vec<f64>| v[from..to].to_vec();
+    Made { time: cut(&of.time), open: cut(&of.open), high: cut(&of.high), low: cut(&of.low), close: cut(&of.close), volume: cut(&of.volume), buy: cut(&of.buy) }
+}
+
+/// Four made-up "minutes" inside each hour, so every bar can be looked into.
+fn inside_every(of: &Made) -> Made {
+    let mut out = Made::default();
+    for i in 0..of.time.len() {
+        let (h, l, v) = (of.high[i], of.low[i], of.volume[i]);
+        for (k, (a, b, share)) in [(l, h, 0.1), (l, l + (h - l) * 0.2, 0.3), (h - (h - l) * 0.15, h, 0.4), ((l + h) / 2.0, (l + h) / 2.0, 0.2)].into_iter().enumerate() {
+            out.push([of.time[i] + k as f64 * 60_000.0, a, b, a, b, v * share, -1.0]);
+        }
+    }
+    out
+}
+
+/// Bars folded into ones `every` long.
+fn folded(of: &Made, every: f64) -> Made {
+    let mut out = Made::default();
+    for i in 0..of.time.len() {
+        let start = (of.time[i] / every).floor() * every;
+        if out.time.last() == Some(&start) {
+            let k = out.time.len() - 1;
+            out.high[k] = out.high[k].max(of.high[i]);
+            out.low[k] = out.low[k].min(of.low[i]);
+            out.close[k] = of.close[i];
+            out.volume[k] += of.volume[i];
+        } else {
+            out.push([start, of.open[i], of.high[i], of.low[i], of.close[i], of.volume[i], -1.0]);
+        }
+    }
+    out
+}
+
+/// A world to look at the script in: its chart, and everything it may ask for.
+struct World {
+    chart: Made,
+    four: Made,
+    daily: Made,
+    weekly: Made,
+    inner: Made,
+}
+
+impl World {
+    fn new(chart: Made) -> World {
+        let all = hours();
+        let upto = |m: Made| {
+            let n = m.time.iter().take_while(|&&t| t <= *chart.time.last().unwrap()).count();
+            m.first(n)
+        };
+        World { four: upto(folded(&all, 4.0 * HOUR)), daily: days_to(&chart), weekly: upto(folded(&days(), 7.0 * DAY)), inner: inside_every(&chart), chart }
+    }
+
+    fn run(&self, set: &[(&str, f64)]) -> String {
+        let series = [self.four.frame("4h"), self.daily.frame("1d"), self.weekly.frame("1w"), self.inner.frame("intra")];
+        format!("{:?}", run_on(&self.chart, "1h", set, &series, f64::INFINITY))
+    }
+}
+
+#[test]
+fn everything_on_keeps_under_the_limits() {
+    let world = World::new(hours());
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let mut set: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
+    set.extend([("maxZones", 150.0), ("doHistory", 30.0), ("dayHLDays", 30.0), ("wilWeeks", 8.0), ("pocHighs", 10.0), ("pocLows", 10.0), ("emaSet", 2.0), ("emaLabels", 2.0), ("htfSet", 2.0), ("htfLabels", 2.0)]);
+    let today = days_to(&world.chart);
+    let series = [today.frame("1d"), world.inner.frame("intra")];
+    let out = run_on(&world.chart, "1h", &set, &series, f64::INFINITY);
+    assert!(out.lines.len() < MAX_LINES && out.labels.len() < MAX_LABELS && out.boxes.len() < MAX_BOXES, "{} lines, {} labels, {} boxes", out.lines.len(), out.labels.len(), out.boxes.len());
+    // Nothing pushed out: the newest of each kind is still there.
+    let has = |t: &str| out.labels.iter().any(|l| l.text == t);
+    assert!(has("Daily Open") && has("London") && has("Hi-ADR") && has("WIL-Hi") && has("13 Ema 1D") && has("POC"), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+    let alone = ran(&[("maxZones", 150.0)]);
+    assert_eq!(out.boxes.len(), alone.boxes.len(), "as many zones as with the rest off");
+}
+
+#[test]
+fn the_six_alerts_fire_where_they_say() {
+    let (made, out) = (hours(), ran(&[]));
+    let hits = |k: usize| out.marks[out.alerts[k].mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>();
+    assert_eq!(out.alerts.len(), 6);
+    let colours = out.bar_colors.as_ref().expect("colours");
+    let from = made.time.len() - 6000;
+    let coloured = |a: u32, b: u32| (from..made.time.len()).filter(|&i| colours[i] == a || colours[i] == b).collect::<Vec<_>>();
+    assert_eq!(hits(0), coloured(0x00e6_76ff, 0xff52_52ff), "climax");
+    assert_eq!(hits(1), coloured(0x2962_ffff, 0xe040_fbff), "rising");
+    // The day's range and the week's window, worked out here from the bars the script runs over.
+    let day = |t: f64| (t / DAY).floor() as i64;
+    let (mut ranges, mut adr_up, mut adr_down, mut wil_up, mut wil_down) = (Vec::<f64>::new(), vec![], vec![], vec![], vec![]);
+    let (mut open, mut high, mut low) = (f64::NAN, f64::NAN, f64::NAN);
+    let (mut wil_high, mut wil_low, mut was) = (f64::NAN, f64::NAN, false);
+    let (mut hi_before, mut lo_before) = (f64::NAN, f64::NAN);
+    for i in from..made.time.len() {
+        let t = made.time[i];
+        let (o, h, l, c) = (made.open[i], made.high[i], made.low[i], made.close[i]);
+        let before = if i > from { made.close[i - 1] } else { f64::NAN };
+        if i == from || day(t) != day(made.time[i - 1]) {
+            if i > from {
+                ranges.push(high - low);
+            }
+            (open, high, low) = (o, h, l);
+        } else {
+            (high, low) = (high.max(h), low.min(l));
+        }
+        let adr = if ranges.len() >= 14 { ranges[ranges.len() - 14..].iter().sum::<f64>() / 14.0 } else { f64::NAN };
+        let (hi, lo) = if adr.is_nan() { (f64::NAN, f64::NAN) } else if high - low < adr { (low + adr, high - adr) } else if c >= open { (low + adr, low) } else { (high, high - adr) };
+        if c > hi && before <= hi_before {
+            adr_up.push(i);
+        }
+        if c < lo && before >= lo_before {
+            adr_down.push(i);
+        }
+        (hi_before, lo_before) = (hi, lo);
+        let weekday = (day(t) + 4).rem_euclid(7);
+        let minute = (t % DAY) / 60_000.0;
+        let inside = (weekday == 0 && minute >= 1320.0) || (weekday == 1 && minute < 480.0);
+        if inside {
+            (wil_high, wil_low) = if was { (wil_high.max(h), wil_low.min(l)) } else { (h, l) };
+        }
+        was = inside;
+        if !inside && c > wil_high && before <= wil_high {
+            wil_up.push(i);
+        }
+        if !inside && c < wil_low && before >= wil_low {
+            wil_down.push(i);
+        }
+    }
+    for (k, want, name) in [(2, adr_up, "ADR high"), (3, adr_down, "ADR low"), (4, wil_up, "above the WIL"), (5, wil_down, "below the WIL")] {
+        assert!(!want.is_empty(), "{name} never in these bars");
+        assert_eq!(hits(k), want, "{name}");
+    }
+}
+
+#[test]
+fn no_setting_is_dead() {
+    let all = hours();
+    let n = all.time.len();
+    let sunday = all.at(1_796_587_200_000.0) + 1;
+    // The newest 50 days, a stretch ending on a Sunday evening, and everything for the long averages.
+    let worlds = [World::new(span(&all, n - 1200, n)), World::new(span(&all, sunday - 1200, sunday)), World::new(all)];
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let ticked: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
+    let plain: Vec<(String, String)> = worlds.iter().map(|w| (w.run(&[]), w.run(&ticked))).collect();
+    let mut dead = Vec::new();
+    for i in &inputs {
+        let tries: Vec<f64> = match i.kind {
+            InputKind::Bool => vec![1.0 - i.value],
+            InputKind::Choice => (0..i.options.len()).map(|v| v as f64).filter(|v| *v != i.value).collect(),
+            InputKind::Colour => vec![f64::from(i.value as u32 ^ 0x00ff_ff00)],
+            _ => [i.min, i.max, Some(i.value + 1.0)].into_iter().flatten().filter(|v| *v != i.value).collect(),
+        };
+        let alive = worlds.iter().zip(&plain).any(|(world, (as_comes, all_on))| {
+            // As it comes, then with every tick on, for what shows only beside another.
+            tries.iter().any(|&v| world.run(&[(i.name.as_str(), v)]) != *as_comes)
+                || {
+                    let others: Vec<(&str, f64)> = ticked.iter().filter(|(name, _)| *name != i.name).copied().collect();
+                    let flipped = i.kind == InputKind::Bool;
+                    let values = if flipped { vec![0.0] } else { tries.clone() };
+                    let before = if flipped {
+                        let mut with = others.clone();
+                        with.push((i.name.as_str(), 1.0));
+                        world.run(&with)
+                    } else {
+                        all_on.clone()
+                    };
+                    values.iter().any(|&v| {
+                        let mut with = others.clone();
+                        with.push((i.name.as_str(), v));
+                        world.run(&with) != before
+                    })
+                }
+        });
+        if !alive {
+            dead.push(i.name.clone());
+        }
+    }
+    assert!(dead.is_empty(), "change nothing: {dead:?}");
 }
