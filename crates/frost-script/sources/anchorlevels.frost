@@ -13,8 +13,8 @@ input vwapD = true "Day VWAP" hint "The average price paid since 00:00 UTC, weig
 input vwapW = true "Week VWAP"
 input vwapM = true "Month VWAP"
 section("Anchored")
-input vwapAth = true "From the all-time high" hint "Our definition: from the week of the highest price since listing, worked out on weekly candles."
-input vwapAtl = true "From the all-time low" hint "Our definition: from the week of the lowest price since listing, worked out on weekly candles."
+input vwapAth = true "From the all-time high" hint "From the highest price since listing on this exchange. Our definition: further back than the hours loaded, from its week."
+input vwapAtl = true "From the all-time low" hint "From the lowest price since listing on this exchange. Our definition: further back than the hours loaded, from its week."
 input vwapSwing = true "From the latest swing high and low" hint "A swing is a candle with 10 lower (or higher) ones either side. Drawn back from there once found."
 input swingWidth = 2 min 1 max 6 "Swing VWAP width"
 input vwapLabels = true "Names"
@@ -94,28 +94,57 @@ fn sums() {
   state mpv = 0
   state mv = 0
   state dopen = na
-  if changed(day) or bar == 0 {
+  // A period the candles begin inside gives nothing: part of it is not its average.
+  state dayWhole = false
+  state weekWhole = false
+  state monthWhole = false
+  // And from the highest and lowest price these hours reach, for the all-time averages.
+  state best = na
+  state worst = na
+  state hpv = 0
+  state hv = 0
+  state lpv = 0
+  state lv = 0
+  if changed(day) {
     dpv = 0
     dv = 0
     dopen = open
+    dayWhole = true
   }
-  if changed(week) or bar == 0 {
+  if changed(week) {
     wpv = 0
     wv = 0
+    weekWhole = true
   }
-  if changed(month) or bar == 0 {
+  if changed(month) {
     mpv = 0
     mv = 0
+    monthWhole = true
   }
-  dpv = dpv + hlc3 * volume
+  if isna(best) or high > best {
+    best = high
+    hpv = 0
+    hv = 0
+  }
+  if isna(worst) or low < worst {
+    worst = low
+    lpv = 0
+    lv = 0
+  }
+  worth = hlc3 * volume
+  dpv = dpv + worth
   dv = dv + volume
-  wpv = wpv + hlc3 * volume
+  wpv = wpv + worth
   wv = wv + volume
-  mpv = mpv + hlc3 * volume
+  mpv = mpv + worth
   mv = mv + volume
-  return time, dpv, dv, wpv, wv, mpv, mv, dopen
+  hpv = hpv + worth
+  hv = hv + volume
+  lpv = lpv + worth
+  lv = lv + volume
+  return time, dpv, dayWhole ? dv : na, wpv, weekWhole ? wv : na, mpv, monthWhole ? mv : na, dopen, best, hpv, hv, worst, lpv, lv
 }
-hT, hDpv, hDv, hWpv, hWv, hMpv, hMv, hOpen = timeframe("1h", sums(), forming = true)
+hT, hDpv, hDv, hWpv, hWv, hMpv, hMv, hOpen, hBest, hHpv, hHv, hWorst, hLpv, hLv = timeframe("1h", sums(), forming = true)
 
 // The chart's own average since a period's start, once the chart has seen it start; before that,
 // the hourly sums where they belong to the period.
@@ -134,12 +163,17 @@ fn periodVwap(starts, from, theirPv, theirV) {
   theirs = hT >= from and theirV > 0 ? theirPv / theirV : na
   return seen ? own : theirs
 }
-dayVwap = periodVwap(changed(day), dayStart, hDpv, hDv)
+// A bar longer than a day has no day or month of its own: those averages are left out there.
+daily = interval <= dayMs
+dayOwn = periodVwap(changed(day), dayStart, hDpv, hDv)
+dayVwap = daily ? dayOwn : na
 weekVwap = periodVwap(changed(week), weekStart, hWpv, hWv)
-monthVwap = periodVwap(changed(month), monthStart, hMpv, hMv)
+monthOwn = periodVwap(changed(month), monthStart, hMpv, hMv)
+monthVwap = daily ? monthOwn : na
 
 // ---------- VWAPs from the all-time high and low ----------
-// Our definition: from the weekly candle that made it, on weekly candles back to the listing.
+// The extreme is looked for on weekly candles back to the listing. Where the hours read reach it,
+// the average begins on its own hour; further back, Our definition: with its whole week.
 fn allTime() {
   state best = na
   state worst = na
@@ -161,11 +195,14 @@ fn allTime() {
   hv = hv + volume
   lpv = lpv + hlc3 * volume
   lv = lv + volume
-  return hpv, hv, lpv, lv
+  return best, hpv, hv, worst, lpv, lv
 }
-athPv, athV, atlPv, atlV = timeframe(vwapAth or vwapAtl ? "1w" : "", allTime(), forming = true)
-athVwap = athV > 0 ? athPv / athV : na
-atlVwap = atlV > 0 ? atlPv / atlV : na
+wBest, athPv, athV, wWorst, atlPv, atlV = timeframe(vwapAth or vwapAtl ? "1w" : "", allTime(), forming = true)
+// Weeks not yet in: nothing, rather than the hours' own highest passed off as the all-time one.
+atHigh = hBest >= wBest ? (hHv > 0 ? hHpv / hHv : na) : (athV > 0 ? athPv / athV : na)
+atLow = hWorst <= wWorst ? (hLv > 0 ? hLpv / hLv : na) : (atlV > 0 ? atlPv / atlV : na)
+athVwap = isna(wBest) ? na : atHigh
+atlVwap = isna(wWorst) ? na : atLow
 
 plot(vwapD ? dayVwap : na, "Day VWAP", colVwapD, 1.5, on_price = true)
 plot(vwapW ? weekVwap : na, "Week VWAP", colVwapW, 1.5, on_price = true)
@@ -262,7 +299,7 @@ if changed(day) {
   openBar = bar
   openPrice = open
 }
-if islast and showDO {
+if islast and showDO and interval <= dayMs {
   // A chart that begins after the day did takes it from the hourly candles.
   price = isna(openPrice) and hT >= dayStart ? hOpen : openPrice
   if not isna(price) {

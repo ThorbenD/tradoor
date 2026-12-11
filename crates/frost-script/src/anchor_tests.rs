@@ -450,3 +450,85 @@ fn no_setting_is_dead() {
     }
     assert!(dead.is_empty(), "change nothing: {dead:?}");
 }
+
+/// The volume-weighted hlc3 of bars `from..=to`.
+fn vwap_of(made: &Made, from: usize, to: usize) -> f64 {
+    let (mut pv, mut v) = (0.0, 0.0);
+    for i in from..=to {
+        pv += (made.high[i] + made.low[i] + made.close[i]) / 3.0 * made.volume[i];
+        v += made.volume[i];
+    }
+    pv / v
+}
+
+#[test]
+fn no_average_is_worked_out_from_part_of_its_period() {
+    // As the app gives a chart: its newest 1500 hours, and no more hours than those beside it.
+    let all = hours();
+    let n = all.time.len();
+    for (chart, tf) in [(all.span(n - 1500, n), "1h"), (all.span(n - 3000, n).folded(2.0 * HOUR, 0.0), "2h")] {
+        let held = all.span(n - 3000, n);
+        let out = hosted(&chart, tf, if tf == "1h" { &chart } else { &held }, &[]);
+        for (title, hours_in) in [("Week VWAP", 168.0), ("Month VWAP", 0.0), ("Day VWAP", 24.0)] {
+            let values = values(&out, title);
+            for i in 0..chart.time.len() {
+                if values[i].is_nan() {
+                    continue;
+                }
+                // Where a line stands, it is the whole period's: from the first hour of it in the data.
+                let t = chart.time[i];
+                let start = if hours_in > 0.0 {
+                    let shift = if hours_in == 168.0 { 96.0 * HOUR } else { 0.0 };
+                    ((t - shift) / (hours_in * HOUR)).floor() * hours_in * HOUR + shift
+                } else {
+                    let day = (t / (24.0 * HOUR)).floor() as i64;
+                    let mut first = day;
+                    while month_of(first - 1) == month_of(day) {
+                        first -= 1;
+                    }
+                    first as f64 * 24.0 * HOUR
+                };
+                let from = all.time.iter().position(|&x| x >= start).unwrap();
+                let upto = all.time.iter().rposition(|&x| x < t + if tf == "1h" { HOUR } else { 2.0 * HOUR }).unwrap();
+                let want = vwap_of(&all, from, upto);
+                // A 2h chart averages its own bars, a little off the hours'; a part period is off by 1% and more.
+                let slack = if tf == "1h" { 1e-9 } else { 0.005 };
+                assert!((values[i] - want).abs() <= want * slack, "{tf} {title} bar {i}: {} against {want}", values[i]);
+            }
+        }
+    }
+}
+
+fn month_of(days: i64) -> i64 {
+    let z = days + 719_468;
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    if mp < 10 { mp + 3 } else { mp - 9 }
+}
+
+#[test]
+fn an_all_time_average_begins_on_the_hour_of_its_extreme_where_the_hours_reach_it() {
+    // The lowest price of these hours was made days ago.
+    let all = hours();
+    let n = all.time.len();
+    let out = hosted(&all, "1h", &all, &[]);
+    let lowest = (n - 3000..n).min_by(|&a, &b| all.low[a].total_cmp(&all.low[b])).unwrap();
+    assert!(all.low.iter().all(|&l| l >= all.low[lowest]), "the lowest of all the data");
+    let want = vwap_of(&all, lowest, n - 1);
+    assert!((newest(&out, "ATL VWAP") - want).abs() < 1e-6 * want, "{} against {want}", newest(&out, "ATL VWAP"));
+}
+
+#[test]
+fn a_chart_of_weeks_shows_no_day_or_month_levels() {
+    let all = hours();
+    let weeks = all.folded(168.0 * HOUR, 96.0 * HOUR);
+    let series = [all.frame("1h"), weeks.frame("1w")];
+    let out = run_frames(SOURCE, &settings(&[]), &weeks.bars(), &Frames { chart: "1w", now: f64::INFINITY, forming: true, series: &series }, 1).unwrap_or_else(|e| panic!("{e}"));
+    for title in ["Day VWAP", "Month VWAP"] {
+        assert!(values(&out, title).iter().all(|v| v.is_nan()), "{title}");
+    }
+    assert!(values(&out, "Week VWAP").iter().any(|v| v.is_finite()));
+    assert!(out.labels.iter().all(|l| l.text != "dO") && levels(&out, &weeks, OPEN).is_empty());
+}
