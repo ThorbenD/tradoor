@@ -3646,7 +3646,7 @@ impl Chart {
         let (width, tones, shade, prior, state, names) = (param(4, 70.0) as f32 / 100.0, param(5, 0.0) == 1.0, param(6, 1.0) == 1.0, param(7, 1.0) == 1.0, param(8, 1.0) == 1.0, param(9, 1.0) == 1.0);
         let size = t.font_px - 1.0;
         if self.session_profiles.is_empty() {
-            f.text(pane.plot.w - 8.0, pane.plot.y + 14.0, "SVP: no one-minute data", t.text, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            f.text(pane.plot.w - 10.0, pane.plot.bottom() - 14.0, "SVP: no one-minute data", t.text, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
             return;
         }
         let ink = |key: &str, otherwise: Color| {
@@ -3721,7 +3721,11 @@ impl Chart {
             };
             let p = self.precision();
             let said = format!("SVP: {word} · yVAL {} · yPOC {} · yVAH {}", format_price(before.val(), Some(p)), format_price(before.poc_price(), Some(p)), format_price(before.vah(), Some(p)));
-            f.text(pane.plot.w - 8.0, pane.plot.y + 14.0, said, c, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            // At the foot, on a backing of its own: the page's legend stands over the head of the pane.
+            let wide = said.chars().count() as f32 * self.char_width * size / t.font_px + 12.0;
+            let foot = pane.plot.bottom() - 14.0;
+            f.rect(pane.plot.w - wide - 4.0, foot - 10.0, wide, 20.0, t.label_background.with_alpha(230));
+            f.text(pane.plot.w - 10.0, foot, said, c, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
         }
     }
 
@@ -5308,6 +5312,10 @@ mod tests {
             assert!(said.iter().any(|t| t == name), "{name}: {said:?}");
         }
         assert!(said.iter().any(|t| ["In range", "Back in range", "Above value", "Below value"].iter().any(|w| t.starts_with(&format!("SVP: {w}")))), "{said:?}");
+        // At the foot of the candles: the legend stands over their head.
+        let frame = c.render(1_800_000_000_000);
+        let line = frame.texts.iter().find(|t| t.text.starts_with("SVP: ")).unwrap().clone();
+        assert!(line.y > c.panes[0].plot.bottom() - 30.0, "{} against {}", line.y, c.panes[0].plot.bottom());
         let mut quiet = svp(":0:10:100:70:70:0:1:0:0:0");
         let said = texts(&mut quiet);
         assert!(said.iter().all(|t| !t.starts_with("SVP:") && t != "yPOC"), "{said:?}");
