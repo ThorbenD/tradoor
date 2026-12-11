@@ -320,6 +320,9 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
     );
   };
 
+  /** Whether the legend writes a figure for this plot, so there is one to leave out. VWAP levels write none. */
+  const valued = (key: string) => !current().startsWith('vwaplevels') && (props.meta(current())?.lines.some((l) => !l.quiet && l.id === `${current()}:${key}`) ?? false);
+
   const Plot = (p: { plotKey: string }) => {
     const row = () => plots().find((x) => x.key === p.plotKey);
     const own = () => plotStyle(styles(), owner(row()?.owner), p.plotKey);
@@ -342,6 +345,12 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
               </label>
             </Show>
             <span class="spacer" />
+            <Show when={valued(r().key)}>
+              <label class="dcheck" data-tip="Show this line's value in the chart's legend">
+                <input type="checkbox" aria-label={tlf('{0} value in the legend', r().label)} checked={!own().unlisted} disabled={own().off} onChange={(e) => set({ unlisted: !e.currentTarget.checked })} />
+                {tl('Value')}
+              </label>
+            </Show>
             <Show when={!r().onlyToggle}>
               <ColorField value={color()} onChange={(c) => set({ color: c })} title={tlf('{0} colour', r().label)} />
               <Show when={!r().noWidth}>

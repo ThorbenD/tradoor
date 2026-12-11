@@ -719,6 +719,7 @@ impl ChartEngine {
                 set(&o, "label", s.label);
                 set(&o, "group", s.group);
                 set(&o, "hidden", s.hidden);
+                set(&o, "onCandles", s.on_candles);
                 let lines: Array = s
                     .lines
                     .into_iter()

@@ -4,6 +4,7 @@
  * pointer input.
  */
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { listedAtTop } from '../lib/legend-place';
 import { lazy } from '../lib/lazy';
 import { pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
@@ -1605,9 +1606,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const paneShown = (group: string) => !maxed() || maxed() === group;
   /** The panes that stack, top first: the strips under the candles left out. */
   const stacking = () => paneStack().filter((g) => !strips().includes(g));
-  /** The studies listed under the symbol: the price pane's, and those whose pane is not drawn. A pane's own are listed at its top. */
-  const topStudies = () => studies().filter((s) => s.group === 'price' || !paneTops().has(s.group));
+  /** The studies listed under the symbol (lib/legend-place). The rest are listed at their pane's top. */
+  const topStudies = () => studies().filter((s) => listedAtTop(s, paneTops(), strips()));
   const paneStudies = (group: string) => studies().filter((s) => s.group === group);
+  const listedIn = (group: string) => paneStudies(group).filter((s) => !listedAtTop(s, paneTops(), strips()));
   /** RSI and Stoch RSI both shown: only then do they share a pane, or part. */
   const kindShown = (kind: string) => studies().some((s) => !s.hidden && s.id.split(':')[0] === kind);
   /** A pane's move, at its top right: Stoch RSI down into a pane of its own, or up into RSI's. */
@@ -1665,7 +1667,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       onRemove={() => (s.id === 'bt' ? patchTester({ open: false, alerts: false }) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
       // VWAP levels are read off their labels: two dozen figures would fill the row.
-      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !line.quiet && !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
+      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => {
+        const style = plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1));
+        return !line.quiet && !style.off && !style.unlisted;
+      }).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
       stats={s.hidden || !shows(LEGEND.values) || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
     />
   );
@@ -2434,12 +2439,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </div>
           {/* A pane's own studies at its own top; the one handle above folds them with the rest.
               Its buttons at its top right, by the price axis, fold with them. */}
-          <For each={paneGroups().filter(paneShown)}>
+          <For each={paneGroups().filter((g) => paneShown(g) && listedIn(g).length > 0)}>
             {(group) => (
               <>
                 <Show when={!props.panel.legendShut}>
                   <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
-                    <For each={paneStudies(group)}>{(s) => studyRow(s)}</For>
+                    <For each={listedIn(group)}>{(s) => studyRow(s)}</For>
                   </div>
                 <div class="pane-tools" classList={{ open: toolsOpen() === group }} style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
                   <button class="more" data-tip="Pane buttons" aria-label={tl('Pane buttons')} aria-expanded={toolsOpen() === group} onClick={() => setToolsOpen((g) => (g === group ? null : group))}>
@@ -2889,22 +2894,7 @@ function LayerRow(props: {
       >
         {tl(props.label)}
       </span>
-      {/* After the first figure the rest are extra: a narrow chart leaves them out (styles.css). */}
-      <For each={props.values ?? []}>
-        {(v, i) => (
-          <span class="val" classList={{ extra: i() > 0 }} style={{ color: v.color }}>
-            {v.text()}
-          </span>
-        )}
-      </For>
-      <For each={props.stats ?? []}>
-        {(s) => (
-          <span class="dim">
-            {tl(s.label)} <span class="val muted">{s.value}</span>
-          </span>
-        )}
-      </For>
-      {/* Only the buttons keep the press: a drag that starts on the legend text still pans. */}
+      {/* Before the figures, so a long row never pushes them out of reach. Only the buttons keep the press: a drag that starts on the legend text still pans. */}
       {/* Hide first, then settings. */}
       <Show when={!props.locked}>
         <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
@@ -2927,6 +2917,21 @@ function LayerRow(props: {
           </Show>
         </span>
       </Show>
+      {/* After the first figure the rest are extra: a narrow chart leaves them out (styles.css). */}
+      <For each={props.values ?? []}>
+        {(v, i) => (
+          <span class="val" classList={{ extra: i() > 0 }} style={{ color: v.color }}>
+            {v.text()}
+          </span>
+        )}
+      </For>
+      <For each={props.stats ?? []}>
+        {(s) => (
+          <span class="dim">
+            {tl(s.label)} <span class="val muted">{s.value}</span>
+          </span>
+        )}
+      </For>
     </div>
   );
 }

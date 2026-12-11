@@ -67,6 +67,8 @@ export interface StudyMeta {
   hidden: boolean;
   lines: StudyLine[];
   stats: { label: string; value: string }[];
+  /** A script's that also draws on the candles. */
+  onCandles?: boolean;
 }
 
 export interface StudyParam {
