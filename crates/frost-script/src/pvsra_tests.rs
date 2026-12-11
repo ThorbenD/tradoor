@@ -211,3 +211,62 @@ fn closed_candles_keep_their_colour_when_more_arrive() {
     // Past the 6000 the script works out, bars have none.
     assert!(a[n - 1500..n - 500] == b[n - 1500..n - 500]);
 }
+
+/// The plot each of the reference's names stands in.
+fn plot_of_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "ema13" => "13 EMA",
+        "ema50" => "50 EMA",
+        "ema200" => "200 EMA",
+        "ema800" => "800 EMA",
+        "dema13" => "13 EMA longer",
+        "dema50" => "50 EMA longer",
+        "dema200" => "200 EMA longer",
+        _ => return None,
+    })
+}
+
+#[test]
+fn emas_match_the_reference() {
+    let (made, out) = (hours(), ran(&[]));
+    let mut seen = 0;
+    let mut off = Vec::new();
+    for (time, name, want) in reference() {
+        let Some(plot) = plot_of_name(&name) else { continue };
+        let got = values(&out, plot)[made.at(time)];
+        seen += 1;
+        if !((got - want).abs() <= want * 0.0005) {
+            off.push(format!("{name} at {time}: {got} against {want}"));
+        }
+    }
+    assert!(seen >= 40, "{seen} values compared");
+    assert!(off.is_empty(), "{} of {seen} differ:\n{}", off.len(), off.join("\n"));
+}
+
+#[test]
+fn the_ema_sets_show_what_they_name() {
+    let shown = |out: &Output, title: &str| values(out, title).iter().any(|v| v.is_finite());
+    let usual = ran(&[]);
+    assert!(shown(&usual, "13 EMA") && shown(&usual, "800 EMA") && !shown(&usual, "5 EMA") && !shown(&usual, "100 EMA"));
+    assert!(shown(&usual, "13 EMA longer") && !shown(&usual, "800 EMA longer") && !shown(&usual, "Own EMA 1"));
+    let all = ran(&[("emaSet", 2.0), ("htfSet", 2.0)]);
+    assert!(shown(&all, "5 EMA") && shown(&all, "100 EMA") && shown(&all, "800 EMA longer"));
+    let off = ran(&[("emaSet", 0.0), ("htfSet", 0.0)]);
+    assert!(!shown(&off, "13 EMA") && !shown(&off, "13 EMA longer"));
+    assert!(off.frames.is_empty(), "nothing asks for the longer timeframe: {:?}", off.frames);
+}
+
+#[test]
+fn own_emas_take_their_length() {
+    let out = ran(&[("ema1On", 1.0), ("ema1Len", 50.0), ("htf1On", 1.0), ("htf1Len", 50.0)]);
+    let same = |a: &str, b: &str| values(&out, a).iter().zip(values(&out, b)).all(|(x, y)| (x.is_nan() && y.is_nan()) || x == y);
+    assert!(same("Own EMA 1", "50 EMA") && same("Own EMA 1 longer", "50 EMA longer"));
+}
+
+#[test]
+fn a_short_history_draws_no_ema_and_no_name() {
+    let (made, daily) = (hours().first(40), days().first(4));
+    let out = run_on(&made, "1h", &[], &[daily.frame("1d")], f64::INFINITY);
+    assert!(values(&out, "800 EMA").iter().all(|v| v.is_nan()) && values(&out, "200 EMA longer").iter().all(|v| v.is_nan()));
+    assert!(out.labels.iter().all(|l| !l.text.starts_with("800 Ema") && !l.text.starts_with("200 Ema") && !l.text.contains("NaN")));
+}
