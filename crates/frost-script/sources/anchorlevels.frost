@@ -67,6 +67,10 @@ tab("CVD")
 section("Cumulative volume delta")
 input cvdPlace = "Chart" from "Chart", "Own pane", "Off" "CVD" hint "Market buying less market selling, added up. In the chart: a strip along the candles' foot."
 input cvdHeight = 20 min 10 max 50 "Strip height, % of the chart"
+input cvdReset = "1 day" from "1 day", "1 week", "1 month", "None" "Starts again every" hint "With None the sum runs from the first candle loaded."
+input cvdStyle = "Line" from "Line", "Candles" "Drawn as"
+input cvdScale = true "Value on the scale"
+input colCvd = #2962ff "Line colour"
 
 // Placed by its CVD: the strip, a pane of its own, or a place that takes no room.
 overlay(cvdPlace == "Chart" ? cvdHeight : cvdPlace == "Off" ? 0 : na, cvdPlace == "Chart" ? 5 : 0)
@@ -329,3 +333,16 @@ fn gapsOf(rising, most) {
 }
 gapsOf(true, fvgUp)
 gapsOf(false, fvgDown)
+
+// ---------- cumulative volume delta ----------
+// What market buyers took less what market sellers did, added up from the period's start. Exact
+// where the exchange reports its buyers, as Binance does.
+period = cvdReset == "1 day" ? day : cvdReset == "1 week" ? week : cvdReset == "1 month" ? month : 0
+again = changed(period)
+total = cvd(again)
+before = again ? 0 : nz(total[1], 0)
+shown = cvdPlace != "Off"
+asCandles = shown and cvdStyle == "Candles"
+plot(shown ? 0 : na, "Zero", gray, 1, dashed, legend = false)
+candles(asCandles ? before : na, asCandles ? max(before, total) : na, asCandles ? min(before, total) : na, asCandles ? total : na, "CVD candles")
+plot(shown and cvdStyle == "Line" ? total : na, "CVD", colCvd, 1.5, legend = cvdScale)
