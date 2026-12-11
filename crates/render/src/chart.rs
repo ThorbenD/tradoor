@@ -2191,7 +2191,9 @@ impl Chart {
                 // The footprint's table stands along the price pane's foot: the bars keep above it,
                 // with a row's room besides, since a bar's lowest row reaches down past its low.
                 if self.footprint_options.stats {
-                    margins.1 = margins.1.max(f64::from(self.footprint_table(h.max(1.0)) + 24.0) / f64::from(h.max(1.0)));
+                    // And above the overlays, which stand on the table.
+                    let under = if overlays.is_empty() { 0.0 } else { f64::from(Self::overlay_room(&overlays)) };
+                    margins.1 = margins.1.max(f64::from(self.footprint_table(h.max(1.0)) + 24.0) / f64::from(h.max(1.0)) + under);
                 }
             }
             let scale = PriceScale { invert: *g == Group::Price && self.invert_scale, ..PriceScale::new(mode, f64::from(y), f64::from(h.max(1.0)), margins) };
@@ -2204,7 +2206,8 @@ impl Chart {
         // Each overlay along the candle pane's foot, after the stacked panes so their order holds.
         // Several stack up from the foot, the first lowest: perpetuals under spot, as two are read.
         let price = panes[0].plot;
-        let mut floor = price.bottom();
+        // On the footprint's table where there is one: a strip drawn over it hid its numbers.
+        let mut floor = price.bottom() - if self.footprint_drawn() { self.footprint_table(price.h) } else { 0.0 };
         for (g, height, _) in &overlays {
             let h = (price.h * height).max(1.0);
             floor -= h;
@@ -5698,6 +5701,24 @@ mod tests {
         // The live hour opens a bracket in the current day, or starts the next day.
         assert!(session.periods.len() == before + 1 || session.periods.len() == 1, "the forming bracket is part of the profile");
         assert_eq!(*session.periods.last().unwrap(), last.open_time + HOUR);
+    }
+
+    #[test]
+    fn a_strip_stands_above_the_footprints_table() {
+        let mut c = chart();
+        let bar = c.candles()[c.candles().len() - 3];
+        let base = (bar.low / 0.5).floor() * 0.5;
+        c.set_footprint(vec![footprint::Bar { time: bar.open_time, levels: vec![(base, 1.0, 2.0)], ..Default::default() }], 0.5, false);
+        c.set_footprint_shown(true);
+        let n = c.candles().len();
+        c.set_formula("fx-o", "O", "pane\t1\noverlay\t20\t5\nplot\tline\t-\t10\t0\t0\t0\tSum\n", &vec![1.0; n], false);
+        c.render(1_800_000_000_000);
+        let table = c.table_top().expect("the table");
+        let strip = *c.panes.iter().find(|p| p.over).expect("the strip");
+        assert!(strip.plot.bottom() <= table + 0.5, "{} against {table}", strip.plot.bottom());
+        let price = c.panes[0];
+        let low = price.scale.y(bar.low) as f32;
+        assert!(low < strip.plot.y || bar.low > price.scale.price(f64::from(strip.plot.y)), "the candles keep above both");
     }
 
     #[test]
