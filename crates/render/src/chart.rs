@@ -3784,22 +3784,48 @@ impl Chart {
         self.profile_levels.set(Some([p.level("poc"), p.level("vah"), p.level("val")]));
         let t = &self.theme;
         let id = study.id.as_str();
-        let longest = p.total[p.poc];
-        let room = pane.plot.w * study.params.get(2).map_or(30.0, |w| *w as f32) / 100.0;
-        let left_side = study.params.get(3).is_some_and(|s| *s == 1.0);
+        let param = |i: usize, d: f64| study.params.get(i).copied().unwrap_or(d);
+        let room = pane.plot.w * param(2, 30.0) as f32 / 100.0;
+        let (left_side, filled, tones) = (param(3, 0.0) == 1.0, param(4, 0.0) == 1.0, param(5, 1.0) == 1.0);
         let (up, down) = (self.styles.of(id, "up"), self.styles.of(id, "down"));
         let (up_ink, down_ink) = (up.color.unwrap_or(t.bull), down.color.unwrap_or(t.bear));
-        for r in 0..p.total.len() {
-            let (top, bottom) = (pane.scale.y(p.low + p.step * (r + 1) as f64) as f32, pane.scale.y(p.low + p.step * r as f64) as f32);
-            let alpha = if r >= p.area.0 && r <= p.area.1 { 0x90 } else { 0x38 };
-            let (a, b) = (room * (p.up[r] / longest) as f32, room * (p.down[r] / longest) as f32);
-            let height = (bottom - top - 1.0).max(1.0);
+        let (value, rest) = (self.styles.of(id, "value"), self.styles.of(id, "profile"));
+        let rows = p.total.len();
+        // Separate bars are four points tall at the least, rows drawn together where the scale makes
+        // them thinner; the levels are the rows' own either way.
+        let tall = (pane.scale.y(p.low) - pane.scale.y(p.low + p.step)).abs().max(0.01);
+        let together = if filled { 1 } else { (4.0 / tall).ceil().max(1.0) as usize };
+        let sum = |of: &[f64], from: usize| of[from..(from + together).min(rows)].iter().sum::<f64>();
+        let longest = (0..rows).step_by(together).map(|r| sum(&p.total, r)).fold(0.0, f64::max);
+        for r in (0..rows).step_by(together) {
+            let end = (r + together).min(rows);
+            let (top, bottom) = (pane.scale.y(p.low + p.step * end as f64) as f32, pane.scale.y(p.low + p.step * r as f64) as f32);
+            let (top, height) = if filled { (top, (bottom - top).max(1.0)) } else { (top, (bottom - top - 1.0).max(1.0)) };
+            let middle = (r + end - 1) / 2;
+            let inside = middle >= p.area.0 && middle <= p.area.1;
+            let (a, b) = (room * (sum(&p.up, r) / longest) as f32, room * (sum(&p.down, r) / longest) as f32);
             let at = |along: f32, len: f32| if left_side { along } else { pane.plot.w - along - len };
-            if !up.off {
-                f.rect(at(0.0, a), top, a, height, up_ink.faded(alpha));
+            if tones {
+                let alpha = if inside { 0x90 } else { 0x38 };
+                if !up.off {
+                    f.rect(at(0.0, a), top, a, height, up_ink.faded(alpha));
+                }
+                if !down.off {
+                    f.rect(at(a, b), top, b, height, down_ink.faded(alpha));
+                }
+            } else {
+                let (style, otherwise) = if inside { (&value, Color::rgba(0x26a6_9a80)) } else { (&rest, t.text.with_alpha(0x30)) };
+                if !style.off {
+                    f.rect(at(0.0, a + b), top, a + b, height, style.color.unwrap_or(otherwise));
+                }
             }
-            if !down.off {
-                f.rect(at(a, b), top, b, height, down_ink.faded(alpha));
+        }
+        if param(6, 0.0) == 1.0 {
+            let size = t.font_px - 1.0;
+            for (key, name, shown) in [("vah", "VAH", !self.styles.of(id, "va").off), ("poc", "POC", !self.styles.of(id, "poc").off), ("val", "VAL", !self.styles.of(id, "va").off)] {
+                if let (true, Some(price)) = (shown, p.level(key)) {
+                    f.text(pane.plot.w - 4.0, pane.scale.y(price) as f32 - 3.0, name, t.text, Align::Right, Baseline::Bottom, size, None, Some(pane.plot));
+                }
             }
         }
         let poc = self.styles.of(id, "poc");
@@ -5697,6 +5723,57 @@ mod tests {
         c.render(1_800_000_000_000);
         let p = c.visible_profile(&c.studies[0].clone()).expect("two bars");
         assert!((p.total[2] - 101.0).abs() < 1e-9 && (p.total[3] - 1.0).abs() < 1e-9, "{:?}", p.total);
+    }
+
+    const VP_VALUE: Color = Color::rgba(0x00aa_ffff);
+    const VP_REST: Color = Color::rgba(0xff00_aaff);
+
+    /// A visible range profile in one colour, its value area and the rest told apart.
+    fn vp(params: &str) -> Chart {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        c.set_studies(&format!("vpvr:{params}"));
+        let id = c.studies[0].id.clone();
+        c.set_styles(&format!("{id}/value=#00aaff,,;{id}/profile=#ff00aa,,"));
+        c.render(1_800_000_000_000);
+        c
+    }
+
+    fn vp_edges(c: &mut Chart) -> Vec<f32> {
+        let mut ys = heights(c.render(1_800_000_000_000), VP_VALUE);
+        ys.sort_by(f32::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.2);
+        ys
+    }
+
+    #[test]
+    fn visible_profile_one_colour_marks_the_value_area() {
+        let mut c = vp("10:70:30:0:0:0:0");
+        let frame = c.render(1_800_000_000_000);
+        assert!(!heights(frame, VP_VALUE).is_empty() && !heights(frame, VP_REST).is_empty());
+        // Two colours, as saved settings without the new ones have it: neither ink is used.
+        let mut two = vp("10:70:30:0");
+        assert!(vp_edges(&mut two).is_empty());
+    }
+
+    #[test]
+    fn visible_profile_names_only_when_asked() {
+        let named = |params: &str| texts(&mut vp(params)).iter().filter(|t| ["POC", "VAH", "VAL"].contains(&t.as_str())).count();
+        assert_eq!((named("10:70:30:0:0:0:0"), named("10:70:30:0:0:0:1"), named("10:70:30:1:0:0:1")), (0, 3, 3));
+    }
+
+    #[test]
+    fn visible_profile_bars_stand_apart_and_filled_rows_meet() {
+        let narrowest = |look: u8| vp_edges(&mut vp(&format!("10:70:30:0:{look}:0:0"))).windows(2).map(|w| w[1] - w[0]).fold(f32::MAX, f32::min);
+        assert!(narrowest(0) <= 1.6, "a gap between bars: {}", narrowest(0));
+        assert!(narrowest(1) > 3.0, "rows meet: {}", narrowest(1));
+    }
+
+    #[test]
+    fn visible_profile_thin_rows_are_drawn_together() {
+        let edges = vp_edges(&mut vp("1000:70:30:0:0:0:0"));
+        let bars: Vec<f32> = edges.chunks(2).filter(|p| p.len() == 2).map(|p| p[1] - p[0]).collect();
+        assert!(!bars.is_empty() && bars.iter().all(|h| *h >= 2.5), "{bars:?}");
     }
 
     #[test]
