@@ -384,3 +384,69 @@ fn where_the_cvd_stands_changes_no_level() {
     let usual = priced(&[]);
     assert!(priced(&[("cvdPlace", 1.0)]) == usual && priced(&[("cvdPlace", 2.0)]) == usual && priced(&[("cvdStyle", 1.0)]) == usual);
 }
+
+#[test]
+fn every_setting_has_its_tab_and_section() {
+    let inputs = describe(SOURCE).unwrap_or_else(|e| panic!("{e}")).inputs;
+    let mut tabs: Vec<&str> = Vec::new();
+    for i in &inputs {
+        assert!(!i.tab.is_empty() && !i.section.is_empty(), "{} stands nowhere", i.name);
+        if tabs.last() != Some(&i.tab.as_str()) {
+            tabs.push(&i.tab);
+        }
+        assert!(i.label.chars().count() <= 40 && i.hint.chars().count() <= 200, "{}", i.name);
+    }
+    assert_eq!(tabs, ["VWAP", "Levels", "EMA", "FVG", "CVD"]);
+}
+
+#[test]
+fn everything_on_keeps_under_the_limits() {
+    let all = hours();
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let mut set: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
+    set.extend([("fvgUp", 20.0), ("fvgDown", 20.0), ("cvdStyle", 1.0)]);
+    let out = hosted(&all, "1h", &all, &set);
+    assert!(out.lines.len() < MAX_LINES && out.labels.len() < MAX_LABELS && out.boxes.len() < MAX_BOXES, "{} lines, {} labels, {} boxes", out.lines.len(), out.labels.len(), out.boxes.len());
+    let has = |t: &str| out.labels.iter().any(|l| l.text == t);
+    assert!(has("VWAP ATH") && has("dO") && has(".618") && has("200 EMA"));
+}
+
+#[test]
+fn no_setting_is_dead() {
+    let made = four();
+    let n = made.time.len();
+    let worlds = [made.span(n - 700, n), made.span(n - 2100, n)];
+    let inputs = describe(SOURCE).unwrap().inputs;
+    let ticked: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
+    let text = |w: &Made, set: &[(&str, f64)]| format!("{:?}", hosted(w, "4h", &made, set));
+    let mut dead = Vec::new();
+    for i in &inputs {
+        let tries: Vec<f64> = match i.kind {
+            InputKind::Bool => vec![1.0 - i.value],
+            InputKind::Choice => (0..i.options.len()).map(|v| v as f64).filter(|v| *v != i.value).collect(),
+            InputKind::Colour => vec![f64::from(i.value as u32 ^ 0x00ff_ff00)],
+            _ => [i.min, i.max, Some(i.value + 1.0)].into_iter().flatten().filter(|v| *v != i.value).collect(),
+        };
+        // As it comes, then beside every tick, for what shows only with another.
+        let alive = worlds.iter().any(|w| {
+            let plain = text(w, &[]);
+            tries.iter().any(|&v| text(w, &[(i.name.as_str(), v)]) != plain)
+                || {
+                    let mut base: Vec<(&str, f64)> = ticked.iter().filter(|(name, _)| *name != i.name).copied().collect();
+                    if i.kind == InputKind::Bool {
+                        base.push((i.name.as_str(), 1.0));
+                    }
+                    let before = text(w, &base);
+                    tries.iter().any(|&v| {
+                        let mut with: Vec<(&str, f64)> = base.iter().filter(|(name, _)| *name != i.name).copied().collect();
+                        with.push((i.name.as_str(), if i.kind == InputKind::Bool { 0.0 } else { v }));
+                        text(w, &with) != before
+                    })
+                }
+        });
+        if !alive {
+            dead.push(i.name.clone());
+        }
+    }
+    assert!(dead.is_empty(), "change nothing: {dead:?}");
+}
