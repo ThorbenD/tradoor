@@ -270,3 +270,103 @@ fn a_short_history_draws_no_ema_and_no_name() {
     assert!(values(&out, "800 EMA").iter().all(|v| v.is_nan()) && values(&out, "200 EMA longer").iter().all(|v| v.is_nan()));
     assert!(out.labels.iter().all(|l| !l.text.starts_with("800 Ema") && !l.text.starts_with("200 Ema") && !l.text.contains("NaN")));
 }
+
+/// The name a level carries on the chart, by the reference's name for it.
+fn label_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "day_open" => "Daily Open",
+        "yday_hi" => "YDay Hi",
+        "yday_lo" => "YDay Lo",
+        "lweek_hi" => "LWeek Hi",
+        "lweek_lo" => "LWeek Lo",
+        "pp" => "PP",
+        "r1" => "R1",
+        "r2" => "R2",
+        "r3" => "R3",
+        "s1" => "S1",
+        "s2" => "S2",
+        "s3" => "S3",
+        "m0" => "M0",
+        "m1" => "M1",
+        "m2" => "M2",
+        "m3" => "M3",
+        "m4" => "M4",
+        "m5" => "M5",
+        "psy_hi" => "Psy-Hi",
+        "psy_lo" => "Psy-Lo",
+        "wil_hi" => "WIL-Hi",
+        "wil_lo" => "WIL-Lo",
+        _ => return None,
+    })
+}
+
+/// The chart as it stood when bar `time` had closed, with the daily candles closed before it.
+fn as_at(time: f64) -> Output {
+    let made = hours();
+    let chart = made.first(made.at(time) + 1);
+    let daily = days();
+    let before = daily.first(daily.time.iter().take_while(|&&d| d + DAY <= time + HOUR).count());
+    run_on(&chart, "1h", &[], &[before.frame("1d")], time + HOUR)
+}
+
+#[test]
+fn levels_are_those_of_the_reference() {
+    let all = reference();
+    let mut times: Vec<f64> = all.iter().map(|r| r.0).collect();
+    times.dedup();
+    let (mut seen, mut off) = (0, Vec::new());
+    for time in times {
+        let out = as_at(time);
+        for (_, name, want) in all.iter().filter(|r| r.0 == time) {
+            let Some(text) = label_of(name) else { continue };
+            // The window the Psy or WIL is taken over may still be open, its name saying so.
+            let found = out.labels.iter().find(|l| l.text == text || l.text == format!("{text} …"));
+            seen += 1;
+            match found {
+                Some(l) if (l.y - want).abs() <= 0.011 => {}
+                other => off.push(format!("{name} at {time}: {:?} against {want}", other.map(|l| l.y))),
+            }
+        }
+    }
+    assert!(seen >= 100, "{seen} compared");
+    assert!(off.is_empty(), "{} of {seen} differ:\n{}", off.len(), off.join("\n"));
+}
+
+#[test]
+fn past_opens_and_days_stay_as_many_as_asked() {
+    let at_midnight = |out: &Output, colour: u32| out.lines.iter().filter(|l| l.color == colour && l.y1 == l.y2).count();
+    const OPEN: u32 = 0xe0e3_ebff;
+    const YESTERDAY: u32 = 0x2962_ffff;
+    // PP shares the daily open's colour: pivots off.
+    let none = [("showR1", 0.0), ("showR2", 0.0), ("showR3", 0.0), ("showM", 0.0)];
+    let with = |more: &[(&str, f64)]| {
+        let mut set = none.to_vec();
+        set.extend_from_slice(more);
+        ran(&set)
+    };
+    assert_eq!(at_midnight(&with(&[]), OPEN), 3, "today's and two past");
+    assert_eq!(at_midnight(&with(&[("doHistory", 0.0)]), OPEN), 1);
+    assert_eq!(at_midnight(&with(&[("doHistory", 5.0)]), OPEN), 6);
+    assert_eq!(at_midnight(&with(&[]), YESTERDAY), 6);
+    assert_eq!(at_midnight(&with(&[("dayHLDays", 0.0)]), YESTERDAY), 2);
+}
+
+#[test]
+fn each_level_has_its_own_switch() {
+    let text = |set: &[(&str, f64)]| ran(set).labels.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
+    for (name, gone) in [("showDO", "Daily Open"), ("showDayHL", "YDay Hi"), ("showWeekHL", "LWeek Hi"), ("showPsy", "Psy-Hi"), ("showR1", "R1"), ("showR2", "S2"), ("showR3", "R3"), ("showM", "M3"), ("showWil", "WIL-Hi")] {
+        assert!(text(&[]).iter().any(|t| t == gone), "{gone} shown as it comes");
+        assert!(!text(&[(name, 0.0)]).iter().any(|t| t == gone), "{name}");
+    }
+    for (name, gone) in [("doLabel", "Daily Open"), ("dayLabels", "YDay Lo"), ("weekLabels", "LWeek Lo"), ("psyLabels", "Psy-Lo"), ("pivotLabels", "PP"), ("mLabels", "M0"), ("wilLabels", "WIL-Lo")] {
+        assert!(!text(&[(name, 0.0)]).iter().any(|t| t == gone), "{name}");
+    }
+}
+
+#[test]
+fn a_daily_chart_draws_no_intraday_level_and_no_session() {
+    let daily = days();
+    let out = run_on(&daily, "1d", &[], &[], f64::INFINITY);
+    assert!(out.lines.is_empty(), "{} lines", out.lines.len());
+    assert!(out.labels.iter().all(|l| l.text.contains("Ema")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+}
