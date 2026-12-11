@@ -516,6 +516,8 @@ pub struct FormulaArt {
     pub table_size: Option<u8>,
     /// Lines kept out of the legend, by their keys.
     pub quiet: Vec<&'static str>,
+    /// Lines on the candles, from a script with a place of its own.
+    pub priced: Vec<&'static str>,
     pub cells: Vec<ArtCell>,
     /// `overlay(height, gap)`: drawn in the candle pane along its foot, this share of it tall, the candles kept the gap above.
     pub overlay: Option<(f32, f32)>,
@@ -570,6 +572,8 @@ pub struct ArtBox {
     pub fill: u32,
     pub border: u32,
     pub width: f32,
+    /// On the candles, from a script with a place of its own.
+    pub on_price: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
