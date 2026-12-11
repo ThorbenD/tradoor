@@ -288,6 +288,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     prior: { label: 'Yesterday’s levels', options: ['Off', 'On'] },
     state: { label: 'Standing against yesterday', options: ['Off', 'On'], hint: 'By the last closed candle: in range, back in range, above or below yesterday’s value area.' },
     names: { label: 'Names', options: ['Off', 'On'] },
+    look: { label: 'Look', options: ['Separate bars', 'Filled'] },
+    upto: { label: 'Profiles up to', options: ['15m', '1h', '4h'], hint: 'On longer timeframes only yesterday’s levels and the standing are drawn. Nothing on a day or longer.' },
   },
   vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
