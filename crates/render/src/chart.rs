@@ -276,6 +276,8 @@ pub struct StudyMeta {
     /// the legend and the axis.
     pub lines: Vec<(String, String, Color, f32, bool)>,
     pub stats: Vec<(String, String)>,
+    /// A script's, with lines, shapes or a table on the candles besides what its own place holds.
+    pub on_candles: bool,
 }
 
 /// The exchanges' marks as the page numbers them (web/src/lib/mark-order.ts MARK_ORDER): a script's
@@ -4336,6 +4338,7 @@ impl Chart {
                         .map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.line_color(&s.id, l, index, li), if l.style == LineStyle::None { 0.0 } else { self.styles.of(&s.id, l.key).width.unwrap_or(l.width) }, s.art.as_ref().is_some_and(|a| a.quiet.contains(&l.key))))
                         .collect(),
                     stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+                    on_candles: false,
                 }
             })
             .collect();
@@ -4353,6 +4356,7 @@ impl Chart {
                 hidden,
                 lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.shown_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width), s.art.as_ref().is_some_and(|a| a.quiet.contains(&l.key)))).collect(),
                 stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+                on_candles: s.art.as_ref().is_some_and(|a| !a.priced.is_empty() || a.lines.iter().any(|l| l.on_price) || a.labels.iter().any(|l| l.on_price) || a.boxes.iter().any(|b| b.on_price) || (a.table.is_some() && a.table_on_price)),
             });
         }
         metas
@@ -6677,6 +6681,17 @@ mod tests {
     /// The heights of the vertices painted in exactly `color`.
     fn heights(frame: &Frame, color: Color) -> Vec<f32> {
         frame.colors.chunks(4).zip(frame.positions.chunks(2)).filter(|(c, _)| **c == [color.r, color.g, color.b, color.a]).map(|(_, p)| p[1]).collect()
+    }
+
+    #[test]
+    fn a_script_drawing_on_the_candles_says_so() {
+        let mut c = chart();
+        let n = c.candles().len();
+        let on_candles = |c: &Chart| c.studies_meta().into_iter().find(|m| m.id == "fx-p").expect("listed").on_candles;
+        c.set_formula("fx-p", "P", "pane\t1\noverlay\t20\t5\nplot\tline\t-\t10\t0\t0\t0\tSum\n", &vec![1.0; n], false);
+        assert!(!on_candles(&c), "a strip of its own figures alone");
+        price_line(&mut c, "1\noverlay\t20\t5", 100.0);
+        assert!(on_candles(&c), "its lines stand on the candles");
     }
 
     #[test]

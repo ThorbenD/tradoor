@@ -64,3 +64,13 @@ Deno.test('a style of a script with very many settings is kept over a reload', (
   const styles = { [`${owner}/f0`]: '#ff0000' };
   assertEquals(readStyles(JSON.parse(JSON.stringify(styles))), styles);
 });
+
+Deno.test('a line’s value is taken out of the legend and the line stays drawn', () => {
+  const styles = withPlot({}, 'rsi:14', 'rsi', { unlisted: true });
+  assertEquals(styles, { 'rsi:14/rsi': ',,,,1' });
+  assertEquals(plotStyle(styles, 'rsi:14', 'rsi'), { color: '', width: '', off: false, pattern: '', unlisted: true });
+  assertEquals(readStyles(styles), styles, 'kept with the layout');
+  assertEquals(withPlot(styles, 'rsi:14', 'rsi', { unlisted: false }), {}, 'back at its default, forgotten');
+  // The fields before it keep their places, as the engine reads them.
+  assertEquals(withPlot(styles, 'rsi:14', 'rsi', { color: '#ff0000', pattern: '2' }), { 'rsi:14/rsi': '#ff0000,,,2,1' });
+});

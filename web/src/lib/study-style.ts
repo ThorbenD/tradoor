@@ -15,6 +15,8 @@ export interface PlotStyle {
   off: boolean;
   /** `0` solid, `1` dashed, `2` dotted; empty is the study's own. */
   pattern: string;
+  /** Its value left out of the legend, the line drawn all the same. The engine does not read it. */
+  unlisted?: boolean;
 }
 
 export const splitList = (s: string): string[] =>
@@ -27,14 +29,15 @@ const at = (owner: string, plot: string): string => `${owner}/${plot}`;
 const ownerOf = (key: string): string => key.slice(0, key.indexOf('/'));
 
 export function plotStyle(styles: StudyStyles | undefined, owner: string, plot: string): PlotStyle {
-  const [color = '', width = '', off = '', pattern = ''] = (styles?.[at(owner, plot)] ?? '').split(',');
-  return { color, width, off: off === '1', pattern };
+  const [color = '', width = '', off = '', pattern = '', unlisted = ''] = (styles?.[at(owner, plot)] ?? '').split(',');
+  return { color, width, off: off === '1', pattern, ...(unlisted === '1' && { unlisted: true }) };
 }
 
 export function withPlot(styles: StudyStyles | undefined, owner: string, plot: string, patch: Partial<PlotStyle>): StudyStyles {
   const p = { ...plotStyle(styles, owner, plot), ...patch };
   const next = { ...styles };
-  if (p.color || p.width || p.off || p.pattern) next[at(owner, plot)] = `${p.color},${p.width},${p.off ? '1' : ''}${p.pattern ? `,${p.pattern}` : ''}`;
+  const tail = p.unlisted ? `,${p.pattern},1` : p.pattern ? `,${p.pattern}` : '';
+  if (p.color || p.width || p.off || tail) next[at(owner, plot)] = `${p.color},${p.width},${p.off ? '1' : ''}${tail}`;
   else delete next[at(owner, plot)];
   return next;
 }
