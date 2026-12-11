@@ -8,6 +8,8 @@ use crate::time::{civil, days_from_civil, weekday};
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
+/// Minutes further apart than this are history that is missing.
+const HOLE: i64 = 6 * MINUTE;
 
 /// One session's profile: `rows` price rows of `step` up from `low`.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +113,7 @@ fn value_area(total: &[f64], poc: usize, pct: f64) -> (usize, usize) {
 
 /// Each span's profile from `minutes` (oldest first): a candle's volume spread evenly over its range,
 /// each row taking the share of the range that lies in it, split by what market buyers took of it. A span is left out where the minutes
-/// begin after it did: part of a session is not its profile.
+/// begin after it did or have a hole inside it: part of a session is not its profile.
 pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, value_area_pct: f64, now: i64) -> Vec<SessionProfile> {
     let rows = rows.max(1);
     let Some(first) = minutes.first().map(|c| c.open_time) else { return Vec::new() };
@@ -123,6 +125,14 @@ pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, v
         let a = minutes.partition_point(|c| c.open_time < start);
         let b = minutes.partition_point(|c| c.open_time < end);
         let held = &minutes[a..b];
+        // A stretch missing from the loaded history (not a few minutes without a trade): what is left
+        // is not the session's profile.
+        let hole = held.windows(2).any(|w| w[1].open_time - w[0].open_time > HOLE)
+            || held.first().is_some_and(|c| c.open_time - start >= HOLE)
+            || (b < minutes.len() && held.last().is_some_and(|c| end - c.open_time > HOLE));
+        if hole {
+            continue;
+        }
         let low = held.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
         let high = held.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
         if !(high >= low) {
@@ -273,6 +283,19 @@ mod tests {
         let p = session_profiles(&minutes[..1439], &[(d, d + DAY)], 100, 0.7, d + 2 * DAY);
         assert!(p.len() == 1 && !p[0].complete);
         assert!(session_profiles(&[], &[(d, d + DAY)], 100, 0.7, d).is_empty());
+    }
+
+    #[test]
+    fn a_day_with_a_hole_in_it_is_left_out() {
+        let d = utc(2026, 11, 10);
+        let holed = |from: usize, len: usize| {
+            let mut m = real_day();
+            m.drain(from..from + len);
+            session_profiles(&m, &[(d, d + DAY)], 100, 0.7, d + DAY)
+        };
+        assert!(holed(600, 120).is_empty(), "two hours gone from the middle");
+        // A few minutes without a trade, which a thin market has, do not make a hole.
+        assert!(holed(600, 3).len() == 1 && holed(600, 3)[0].complete);
     }
 
     #[test]

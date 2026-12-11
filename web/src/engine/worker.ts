@@ -711,6 +711,7 @@ class Slot {
               this.engine.set_minute_bars(c.time, c.open, c.high, c.low, c.close, c.volume, c.buy);
               this.metaDirty = true;
             },
+            () => !this.fresh,
           )
         : null;
     }

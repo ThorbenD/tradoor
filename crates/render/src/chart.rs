@@ -3613,8 +3613,10 @@ impl Chart {
         };
         let param = |i: usize, d: f64| study.params.get(i).copied().unwrap_or(d);
         let (split, days, rows, area) = (param(0, 0.0) == 1.0, param(1, 10.0) as i64, param(2, 100.0) as usize, param(3, 70.0));
-        let today = newest.div_euclid(DAY) * DAY;
         let last = self.minute_bars.last().map_or(0, |c| c.open_time);
+        // The day that has been reached, by the minutes or by where the last closed candle ends: at
+        // midnight yesterday turns over on every timeframe at once, not with the new day's first close.
+        let today = (newest + self.timeframe.approx_ms().min(DAY)).max(last + 60_000).div_euclid(DAY) * DAY;
         let short = self.timeframe.approx_ms() < DAY;
         let key = [i64::from(split) + 2 * i64::from(short), days, rows as i64, area as i64, today, last, self.minute_bars.len() as i64];
         if key == self.session_key {
@@ -3662,8 +3664,10 @@ impl Chart {
         let (point, edges) = (ink("poc", Color::rgba(0xef53_50ff)), ink("edges", Color::rgba(0x9598_a1c0)));
         let box_ink = ink("shade", Color::rgba(0x26a6_9a12));
         let y = |price: f64| pane.scale.y(price) as f32;
+        // A session still running reaches as far as the candles do.
+        let reached = self.live.as_ref().map(|l| l.open_time).max(self.candles.last().map(|c| c.open_time)).map_or(i64::MAX, |t| t + self.timeframe.approx_ms());
         for p in drawn {
-            let (x0, x1) = (self.x_of_time(p.start), self.x_of_time(p.end));
+            let (x0, x1) = (self.x_of_time(p.start), self.x_of_time(p.end.min(reached.max(p.start))));
             if x1 < 0.0 || x0 > pane.plot.w {
                 continue;
             }
@@ -3725,12 +3729,13 @@ impl Chart {
         }
         // Decided by closed candles alone: a forming one's breakout may be gone a moment later.
         let closes: Vec<f64> = self.candles[self.candles.partition_point(|c| c.open_time < today)..].iter().map(|c| c.close).collect();
-        if let Some(stands) = standing(&closes, before.val(), before.vah()).filter(|_| state) {
-            let (word, c) = match stands {
-                Standing::InRange => ("In range", t.text),
-                Standing::BackInRange => ("Back in range", t.text),
-                Standing::Above => ("Above value", t.bull),
-                Standing::Below => ("Below value", t.bear),
+        if state {
+            let (word, c) = match standing(&closes, before.val(), before.vah()) {
+                Some(Standing::InRange) => ("In range", t.text),
+                Some(Standing::BackInRange) => ("Back in range", t.text),
+                Some(Standing::Above) => ("Above value", t.bull),
+                Some(Standing::Below) => ("Below value", t.bear),
+                None => ("No close yet today", t.text),
             };
             let p = self.precision();
             let said = format!("SVP: {word} · yVAL {} · yPOC {} · yVAH {}", format_price(before.val(), Some(p)), format_price(before.poc_price(), Some(p)), format_price(before.vah(), Some(p)));
@@ -5341,6 +5346,31 @@ mod tests {
         ys.sort_by(f32::total_cmp);
         ys.dedup_by(|a, b| (*a - *b).abs() < 0.2);
         ys
+    }
+
+    #[test]
+    fn yesterday_turns_over_at_midnight_before_a_candle_of_today_has_closed() {
+        const DAY: i64 = 86_400_000;
+        let all = candles(500);
+        let midnight = all[480].open_time.div_euclid(DAY) * DAY;
+        let mut c = chart();
+        // The chart's last closed hour ends at midnight; an hour of today's minutes has run.
+        c.set_candles(all.iter().copied().filter(|k| k.open_time < midnight).collect());
+        c.set_studies("svp");
+        c.set_minute_bars(minutes_of(&all.iter().copied().filter(|k| k.open_time <= midnight).collect::<Vec<_>>()));
+        let said = texts(&mut c);
+        assert_eq!(c.prior_session.as_ref().map(|p| p.start), Some(midnight - DAY));
+        assert!(said.iter().any(|t| t.starts_with("SVP: No close yet today · yVAL")), "{said:?}");
+    }
+
+    #[test]
+    fn todays_profile_ends_with_the_newest_candle() {
+        let shade = Color::rgba(0x26a6_9a12);
+        let mut c = svp(":0:1:20:70:30:0:1:0:0:0");
+        let end = c.x_of_time(c.candles().last().unwrap().open_time + HOUR);
+        let frame = c.render(1_800_000_000_000);
+        let right = frame.colors.chunks(4).zip(frame.positions.chunks(2)).filter(|(k, _)| **k == [shade.r, shade.g, shade.b, shade.a]).map(|(_, p)| p[0]).fold(f32::MIN, f32::max);
+        assert!(right > 0.0 && right <= end + 1.0, "{right} past {end}");
     }
 
     #[test]
