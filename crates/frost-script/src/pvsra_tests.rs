@@ -514,3 +514,121 @@ fn no_session_on_bars_longer_than_an_hour() {
     let out = run_on(&four, "4h", &[], &[], f64::INFINITY);
     assert!(SESSION_COLOURS.iter().all(|s| session_lines(&out, &four, s.1).is_none()));
 }
+
+fn minutes() -> Made {
+    read(include_str!("../testdata/btcusdt_pvsra_1m_poc.csv"))
+}
+
+/// `src` over the hourly candles up to `upto` bars, given the one-minute ones where asked.
+fn poc_run(src: &str, chart: &Made, inner: Option<&Made>) -> Output {
+    let series: Vec<FrameBars> = inner.map(|m| m.frame("intra")).into_iter().collect();
+    run_frames(src, &[], &chart.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &series }, 2).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn intrapoc_gives_the_references_points_of_control() {
+    let (made, inner) = (hours(), minutes());
+    let want = shapes("poc");
+    assert_eq!(want.len(), 4);
+    for (_, start, _, price, _) in want {
+        let out = poc_run(&format!("plot(intrapoc({start}), \"p\")"), &made, Some(&inner));
+        let got = *values(&out, "p").last().unwrap();
+        assert!((got - price).abs() < 1e-6, "{start}: {got} against {price}");
+        assert!(values(&out, "p")[..made.time.len() - 1].iter().all(|v| v.is_nan()), "the newest bar alone reads it");
+        assert!(out.minutes.is_empty(), "nothing more asked: {:?}", out.minutes);
+    }
+}
+
+#[test]
+fn intrapoc_asks_for_the_minutes_it_was_not_given() {
+    let made = hours();
+    let start = shapes("poc")[0].1;
+    let src = format!("a = intrapoc({start})\nb = intrapoc({start})\nplot(a, \"p\")\nplot(intrapoc(na), \"q\")");
+    let out = poc_run(&src, &made, None);
+    assert!(values(&out, "p").iter().all(|v| v.is_nan()));
+    assert_eq!(out.minutes, [start], "asked once, and not for a time that is none");
+    // A candle longer than a day is not looked into.
+    let daily = days();
+    let weekly = |v: &Vec<f64>| v.iter().step_by(7).copied().collect::<Vec<_>>();
+    let weeks = Made { time: weekly(&daily.time), open: weekly(&daily.open), high: weekly(&daily.high), low: weekly(&daily.low), close: weekly(&daily.close), volume: weekly(&daily.volume), buy: weekly(&daily.buy) };
+    let long = run_frames("plot(intrapoc(time[1]), \"p\")", &[], &weeks.bars(), &Frames { chart: "1w", now: f64::INFINITY, forming: true, series: &[] }, 2).unwrap();
+    assert!(long.minutes.is_empty());
+}
+
+#[test]
+fn a_session_reads_the_minutes_once_they_come() {
+    let (made, inner) = (hours().first(500), minutes());
+    let mut chart = made.clone();
+    let start = shapes("poc")[0].1;
+    let src_held = format!("plot(intrapoc({start}), \"p\")");
+    let mut session = Session::new(&src_held, &[]).unwrap_or_else(|e| panic!("{e}"));
+    let none = Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] };
+    let first = session.run(&chart.bars(), &none, 2).unwrap();
+    assert!(values(&first, "p").iter().all(|v| v.is_nan()));
+    let series = [inner.frame("intra")];
+    let with = Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &series };
+    chart.close[499] += 1.0;
+    let second = session.run(&chart.bars(), &with, 2).unwrap();
+    assert_eq!(format!("{second:?}"), format!("{:?}", run_frames(&src_held, &[], &chart.bars(), &with, 2).unwrap()));
+    assert!(values(&second, "p")[499].is_finite());
+}
+
+/// The marks as drawn: start time and price of the lines in the POC colour.
+fn poc_lines(out: &Output, made: &Made) -> Vec<(f64, f64)> {
+    let mut found: Vec<(f64, f64)> = out.lines.iter().filter(|l| l.color == 0xff74_7480).map(|l| (made.time[l.x1 as usize], l.y1)).collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found
+}
+
+/// The script given the minutes of every hour it asks for among `inner`'s, as a host would.
+fn with_minutes(set: &[(&str, f64)], chart: &Made, inner: &Made) -> Output {
+    let daily = days();
+    run_on(chart, "1h", set, &[daily.frame("1d"), inner.frame("intra")], f64::INFINITY)
+}
+
+/// Every hour the script asks about, from the reference's four and the two it labels.
+fn six_hours() -> Made {
+    read(include_str!("../testdata/btcusdt_pvsra_1m_poc.csv"))
+}
+
+#[test]
+fn poc_marks_are_the_references() {
+    let (made, inner) = (hours(), six_hours());
+    let out = with_minutes(&[], &made, &inner);
+    let mut want: Vec<(f64, f64)> = shapes("poc").into_iter().map(|s| (s.1, s.3)).collect();
+    want.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let got = poc_lines(&out, &made);
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert!(got.iter().zip(&want).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-6), "{got:?} against {want:?}");
+    assert!(out.lines.iter().filter(|l| l.color == 0xff74_7480).all(|l| l.x2 as usize == made.time.len() - 1), "run to the newest bar");
+    // Where the point of control is not in the wick the turn left, the reference says so instead:
+    // on 10 December 13:00 and 8 December 16:00, at the middle of that wick.
+    let said: Vec<(f64, f64)> = out.labels.iter().filter(|l| l.text == "POC In Body").map(|l| (made.time[l.x as usize], l.y)).collect();
+    assert!(said.len() == 2 && said.iter().any(|s| (s.1 - 48532.915).abs() < 1e-6) && said.iter().any(|s| (s.1 - 46238.735).abs() < 1e-6), "{said:?}");
+}
+
+#[test]
+fn highs_and_lows_shown_are_counted_apart() {
+    let (made, inner) = (hours(), six_hours());
+    let n = |set: &[(&str, f64)]| poc_lines(&with_minutes(set, &made, &inner), &made).len();
+    assert_eq!((n(&[("pocHighs", 1.0)]), n(&[("pocLows", 0.0)]), n(&[("pocHighs", 0.0), ("pocLows", 1.0)])), (3, 2, 1));
+    assert_eq!(n(&[("showPoc", 0.0)]), 0);
+    assert!(with_minutes(&[("showPoc", 0.0)], &made, &inner).minutes.is_empty(), "off, nothing is asked for");
+}
+
+#[test]
+fn without_the_minutes_it_asks_and_marks_nothing() {
+    let out = ran(&[]);
+    assert!(poc_lines(&out, &hours()).is_empty() && out.labels.iter().all(|l| l.text != "POC In Body"));
+    assert!((4..=MAX_INSIDE).contains(&out.minutes.len()), "{} hours asked", out.minutes.len());
+}
+
+#[test]
+fn an_unconfirmed_turn_is_not_asked_about() {
+    let made = hours();
+    // The reference's high of 6 December 12:00, two bars later: one short of confirmed.
+    let at = made.at(1_796_558_400_000.0);
+    let early = run_on(&made.first(at + 3), "1h", &[], &[], f64::INFINITY);
+    assert!(!early.minutes.contains(&made.time[at]), "{:?}", early.minutes);
+    assert!(run_on(&made.first(at + 4), "1h", &[], &[], f64::INFINITY).minutes.contains(&made.time[at]));
+}

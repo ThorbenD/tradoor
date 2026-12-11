@@ -651,6 +651,56 @@ session(euBrinksOn, 480 - eu, 540 - eu, colEuBrinks, "EU Brinks", euBrinksLabel)
 session(usBrinksOn, 840 - us, 900 - us, colUsBrinks, "US Brinks", usBrinksLabel)
 session(frankfurtOn, 420 - eu, 990 - eu, colFrankfurt, "Frankfurt", frankfurtLabel)
 
+// ---------- point of control ----------
+// The turns made on an unusual candle: where the price most traded inside it (from its
+// one-minute candles) stands in the wick the turn left, a line runs from there; where it stands
+// in the body, that is said at the wick. Measured on the reference chart: 999 steps a candle.
+fn turns(bear) {
+  state times = list()
+  state edges = list()
+  state ends = list()
+  pivot = bear ? pivothigh(high, pocPivot, pocPivot) : pivotlow(low, pocPivot, pocPivot)
+  unusual = climax or rising
+  if showPoc and not isna(pivot) and unusual[pocPivot] {
+    times.push(time[pocPivot])
+    // The body's edge on the turn's side, and the candle's end past it.
+    edges.push(bear ? max(open[pocPivot], close[pocPivot]) : min(open[pocPivot], close[pocPivot]))
+    ends.push(bear ? high[pocPivot] : low[pocPivot])
+    if times.size() > 12 {
+      times.shift()
+      edges.shift()
+      ends.shift()
+    }
+  }
+  most = bear ? pocHighs : pocLows
+  if islast and showPoc and most > 0 and times.size() > 0 {
+    lines = 0
+    said = false
+    // Newest first; past one still to be loaded nothing older is marked, so none is shown out of turn.
+    waiting = false
+    for i = times.size() - 1 to 0 by -1 {
+      price = intrapoc(times.get(i))
+      waiting = waiting or isna(price)
+      if not waiting {
+        x = barat(times.get(i))
+        edge = edges.get(i)
+        if bear ? price > edge : price < edge {
+          if lines < most {
+            line(x, price, bar, price, color = colPoc)
+            label(x, price, "POC", color = na, textcolor = colPoc, place = bear ? above : below, size = tiny, box = false)
+            lines = lines + 1
+          }
+        } else if not said {
+          label(x, (edge + ends.get(i)) / 2, "POC In Body", color = na, textcolor = gray, place = center, size = tiny, box = false)
+          said = true
+        }
+      }
+    }
+  }
+}
+turns(true)
+turns(false)
+
 // ---------- EMAs ----------
 main = emaSet != "Off"
 all = emaSet == "All"

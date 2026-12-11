@@ -13,7 +13,7 @@ use crate::compile::{math, Ex, Field, Fmt, Keep, ListOp, Order, Program, Ret, Ru
 use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
 use tradoor_core::ChartTimeframe;
-use crate::{frames, Frames, MAX_FRAME_BARS, Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
+use crate::{frames, Frames, FrameBars, INTRA, MAX_INSIDE, MAX_FRAME_BARS, Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
 use tradoor_core::num::Within;
 use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
@@ -613,6 +613,9 @@ pub(crate) struct Machine<'a> {
     signals: Signals,
     /// Other markets asked for that were not given, in the order first asked.
     wanted: Vec<Rc<str>>,
+    /// The one-minute candles the host gave, and the chart bars asked for beyond them.
+    minutes: Rc<Minutes>,
+    asked_inside: Vec<f64>,
     /// Which of the markets given it read.
     read: Vec<bool>,
     /// What each `timeframe(…)` call gave.
@@ -673,6 +676,8 @@ impl<'a> Machine<'a> {
             broker,
             signals: Signals::default(),
             wanted: Vec::new(),
+            minutes: Rc::default(),
+            asked_inside: Vec::new(),
             read: vec![false; bars.others.len()],
             frames: Vec::new(),
             from: 0,
@@ -793,6 +798,7 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames<'a>, decima
     let mut asked = (Vec::new(), Vec::new());
     let read = read_frames(p, bars, frames, decimals, limit, &mut steps, &mut asked)?;
     let mut m = Machine::ready(p, bars, decimals, broker, limit, read, steps);
+    m.set_minutes(frames);
     for i in m.from..m.n {
         m.bar(p, i)?;
     }
@@ -800,6 +806,11 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, frames: &Frames<'a>, decima
 }
 
 impl<'a> Machine<'a> {
+    /// The one-minute candles the host gave under `INTRA`, if any.
+    pub(crate) fn set_minutes(&mut self, frames: &Frames) {
+        self.minutes = Rc::new(frames.series.iter().find(|s| s.timeframe == INTRA).map(Minutes::of).unwrap_or_default());
+    }
+
     /// The first bar it is to be run over.
     pub(crate) fn from(&self) -> usize {
         self.from
@@ -819,7 +830,7 @@ impl<'a> Machine<'a> {
     /// A copy of where it stands, to go on over `bars`: the same bars as far as it has run.
     /// Every field named, so that one added is not forgotten. A backtest is never copied.
     pub(crate) fn copy_onto<'b>(&self, bars: &'b Bars<'b>) -> Machine<'b> {
-        let Machine { bars: _, n, i, decimals, interval, nums, texts, started, started_texts, past, states, steps, limit, alerts, plots, plot_colors, candles, candle_paint, marks, backgrounds, bar_colors, lists, shapes, cells, empty, broker: _, signals, wanted, read, frames, from } = self;
+        let Machine { bars: _, n, i, decimals, interval, nums, texts, started, started_texts, past, states, steps, limit, alerts, plots, plot_colors, candles, candle_paint, marks, backgrounds, bar_colors, lists, shapes, cells, empty, broker: _, signals, wanted, read, frames, from, minutes: _, asked_inside: _ } = self;
         Machine {
             bars,
             n: *n,
@@ -849,6 +860,8 @@ impl<'a> Machine<'a> {
             broker: None,
             signals: *signals,
             wanted: wanted.clone(),
+            minutes: Rc::default(),
+            asked_inside: Vec::new(),
             read: read.clone(),
             frames: frames.clone(),
             from: *from,
@@ -886,6 +899,51 @@ impl<'a> Machine<'a> {
 }
 
 /// What the run gave, once it has been over its last bar.
+/// One-minute candles, oldest first.
+#[derive(Default)]
+struct Minutes {
+    time: Vec<f64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    volume: Vec<f64>,
+}
+
+impl Minutes {
+    fn of(s: &FrameBars) -> Self {
+        let n = s.time.len().min(s.high.len()).min(s.low.len()).min(s.volume.len());
+        Minutes { time: s.time[..n].to_vec(), high: s.high[..n].to_vec(), low: s.low[..n].to_vec(), volume: s.volume[..n].to_vec() }
+    }
+}
+
+/// The price most was traded at inside a span of candles: 999 steps from their lowest to their
+/// highest, each candle's volume spread evenly over the steps it covers; of several alike the
+/// middle one. As the PVSRA reference marks it.
+fn point_of_control(high: &[f64], low: &[f64], volume: &[f64]) -> f64 {
+    const STEPS: usize = 999;
+    let bottom = low.iter().copied().filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min);
+    let top = high.iter().copied().filter(|v| v.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    let step = (top - bottom) / STEPS as f64;
+    if !(step > 0.0) {
+        return if bottom.is_finite() { bottom } else { NA };
+    }
+    let mut held = vec![0.0f64; STEPS + 1];
+    for ((&h, &l), &v) in high.iter().zip(low).zip(volume) {
+        if !(h.is_finite() && l.is_finite() && v > 0.0) {
+            continue;
+        }
+        let at = |price: f64| (((price - bottom) / step + 1e-9) as usize).min(STEPS);
+        let (from, to) = (at(l), at(h).max(at(l)));
+        let share = v / (to - from + 1) as f64;
+        held[from..=to].iter_mut().for_each(|x| *x += share);
+    }
+    let most = held.iter().copied().fold(0.0, f64::max);
+    if !(most > 0.0) {
+        return NA;
+    }
+    let alike: Vec<usize> = (0..=STEPS).filter(|&k| held[k] >= most * (1.0 - 1e-12)).collect();
+    bottom + alike[alike.len() / 2] as f64 * step
+}
+
 pub(crate) fn finish<'a>(m: Machine<'a>, p: &Program, asked: (Vec<String>, Vec<String>)) -> (Output, Option<Report>) {
     let n = m.n;
     let bars = m.bars;
@@ -906,7 +964,7 @@ pub(crate) fn finish<'a>(m: Machine<'a>, p: &Program, asked: (Vec<String>, Vec<S
     let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells, on_price: p.table_on_price, size: p.table_size });
     let report = m.broker.map(|b| b.finish(bars));
-    (Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1, quiet: p.quiet.clone() }, report)
+    (Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, minutes: m.asked_inside, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1, quiet: p.quiet.clone() }, report)
 }
 
 /// `v` as a text: a whole number bare, else up to eight decimals with no zeros left over.
@@ -1290,6 +1348,24 @@ impl Machine<'_> {
                     return Ok(NA);
                 }
                 (times.partition_point(|x| *x <= t) - 1) as f64
+            }
+            Ex::IntraPoc(t) => {
+                let t = self.ex(t)?;
+                // Of the newest bar alone: what is read there may come later than the bars did, and
+                // earlier bars would then differ between a run going on and a whole one.
+                if self.i + 1 != self.n || t.is_nan() || !(self.interval <= 86_400_000.0) {
+                    return Ok(NA);
+                }
+                let m = Rc::clone(&self.minutes);
+                let (a, b) = (m.time.partition_point(|x| *x < t), m.time.partition_point(|x| *x < t + self.interval));
+                if a == b {
+                    if self.asked_inside.len() < MAX_INSIDE && !self.asked_inside.contains(&t) {
+                        self.asked_inside.push(t);
+                    }
+                    return Ok(NA);
+                }
+                self.count(2_000 + (b - a) as u64, None)?;
+                point_of_control(&m.high[a..b], &m.low[a..b], &m.volume[a..b])
             }
             Ex::Frame(call, value) => {
                 let read = &self.frames[*call];

@@ -86,6 +86,10 @@ pub const MAX_LISTS: usize = 32;
 pub const MAX_TIMEFRAMES: usize = 8;
 /// What of a timeframe is read at most, its newest bars.
 pub const MAX_FRAME_BARS: usize = 5_000;
+/// Chart bars a script may look inside (`intrapoc`) in one run.
+pub const MAX_INSIDE: usize = 64;
+/// The series of one-minute candles `intrapoc` reads, as a host names it.
+pub const INTRA: &str = "intra";
 /// `timeframe(…)` calls in all, each running its function over its bars.
 pub const MAX_FRAME_CALLS: usize = 64;
 /// What one list holds: pushed when full, its oldest value is let go.
@@ -387,6 +391,9 @@ pub struct Output {
     pub table: Option<Table>,
     /// Other markets it read and was not given, as it names them: give them, and run it again.
     pub wanted: Vec<String>,
+    /// Chart bars (by open time) it asked to look inside (`intrapoc`) and was not given the
+    /// one-minute candles of: give them as a series named `intra`, and run it again.
+    pub minutes: Vec<f64>,
     /// The markets given it that it read: the rest it no longer needs.
     pub read: Vec<String>,
     /// Drawn in the candle pane along its foot: its height and the gap above it, in percent of the pane.
