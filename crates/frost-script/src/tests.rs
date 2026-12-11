@@ -951,3 +951,9 @@ fn a_plot_and_a_box_may_go_on_the_candles() {
     assert!(plain.priced.is_empty() && plain.boxes.iter().all(|b| !b.on_price));
     fails("plot(close, \"A\", on_price = close)", 1, "on_price = true or false");
 }
+
+#[test]
+fn an_overlay_may_take_no_room_at_all() {
+    let out = check("overlay(0, 0)\nplot(close, \"C\")").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.overlay, Some((0.0, 0.0)));
+}

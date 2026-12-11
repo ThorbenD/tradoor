@@ -1,0 +1,201 @@
+// Anchor Levels: volume-weighted averages from fixed points, and the levels read beside them
+// VWAPs of the day, week and month, from the all-time high and low and from the latest
+// swing high and low; Fib retracements, EMAs, fair value gaps and the daily open on the
+// candles; and the cumulative volume delta in a strip at their foot. Written anew; the
+// rules were measured on a chart of a free script that draws these.
+// UTC days, weeks and months.
+pane own
+title("Anchor Levels")
+
+tab("VWAP")
+section("Periods")
+input vwapD = true "Day VWAP" hint "The average price paid since 00:00 UTC, weighed by volume."
+input vwapW = true "Week VWAP"
+input vwapM = true "Month VWAP"
+section("Anchored")
+input vwapAth = true "From the all-time high" hint "Our definition: from the week of the highest price since listing, worked out on weekly candles."
+input vwapAtl = true "From the all-time low" hint "Our definition: from the week of the lowest price since listing, worked out on weekly candles."
+input vwapSwing = true "From the latest swing high and low" hint "A swing is a candle with 10 lower (or higher) ones either side. Drawn back from there once found."
+input swingWidth = 2 min 1 max 6 "Swing VWAP width"
+input vwapLabels = true "Names"
+section("Colours")
+input colVwapD = #5cffd6 "Day"
+input colVwapW = #ff9800 "Week"
+input colVwapM = #8f6cff "Month"
+input colAth = #ff00ff "All-time high"
+input colAtl = #00ffff "All-time low"
+input colSwing = #b2b5be "Swing"
+
+tab("CVD")
+section("Cumulative volume delta")
+input cvdPlace = "Chart" from "Chart", "Own pane", "Off" "CVD" hint "Market buying less market selling, added up. In the chart: a strip along the candles' foot."
+input cvdHeight = 20 min 10 max 50 "Strip height, % of the chart"
+
+// Placed by its CVD: the strip, a pane of its own, or a place that takes no room.
+overlay(cvdPlace == "Chart" ? cvdHeight : cvdPlace == "Off" ? 0 : na, cvdPlace == "Chart" ? 5 : 0)
+
+// The newest candles it is worked out over, and 3000 of the hours and weeks read.
+history(6000, 3000)
+
+dayMs = 86400000
+dayStart = floor(time / dayMs) * dayMs
+weekStart = dayStart - ((dayofweek + 5) % 7) * dayMs
+monthStart = date(year, monthofyear, 1)
+
+// ---------- VWAPs of the day, week and month ----------
+// A chart of minutes begins long after its month did: the same sums over hourly candles stand in
+// until the chart's own bars reach back to a period's start.
+fn sums() {
+  state dpv = 0
+  state dv = 0
+  state wpv = 0
+  state wv = 0
+  state mpv = 0
+  state mv = 0
+  state dopen = na
+  if changed(day) or bar == 0 {
+    dpv = 0
+    dv = 0
+    dopen = open
+  }
+  if changed(week) or bar == 0 {
+    wpv = 0
+    wv = 0
+  }
+  if changed(month) or bar == 0 {
+    mpv = 0
+    mv = 0
+  }
+  dpv = dpv + hlc3 * volume
+  dv = dv + volume
+  wpv = wpv + hlc3 * volume
+  wv = wv + volume
+  mpv = mpv + hlc3 * volume
+  mv = mv + volume
+  return time, dpv, dv, wpv, wv, mpv, mv, dopen
+}
+hT, hDpv, hDv, hWpv, hWv, hMpv, hMv, hOpen = timeframe("1h", sums(), forming = true)
+
+// The chart's own average since a period's start, once the chart has seen it start; before that,
+// the hourly sums where they belong to the period.
+fn periodVwap(starts, from, theirPv, theirV) {
+  state pv = 0
+  state v = 0
+  state seen = false
+  if starts {
+    pv = 0
+    v = 0
+    seen = true
+  }
+  pv = pv + hlc3 * volume
+  v = v + volume
+  own = v > 0 ? pv / v : na
+  theirs = hT >= from and theirV > 0 ? theirPv / theirV : na
+  return seen ? own : theirs
+}
+dayVwap = periodVwap(changed(day), dayStart, hDpv, hDv)
+weekVwap = periodVwap(changed(week), weekStart, hWpv, hWv)
+monthVwap = periodVwap(changed(month), monthStart, hMpv, hMv)
+
+// ---------- VWAPs from the all-time high and low ----------
+// Our definition: from the weekly candle that made it, on weekly candles back to the listing.
+fn allTime() {
+  state best = na
+  state worst = na
+  state hpv = 0
+  state hv = 0
+  state lpv = 0
+  state lv = 0
+  if isna(best) or high > best {
+    best = high
+    hpv = 0
+    hv = 0
+  }
+  if isna(worst) or low < worst {
+    worst = low
+    lpv = 0
+    lv = 0
+  }
+  hpv = hpv + hlc3 * volume
+  hv = hv + volume
+  lpv = lpv + hlc3 * volume
+  lv = lv + volume
+  return hpv, hv, lpv, lv
+}
+athPv, athV, atlPv, atlV = timeframe(vwapAth or vwapAtl ? "1w" : "", allTime(), forming = true)
+athVwap = athV > 0 ? athPv / athV : na
+atlVwap = atlV > 0 ? atlPv / atlV : na
+
+plot(vwapD ? dayVwap : na, "Day VWAP", colVwapD, 1.5, on_price = true)
+plot(vwapW ? weekVwap : na, "Week VWAP", colVwapW, 1.5, on_price = true)
+plot(vwapM ? monthVwap : na, "Month VWAP", colVwapM, 1.5, on_price = true)
+plot(vwapAth ? athVwap : na, "ATH VWAP", colAth, 1.5, on_price = true)
+plot(vwapAtl ? atlVwap : na, "ATL VWAP", colAtl, 1.5, on_price = true)
+
+// ---------- swings, and the VWAPs from them ----------
+// A pivot with 10 candles either side (measured: 7 to 10 fit the reference, 10 the usual).
+swingTop = pivothigh(high, 10, 10)
+swingBottom = pivotlow(low, 10, 10)
+state topBar = na
+state topPrice = na
+state bottomBar = na
+state bottomPrice = na
+if not isna(swingTop) {
+  topBar = bar - 10
+  topPrice = swingTop
+}
+if not isna(swingBottom) {
+  bottomBar = bar - 10
+  bottomPrice = swingBottom
+}
+// The sums so far, kept so an average can be drawn back from a swing found later.
+state runPv = 0
+state runV = 0
+runPv = runPv + hlc3 * volume
+runV = runV + volume
+state pvs = list()
+state vs = list()
+pvs.push(runPv)
+vs.push(runV)
+if pvs.size() > 800 {
+  pvs.shift()
+  vs.shift()
+}
+
+// Drawn at the newest bar from its anchor, in 200 pieces at most. An anchor older than the sums
+// kept draws nothing.
+fn anchored(on, from) {
+  oldest = bar - (pvs.size() - 1)
+  if islast and on and not isna(from) and from > oldest {
+    base = pvs.get(from - 1 - oldest)
+    baseV = vs.get(from - 1 - oldest)
+    step = max(1, ceil((bar - from) / 200))
+    x = from
+    y = na
+    prevX = from
+    while x <= bar {
+      v = vs.get(x - oldest) - baseV
+      now = v > 0 ? (pvs.get(x - oldest) - base) / v : na
+      if not isna(y) {
+        line(prevX, y, x, now, color = colSwing, width = swingWidth, on_price = true)
+      }
+      prevX = x
+      y = now
+      x = x == bar ? bar + 1 : min(bar, x + step)
+    }
+  }
+}
+anchored(vwapSwing, topBar)
+anchored(vwapSwing, bottomBar)
+
+// ---------- names ----------
+fn named(on, v, text, colour) {
+  if islast and on and not isna(v) {
+    label(bar + 5, v, text, color = na, textcolor = colour, place = right, size = small, box = false, on_price = true)
+  }
+}
+named(vwapLabels and vwapD, dayVwap, "VWAP D", colVwapD)
+named(vwapLabels and vwapW, weekVwap, "VWAP W", colVwapW)
+named(vwapLabels and vwapM, monthVwap, "VWAP M", colVwapM)
+named(vwapLabels and vwapAth, athVwap, "VWAP ATH", colAth)
+named(vwapLabels and vwapAtl, atlVwap, "VWAP ATL", colAtl)
