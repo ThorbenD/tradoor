@@ -189,8 +189,9 @@ vol = source == "Chart" ? volume : nz(other, volume)
 avgVol = sma(vol, lookback)
 spreadVol = (high - low) * vol
 topSpreadVol = highest(spreadVol, lookback)
-climax = vol >= avgVol * 2 or spreadVol >= topSpreadVol
-rising = not climax and vol >= avgVol * 1.5
+// Without volume nothing is unusual: a ratio chart has none, and 0 is twice 0.
+climax = vol > 0 and (vol >= avgVol * 2 or spreadVol >= topSpreadVol)
+rising = not climax and vol > 0 and vol >= avgVol * 1.5
 up = close > open
 colour = climax ? (up ? climaxUp : climaxDown) : rising ? (up ? risingUp : risingDown) : (up ? normalUp : normalDown)
 barcolor(chartNormal and not climax and not rising ? na : colour)
@@ -256,118 +257,95 @@ if showZones and (climax or rising) {
 dayMs = 86400000
 // Day of the week of a moment, 0 for Sunday; the nth Sunday of a month, and its last.
 fn weekdayOf(t) {
-  return (floor(t / dayMs) + 4) % 7
+  return (floor(t / 86400000) + 4) % 7
 }
 fn nthSunday(y, m, n) {
   first = date(y, m, 1)
-  return first + ((7 - weekdayOf(first)) % 7 + 7 * (n - 1)) * dayMs
+  return first + ((7 - weekdayOf(first)) % 7 + 7 * (n - 1)) * 86400000
 }
 fn lastSunday(y, m) {
-  last = date(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1) - dayMs
-  return last - weekdayOf(last) * dayMs
+  last = date(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1) - 86400000
+  return last - weekdayOf(last) * 86400000
+}
+// Summer time, each from the moment its clocks change. Our definition: the usual rules of the
+// open PVSRA scripts; only the winter side was seen on the reference.
+// Sydney from October's first Sunday to April's, 02:00 or 03:00 there: Saturday 16:00 UTC.
+fn sydneySummerNow() {
+  return time >= nthSunday(year, 10, 1) - 28800000 or time < nthSunday(year, 4, 1) - 28800000
+}
+// London and Frankfurt from March's last Sunday to October's, 01:00 UTC.
+fn europeSummerNow() {
+  return time >= lastSunday(year, 3) + 3600000 and time < lastSunday(year, 10) + 3600000
+}
+// New York from March's second Sunday (07:00 UTC) to November's first (06:00 UTC).
+fn usSummerNow() {
+  return time >= nthSunday(year, 3, 2) + 25200000 and time < nthSunday(year, 11, 1) + 21600000
 }
 dayStart = floor(time / dayMs) * dayMs
+weekStart = dayStart - ((dayofweek + 5) % 7) * dayMs
+monthStart = date(year, monthofyear, 1)
 minuteOfDay = (time - dayStart) / 60000
-// Summer time: Sydney from October's first Sunday to April's, London and Frankfurt from March's
-// last Sunday to October's, New York from March's second to November's first.
-sydneySummer = dayStart >= nthSunday(year, 10, 1) or dayStart < nthSunday(year, 4, 1)
-europeSummer = dayStart >= lastSunday(year, 3) and dayStart < lastSunday(year, 10)
-usSummer = dayStart >= nthSunday(year, 3, 2) and dayStart < nthSunday(year, 11, 1)
-sydneyOpen = sydneySummer ? 1260 : 1320
+sydneySummer = sydneySummerNow()
+europeSummer = europeSummerNow()
+usSummer = usSummerNow()
 intraday = interval < dayMs
 hourly = interval <= 3600000
 prevClose = close[1]
 
-// ---------- days, weeks and months: open, high and low so far, the last one's, the ranges before ----------
-newDay = changed(day)
-newWeek = changed(week)
-newMonth = changed(month)
-state dOpen = na
-state dHigh = na
-state dLow = na
-state dStart = na
-state yHigh = na
-state yLow = na
-state yClose = na
-state dRanges = list()
-if newDay {
-  if not isna(dHigh) {
-    dRanges.push(isna(yClose) ? dHigh - dLow : max(dHigh - dLow, abs(dHigh - yClose), abs(dLow - yClose)))
-    if dRanges.size() > 31 {
-      dRanges.shift()
-    }
-    yHigh = dHigh
-    yLow = dLow
-    yClose = prevClose
-  }
-  dOpen = open
-  dHigh = high
-  dLow = low
-  dStart = bar
-} else {
-  dHigh = max(dHigh, high)
-  dLow = min(dLow, low)
+// ---------- days, weeks and months ----------
+// The finished ones come from their own candles, as a chart of minutes holds too few bars for
+// them: the candle read, the one before it, and the average range of the last n and m.
+fn period(n, m) {
+  span = isna(close[1]) ? high - low : max(high - low, abs(high - close[1]), abs(low - close[1]))
+  a = sma(span, n)
+  b = sma(span, m)
+  return time, open, high, low, close, high[1], low[1], close[1], a, a[1], b, b[1]
 }
-state wOpen = na
-state wHigh = na
-state wLow = na
-state wStart = na
-state lwHigh = na
-state lwLow = na
-state lwClose = na
-state wRanges = list()
-if newWeek {
-  if not isna(wHigh) {
-    wRanges.push(isna(lwClose) ? wHigh - wLow : max(wHigh - wLow, abs(wHigh - lwClose), abs(wLow - lwClose)))
-    if wRanges.size() > 52 {
-      wRanges.shift()
-    }
-    lwHigh = wHigh
-    lwLow = wLow
-    lwClose = prevClose
-  }
-  wOpen = open
-  wHigh = high
-  wLow = low
-  wStart = bar
-} else {
-  wHigh = max(wHigh, high)
-  wLow = min(wLow, low)
-}
-state mOpen = na
-state mHigh = na
-state mLow = na
-state mStart = na
-state lmClose = na
-state mRanges = list()
-if newMonth {
-  if not isna(mHigh) {
-    mRanges.push(isna(lmClose) ? mHigh - mLow : max(mHigh - mLow, abs(mHigh - lmClose), abs(mLow - lmClose)))
-    if mRanges.size() > 12 {
-      mRanges.shift()
-    }
-    lmClose = prevClose
-  }
-  mOpen = open
-  mHigh = high
-  mLow = low
-  mStart = bar
-} else {
-  mHigh = max(mHigh, high)
-  mLow = min(mLow, low)
-}
+dT, dO, dH, dL, dC, dH1, dL1, dC1, dA, dA1, dB, dB1 = timeframe("1d", period(adrLen, rdLen), forming = true)
+wT, wO, wH, wL, wC, wH1, wL1, wC1, wA, wA1, wB, wB1 = timeframe("1w", period(awrLen, rwLen), forming = true)
+mT, mO, mH, mL, mC, mH1, mL1, mC1, mA, mA1, mB, mB1 = timeframe(showAmr ? "1M" : "", period(amrLen, amrLen), forming = true)
+// Whether what was read is the running period's own candle: then the finished one is before it.
+thisDay = dT >= dayStart
+thisWeek = wT >= weekStart
+thisMonth = mT >= monthStart
+yHigh = thisDay ? dH1 : dH
+yLow = thisDay ? dL1 : dL
+yClose = thisDay ? dC1 : dC
+lwHigh = thisWeek ? wH1 : wH
+lwLow = thisWeek ? wL1 : wL
+adr = thisDay ? dA1 : dA
+rd = thisDay ? dB1 : dB
+awr = thisWeek ? wA1 : wA
+rw = thisWeek ? wB1 : wB
+amr = thisMonth ? mA1 : mA
 
-// The average of a list's last n, na until it holds n.
-fn lastAverage(xs, n) {
-  total = 0
-  if xs.size() < n {
-    return na
+// The running period's open, high and low: from the chart's bars, and from its own candle
+// where the chart does not reach back to its start.
+fn running(starts, mine, theirOpen, theirHigh, theirLow) {
+  state o = na
+  state h = na
+  state l = na
+  state from = na
+  if starts {
+    o = open
+    h = high
+    l = low
+    from = bar
+  } else {
+    h = max(h, high)
+    l = min(l, low)
   }
-  for i = xs.size() - n to xs.size() - 1 {
-    total = total + xs.get(i)
+  if mine {
+    o = theirOpen
+    h = max(nz(h, theirHigh), theirHigh)
+    l = min(nz(l, theirLow), theirLow)
   }
-  return total / n
+  return o, h, l, nz(from, 0)
 }
+dOpen, dHigh, dLow, dStart = running(changed(day), thisDay, dO, dH, dL)
+wOpen, wHigh, wLow, wStart = running(changed(week), thisWeek, wO, wH, wL)
+mOpen, mHigh, mLow, mStart = running(changed(month), thisMonth, mO, mH, mL)
+
 // A range's high and low: from the open, or from the low up and the high down until the period has travelled it.
 // None until the average is known.
 fn rangeHigh(fromOpen, r, o, h, l) {
@@ -387,41 +365,63 @@ r3 = 2 * pp + yHigh - 2 * yLow
 s3 = 2 * pp - (2 * yHigh - yLow)
 
 // ---------- Psy and the weekly interest level ----------
-inPsy = psyType == "Crypto" ? (dayofweek == saturday and minuteOfDay >= sydneyOpen) or (dayofweek == sunday and minuteOfDay < sydneyOpen - 960) : dayofweek == monday and minuteOfDay < 480
-// From Sunday 22:00 to Monday 08:00 UTC: where the reference starts it (seen in December; summer not seen).
+// From Sunday 22:00 to Monday 08:00 UTC: where the reference starts the WIL. Our definition for
+// summer, which was not seen.
 inWil = (dayofweek == sunday and minuteOfDay >= 1320) or (dayofweek == monday and minuteOfDay < 480)
 
-// A window's high and low, and the bars they were made on.
+// A window's high and low, when they were made and when it opened. One the candles begin inside
+// is not read: part of a window is not its range.
 fn windowRange(inside) {
   state h = na
   state l = na
-  state hBar = na
-  state lBar = na
+  state hAt = na
+  state lAt = na
   state since = na
   state was = false
-  if hourly and inside {
-    if not was {
+  state whole = false
+  if inside and not was {
+    whole = bar > 0
+    if whole {
       h = high
       l = low
-      hBar = bar
-      lBar = bar
-      since = bar
-    } else {
-      if high > h {
-        h = high
-        hBar = bar
-      }
-      if low < l {
-        l = low
-        lBar = bar
-      }
+      hAt = time
+      lAt = time
+      since = time
     }
   }
-  was = hourly and inside
-  return h, l, hBar, lBar, since
+  if inside and whole {
+    if high > h {
+      h = high
+      hAt = time
+    }
+    if low < l {
+      l = low
+      lAt = time
+    }
+  }
+  was = inside
+  return h, l, hAt, lAt, since
 }
-psyHigh, psyLow, psyHighBar, psyLowBar, psyStart = windowRange(inPsy)
-wilHigh, wilLow, wilHighBar, wilLowBar, wilStart = windowRange(inWil)
+
+// Both on hourly candles, so a chart of minutes, which holds a day or so, has them too.
+fn windows() {
+  clock = (time - floor(time / 86400000) * 86400000) / 60000
+  // Forex: Our definition, Monday 00:00 to 08:00 UTC.
+  opens = sydneySummerNow() ? 1260 : 1320
+  inPsy = psyType == "Crypto" ? (dayofweek == saturday and clock >= opens) or (dayofweek == sunday and clock < opens - 960) : dayofweek == monday and clock < 480
+  weekOpen = (dayofweek == sunday and clock >= 1320) or (dayofweek == monday and clock < 480)
+  ph, pl, pha, pla, ps = windowRange(inPsy)
+  wh, wl, wha, wla, ws = windowRange(weekOpen)
+  return ph, pl, ps, inPsy, wh, wl, wha, wla, ws
+}
+psyH, psyL, psySince, inPsy, wilH, wilL, wilHighAt, wilLowAt, wilSince = timeframe(showPsy or showWil ? "1h" : "", windows(), forming = true)
+psyHigh = hourly ? psyH : na
+psyLow = hourly ? psyL : na
+wilHigh = hourly ? wilH : na
+wilLow = hourly ? wilL : na
+psyStart = isna(psySince) ? na : nz(barat(psySince), 0)
+wilHighBar = nz(barat(wilHighAt), 0)
+wilLowBar = nz(barat(wilLowAt), 0)
 
 // ---------- drawing levels ----------
 // A level: a line from the bar its period began, run past the newest bar, its name at the end.
@@ -518,7 +518,7 @@ fn wil(on, v, from, name) {
   state lb = na
   state since = na
   state olds = list()
-  if changed(wilStart) {
+  if changed(wilSince) {
     if not isna(ln) {
       set_x2(ln, bar - 1)
       olds.push(ln)
@@ -549,11 +549,6 @@ wil(showWil, wilHigh, wilHighBar, inWil ? "WIL-Hi …" : "WIL-Hi")
 wil(showWil, wilLow, wilLowBar, inWil ? "WIL-Lo …" : "WIL-Lo")
 
 // ---------- ranges ----------
-adr = lastAverage(dRanges, adrLen)
-awr = lastAverage(wRanges, awrLen)
-amr = lastAverage(mRanges, amrLen)
-rd = lastAverage(dRanges, rdLen)
-rw = lastAverage(wRanges, rwLen)
 rangeAt = labelOffset + 20
 secondAt = labelOffset + 40
 
@@ -606,7 +601,10 @@ fn session(on, from, until, colour, name, named) {
   state tag = na
   state was = false
   inside = from < until ? minuteOfDay >= from and minuteOfDay < until : minuteOfDay >= from or minuteOfDay < until
-  weekend = dayofweek == saturday or dayofweek == sunday
+  // Our definition: the weekend by the market's own day. One opening in the evening UTC is
+  // already tomorrow where it trades: Monday's Sydney begins on Sunday.
+  there = weekdayOf(from > until and minuteOfDay >= from ? time + dayMs : time)
+  weekend = there == 0 or there == 6
   open_ = on and showSessions and hourly and inside and (sessionWeekends or not weekend)
   st = sessionStyle == "Dashed" ? dashed : sessionStyle == "Solid" ? solid : dotted
   if open_ and not was {

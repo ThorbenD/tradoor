@@ -18,15 +18,16 @@ export interface InsideHost {
   due(): void;
 }
 
-/** How long after a load failed it is tried again. */
+/** How long after a load failed it is tried again, and how often: some markets have no minute candles. */
 const RETRY_MS = 15_000;
+const TRIES = 3;
 /** Chart bars held at most: past it the ones asked longest ago are let go. */
 const MOST = 128;
 const MINUTE = 60_000;
 
 export class InsideFeed {
   private readonly held = new Map<number, Cols | null>();
-  private readonly failed = new Map<number, number>();
+  private readonly failed = new Map<number, { until: number; times: number }>();
   private joined: Series | null = null;
 
   constructor(private readonly host: InsideHost) {}
@@ -34,7 +35,8 @@ export class InsideFeed {
   /** The chart bars opening at `times`, `barMs` long. */
   want(times: Iterable<number>, barMs: number): void {
     for (const t of times) {
-      if (this.held.has(t) || Date.now() < (this.failed.get(t) ?? 0)) continue;
+      const before = this.failed.get(t);
+      if (this.held.has(t) || (before && (before.times >= TRIES || Date.now() < before.until))) continue;
       this.held.set(t, null);
       void this.read(t, t + barMs).then(
         (cols) => {
@@ -45,8 +47,9 @@ export class InsideFeed {
         },
         () => {
           this.held.delete(t);
-          this.failed.set(t, Date.now() + RETRY_MS);
-          setTimeout(() => this.host.due(), RETRY_MS);
+          const times = (this.failed.get(t)?.times ?? 0) + 1;
+          this.failed.set(t, { until: Date.now() + RETRY_MS, times });
+          if (times < TRIES) setTimeout(() => this.host.due(), RETRY_MS);
         },
       );
     }

@@ -233,7 +233,7 @@ note = "Since " + duration(time - time[10]) + "\nat " + str(close, decimals)</co
       <tr><td><code>str(x)</code></td><td>A number as a text: whole numbers bare, others to up to 8 decimals.</td></tr>
       <tr><td><code>str(x, 2)</code></td><td>To 2 decimals. <code>str(x, decimals)</code> writes it as the market writes a price.</td></tr>
       <tr><td><code>duration(ms)</code></td><td>A stretch of time: <code>3h</code>, <code>2d 4h</code>.</td></tr>
-      <tr><td><code>intrapoc(time)</code></td><td>The price most traded inside the chart bar that opened at <code>time</code>, from its one-minute candles: 999 steps from its low to its high. It reads on the newest bar alone, <code>na</code> elsewhere and until the candles are loaded; 64 bars at most, of a day or less.</td></tr>
+      <tr><td><code>intrapoc(time)</code></td><td>The price most traded inside the chart bar that opened at <code>time</code>, from its one-minute candles: 999 steps from its low to its high. It reads on the newest bar alone, <code>na</code> elsewhere and until the candles are loaded; 64 bars at most, of five minutes to a day.</td></tr>
     </table>
     <p>Texts go into titles, labels, the table and settings' choices; a text a script makes is cut at 1,000 characters.</p>
 

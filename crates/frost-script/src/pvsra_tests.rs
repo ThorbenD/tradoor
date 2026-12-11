@@ -97,9 +97,13 @@ fn run_on(chart: &Made, tf: &str, set: &[(&str, f64)], series: &[FrameBars], now
     run_frames(SOURCE, &settings(set), &chart.bars(), &Frames { chart: tf, now, forming: true, series }, 2).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The daily candles, and the one of the chart's newest day as far as its hours have made it.
+/// The daily candles, and the one of the chart's newest day as far as the exchange's hours have
+/// made it by the chart's newest bar, however few of them the chart itself holds.
 fn days_to(chart: &Made) -> Made {
-    let today = (chart.time[chart.time.len() - 1] / DAY).floor() * DAY;
+    let newest = chart.time[chart.time.len() - 1];
+    let all = hours();
+    let chart = &all.first(all.time.iter().take_while(|&&t| t <= newest).count());
+    let today = (newest / DAY).floor() * DAY;
     let mut daily = days();
     let n = daily.time.iter().take_while(|&&t| t < today).count();
     daily = daily.first(n);
@@ -109,10 +113,9 @@ fn days_to(chart: &Made) -> Made {
     daily
 }
 
-/// Over the 1h candles with the daily ones beside, every bar closed.
+/// Over the 1h candles with the longer ones a host gives beside them.
 fn ran(set: &[(&str, f64)]) -> Output {
-    let daily = days_to(&hours());
-    run_on(&hours(), "1h", set, &[daily.frame("1d")], f64::INFINITY)
+    hosted(&hours(), set)
 }
 
 fn values<'a>(out: &'a Output, title: &str) -> &'a [f64] {
@@ -263,9 +266,9 @@ fn the_ema_sets_show_what_they_name() {
     assert!(shown(&usual, "13 EMA longer") && !shown(&usual, "800 EMA longer") && !shown(&usual, "Own EMA 1"));
     let all = ran(&[("emaSet", 2.0), ("htfSet", 2.0)]);
     assert!(shown(&all, "5 EMA") && shown(&all, "100 EMA") && shown(&all, "800 EMA longer"));
-    let off = ran(&[("emaSet", 0.0), ("htfSet", 0.0)]);
+    let off = ran(&[("emaSet", 0.0), ("htfSet", 0.0), ("htf", 0.0)]);
     assert!(!shown(&off, "13 EMA") && !shown(&off, "13 EMA longer"));
-    assert!(off.frames.is_empty(), "nothing asks for the longer timeframe: {:?}", off.frames);
+    assert!(!off.frames.contains(&"4h".to_string()), "nothing asks for the EMAs' timeframe: {:?}", off.frames);
 }
 
 #[test]
@@ -312,13 +315,10 @@ fn label_of(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The chart as it stood when bar `time` had closed, with the daily candles closed before it.
+/// The chart as it stood when bar `time` had closed, with the longer candles as they stood then.
 fn as_at(time: f64) -> Output {
     let made = hours();
-    let chart = made.first(made.at(time) + 1);
-    let daily = days();
-    let before = daily.first(daily.time.iter().take_while(|&&d| d + DAY <= time + HOUR).count());
-    run_on(&chart, "1h", &[], &[before.frame("1d")], time + HOUR)
+    hosted(&made.first(made.at(time) + 1), &[])
 }
 
 #[test]
@@ -685,8 +685,7 @@ fn folded(of: &Made, every: f64) -> Made {
 struct World {
     chart: Made,
     four: Made,
-    daily: Made,
-    weekly: Made,
+    given: [(&'static str, Made); 4],
     inner: Made,
 }
 
@@ -697,11 +696,12 @@ impl World {
             let n = m.time.iter().take_while(|&&t| t <= *chart.time.last().unwrap()).count();
             m.first(n)
         };
-        World { four: upto(folded(&all, 4.0 * HOUR)), daily: days_to(&chart), weekly: upto(folded(&days(), 7.0 * DAY)), inner: inside_every(&chart), chart }
+        World { four: upto(folded(&all, 4.0 * HOUR)), given: longer(&chart), inner: inside_every(&chart), chart }
     }
 
     fn run(&self, set: &[(&str, f64)]) -> String {
-        let series = [self.four.frame("4h"), self.daily.frame("1d"), self.weekly.frame("1w"), self.inner.frame("intra")];
+        let [(_, daily), (_, weekly), (_, months), (_, hourly)] = &self.given;
+        let series = [self.four.frame("4h"), daily.frame("1d"), weekly.frame("1w"), months.frame("1M"), hourly.frame("1h"), self.inner.frame("intra")];
         format!("{:?}", run_on(&self.chart, "1h", set, &series, f64::INFINITY))
     }
 }
@@ -712,8 +712,9 @@ fn everything_on_keeps_under_the_limits() {
     let inputs = describe(SOURCE).unwrap().inputs;
     let mut set: Vec<(&str, f64)> = inputs.iter().filter(|i| i.kind == InputKind::Bool).map(|i| (i.name.as_str(), 1.0)).collect();
     set.extend([("maxZones", 150.0), ("doHistory", 30.0), ("dayHLDays", 30.0), ("wilWeeks", 8.0), ("pocHighs", 10.0), ("pocLows", 10.0), ("emaSet", 2.0), ("emaLabels", 2.0), ("htfSet", 2.0), ("htfLabels", 2.0)]);
-    let today = days_to(&world.chart);
-    let series = [today.frame("1d"), world.inner.frame("intra")];
+    let given = longer(&world.chart);
+    let mut series: Vec<FrameBars> = given.iter().map(|(tf, m)| m.frame(tf)).collect();
+    series.push(world.inner.frame("intra"));
     let out = run_on(&world.chart, "1h", &set, &series, f64::INFINITY);
     assert!(out.lines.len() < MAX_LINES && out.labels.len() < MAX_LABELS && out.boxes.len() < MAX_BOXES, "{} lines, {} labels, {} boxes", out.lines.len(), out.labels.len(), out.boxes.len());
     // Nothing pushed out: the newest of each kind is still there.
@@ -745,15 +746,17 @@ fn the_six_alerts_fire_where_they_say() {
         let (o, h, l, c) = (made.open[i], made.high[i], made.low[i], made.close[i]);
         let before = if i > from { made.close[i - 1] } else { f64::NAN };
         if i == from || day(t) != day(made.time[i - 1]) {
-            if i > from {
-                ranges.push(high - low);
-            }
+            let daily = days();
+            ranges = (0..daily.time.len()).filter(|&k| daily.time[k] + DAY <= t).map(|k| daily.high[k] - daily.low[k]).collect();
             (open, high, low) = (o, h, l);
         } else {
             (high, low) = (high.max(h), low.min(l));
         }
         let adr = if ranges.len() >= 14 { ranges[ranges.len() - 14..].iter().sum::<f64>() / 14.0 } else { f64::NAN };
         let (hi, lo) = if adr.is_nan() { (f64::NAN, f64::NAN) } else if high - low < adr { (low + adr, high - adr) } else if c >= open { (low + adr, low) } else { (high, high - adr) };
+        // The day the bars begin inside has no running range to speak of.
+        let whole = day(t) != day(made.time[from]);
+        let (hi, lo) = if whole { (hi, lo) } else { (f64::NAN, f64::NAN) };
         if c > hi && before <= hi_before {
             adr_up.push(i);
         }
@@ -776,8 +779,11 @@ fn the_six_alerts_fire_where_they_say() {
         }
     }
     for (k, want, name) in [(2, adr_up, "ADR high"), (3, adr_down, "ADR low"), (4, wil_up, "above the WIL"), (5, wil_down, "below the WIL")] {
+        // The WIL comes from 3000 hours of candles, as every longer timeframe read does.
+        let since = if k >= 4 { made.time.len() - 2_900 } else { 0 };
+        let (want, got): (Vec<usize>, Vec<usize>) = (want.into_iter().filter(|&i| i >= since).collect(), hits(k).into_iter().filter(|&i| i >= since).collect());
         assert!(!want.is_empty(), "{name} never in these bars");
-        assert_eq!(hits(k), want, "{name}");
+        assert_eq!(got, want, "{name}");
     }
 }
 
@@ -825,4 +831,159 @@ fn no_setting_is_dead() {
         }
     }
     assert!(dead.is_empty(), "change nothing: {dead:?}");
+}
+
+/// The longer candles a host gives beside a chart ending where `chart` ends: days, weeks, months and hours.
+fn longer(chart: &Made) -> [(&'static str, Made); 4] {
+    let daily = days_to(chart);
+    let month = |m: &Made| {
+        let mut out = Made::default();
+        // The first of the month holding a day.
+        let first_of = |t: f64| ((t / DAY).floor() - (civil((t / DAY).floor() as i64).2 - 1) as f64) * DAY;
+        for i in 0..m.time.len() {
+            let start = first_of(m.time[i]);
+            if out.time.last() == Some(&start) {
+                let k = out.time.len() - 1;
+                out.high[k] = out.high[k].max(m.high[i]);
+                out.low[k] = out.low[k].min(m.low[i]);
+                out.close[k] = m.close[i];
+            } else {
+                out.push([start, m.open[i], m.high[i], m.low[i], m.close[i], 1.0, -1.0]);
+            }
+        }
+        out
+    };
+    // Weeks open on Monday; 1 January 1970 was a Thursday.
+    let mut weekly = Made::default();
+    for i in 0..daily.time.len() {
+        let start = (((daily.time[i] / DAY) + 3.0) / 7.0).floor() * 7.0 * DAY - 3.0 * DAY;
+        if weekly.time.last() == Some(&start) {
+            let k = weekly.time.len() - 1;
+            weekly.high[k] = weekly.high[k].max(daily.high[i]);
+            weekly.low[k] = weekly.low[k].min(daily.low[i]);
+            weekly.close[k] = daily.close[i];
+        } else {
+            weekly.push([start, daily.open[i], daily.high[i], daily.low[i], daily.close[i], 1.0, -1.0]);
+        }
+    }
+    let months = month(&daily);
+    let n = hours().time.iter().take_while(|&&t| t <= chart.time[chart.time.len() - 1]).count();
+    [("1d", daily), ("1w", weekly), ("1M", months), ("1h", hours().first(n))]
+}
+
+/// Month of a day since 1970 (Howard Hinnant's civil_from_days).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// `chart` run with all the longer candles a host would give it.
+fn hosted(chart: &Made, set: &[(&str, f64)]) -> Output {
+    let given = longer(chart);
+    let series: Vec<FrameBars> = given.iter().map(|(tf, m)| m.frame(tf)).collect();
+    run_on(chart, "1h", set, &series, f64::INFINITY)
+}
+
+#[test]
+fn a_chart_holding_a_few_hours_still_has_the_days_and_weeks_levels() {
+    // As a 1m or 5m chart does: its own bars reach back less than the levels need.
+    let all = hours();
+    let n = all.time.len();
+    let (full, short) = (hosted(&all, &RANGES_ON), hosted(&span(&all, n - 5, n), &RANGES_ON));
+    for text in ["YDay Hi", "YDay Lo", "LWeek Hi", "LWeek Lo", "PP", "R3", "M0", "Hi-ADR", "Lo-ADR", "Hi-RD", "Hi-AWR", "Lo-AWR", "Hi-AMR", "Hi-RW", "Psy-Hi", "Psy-Lo", "WIL-Hi", "WIL-Lo"] {
+        assert!((at_name(&short, text) - at_name(&full, text)).abs() < 1e-6, "{text}: {} against {}", at_name(&short, text), at_name(&full, text));
+    }
+}
+
+#[test]
+fn adr_alerts_do_not_need_fourteen_days_of_the_charts_bars() {
+    let all = hours();
+    let n = all.time.len();
+    let hits = |out: &Output, k: usize, last: usize| {
+        let hits = &out.marks[out.alerts[k].mark].hits;
+        hits[hits.len() - last..].to_vec()
+    };
+    let (full, short) = (hosted(&all, &[]), hosted(&span(&all, n - 250, n), &[]));
+    for k in [2, 3] {
+        assert!(hits(&full, k, 200) == hits(&short, k, 200), "alert {k}");
+    }
+    assert!(hits(&full, 2, 200).iter().chain(hits(&full, 3, 200).iter()).any(|h| *h), "one in these bars");
+}
+
+/// Hourly bars up to `end` whose price is their hour's number, so a window's size can be read off.
+fn counting(end: f64, n: usize) -> Made {
+    let mut made = Made::default();
+    for i in 0..n {
+        let p = 1000.0 + i as f64;
+        made.push([end - (n - i) as f64 * HOUR, p, p, p, p, 10.0, 5.0]);
+    }
+    made
+}
+
+fn psy_of(end: f64) -> (f64, f64) {
+    let made = counting(end, 200);
+    let series = [made.frame("1h")];
+    let out = run_on(&made, "1h", &[], &series, f64::INFINITY);
+    (at_name(&out, "Psy-Hi"), at_name(&out, "Psy-Lo"))
+}
+
+#[test]
+fn the_psy_window_is_eight_hours_on_the_weekends_clocks_change() {
+    // Midnight UTC after Wednesday 6 October 2027 and after Wednesday 7 April 2027: Sydney's clocks
+    // change on the Saturday before each, 16:00 UTC.
+    for end in [1_822_867_200_000.0, 1_807_142_400_000.0] {
+        let (hi, lo) = psy_of(end);
+        assert_eq!(hi - lo, 7.0, "eight bars at {end}");
+    }
+}
+
+#[test]
+fn a_session_belongs_to_the_day_it_is_where_it_trades() {
+    let made = hours();
+    let sydney = |stamp: f64| {
+        let chart = made.first(made.at(stamp) + 1);
+        session_lines(&run_on(&chart, "1h", &[], &[], f64::INFINITY), &chart, 0x25e4_7bff).expect("Sydney").0
+    };
+    // Monday 7 December 02:00 UTC: Monday's own session, begun Sunday 21:00.
+    assert_eq!(sydney(1_796_608_800_000.0), 1_796_590_800_000.0);
+    // Friday 4 December 22:00 UTC is Saturday in Sydney: Friday's session, begun Thursday 21:00, stays.
+    assert_eq!(sydney(1_796_421_600_000.0), 1_796_331_600_000.0);
+}
+
+#[test]
+fn candles_without_volume_are_never_unusual() {
+    let mut made = hours().first(300);
+    made.volume.iter_mut().for_each(|v| *v = 0.0);
+    let out = run_on(&made, "1h", &[], &[], f64::INFINITY);
+    assert!(out.boxes.is_empty());
+    assert!([0, 1].iter().all(|&k| out.marks[out.alerts[k].mark].hits.iter().all(|h| !h)));
+}
+
+#[test]
+fn a_window_the_data_begins_inside_is_not_read() {
+    // Candles beginning at Saturday 5 December 23:00, two hours into the Psy window.
+    let all = hours();
+    let from = all.at(1_796_511_600_000.0);
+    let made = span(&all, from, from + 20);
+    let series = [made.frame("1h")];
+    let out = run_on(&made, "1h", &[], &series, f64::INFINITY);
+    assert!(out.labels.iter().all(|l| !l.text.starts_with("Psy-")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+}
+
+#[test]
+fn candles_of_a_few_minutes_or_less_are_not_looked_into() {
+    let mut made = Made::default();
+    for i in 0..50 {
+        made.push([i as f64 * 60_000.0, 1.0, 2.0, 0.5, 1.5, 10.0, 5.0]);
+    }
+    let series = [made.frame("intra")];
+    let out = run_frames("plot(intrapoc(time[3]), \"p\")", &[], &made.bars(), &Frames { chart: "1m", now: f64::INFINITY, forming: true, series: &series }, 2).unwrap();
+    assert!(values(&out, "p").iter().all(|v| v.is_nan()) && out.minutes.is_empty());
 }
