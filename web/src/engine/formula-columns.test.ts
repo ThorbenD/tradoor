@@ -6,7 +6,7 @@
  * market's bars after them, six columns each, as engine/others gives them.
  */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { framesOf, labelOf, othersOf } from './formula-meta.ts';
+import { framesOf, insideOf, labelOf, othersOf } from './formula-meta.ts';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -176,4 +176,19 @@ Deno.test('a described setting carries its tab, section and hint', () => {
   const row = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.fx_text_ptr(), x.fx_text_len())).split('\n').find((r) => r.startsWith('input\t'))!;
   x.fx_free(sp, src.length);
   assertEquals(row.split('\t').slice(9), ['A', 'S', 'why']);
+});
+
+Deno.test('a script looking inside a bar asks for it, then reads the series named intra', () => {
+  const hour = 3_600_000;
+  const times = [0, hour, 2 * hour];
+  const chart = [times, [1, 1, 1], [3, 3, 3], [1, 1, 1], [2, 2, 2], [9, 9, 9], [-1, -1, -1]];
+  const src = `plot(intrapoc(${hour}), "p")`;
+  const asked = runWithFrames(src, chart, '1h', []);
+  const times_ = new Set<number>();
+  insideOf(asked.text, times_);
+  assertEquals([...times_], [hour]);
+  // Two minutes of it: the second traded far more, at 2.5.
+  const minutes = [[hour, hour + 60_000], [1, 2.5], [2, 2.5], [1, 2.5], [2, 2.5], [1, 50], [-1, -1]];
+  const given = runWithFrames(src, chart, '1h', [{ timeframe: 'intra', columns: minutes }]);
+  assertEquals(Math.abs(given.values.at(-1)! - 2.5) < 0.01, true, String(given.values));
 });

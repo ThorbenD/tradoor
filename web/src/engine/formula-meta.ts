@@ -10,6 +10,11 @@ export function framesOf(meta: string, frames: Set<string>, late: Set<string>): 
   for (const m of meta.matchAll(/^(frame|late)\t(.+)$/gm)) (m[1] === 'frame' ? frames : late).add(m[2]!);
 }
 
+/** The chart bars, by open time, a run asked to look inside (`inside`). */
+export function insideOf(meta: string, times: Set<number>): void {
+  for (const m of meta.matchAll(/^inside\t(\d+)$/gm)) times.add(Number(m[1]));
+}
+
 /** Its name in the legend: the title it gives itself in place of its name and settings, its author's mark kept. */
 export function labelOf(meta: string, label: string): string {
   const title = /^title\t(.+)$/m.exec(meta)?.[1];
