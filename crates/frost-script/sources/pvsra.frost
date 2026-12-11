@@ -85,7 +85,7 @@ input pivotLabels = true "Pivot names"
 input showM = true "M levels" hint "Halfway between each pivot and the next."
 input mLabels = true "M level names"
 section("Weekly interest level")
-input showWil = true "WIL high and low" hint "From the Sydney open to the Hong Kong close as the week begins."
+input showWil = true "WIL high and low" hint "The range from Sunday 22:00 to Monday 08:00 UTC."
 input wilLabels = true "WIL names"
 input wilWeeks = 1 min 1 max 8 "Weeks shown"
 input wilStyle = "Solid" from "Solid", "Dashed", "Dotted" "Line style"
@@ -387,7 +387,8 @@ s3 = 2 * pp - (2 * yHigh - yLow)
 
 // ---------- Psy and the weekly interest level ----------
 inPsy = psyType == "Crypto" ? (dayofweek == saturday and minuteOfDay >= sydneyOpen) or (dayofweek == sunday and minuteOfDay < sydneyOpen - 960) : dayofweek == monday and minuteOfDay < 480
-inWil = (dayofweek == sunday and minuteOfDay >= sydneyOpen) or (dayofweek == monday and minuteOfDay < 480)
+// From Sunday 22:00 to Monday 08:00 UTC: where the reference starts it (seen in December; summer not seen).
+inWil = (dayofweek == sunday and minuteOfDay >= 1320) or (dayofweek == monday and minuteOfDay < 480)
 
 // A window's high and low, and the bars they were made on.
 fn windowRange(inside) {
@@ -447,6 +448,7 @@ fn level(on, v, from, name, colour, st, offset, named) {
     set_y2(ln, v)
     set_x2(ln, end)
     set_xy(lb, end, v)
+    set_text(lb, name)
   }
 }
 
@@ -481,6 +483,7 @@ fn kept(on, v, from, past, name, colour, named) {
     set_y2(ln, v)
     set_x2(ln, end)
     set_xy(lb, end, v)
+    set_text(lb, name)
   }
 }
 
@@ -538,6 +541,7 @@ fn wil(on, v, from, name) {
     }
     set_x2(ln, end)
     set_xy(lb, end, v)
+    set_text(lb, name)
   }
 }
 wil(showWil, wilHigh, wilHighBar, inWil ? "WIL-Hi …" : "WIL-Hi")
