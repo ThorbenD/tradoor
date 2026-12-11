@@ -27,6 +27,7 @@ import { liqQuery } from './liq-levels';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
 import { onWake } from './reach';
 import { LevelFeed } from './vwap-levels';
+import { MinuteFeed } from './session-minutes';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { framesOf, insideOf, labelOf, othersOf } from './formula-meta';
 import { InsideFeed } from './intra';
@@ -380,6 +381,8 @@ class Slot {
   /** VWAP levels' own bars, followed for the market while the study is on. */
   private levels: LevelFeed | null = null;
   private levelsOf = '';
+  private minutes: MinuteFeed | null = null;
+  private minutesOf = '';
   /** The shapes' GPU context: taken by the browser and not back yet, and whether that has been said. */
   /** The market and timeframe last asked for, for `?debug`. */
   asked: string | null = null;
@@ -485,6 +488,7 @@ class Slot {
     this.syncOpenInterest();
     this.reach();
     this.syncLevels();
+    this.syncMinutes();
   }
 
   /** RSI and Stoch RSI in one pane or two: the studies' panes, and so the page's legends, change with it. */
@@ -690,6 +694,29 @@ class Slot {
     this.formulaTimer = setTimeout(() => this.runFormulas(), Math.max(0, wait));
   }
 
+  /** The one-minute bars the session volume profiles read, followed while the study is on. */
+  private syncMinutes(): void {
+    const svp = /(?:^|,)svp(?::([^,]*))?/.exec(this.studies);
+    // Charts of a day or longer draw no sessions, and a ratio or an index has no minutes to give.
+    const market = svp && !ratioLegs(this.market) && parseMarket(this.market)?.venue !== 'index' && info(this.timeframe).barMs < 86_400_000 ? this.market : '';
+    if (market !== this.minutesOf) {
+      this.minutesOf = market;
+      this.minutes?.stop();
+      this.engine.set_minute_bars(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+      this.minutes = market
+        ? new MinuteFeed(
+            (timeframe, bars) => hold(market, timeframe, bars),
+            () => this.replayAt,
+            (c) => {
+              this.engine.set_minute_bars(c.time, c.open, c.high, c.low, c.close, c.volume, c.buy);
+              this.metaDirty = true;
+            },
+          )
+        : null;
+    }
+    this.minutes?.push(Number(svp?.[1]?.split(':')[1]) || 10);
+  }
+
   private syncLevels(): void {
     const market = /(^|,)vwaplevels/.test(this.studies) ? this.market : '';
     if (market !== this.levelsOf) {
@@ -708,6 +735,7 @@ class Slot {
         : null;
     }
     this.levels?.push();
+    this.minutes?.push();
   }
 
   /** The base bars asked for so far, for a weekly VWAP. */
@@ -773,6 +801,7 @@ class Slot {
     this.openInterest.stop();
     clearInterval(this.liqTimer);
     this.levels?.stop();
+    this.minutes?.stop();
     this.detach();
     this.engine.free();
   }
@@ -902,6 +931,7 @@ class Slot {
     this.engine.clear_live();
     this.engine.set_days(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
     this.syncLevels();
+    this.syncMinutes();
     // What is drawn stays, dimmed, rather than blanking the chart for the
     // third of a second the next market's candles take to arrive.
     this.fresh = true;
@@ -1120,6 +1150,7 @@ class Slot {
     if (days && this.replayAt !== null) days = sliceCols(days, 0, lowerBound(days.time, this.replayAt));
     this.engine.set_days(days?.time ?? EMPTY, days?.open ?? EMPTY, days?.high ?? EMPTY, days?.low ?? EMPTY, days?.close ?? EMPTY);
     this.levels?.push();
+    this.minutes?.push();
     this.formulaBars = k;
     if (this.watching) this.postBars(k);
     // A bar longer than the market's history is its one candle, forming: no message over it.
