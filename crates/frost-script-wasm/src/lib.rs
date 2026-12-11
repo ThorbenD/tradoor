@@ -235,7 +235,7 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
         row(&mut t, "frame", &[&clean(f)]);
     }
     for time in &out.minutes {
-        row(&mut t, "inside", &[time]);
+        row(&mut t, "inside", &[&(*time as i64)]);
     }
     for l in &out.late {
         row(&mut t, "late", &[&clean(l)]);
