@@ -205,7 +205,8 @@ candles(open, high, low, close, title, color, wickcolor, bordercolor)
 ohlc(open, high, low, close, title, color)      plotbar; one candles or ohlc a script
 fill("Title A", "Title B", color)               an opaque colour is shaded
 mark(condition, "Text", above or below, color)  plotshape, plotchar, plotarrow
-alert(condition, "Text")         alert() and alertcondition(): told on a closed
+alert(condition, "Text", mark = false)   mark = false draws no dot
+                                 alert() and alertcondition(): told on a closed
                                  bar where it holds; the text may be made from
                                  values ("RSI " + str(r, 1)); 8 at most, each
                                  counted as a mark

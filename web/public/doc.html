@@ -393,7 +393,7 @@ if islast {
       <tr><td><code>title(text)</code></td><td>The script's name in the legend, in place of its name and number settings, written from texts and settings: <code>title("CVD · " + kind + " · " + unit)</code>.</td></tr>
       <tr><td><code>fill("Upper", "Lower", color)</code></td><td>Shades between two lines drawn above it, named by their titles.</td></tr>
       <tr><td><code>mark(condition, "Text", above or below, color)</code></td><td>A mark at the bar where the condition is true: below its low (green unless named) or above its high (red unless named). Text up to 12 characters, or none.</td></tr>
-      <tr><td><code>alert(condition, "Text")</code></td><td>An amber mark above each bar where the condition held, and an alert that can be set on the script: see <a href="#alerts">Alerts</a>. The text may be made from values.</td></tr>
+      <tr><td><code>alert(condition, "Text")</code></td><td>An amber mark above each bar where the condition held, and an alert that can be set on the script: see <a href="#alerts">Alerts</a>. The text may be made from values. <code>mark = false</code> keeps the alert and draws no mark.</td></tr>
       <tr><td><code>background(color)</code></td><td>Shades the bar's whole height, in its pane; <code>na</code> leaves it.</td></tr>
       <tr><td><code>barcolor(color)</code></td><td>Colours the bar's candle; <code>na</code> leaves it as it is.</td></tr>
       <tr><td><code>pane own</code></td><td>Draws the script in a pane of its own below the chart, with its own scale. <code>pane price</code>, the default, draws on the price chart.</td></tr>

@@ -240,6 +240,9 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     for l in &out.late {
         row(&mut t, "late", &[&clean(l)]);
     }
+    for m in &out.unmarked {
+        row(&mut t, "unmarked", &[m]);
+    }
     for a in &out.alerts {
         row(&mut t, "alert", &[&a.mark, &u8::from(a.text.is_some()), &clean(a.text.as_deref().unwrap_or(""))]);
     }

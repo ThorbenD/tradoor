@@ -933,3 +933,10 @@ fn a_function_gives_back_sixteen_values_at_most() {
     assert!(check(&src(16)).is_ok(), "{:?}", check(&src(16)).err());
     fails(&src(17), 2, "16 values at most");
 }
+
+#[test]
+fn an_alert_may_stay_unmarked() {
+    let out = check("mark(close > open, \"U\")\nalert(close > open, \"A\", mark = false)\nalert(close < open, \"B\")").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.unmarked, [out.alerts[0].mark]);
+    assert!(out.marks[out.alerts[0].mark].hits.iter().any(|h| *h), "it still holds where it held");
+}
