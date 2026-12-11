@@ -189,6 +189,9 @@ abs sqrt log log10 exp pow round(x) round(x, digits) floor ceil sign
 min max avg (2 to 12 values; na if any is) clamp(x, lo, hi) nz(x) nz(x, y)
 isna(x) sin cos tan atan atan2 pi date(y, m, d, h, min) barat(time) (the bar
 holding a moment: Pine's xloc.bar_time turned into a bar)
+intrapoc(time)  the price most traded inside the chart bar that opened then,
+  from its one-minute candles. Reads on the newest bar alone (na elsewhere, and
+  until they are loaded), 64 bars at most, bars of a day or less.
 
 PLOTS (at the top level; by position or by name)
 
