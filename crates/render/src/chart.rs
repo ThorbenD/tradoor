@@ -3751,18 +3751,21 @@ impl Chart {
         let rows = study.params.first().map_or(24, |r| *r as usize).max(1);
         let (from, to) = self.time.visible();
         let (i0, i1) = (from.ceil().max(0.0) as usize, (to.floor().max(0.0) as usize).min(self.total_bars().checked_sub(1)?));
-        let bars = || (i0..=i1).filter_map(|i| self.bar(i));
-        let (low, high) = bars().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), b| (l.min(b.low), h.max(b.high)));
+        let bars = || (i0..=i1).filter_map(|i| self.bar(i).map(|b| (i, b)));
+        let (low, high) = bars().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), (_, b)| (l.min(b.low), h.max(b.high)));
         if !(high > low) {
             return None;
         }
         let step = (high - low) / rows as f64;
         let (mut up, mut down) = (vec![0.0; rows], vec![0.0; rows]);
-        for b in bars() {
-            let side = if b.close >= b.open { &mut up } else { &mut down };
+        for (i, b) in bars() {
+            // What market buyers took, where the exchange says; else all of a rising bar's.
+            let taken = self.candles.get(i).and_then(|c| c.taker_buy).filter(|v| !b.live && *v >= 0.0);
+            let bought = taken.unwrap_or(if b.close >= b.open { b.volume } else { 0.0 }).min(b.volume);
             // A bar with its low over its high still lands somewhere.
             for (r, share) in shares(low, step, rows, b.low, b.high) {
-                side[r] += b.volume * share;
+                up[r] += bought * share;
+                down[r] += (b.volume - bought) * share;
             }
         }
         let total: Vec<f64> = up.iter().zip(&down).map(|(a, b)| a + b).collect();
@@ -3828,16 +3831,17 @@ impl Chart {
                 }
             }
         }
+        // Its point of control and edges as the session profile draws them.
         let poc = self.styles.of(id, "poc");
         if !poc.off {
             let y = pane.scale.y(p.level("poc").unwrap_or(0.0)) as f32;
-            f.hline(0.0, pane.plot.w, y, poc.width.unwrap_or(1.0), poc.color.unwrap_or(t.tpo_poc));
+            f.hline(0.0, pane.plot.w, y, poc.width.unwrap_or(2.0), poc.color.unwrap_or(Color::rgba(0xef53_50ff)));
         }
         let edges = self.styles.of(id, "va");
         if !edges.off {
             for key in ["vah", "val"] {
                 let y = pane.scale.y(p.level(key).unwrap_or(0.0)) as f32;
-                f.dashed_line(0.0, y, pane.plot.w, y, edges.width.unwrap_or(1.0), edges.color.unwrap_or(t.text), 4.0, 4.0);
+                f.hline(0.0, pane.plot.w, y, edges.width.unwrap_or(1.0), edges.color.unwrap_or(Color::rgba(0x9598_a1c0)));
             }
         }
     }
@@ -5688,7 +5692,7 @@ mod tests {
     fn the_visible_range_profile_sums_the_bars_on_screen() {
         let mut c = chart();
         c.set_hidden("ribbon,ema200,volume,liquidations");
-        c.set_studies("vpvr:10:70:30:0");
+        c.set_studies("vpvr:10:70:30:0:0:1");
         let study = c.studies[0].clone();
         assert_eq!(study.label, "VPVR 10");
         let profile = c.visible_profile(&study).expect("bars on screen");
@@ -5702,7 +5706,7 @@ mod tests {
         assert!(val <= poc && poc <= vah);
 
         // Against the edge, in the reader's colours; the legend reads its levels.
-        c.set_styles("vpvr:10:70:30:0/up=#00aaff,,;vpvr:10:70:30:0/down=#00aaff,,");
+        c.set_styles("vpvr:10:70:30:0:0:1/up=#00aaff,,;vpvr:10:70:30:0:0:1/down=#00aaff,,");
         let ink = Color::hex(0x00aaff);
         let frame = c.render(1_800_000_000_000).clone();
         let w = c.panes[0].plot.w;
@@ -5710,7 +5714,7 @@ mod tests {
         assert!(!xs.is_empty() && xs.iter().all(|x| *x >= w * 0.69 && *x <= w + 0.01), "no wider than its share of the pane");
         c.pointer_move(500.0, 200.0);
         let legend = c.legend();
-        assert!(legend.values.iter().any(|(id, v)| id == "vpvr:10:70:30:0:poc" && v != "—"));
+        assert!(legend.values.iter().any(|(id, v)| id == "vpvr:10:70:30:0:0:1:poc" && v != "—"));
     }
 
     #[test]
@@ -5751,15 +5755,15 @@ mod tests {
         let mut c = vp("10:70:30:0:0:0:0");
         let frame = c.render(1_800_000_000_000);
         assert!(!heights(frame, VP_VALUE).is_empty() && !heights(frame, VP_REST).is_empty());
-        // Two colours, as saved settings without the new ones have it: neither ink is used.
-        let mut two = vp("10:70:30:0");
+        // Two colours: neither ink is used.
+        let mut two = vp("10:70:30:0:0:1");
         assert!(vp_edges(&mut two).is_empty());
     }
 
     #[test]
     fn visible_profile_names_only_when_asked() {
         let named = |params: &str| texts(&mut vp(params)).iter().filter(|t| ["POC", "VAH", "VAL"].contains(&t.as_str())).count();
-        assert_eq!((named("10:70:30:0:0:0:0"), named("10:70:30:0:0:0:1"), named("10:70:30:1:0:0:1")), (0, 3, 3));
+        assert_eq!((named("10:70:30:0:0:0:0"), named("10:70:30:0"), named("10:70:30:1")), (0, 3, 3));
     }
 
     #[test]
@@ -5774,6 +5778,35 @@ mod tests {
         let edges = vp_edges(&mut vp("1000:70:30:0:0:0:0"));
         let bars: Vec<f32> = edges.chunks(2).filter(|p| p.len() == 2).map(|p| p[1] - p[0]).collect();
         assert!(!bars.is_empty() && bars.iter().all(|h| *h >= 2.5), "{bars:?}");
+    }
+
+    #[test]
+    fn visible_profile_two_colours_are_buyers_and_sellers() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        // Every bar fell, and every coin of it was bought at market.
+        let bars: Vec<Candle> = candles(500).into_iter().map(|k| Candle { open: k.close + 1.0, taker_buy: Some(k.volume), ..k }).collect();
+        c.set_candles(bars);
+        c.set_studies("vpvr:10:70:30:0:0:1");
+        let id = c.studies[0].id.clone();
+        c.set_styles(&format!("{id}/up=#00aaff,,;{id}/down=#ff00aa,,"));
+        let frame = c.render(1_800_000_000_000);
+        let wide = |rgb: [u8; 3]| frame.positions.chunks(2).zip(frame.colors.chunks(4)).filter(|(_, k)| k[..3] == rgb && (k[3] == 0x90 || k[3] == 0x38)).map(|(p, _)| p[0]).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        let (bought, sold) = (wide([0x00, 0xaa, 0xff]), wide([0xff, 0x00, 0xaa]));
+        assert!(bought.1 - bought.0 > 10.0, "bought has length: {bought:?}");
+        assert!(!(sold.1 - sold.0 > 0.1), "nothing sold: {sold:?}");
+    }
+
+    #[test]
+    fn a_new_visible_profile_is_set_up_as_the_session_profile_is() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        c.set_studies("vpvr");
+        assert_eq!(c.studies[0].params, [800.0, 70.0, 30.0, 0.0, 0.0, 0.0, 1.0]);
+        let frame = c.render(1_800_000_000_000);
+        assert!(painted(frame, Color::rgba(0x26a6_9a80)) > 0, "one colour, the value area marked");
+        assert!(painted(frame, SVP_POC) > 0, "the same point of control");
+        assert!(frame.texts.iter().any(|t| t.text == "POC"));
     }
 
     #[test]
