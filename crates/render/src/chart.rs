@@ -291,6 +291,29 @@ fn stroke(f: &mut Frame, points: &[(f32, f32)], width: f32, color: Color, patter
     }
 }
 
+/// A profile's rows as they are drawn, `(first, past the last)`: each bar at least four points tall,
+/// or one where the profile is filled, by where the rows land on screen, which on a log scale differs
+/// from one end to the other. `edge` is the screen height of a row's lower edge.
+fn row_groups(rows: usize, filled: bool, edge: impl Fn(usize) -> f32) -> Vec<(usize, usize)> {
+    let least = if filled { 1.0 } else { 4.0 };
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0;
+    for end in 1..=rows {
+        if (edge(from) - edge(end)).abs() >= least {
+            out.push((from, end));
+            from = end;
+        }
+    }
+    // What is left at the top is too thin for a bar of its own.
+    if from < rows {
+        match out.last_mut() {
+            Some(last) => last.1 = rows,
+            None => out.push((from, rows)),
+        }
+    }
+    out
+}
+
 /// Volume by price over the bars on screen.
 struct VisibleProfile {
     low: f64,
@@ -3678,17 +3701,15 @@ impl Chart {
             }
             // Separate bars are four points tall at the least, rows drawn together where the scale
             // makes them thinner; the levels are the rows' own either way.
-            let tall = (y(p.low) - y(p.low + p.step)).abs().max(0.01);
-            let together = if filled { 1 } else { (4.0 / tall).ceil().max(1.0) as usize };
-            let sum = |of: &[f64], from: usize| of[from..(from + together).min(rows)].iter().sum::<f64>();
-            let longest = (0..rows).step_by(together).map(|r| sum(&p.buy, r) + sum(&p.sell, r)).fold(0.0, f64::max);
+            let groups = row_groups(rows, filled, |r| y(p.low + p.step * r as f64));
+            let sum = |of: &[f64], (a, b): (usize, usize)| of[a..b].iter().sum::<f64>();
+            let longest = groups.iter().map(|&g| sum(&p.buy, g) + sum(&p.sell, g)).fold(0.0, f64::max);
             let room = (x1 - x0) * width;
-            for r in (0..rows).step_by(together) {
-                let (bought, sold) = (sum(&p.buy, r), sum(&p.sell, r));
+            for &(r, end) in &groups {
+                let (bought, sold) = (sum(&p.buy, (r, end)), sum(&p.sell, (r, end)));
                 if !(bought + sold > 0.0) {
                     continue;
                 }
-                let end = (r + together).min(rows);
                 let (top, bottom) = (y(p.low + p.step * end as f64), y(p.low + p.step * r as f64));
                 // A point of ground between bars; a filled profile's rows meet.
                 let (top, height) = if filled { (top, (bottom - top).max(1.0)) } else { (top + 1.0, (bottom - top - 1.0).max(1.0)) };
@@ -3794,19 +3815,15 @@ impl Chart {
         let (up_ink, down_ink) = (up.color.unwrap_or(t.bull), down.color.unwrap_or(t.bear));
         let (value, rest) = (self.styles.of(id, "value"), self.styles.of(id, "profile"));
         let rows = p.total.len();
-        // Separate bars are four points tall at the least, rows drawn together where the scale makes
-        // them thinner; the levels are the rows' own either way.
-        let tall = (pane.scale.y(p.low) - pane.scale.y(p.low + p.step)).abs().max(0.01);
-        let together = if filled { 1 } else { (4.0 / tall).ceil().max(1.0) as usize };
-        let sum = |of: &[f64], from: usize| of[from..(from + together).min(rows)].iter().sum::<f64>();
-        let longest = (0..rows).step_by(together).map(|r| sum(&p.total, r)).fold(0.0, f64::max);
-        for r in (0..rows).step_by(together) {
-            let end = (r + together).min(rows);
+        let groups = row_groups(rows, filled, |r| pane.scale.y(p.low + p.step * r as f64) as f32);
+        let sum = |of: &[f64], (a, b): (usize, usize)| of[a..b].iter().sum::<f64>();
+        let longest = groups.iter().map(|&g| sum(&p.total, g)).fold(0.0, f64::max);
+        for &(r, end) in &groups {
             let (top, bottom) = (pane.scale.y(p.low + p.step * end as f64) as f32, pane.scale.y(p.low + p.step * r as f64) as f32);
             let (top, height) = if filled { (top, (bottom - top).max(1.0)) } else { (top, (bottom - top - 1.0).max(1.0)) };
             let middle = (r + end - 1) / 2;
             let inside = middle >= p.area.0 && middle <= p.area.1;
-            let (a, b) = (room * (sum(&p.up, r) / longest) as f32, room * (sum(&p.down, r) / longest) as f32);
+            let (a, b) = (room * (sum(&p.up, (r, end)) / longest) as f32, room * (sum(&p.down, (r, end)) / longest) as f32);
             let at = |along: f32, len: f32| if left_side { along } else { pane.plot.w - along - len };
             if tones {
                 let alpha = if inside { 0x90 } else { 0x38 };
@@ -5807,6 +5824,30 @@ mod tests {
         assert!(painted(frame, Color::rgba(0x26a6_9a80)) > 0, "one colour, the value area marked");
         assert!(painted(frame, SVP_POC) > 0, "the same point of control");
         assert!(frame.texts.iter().any(|t| t.text == "POC"));
+    }
+
+    #[test]
+    fn profile_bars_never_overlap_on_a_log_scale() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        // From 3,000 to 110,000: on a log scale the top rows are a fraction as tall as the bottom ones.
+        let from = candles(100);
+        c.set_candles(from.iter().enumerate().map(|(i, k)| {
+            let p = 3000.0 * 1.037f64.powi(i as i32);
+            Candle { open: p, high: p * 1.04, low: p * 0.99, close: p * 1.02, ..*k }
+        }).collect());
+        c.set_log_scale(true);
+        c.set_studies("vpvr:1000:70:30:0:0:0");
+        let id = c.studies[0].id.clone();
+        c.set_styles(&format!("{id}/value=#00aaff,,;{id}/profile=#ff00aa,,"));
+        let frame = c.render(1_800_000_000_000);
+        // Each rectangle is two triangles of three vertices.
+        let ys: Vec<f32> = frame.positions.chunks(2).zip(frame.colors.chunks(4)).filter(|(_, k)| *k == [VP_VALUE.r, VP_VALUE.g, VP_VALUE.b, 0xff] || *k == [VP_REST.r, VP_REST.g, VP_REST.b, 0xff]).map(|(p, _)| p[1]).collect();
+        let mut bars: Vec<(f32, f32)> = ys.chunks(6).map(|r| r.iter().fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(*y), b.max(*y)))).collect();
+        bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(bars.len() > 20, "{}", bars.len());
+        let over = bars.windows(2).filter(|w| w[0].1 > w[1].0 + 0.01).count();
+        assert_eq!(over, 0, "of {} bars", bars.len());
     }
 
     #[test]
