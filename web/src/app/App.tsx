@@ -451,7 +451,7 @@ const [messengerOpen, setMessengerOpen] = createSignal(false);
 function StatusBar() {
   return (
     <footer class="statusbar">
-      <a class="ver" href={`https://github.com/tradoor-terminal/tradoor/releases/tag/v${import.meta.env.VERSION}`} target="_blank" rel="noopener" data-tip="What's new in this release">
+      <a class="ver" href={`https://github.com/ThorbenD/tradoor/releases/tag/v${import.meta.env.VERSION}`} target="_blank" rel="noopener" data-tip="What's new in this release">
         v{import.meta.env.VERSION}
       </a>
       <span class="caps">{focusedPanel() ? panelTitle(focusedPanel()!) : tl('no panel focused')}</span>
@@ -489,7 +489,7 @@ function StatusBar() {
         </Show>
       </button>
       <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="tradoor on Discord — come and talk" aria-label={tl('tradoor on Discord')} />
-      <a class="gh" href="https://github.com/tradoor-terminal/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />
+      <a class="gh" href="https://github.com/ThorbenD/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />
       <Show when={messengerOpen()}>
         <Messenger onClose={() => setMessengerOpen(false)} />
       </Show>
