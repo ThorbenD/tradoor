@@ -204,7 +204,7 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
         values.extend([l.x, l.y]);
     }
     for b in &out.boxes {
-        row(&mut t, "box", &[&b.fill, &b.border, &tenths(b.width)]);
+        row(&mut t, if b.on_price { "price-box" } else { "box" }, &[&b.fill, &b.border, &tenths(b.width)]);
         values.extend([b.x1, b.y1, b.x2, b.y2]);
     }
     if let Some(table) = &out.table {
@@ -239,6 +239,9 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     }
     for l in &out.late {
         row(&mut t, "late", &[&clean(l)]);
+    }
+    for p in &out.priced {
+        row(&mut t, "priced", &[p]);
     }
     for m in &out.unmarked {
         row(&mut t, "unmarked", &[m]);

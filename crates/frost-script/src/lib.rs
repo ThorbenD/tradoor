@@ -341,6 +341,8 @@ pub struct BoxArt {
     pub fill: u32,
     pub border: u32,
     pub width: f32,
+    /// On the candles, from a script with a place of its own.
+    pub on_price: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -391,6 +393,8 @@ pub struct Output {
     pub table: Option<Table>,
     /// Other markets it read and was not given, as it names them: give them, and run it again.
     pub wanted: Vec<String>,
+    /// Plots, by their place, drawn on the candles (`on_price = true`).
+    pub priced: Vec<usize>,
     /// Marks, by their place, of alerts that are not to be drawn (`mark = false`).
     pub unmarked: Vec<usize>,
     /// Chart bars (by open time) it asked to look inside (`intrapoc`) and was not given the

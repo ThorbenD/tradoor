@@ -940,3 +940,14 @@ fn an_alert_may_stay_unmarked() {
     assert_eq!(out.unmarked, [out.alerts[0].mark]);
     assert!(out.marks[out.alerts[0].mark].hits.iter().any(|h| *h), "it still holds where it held");
 }
+
+#[test]
+fn a_plot_and_a_box_may_go_on_the_candles() {
+    let src = "pane own\nplot(close, \"A\", on_price = true)\nplot(volume, \"B\")\nhline(1, \"H\", on_price = true)\nbox(bar, high, bar, low, on_price = true)\nbox(bar, 1, bar, 0)";
+    let out = check(src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.priced, [0, 2]);
+    assert_eq!(out.boxes.iter().rev().take(2).map(|b| b.on_price).collect::<Vec<_>>(), [false, true]);
+    let plain = check("pane own\nplot(close, \"A\")\nbox(bar, 1, bar, 0)").unwrap();
+    assert!(plain.priced.is_empty() && plain.boxes.iter().all(|b| !b.on_price));
+    fails("plot(close, \"A\", on_price = close)", 1, "on_price = true or false");
+}
