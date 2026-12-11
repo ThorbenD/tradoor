@@ -151,6 +151,15 @@ impl ChartEngine {
 
     /// VWAP levels' hourly bars, or with `daily` their daily ones.
     #[allow(clippy::too_many_arguments)]
+    /// The one-minute candles the session profiles read, with what market buyers took of each.
+    pub fn set_minute_bars(&mut self, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64], volume: &[f64], buy: &[f64]) {
+        let mut bars = candles(time, open, high, low, close, volume);
+        for (c, b) in bars.iter_mut().zip(buy) {
+            c.taker_buy = (*b >= 0.0).then_some(*b);
+        }
+        self.chart.set_minute_bars(bars);
+    }
+
     pub fn set_level_bars(&mut self, daily: bool, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64], volume: &[f64]) {
         self.chart.set_level_bars(daily, candles(time, open, high, low, close, volume));
     }
