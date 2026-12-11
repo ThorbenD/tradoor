@@ -370,3 +370,61 @@ fn a_daily_chart_draws_no_intraday_level_and_no_session() {
     assert!(out.lines.is_empty(), "{} lines", out.lines.len());
     assert!(out.labels.iter().all(|l| l.text.contains("Ema")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
 }
+
+fn at_name(out: &Output, text: &str) -> f64 {
+    out.labels.iter().find(|l| l.text == text).unwrap_or_else(|| panic!("no {text}: {:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>())).y
+}
+
+const RANGES_ON: [(&str, f64); 4] = [("showAwr", 1.0), ("showAmr", 1.0), ("showRd", 1.0), ("showRw", 1.0)];
+
+#[test]
+fn ranges_are_those_of_the_reference() {
+    // ADR at each bar read; the others as the reference showed them over the newest bar.
+    let (mut seen, mut off) = (0, Vec::new());
+    for (time, name, want) in reference().into_iter().filter(|r| r.1.starts_with("adr_")) {
+        let got = at_name(&as_at(time), if name == "adr_hi" { "Hi-ADR" } else { "Lo-ADR" });
+        seen += 1;
+        if (got - want).abs() > 0.011 {
+            off.push(format!("{name} at {time}: {got} against {want}"));
+        }
+    }
+    assert!(seen == 16 && off.is_empty(), "{seen}: {off:?}");
+    let out = ran(&RANGES_ON);
+    for (text, want) in [("Hi-ADR", 50304.72), ("Lo-ADR", 43347.97), ("Hi-AWR", 58899.88), ("Lo-AWR", 38067.93), ("Hi-AMR", 61500.00), ("Lo-AMR", 45879.24), ("Hi-RD", 50145.66), ("Lo-RD", 43507.03), ("Hi-RW", 53935.11), ("Lo-RW", 43032.70)] {
+        assert!((at_name(&out, text) - want).abs() <= 0.011, "{text}: {} against {want}", at_name(&out, text));
+    }
+}
+
+#[test]
+fn from_the_open_a_range_reaches_both_ways_from_it() {
+    let out = ran(&[("adrFromOpen", 1.0), ("showRd", 1.0), ("rdFromOpen", 1.0)]);
+    let open = at_name(&out, "Daily Open");
+    for name in ["ADR", "RD"] {
+        let (hi, lo) = (at_name(&out, &format!("Hi-{name}")), at_name(&out, &format!("Lo-{name}")));
+        assert!((hi - open - (open - lo)).abs() < 1e-6 && hi > open, "{name}");
+    }
+}
+
+#[test]
+fn a_range_says_its_size_where_asked() {
+    let has = |set: &[(&str, f64)], start: &str| ran(set).labels.iter().any(|l| l.text.starts_with(start));
+    assert!(has(&[], "ADR 4093.19"), "ADR's size as it comes");
+    assert!(!has(&[("adrRangeLabel", 0.0)], "ADR "));
+    assert!(has(&[("showRd", 1.0), ("rdRangeLabel", 1.0)], "RD 3934.13"));
+    assert!(!has(&[("adrLabels", 0.0)], "Hi-ADR"));
+    assert!(!has(&[("showAdr", 0.0)], "Hi-ADR") && !has(&[("showAdr", 0.0)], "ADR "));
+}
+
+#[test]
+fn the_table_lists_what_is_ticked() {
+    assert!(ran(&[]).table.is_none());
+    let cells = |set: &[(&str, f64)]| ran(set).table.map(|t| t.cells.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(cells(&[("adrTable", 1.0)]), ["ADR ticks", "409319"]);
+    assert_eq!(cells(&[("adrTable", 1.0), ("adrTableMoney", 1.0), ("adrTablePips", 0.0), ("rdTableMoney", 1.0), ("rdTablePips", 1.0)]), ["ADR", "4093.19", "RD ticks", "393413", "RD", "3934.13"]);
+}
+
+#[test]
+fn too_little_history_draws_no_range() {
+    let out = run_on(&hours().first(100), "1h", &RANGES_ON, &[], f64::INFINITY);
+    assert!(out.labels.iter().all(|l| !l.text.contains("ADR") && !l.text.contains("AWR") && !l.text.contains("AMR") && !l.text.contains("NaN")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+}
