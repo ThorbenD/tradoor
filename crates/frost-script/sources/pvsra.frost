@@ -369,11 +369,12 @@ fn lastAverage(xs, n) {
   return total / n
 }
 // A range's high and low: from the open, or from the low up and the high down until the period has travelled it.
+// None until the average is known.
 fn rangeHigh(fromOpen, r, o, h, l) {
-  return fromOpen ? o + r : (h - l < r ? l + r : close >= o ? l + r : h)
+  return isna(r) ? na : fromOpen ? o + r : (h - l < r ? l + r : close >= o ? l + r : h)
 }
 fn rangeLow(fromOpen, r, o, h, l) {
-  return fromOpen ? o - r : (h - l < r ? h - r : close >= o ? l : h - r)
+  return isna(r) ? na : fromOpen ? o - r : (h - l < r ? h - r : close >= o ? l : h - r)
 }
 
 // ---------- floor pivots from yesterday, and the M levels between them ----------
