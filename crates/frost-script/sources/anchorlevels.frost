@@ -53,6 +53,16 @@ input col200 = #ffd83b "200"
 input colEma1 = #00e676 "Own 1"
 input colEma2 = #ff9800 "Own 2"
 
+tab("FVG")
+section("Fair value gaps")
+input showFvg = true "Fair value gaps" hint "Three candles whose first and third never met: price ran past without trading there."
+input fvgUp = 1 min 0 max 20 "Rising gaps shown"
+input fvgDown = 1 min 0 max 20 "Falling gaps shown"
+input fvgExtend = true "Run to the newest candle"
+input fvgFill = 80 min 0 max 100 "Fill, % see-through"
+input fvgBorder = 25 min 0 max 100 "Border, % see-through"
+input colFvg = #e8ff59 "Colour"
+
 tab("CVD")
 section("Cumulative volume delta")
 input cvdPlace = "Chart" from "Chart", "Own pane", "Off" "CVD" hint "Market buying less market selling, added up. In the chart: a strip along the candles' foot."
@@ -275,3 +285,47 @@ named(emaLabels and ema50, e50, "50 EMA", col50)
 named(emaLabels and ema200, e200, "200 EMA", col200)
 named(emaLabels and ema1On, own1, str(ema1Len) + " EMA", colEma1)
 named(emaLabels and ema2On, own2, str(ema2Len) + " EMA", colEma2)
+
+// ---------- fair value gaps ----------
+// The open ones each way, shrunk to what is still unfilled; the newest shown, from the first of
+// their three candles.
+fn gapsOf(rising, most) {
+  state from = list()
+  state tops = list()
+  state bottoms = list()
+  if from.size() > 0 {
+    for i = from.size() - 1 to 0 by -1 {
+      top = tops.get(i)
+      bottom = bottoms.get(i)
+      if rising {
+        top = min(top, low)
+        tops.set(i, top)
+      } else {
+        bottom = max(bottom, high)
+        bottoms.set(i, bottom)
+      }
+      if top <= bottom {
+        from.remove(i)
+        tops.remove(i)
+        bottoms.remove(i)
+      }
+    }
+  }
+  if rising ? low > high[2] : high < low[2] {
+    from.push(bar - 2)
+    tops.push(rising ? low : low[2])
+    bottoms.push(rising ? high[2] : high)
+    if from.size() > 50 {
+      from.shift()
+      tops.shift()
+      bottoms.shift()
+    }
+  }
+  if islast and showFvg and most > 0 and from.size() > 0 {
+    for i = from.size() - 1 to max(0, from.size() - most) by -1 {
+      box(from.get(i), tops.get(i), fvgExtend ? bar : from.get(i) + 2, bottoms.get(i), color = alpha(colFvg, (100 - fvgFill) / 100), border = alpha(colFvg, (100 - fvgBorder) / 100), on_price = true)
+    }
+  }
+}
+gapsOf(true, fvgUp)
+gapsOf(false, fvgDown)
