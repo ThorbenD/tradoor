@@ -26,6 +26,33 @@ input colAth = #ff00ff "All-time high"
 input colAtl = #00ffff "All-time low"
 input colSwing = #b2b5be "Swing"
 
+tab("Levels")
+section("Fib")
+input showFib = true "Fib retracements" hint "0.618 and 0.786 of the move between the latest swing high and low."
+input colFib = #5cffd6 "Fib"
+section("Daily open")
+input showDO = true "Daily open"
+input colDO = #64b5ff "Daily open colour"
+input doWidth = 1 min 1 max 6 "Daily open width"
+input doLabel = true "Daily open name"
+
+tab("EMA")
+section("Averages")
+input ema21 = true "EMA 21"
+input ema50 = true "EMA 50"
+input ema200 = true "EMA 200"
+input ema1On = false "Own EMA 1"
+input ema1Len = 9 min 1 max 5000 "Own EMA 1 length"
+input ema2On = false "Own EMA 2"
+input ema2Len = 100 min 1 max 5000 "Own EMA 2 length"
+input emaLabels = true "EMA names"
+section("Colours")
+input col21 = #2962ff "21"
+input col50 = #f23645 "50"
+input col200 = #ffd83b "200"
+input colEma1 = #00e676 "Own 1"
+input colEma2 = #ff9800 "Own 2"
+
 tab("CVD")
 section("Cumulative volume delta")
 input cvdPlace = "Chart" from "Chart", "Own pane", "Off" "CVD" hint "Market buying less market selling, added up. In the chart: a strip along the candles' foot."
@@ -199,3 +226,52 @@ named(vwapLabels and vwapW, weekVwap, "VWAP W", colVwapW)
 named(vwapLabels and vwapM, monthVwap, "VWAP M", colVwapM)
 named(vwapLabels and vwapAth, athVwap, "VWAP ATH", colAth)
 named(vwapLabels and vwapAtl, atlVwap, "VWAP ATL", colAtl)
+
+// ---------- Fib: 0.618 and 0.786 back from the newer of the two swings toward the older ----------
+fn fib(share, text) {
+  if islast and showFib and not isna(topBar) and not isna(bottomBar) {
+    rising = topBar > bottomBar
+    range = topPrice - bottomPrice
+    price = rising ? topPrice - share * range : bottomPrice + share * range
+    from = min(topBar, bottomBar)
+    line(from, price, bar, price, color = colFib, on_price = true)
+    label(bar + 5, price, text, color = na, textcolor = colFib, place = right, size = small, box = false, on_price = true)
+  }
+}
+fib(0.618, ".618")
+fib(0.786, ".786")
+
+// ---------- daily open ----------
+state openBar = na
+state openPrice = na
+if changed(day) {
+  openBar = bar
+  openPrice = open
+}
+if islast and showDO {
+  // A chart that begins after the day did takes it from the hourly candles.
+  price = isna(openPrice) and hT >= dayStart ? hOpen : openPrice
+  if not isna(price) {
+    line(nz(openBar, 0), price, bar, price, color = colDO, width = doWidth, on_price = true)
+    if doLabel {
+      label(bar + 5, price, "dO", color = na, textcolor = colDO, place = right, size = small, box = false, on_price = true)
+    }
+  }
+}
+
+// ---------- EMAs ----------
+e21 = ema(close, 21)
+e50 = ema(close, 50)
+e200 = ema(close, 200)
+own1 = ema(close, ema1Len)
+own2 = ema(close, ema2Len)
+plot(ema21 ? e21 : na, "EMA 21", col21, 1, on_price = true)
+plot(ema50 ? e50 : na, "EMA 50", col50, 1, on_price = true)
+plot(ema200 ? e200 : na, "EMA 200", col200, 1, on_price = true)
+plot(ema1On ? own1 : na, "Own EMA 1", colEma1, 1, legend = false, on_price = true)
+plot(ema2On ? own2 : na, "Own EMA 2", colEma2, 1, legend = false, on_price = true)
+named(emaLabels and ema21, e21, "21 EMA", col21)
+named(emaLabels and ema50, e50, "50 EMA", col50)
+named(emaLabels and ema200, e200, "200 EMA", col200)
+named(emaLabels and ema1On, own1, str(ema1Len) + " EMA", colEma1)
+named(emaLabels and ema2On, own2, str(ema2Len) + " EMA", colEma2)

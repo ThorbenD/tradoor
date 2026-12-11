@@ -192,3 +192,74 @@ fn no_vwap_knows_a_later_bar() {
         assert!((n - 1500..n - 101).all(same), "{title}");
     }
 }
+
+/// The lines of a colour on the candles: start time, price.
+fn levels(out: &Output, made: &Made, colour: u32) -> Vec<(f64, f64)> {
+    let mut found: Vec<(f64, f64)> = out.lines.iter().filter(|l| l.color == colour && l.on_price && l.y1 == l.y2).map(|l| (made.time[l.x1 as usize], l.y1)).collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found
+}
+
+const FIB: u32 = 0x5cff_d6ff;
+const OPEN: u32 = 0x64b5_ffff;
+
+#[test]
+fn fib_levels_match_the_reference() {
+    let (made, out) = (four(), ran(&[]));
+    let got = levels(&out, &made, FIB);
+    assert_eq!(got.len(), 2, "{got:?}");
+    // The lower is the deeper retracement after a rise.
+    for ((start, price), name) in got.iter().zip(["fib786", "fib618"]) {
+        assert!((price - reference(name).1).abs() < 1.0, "{name}: {price}");
+        assert_eq!(*start, reference("swing_low_anchor").0, "from the older of the two swings");
+    }
+    assert!(out.labels.iter().any(|l| l.text == ".618") && out.labels.iter().any(|l| l.text == ".786"));
+    assert!(levels(&ran(&[("showFib", 0.0)]), &made, FIB).is_empty());
+}
+
+#[test]
+fn fib_follows_the_direction_of_the_last_move() {
+    // A rise to a high, then a fall to a low: the retracements are counted up from the low.
+    let mut made = Made::default();
+    for i in 0..80 {
+        let p: f64 = match i {
+            0..=19 => 150.0 - i as f64,
+            20..=39 => 130.0 + (i - 19) as f64 * 3.0,
+            40..=59 => 190.0 - (i - 39) as f64 * 4.0,
+            _ => 110.0 + (i - 59) as f64,
+        };
+        made.push([i as f64 * 4.0 * HOUR, p, p + 1.0, p - 1.0, p, 10.0, 5.0]);
+    }
+    let out = hosted(&made, "4h", &made, &[]);
+    let got = levels(&out, &made, FIB);
+    // High 191 at bar 39, low 109 at bar 59: 0.618 and 0.786 of 82 up from the low.
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!((got[0].1 - (109.0 + 0.618 * 82.0)).abs() < 1e-9 && (got[1].1 - (109.0 + 0.786 * 82.0)).abs() < 1e-9, "{got:?}");
+}
+
+#[test]
+fn emas_match_the_reference() {
+    let out = ran(&[]);
+    for (title, name) in [("EMA 21", "ema21"), ("EMA 50", "ema50"), ("EMA 200", "ema200")] {
+        assert!((newest(&out, title) - reference(name).1).abs() < 1.0, "{title}: {}", newest(&out, title));
+    }
+    assert!(values(&out, "Own EMA 1").iter().all(|v| v.is_nan()));
+    let own = ran(&[("ema1On", 1.0), ("ema1Len", 50.0)]);
+    assert_eq!(newest(&own, "Own EMA 1"), newest(&own, "EMA 50"));
+}
+
+#[test]
+fn the_daily_open_and_each_switch() {
+    let (made, out) = (four(), ran(&[]));
+    // 11 December 00:00 UTC: its candle's open.
+    let day = made.time.iter().position(|&t| t == 1_796_947_200_000.0).expect("the day's first bar");
+    assert_eq!(levels(&out, &made, OPEN), [(made.time[day], made.open[day])]);
+    assert!(levels(&ran(&[("showDO", 0.0)]), &made, OPEN).is_empty());
+    let named = |set: &[(&str, f64)], text: &str| ran(set).labels.iter().any(|l| l.text == text);
+    assert!(named(&[], "dO") && !named(&[("doLabel", 0.0)], "dO"));
+    assert!(named(&[], "21 EMA") && !named(&[("emaLabels", 0.0)], "21 EMA"));
+    assert!(named(&[], "VWAP W") && !named(&[("vwapLabels", 0.0)], "VWAP W"));
+    for (setting, title) in [("ema21", "EMA 21"), ("ema50", "EMA 50"), ("ema200", "EMA 200"), ("vwapD", "Day VWAP"), ("vwapAtl", "ATL VWAP")] {
+        assert!(values(&ran(&[(setting, 0.0)]), title).iter().all(|v| v.is_nan()), "{setting}");
+    }
+}
