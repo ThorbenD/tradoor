@@ -180,7 +180,7 @@ export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'k
 }
 
 /** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in tradoor-core). */
-const WRITTEN: Record<string, number> = { vwap: 4 };
+const WRITTEN: Record<string, number> = { vwap: 4, vpvr: 4 };
 
 /** A study's id with these inputs. */
 export function studyId(def: Pick<StudyDefinition, 'kind' | 'params'>, values: readonly number[]): string {
@@ -291,7 +291,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     look: { label: 'Look', options: ['Separate bars', 'Filled'] },
     upto: { label: 'Profiles up to', options: ['15m', '1h', '4h'], hint: 'On longer timeframes only yesterday’s levels and the standing are drawn. Nothing on a day or longer.' },
   },
-  vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
+  vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] }, look: { label: 'Look', options: ['Separate bars', 'Filled'] }, tones: { label: 'Colours', options: ['One', 'Two'], hint: 'One colour with the value area stronger, or two by whether each bar closed up or down' }, names: { label: 'Names', options: ['Off', 'On'] } },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
   cvd: {
     reset: { label: 'Reset', options: ['None', 'Session', 'Week', 'Month', 'Year', 'Quarter'], order: [0, 1, 2, 3, 5, 4], hint: 'Where the sum starts again from zero, as the VWAP’s anchor does. A session is a UTC day' },
@@ -411,7 +411,10 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });
   if (kind === 'svp') out.push({ key: 'value', label: 'Rows in the value area', color: '#26a69a80', noWidth: true }, { key: 'profile', label: 'Rows outside it', theme: 'text', alpha: '30', noWidth: true }, { key: 'buy', label: 'Bought (two colours)', theme: 'bull', noWidth: true }, { key: 'sell', label: 'Sold (two colours)', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', color: '#ef5350', noWidth: true }, { key: 'edges', label: 'Value area edges', color: '#9598a1c0', noWidth: true }, { key: 'shade', label: 'Range shade', color: '#26a69a12', noWidth: true }, { key: 'prior', label: 'Yesterday’s lines', theme: 'text', onlyToggle: true });
-  if (kind === 'vpvr') out.push({ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true }, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
+  // The colours the chosen mode paints with: one for the value area and one outside it, or up and down.
+  if (kind === 'vpvr') out.push(...(id.split(':')[6] === '0'
+    ? [{ key: 'value', label: 'Value area', theme: 'bull', noWidth: true } as const, { key: 'profile', label: 'Outside the value area', theme: 'text', alpha: '30', noWidth: true } as const]
+    : [{ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true } as const, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true } as const]), { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
   if (kind === 'liqmap') out.push({ key: 'long', label: 'Longs liquidated', theme: 'bear', noWidth: true }, { key: 'short', label: 'Shorts liquidated', theme: 'bull', noWidth: true });
   if (kind === 'swingmap') out.push({ key: 'labels', label: 'Swing labels', onlyToggle: true }, { key: 'stats', label: 'Averages in the legend', onlyToggle: true });
   if (kind === 'flow') out.push({ key: 'bought', label: 'Bought', theme: 'bull', noWidth: true }, { key: 'sold', label: 'Sold', theme: 'bear', noWidth: true });
