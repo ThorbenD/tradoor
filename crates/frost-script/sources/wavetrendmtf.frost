@@ -18,7 +18,7 @@ input stripShows = "This timeframe" from "This timeframe", "4h" "Strip shows" hi
 section("Entry dots")
 input showLong = true "Long dots" hint "Off: no long dots and no long dot alerts."
 input showShort = true "Short dots" hint "Off: no short dots and no short dot alerts."
-input showStrong = true "Larger dots when confirmed" hint "Our rule: larger where RSI is past 40 or 60 and the MFI area has turned."
+input showStrong = true "Larger dots when confirmed" hint "Our rule: larger where RSI is past 40 or 60 and the MFI area has turned the dot's way."
 input showPreview = true "Hollow dot while the bar forms" hint "A dot is settled only once its candle has closed."
 section("Calculation")
 input barsBack = 6000 min 1000 max 6000 "Chart candles worked out" hint "The newest ones. Fewer is lighter; older dots and divergences are then not drawn."
@@ -134,7 +134,7 @@ input colLong2 = #01e676 "Strong long"
 input colShort2 = #f23645 "Strong short"
 input colLine45 = #c3c3c3 "Lines at 45"
 section("Levels")
-input lvl53 = 53 min 20 max 90 "Zone lines" hint "Moves the drawn lines only: dots stay at 53 and -53, divergences at 45 and -65."
+input lvl53 = 53 min 20 max 90 "Zone lines" hint "Moves the drawn lines only: dots stay at 53 and -53, divergences at 45 and 53, -53 and -65."
 input lvl60 = 60 min 20 max 95 "Second zone lines"
 input lvl45 = 45 min 10 max 90 "Solid lines"
 input lvl98 = 98 min 70 max 120 "Rails" hint "The longer timeframes' dots move with them."
@@ -157,13 +157,12 @@ fn mfiArea() {
 }
 
 // Our definition: a long dot is a strong one where RSI(14) is under 40 and the
-// MFI area, below zero, has turned up; a short one mirrored (over 60, above
-// zero, turned down).
+// MFI area is turning up; a short one mirrored (over 60, turning down).
 fn strongLong(r, area, before) {
-  return r < 40 and area < 0 and area > before
+  return r < 40 and area > before
 }
 fn strongShort(r, area, before) {
-  return r > 60 and area > 0 and area < before
+  return r > 60 and area < before
 }
 
 // 1 long, 2 strong long, -1 short, -2 strong short, 0 none.
@@ -174,7 +173,7 @@ fn dotCode() {
   up = crossover(wt, sig) and sig <= -53
   down = crossunder(wt, sig) and sig >= 53
   code = up ? (strongLong(r, area, area[1]) ? 2 : 1) : down ? (strongShort(r, area, area[1]) ? -2 : -1) : 0
-  return code, wt, sig, area
+  return code, wt, sig, area, esa, d
 }
 
 // What a longer timeframe last signalled, when that candle opened, and which
@@ -182,7 +181,7 @@ fn dotCode() {
 fn signalsOn() {
   state last = 0
   state at = na
-  code, wt, sig, area = dotCode()
+  code, wt, sig, area, esa, d = dotCode()
   if code != 0 {
     last = code
     at = time
@@ -198,7 +197,7 @@ fn railCode(code, at, length, shown) {
   return due and htfDots and ((code > 0 and showLong and railLong) or (code < 0 and showShort and railShort)) ? code : 0
 }
 
-dot, wt, sig, area = dotCode()
+dot, wt, sig, area, esa, d = dotCode()
 shownArea = area
 fourHour = timeframe(mfiFrom4h or (showRibbon and stripShows == "4h") ? "4h" : "", mfiArea())
 if mfiFrom4h {
@@ -206,11 +205,13 @@ if mfiFrom4h {
 }
 
 // ---------- divergences ----------
-// Our definition: a pivot is the wave's highest (lowest) of two bars either side.
-// A bear divergence joins two pivot highs at 45 or above, 60 bars apart at most,
-// where price made the higher high and the wave the lower one; a bull one two
-// pivot lows at -65 or below (the open Cipher B family's levels; with them
-// nothing is drawn where the original drew nothing, 4 to 13 November 2026).
+// Measured on the original's picture of 11 December 2026 (BTCUSDT.P, 15m): a
+// pivot is the signal line's highest (lowest) of two bars either side, and its
+// price the highest high (lowest low) of that bar and the three before it, as
+// the signal lags price. A divergence joins two pivots, 60 bars apart at most,
+// where price made the higher high and the signal the lower one (bull
+// mirrored). Two zones are followed apart: from 45 and from 53 up, from -65 and
+// from -53 down. The bear side is mirrored and not yet seen against the original.
 
 // Our definition: how much speaks for the turn, a point each: the second pivot
 // and the first past 53 (bear) or -73 (bull), each eight beyond the level its
@@ -227,53 +228,92 @@ fn turnScore(bear, second, first, areaAt, areaAfter, rsiAt, longer, heavy) {
   return n + (heavy ? 1 : 0)
 }
 
-// On the bar that confirms a pivot: 1 + its score where it diverges (0 where
-// not) and the first pivot's time, wave and price; the second pivot's wave; and
-// the latest pivot kept, for the preview.
-fn divSide(bear, wt, area, r, volBase, longer) {
-  state lastW = na
-  state lastP = na
-  state lastT = na
-  state lastBar = na
-  side = bear ? 1 : -1
-  pivot = bear ? pivothigh(wt, 2, 2) : pivotlow(wt, 2, 2)
-  price = bear ? high : low
+// Both zones of one side, each following its own pivots. On the bar confirming
+// one: 1 + its score where it diverges (0 where not), the outer zone's first where
+// both do, and the first pivot's time, signal, price and price time; the second
+// pivot's signal, price and price time; then the latest pivot of each zone, for
+// the preview (time, signal, price, price time). Written out twice: this runs on
+// every bar of every timeframe read.
+fn divSide(bear, sig, tip, area, r, volBase, longer) {
+  state aT = na
+  state aW = na
+  state aP = na
+  state aE = na
+  state aBar = na
+  state bT = na
+  state bW = na
+  state bP = na
+  state bE = na
+  state bBar = na
+  pivot = bear ? pivothigh(sig, 2, 2) : pivotlow(sig, 2, 2)
+  p2 = tip[2]
+  e2 = na
   code = 0
   t1 = na
   w1 = na
   p1 = na
-  if not isna(pivot) and (bear ? pivot >= 45 : pivot <= -65) {
-    p = price[2]
-    if not isna(lastBar) and bar - 2 - lastBar <= 60 and side * p > side * lastP and side * pivot < side * lastW {
-      code = 1 + turnScore(bear, pivot, lastW, area[2], area[1], r[2], longer, volume[2] > volBase[2])
-      t1 = lastT
-      w1 = lastW
-      p1 = lastP
+  e1 = na
+  if not isna(pivot) {
+    side = bear ? 1 : -1
+    reach = side * pivot
+    if reach >= (bear ? 45 : 53) {
+      price2 = bear ? high[2] : low[2]
+      price3 = bear ? high[3] : low[3]
+      price4 = bear ? high[4] : low[4]
+      e2 = price2 == p2 ? time[2] : price3 == p2 ? time[3] : price4 == p2 ? time[4] : time[5]
     }
-    lastW = pivot
-    lastP = p
-    lastT = time[2]
-    lastBar = bar - 2
+    if reach >= 53 {
+      if bar - 2 - bBar <= 60 and side * p2 > side * bP and reach < side * bW {
+        code = 1 + turnScore(bear, pivot, bW, area[2], area[1], r[2], longer, volume[2] > volBase[2])
+        t1 = bT
+        w1 = bW
+        p1 = bP
+        e1 = bE
+      }
+      bT = time[2]
+      bW = pivot
+      bP = p2
+      bE = e2
+      bBar = bar - 2
+    }
+    if reach >= (bear ? 45 : 65) {
+      if bar - 2 - aBar <= 60 and side * p2 > side * aP and reach < side * aW {
+        code = 1 + turnScore(bear, pivot, aW, area[2], area[1], r[2], longer, volume[2] > volBase[2])
+        t1 = aT
+        w1 = aW
+        p1 = aP
+        e1 = aE
+      }
+      aT = time[2]
+      aW = pivot
+      aP = p2
+      aE = e2
+      aBar = bar - 2
+    }
   }
-  return code, t1, w1, p1, pivot, lastT, lastW, lastP
+  return code, t1, w1, p1, e1, pivot, p2, e2, aT, aW, aP, aE, bT, bW, bP, bE
 }
 
 // A pivot not yet confirmed, at this bar or the one before: how many bars back, or -1.
-fn forming(bear, wt) {
+fn forming(bear, sig) {
   side = bear ? 1 : -1
-  v = side * wt
+  v = side * sig
   now = v > v[1] and v > v[2]
   before = v[1] > v[2] and v[1] > v[3] and v[1] > v
   return now ? 0 : before ? 1 : -1
 }
 
-// Whether the pivot forming `back` bars ago would diverge from the latest one.
-fn formsDiv(bear, back, wt, lastT, lastW, lastP) {
+// Whether the pivot forming `back` bars ago, signal `w2` and price `p2`, would
+// diverge from a zone's latest one. Looks back on nothing: it is only asked where
+// something may be forming.
+fn formsDiv(bear, back, w2, p2, zone, lastT, lastW, lastP) {
   side = bear ? 1 : -1
-  w2 = back == 0 ? wt : wt[1]
-  p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
-  span = bar - back - barat(lastT)
-  return back >= 0 and (bear ? w2 >= 45 : w2 <= -65) and span <= 60 and span > 2 and side * p2 > side * lastP and side * w2 < side * lastW
+  found = false
+  if side * w2 >= zone and side * p2 > side * lastP and side * w2 < side * lastW {
+    span = bar - back - barat(lastT)
+    found = span <= 60 and span > 2
+  }
+  return found
 }
 
 // Our definition: the close of the forming candle at which the wave would meet
@@ -302,8 +342,7 @@ fn panelOn() {
   state dotBar = na
   state lastDiv = 0
   state divBar = na
-  code, wt, sig, area = dotCode()
-  w, s, esa, d = wave()
+  code, wt, sig, area, esa, d = dotCode()
   flip = flipPrice(wt, esa, d)
   swingHigh = pivothigh(high, 2, 2)
   swingLow = pivotlow(low, 2, 2)
@@ -321,8 +360,10 @@ fn panelOn() {
   }
   r = rsi(close, 14)
   volBase = sma(volume, 20)
-  bc, bt, bw, bp, bpv, bLastT, bLastW, bLastP = divSide(true, wt, area, r, volBase, na)
-  lc, lt, lw, lp, lpv, lLastT, lLastW, lLastP = divSide(false, wt, area, r, volBase, na)
+  top = highest(high, 4)
+  bottom = lowest(low, 4)
+  bc, b1, b2, b3, b4, b5, b6, b7, bat, baw, bap, bae, bbt, bbw, bbp, bbe = divSide(true, sig, top, area, r, volBase, na)
+  lc, l1, l2, l3, l4, l5, l6, l7, lat, law, lap, lae, lbt, lbw, lbp, lbe = divSide(false, sig, bottom, area, r, volBase, na)
   if code != 0 {
     lastDot = code
     dotBar = bar
@@ -335,22 +376,45 @@ fn panelOn() {
     lastDiv = lc
     divBar = bar
   }
-  formsBear = formsDiv(true, forming(true, wt), wt, bLastT, bLastW, bLastP)
-  formsBull = formsDiv(false, forming(false, wt), wt, lLastT, lLastW, lLastP)
-  back = formsBear ? forming(true, wt) : forming(false, wt)
+  bearBack = forming(true, sig)
+  bullBack = forming(false, sig)
+  sigBefore = sig[1]
+  topBefore = top[1]
+  bottomBefore = bottom[1]
+  bearA = false
+  bearB = false
+  bullA = false
+  bullB = false
+  if bearBack >= 0 {
+    w = bearBack == 0 ? sig : sigBefore
+    p = bearBack == 0 ? top : topBefore
+    bearA = formsDiv(true, bearBack, w, p, 45, bat, baw, bap)
+    bearB = formsDiv(true, bearBack, w, p, 53, bbt, bbw, bbp)
+  }
+  if bullBack >= 0 {
+    w = bullBack == 0 ? sig : sigBefore
+    p = bullBack == 0 ? bottom : bottomBefore
+    bullA = formsDiv(false, bullBack, w, p, 65, lat, law, lap)
+    bullB = formsDiv(false, bullBack, w, p, 53, lbt, lbw, lbp)
+  }
+  formsBear = bearA or bearB
+  formsBull = bullA or bullB
+  back = formsBear ? bearBack : bullBack
   kind = formsBear ? -1 : formsBull ? 1 : 0
-  t1 = formsBear ? bLastT : lLastT
-  w1 = formsBear ? bLastW : lLastW
+  t1 = formsBear ? (bearA ? bat : bbt) : (bullA ? lat : lbt)
+  w1 = formsBear ? (bearA ? baw : bbw) : (bullA ? law : lbw)
   t2 = back == 1 ? time[1] : time
-  w2 = back == 1 ? wt[1] : wt
+  w2 = back == 1 ? sig[1] : sig
   return wt - sig, flip, timing, lastDot, bar - dotBar, lastDiv, bar - divBar, kind, t1, w1, t2, w2
 }
 
-// The latest divergence of each kind on a longer (or shorter) timeframe: 1 + its
-// score, both pivots' times, prices and waves, and when it was confirmed; the
-// bearish ones first. Our definition: no still longer timeframe is asked there,
-// so it scores 5 at most. Both in one read: each reading works the wave out anew.
-fn latest(code, t1, w1, p1, pivot, price) {
+// The latest divergence of each kind on a longer (or shorter) timeframe: its code
+// (1 + score) with how many candles each price lies before its pivot packed in
+// (+8 each for the first, +32 for the second), both pivots' times, prices and
+// signals, and when it was confirmed; the bearish ones first. Our definition: no
+// still longer timeframe is asked there, so it scores 5 at most. Both in one
+// read: each reading works the wave out anew.
+fn latest(code, t1, w1, p1, e1, pivot, p2, e2) {
   state c = 0
   state a = na
   state b = na
@@ -360,11 +424,11 @@ fn latest(code, t1, w1, p1, pivot, price) {
   state wb = na
   state at = na
   if code > 0 {
-    c = code
+    c = code + 8 * (barat(t1) - barat(e1)) + 32 * (bar - 2 - barat(e2))
     a = t1
     b = time[2]
     pa = p1
-    pb = price
+    pb = p2
     wa = w1
     wb = pivot
     at = time
@@ -377,10 +441,12 @@ fn divsOn() {
   area = mfiArea()
   r = rsi(close, 14)
   volBase = sma(volume, 20)
-  bc, bt, bw, bp, bpv, bLastT, bLastW, bLastP = divSide(true, wt, area, r, volBase, na)
-  lc, lt, lw, lp, lpv, lLastT, lLastW, lLastP = divSide(false, wt, area, r, volBase, na)
-  v1, v2, v3, v4, v5, v6, v7, v8 = latest(bc, bt, bw, bp, bpv, high[2])
-  u1, u2, u3, u4, u5, u6, u7, u8 = latest(lc, lt, lw, lp, lpv, low[2])
+  top = highest(high, 4)
+  bottom = lowest(low, 4)
+  bc, bt, bw, bp, be, bpv, bq, bf, x1, x2, x3, x4, x5, x6, x7, x8 = divSide(true, sig, top, area, r, volBase, na)
+  lc, lt, lw, lp, le, lpv, lq, lf, y1, y2, y3, y4, y5, y6, y7, y8 = divSide(false, sig, bottom, area, r, volBase, na)
+  v1, v2, v3, v4, v5, v6, v7, v8 = latest(bc, bt, bw, bp, be, bpv, bq, bf)
+  u1, u2, u3, u4, u5, u6, u7, u8 = latest(lc, lt, lw, lp, le, lpv, lq, lf)
   return v1, v2, v3, v4, v5, v6, v7, v8, u1, u2, u3, u4, u5, u6, u7, u8
 }
 
@@ -431,21 +497,17 @@ r1h = railCode(code1h, at1h, 3600000, rail1h)
 r4h = railCode(code4h, at4h, 14400000, rail4h)
 r1d = railCode(code1d, at1d, 86400000, rail1d)
 r1w = railCode(code1w, at1w, 604800000, rail1w)
-plot(abs(r15) == 1 or (r15 != 0 and not showStrong) ? (r15 > 0 ? -lvl98 : lvl98) : na, "15m", col15m, 2.5, dots, legend = false)
-plot(abs(r15) == 2 and showStrong ? (r15 > 0 ? -lvl98 : lvl98) : na, "15m strong", col15m, 5, dots, legend = false)
-plot(abs(r1h) == 1 or (r1h != 0 and not showStrong) ? (r1h > 0 ? -lvl98 : lvl98) : na, "1h", col1h, 2.5, dots, legend = false)
-plot(abs(r1h) == 2 and showStrong ? (r1h > 0 ? -lvl98 : lvl98) : na, "1h strong", col1h, 5, dots, legend = false)
-plot(abs(r4h) == 1 or (r4h != 0 and not showStrong) ? (r4h > 0 ? -lvl98 : lvl98) : na, "4h", col4h, 2.5, dots, legend = false)
-plot(abs(r4h) == 2 and showStrong ? (r4h > 0 ? -lvl98 : lvl98) : na, "4h strong", col4h, 5, dots, legend = false)
-plot(abs(r1d) == 1 or (r1d != 0 and not showStrong) ? (r1d > 0 ? -lvl98 : lvl98) : na, "1d", col1d, 2.5, dots, legend = false)
-plot(abs(r1d) == 2 and showStrong ? (r1d > 0 ? -lvl98 : lvl98) : na, "1d strong", col1d, 5, dots, legend = false)
-plot(abs(r1w) == 1 or (r1w != 0 and not showStrong) ? (r1w > 0 ? -lvl98 : lvl98) : na, "1w", col1w, 2.5, dots, legend = false)
-plot(abs(r1w) == 2 and showStrong ? (r1w > 0 ? -lvl98 : lvl98) : na, "1w strong", col1w, 5, dots, legend = false)
+// One size, as the original's: only the chart's own dots grow when confirmed.
+plot(r15 != 0 ? (r15 > 0 ? -lvl98 : lvl98) : na, "15m", col15m, 2.5, dots, legend = false)
+plot(r1h != 0 ? (r1h > 0 ? -lvl98 : lvl98) : na, "1h", col1h, 2.5, dots, legend = false)
+plot(r4h != 0 ? (r4h > 0 ? -lvl98 : lvl98) : na, "4h", col4h, 2.5, dots, legend = false)
+plot(r1d != 0 ? (r1d > 0 ? -lvl98 : lvl98) : na, "1d", col1d, 2.5, dots, legend = false)
+plot(r1w != 0 ? (r1w > 0 ? -lvl98 : lvl98) : na, "1w", col1w, 2.5, dots, legend = false)
 
 // A confirmed divergence drawn, in the pane and on the candles, the oldest let go.
 // While the bar confirming it still forms (the last one), it is only a preview:
 // dotted, unnamed and not kept, as the wave there still moves.
-fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
+fn drawDiv(code, t1, w1, p1, e1, w2, p2, e2, ink, name, bearish) {
   state inPane = list()
   state onChart = list()
   state names = list()
@@ -455,12 +517,15 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
       line(barat(t1), w1, bar - 2, w2, color = ink, width = divWidth, style = dotted)
     }
     if onPrice and divForecast {
-      line(barat(t1), p1, bar - 2, p2, color = ink, width = divWidth, style = dotted, on_price = true)
+      line(barat(e1), p1, barat(e2), p2, color = ink, width = divWidth, style = dotted, on_price = true)
     }
   }
   if code > 0 and showDiv and not islast and bar > lastbar - 6000 {
     x1 = barat(t1)
     x2 = bar - 2
+    // On the candles the line joins the prices where they were, a little before the pivots.
+    c1 = barat(e1)
+    c2 = barat(e2)
     // 30 of each kind: with every timeframe's, still under the 500 shapes a script may keep.
     most = divKeep ? 30 : 1
     faded = alpha(ink, (100 - divOpacity) / 100)
@@ -472,7 +537,7 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
       }
     }
     if onPrice {
-      onChart.push(line(x1, p1, x2, p2, color = faded, width = divWidth, style = divStyle, on_price = true))
+      onChart.push(line(c1, p1, c2, p2, color = faded, width = divWidth, style = divStyle, on_price = true))
       if onChart.size() > most {
         delete(onChart.shift())
       }
@@ -480,7 +545,7 @@ fn drawDiv(code, t1, w1, p1, w2, p2, ink, name, bearish) {
     // On the candles where the lines are meant to be, else in the pane.
     if divLabels and (onPrice or (divOnWave and not divOnPrice)) {
       if onPrice {
-        names.push(label(x2, p2, name + stars, textcolor = ink, place = bearish ? above : below, size = small, box = false, on_price = true))
+        names.push(label(c2, p2, name + stars, textcolor = ink, place = bearish ? above : below, size = small, box = false, on_price = true))
       } else {
         names.push(label(x2, w2, name + stars, textcolor = ink, place = bearish ? above : below, size = small, box = false))
       }
@@ -501,10 +566,13 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
   // Only longer timeframes: a shorter one's pivots fall inside the chart's bars.
   other = length > interval
   fresh = code > 0 and at != nz(at[1], 0)
+  score = code % 8 - 1
   if fresh and other and showDiv and bar > lastbar - 6000 {
     x1 = barat(a)
     x2 = barat(b)
-    if not isna(x1) and not isna(x2) {
+    c1 = barat(a - floor(code / 8) % 4 * length)
+    c2 = barat(b - floor(code / 32) * length)
+    if not isna(x1) and not isna(x2) and not isna(c1) and not isna(c2) {
       // Its name a line or more further from price than the chart's own, by how long it is.
       gap = length <= 300000 ? "\n" : length <= 900000 ? "\n\n" : length <= 3600000 ? "\n\n\n" : length <= 14400000 ? "\n\n\n\n" : length <= 86400000 ? "\n\n\n\n\n" : "\n\n\n\n\n\n"
       ticked = length <= 300000 ? div5m : length <= 900000 ? div15m : length <= 3600000 ? div1h : length <= 14400000 ? div4h : length <= 86400000 ? div1d : div1w
@@ -514,10 +582,10 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
       if ticked and divOnPrice {
         // 15 on the candles, or the latest.
         most = divKeep ? 15 : 1
-        onChart.push(line(x1, pa, x2, pb, color = faded, width = divWidth, style = divStyle, on_price = true))
+        onChart.push(line(c1, pa, c2, pb, color = faded, width = divWidth, style = divStyle, on_price = true))
         if divLabels {
-          stars = code - 1 >= 5 ? " ★" : code - 1 >= 3 ? " ☆" : ""
-          onChart.push(label(x2, pb, bearish ? "Bear div " + name + stars + gap : gap + "Bull div " + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
+          stars = score >= 5 ? " ★" : score >= 3 ? " ☆" : ""
+          onChart.push(label(c2, pb, bearish ? "Bear div " + name + stars + gap : gap + "Bull div " + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
           most = most * 2
         }
         while onChart.size() > most {
@@ -544,7 +612,7 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
   // Worked out only where there is something to count: 12 of these run on every bar.
   counts = 0
   if other and code > 0 {
-    if (time - at) / length <= 12 and code - 1 >= multiScore {
+    if (time - at) / length <= 12 and score >= multiScore {
       counted = length <= 300000 ? div5m : length <= 900000 ? div15m : length <= 3600000 ? div1h : length <= 14400000 ? div4h : length <= 86400000 ? div1d : div1w
       counts = counted ? 1 : 0
     }
@@ -563,21 +631,15 @@ fn drawFormsOn(kind, t1, w1, t2, w2, length, ticked, colour) {
   }
 }
 
-// The preview on the forming bar: dotted, from the latest pivot to the one forming.
-fn drawForming(bear, back, wt, lastT, lastW, lastP, ink) {
-  forms = formsDiv(bear, back, wt, lastT, lastW, lastP)
-  if islast and showDiv {
-    if forms {
-      w2 = back == 0 ? wt : wt[1]
-      p2 = back == 0 ? (bear ? high : low) : (bear ? high[1] : low[1])
-      x1 = barat(lastT)
-      x2 = bar - back
-      if divOnWave and divPreview {
-        line(x1, lastW, x2, w2, color = ink, width = divWidth, style = dotted)
-      }
-      if divOnPrice and divChart and divForecast {
-        line(x1, lastP, x2, p2, color = ink, width = divWidth, style = dotted, on_price = true)
-      }
+// The preview on the forming bar: dotted, from a zone's latest pivot to the one
+// forming, its signal `w2`, its price `p2` at `e2`.
+fn drawForming(bear, back, w2, p2, e2, zone, lastT, lastW, lastP, lastE, ink) {
+  if formsDiv(bear, back, w2, p2, zone, lastT, lastW, lastP) {
+    if divOnWave and divPreview {
+      line(barat(lastT), lastW, bar - back, w2, color = ink, width = divWidth, style = dotted)
+    }
+    if divOnPrice and divChart and divForecast {
+      line(barat(lastE), lastP, barat(e2), p2, color = ink, width = divWidth, style = dotted, on_price = true)
     }
   }
 }
@@ -586,14 +648,46 @@ fn drawForming(bear, back, wt, lastT, lastW, lastP, ink) {
 longer = interval < 900000 ? side15 : interval < 3600000 ? side1h : interval < 14400000 ? side4h : interval < 86400000 ? side1d : side1w
 strength = rsi(close, 14)
 volBase = sma(volume, 20)
-bearCode, bearT, bearW, bearP, bearPivot, bearLastT, bearLastW, bearLastP = divSide(true, wt, area, strength, volBase, longer)
-bullCode, bullT, bullW, bullP, bullPivot, bullLastT, bullLastW, bullLastP = divSide(false, wt, area, strength, volBase, longer)
-drawDiv(bearCode, bearT, bearW, bearP, bearPivot, high[2], colBearDiv, "Bear div", true)
-drawDiv(bullCode, bullT, bullW, bullP, bullPivot, low[2], colBullDiv, "Bull div", false)
-bearBack = forming(true, wt)
-bullBack = forming(false, wt)
-drawForming(true, bearBack, wt, bearLastT, bearLastW, bearLastP, colBearDiv)
-drawForming(false, bullBack, wt, bullLastT, bullLastW, bullLastP, colBullDiv)
+topTip = highest(high, 4)
+bottomTip = lowest(low, 4)
+bearCode, bearT, bearW, bearP, bearE, bearPivot, bearTip, bearTipAt, rat, raw, rap, rae, rbt, rbw, rbp, rbe = divSide(true, sig, topTip, area, strength, volBase, longer)
+bullCode, bullT, bullW, bullP, bullE, bullPivot, bullTip, bullTipAt, gat, gaw, gap, gae, gbt, gbw, gbp, gbe = divSide(false, sig, bottomTip, area, strength, volBase, longer)
+drawDiv(bearCode, bearT, bearW, bearP, bearE, bearPivot, bearTip, bearTipAt, colBearDiv, "Bear div", true)
+drawDiv(bullCode, bullT, bullW, bullP, bullE, bullPivot, bullTip, bullTipAt, colBullDiv, "Bull div", false)
+bearBack = forming(true, sig)
+bullBack = forming(false, sig)
+sigBefore = sig[1]
+topBefore = topTip[1]
+bottomBefore = bottomTip[1]
+// The bar each price of a forming pivot was on, looked back on every bar so it is there when asked.
+high1 = high[1]
+high2 = high[2]
+high3 = high[3]
+high4 = high[4]
+low1 = low[1]
+low2 = low[2]
+low3 = low[3]
+low4 = low[4]
+time1 = time[1]
+time2 = time[2]
+time3 = time[3]
+time4 = time[4]
+if islast and showDiv {
+  if bearBack >= 0 {
+    w = bearBack == 0 ? sig : sigBefore
+    p = bearBack == 0 ? topTip : topBefore
+    at = bearBack == 0 ? (high == p ? time : high1 == p ? time1 : high2 == p ? time2 : time3) : (high1 == p ? time1 : high2 == p ? time2 : high3 == p ? time3 : time4)
+    drawForming(true, bearBack, w, p, at, 45, rat, raw, rap, rae, colBearDiv)
+    drawForming(true, bearBack, w, p, at, 53, rbt, rbw, rbp, rbe, colBearDiv)
+  }
+  if bullBack >= 0 {
+    w = bullBack == 0 ? sig : sigBefore
+    p = bullBack == 0 ? bottomTip : bottomBefore
+    at = bullBack == 0 ? (low == p ? time : low1 == p ? time1 : low2 == p ? time2 : time3) : (low1 == p ? time1 : low2 == p ? time2 : low3 == p ? time3 : time4)
+    drawForming(false, bullBack, w, p, at, 65, gat, gaw, gap, gae, colBullDiv)
+    drawForming(false, bullBack, w, p, at, 53, gbt, gbw, gbp, gbe, colBullDiv)
+  }
+}
 
 // ---------- divergences of other timeframes ----------
 bc5, ba5, bb5, bpa5, bpb5, bwa5, bwb5, bat5, lc5, la5, lb5, lpa5, lpb5, lwa5, lwb5, lat5 = timeframe(div5m ? "5m" : "", divsOn())
