@@ -139,6 +139,37 @@ fn add_candle(buckets: &mut [f64], candle: &Candle, low: f64, bucket_size: f64, 
     }
 }
 
+/// The rows holding `pct` of what traded, grown from the point of control by whichever neighbouring
+/// row holds more, the upper one on a tie: as TradingView's volume profiles do it, unlike the two
+/// rows at a time of a market profile.
+pub fn value_area_by_rows(total: &[f64], poc: usize, pct: f64) -> (usize, usize) {
+    let target = total.iter().sum::<f64>() * pct;
+    let (mut low, mut high, mut held) = (poc, poc, total[poc]);
+    while held < target && (low > 0 || high + 1 < total.len()) {
+        let up = total.get(high + 1).copied();
+        let down = low.checked_sub(1).map(|r| total[r]);
+        match (up, down) {
+            (Some(u), d) if d.is_none_or(|d| u >= d) => (high, held) = (high + 1, held + u),
+            (_, Some(d)) => (low, held) = (low - 1, held + d),
+            _ => break,
+        }
+    }
+    (low, high)
+}
+
+/// Each row of `step` above `low` that the range `from` to `to` touches, with the share of the range
+/// lying in it; the shares add to 1. A range of one price, or upside down, is all its first row's.
+pub fn shares(low: f64, step: f64, rows: usize, from: f64, to: f64) -> impl Iterator<Item = (usize, f64)> {
+    let row = move |price: f64| (((price - low) / step) as usize).min(rows - 1);
+    let first = row(from);
+    // A top on a row's lower edge is not in that row.
+    let last = if to > from { row(to - (to - from) * 1e-9).max(first) } else { first };
+    (first..=last).map(move |r| {
+        let share = if to > from { (to.min(low + step * (r + 1) as f64) - from.max(low + step * r as f64)).max(0.0) / (to - from) } else { 1.0 };
+        (r, share)
+    })
+}
+
 /// Steidlmayer expansion: from the POC, compare the TWO buckets above against the
 /// TWO below and take the heavier pair until `pct` of activity is enclosed. Ties
 /// go upward. Returns `(low_index, high_index)`.
@@ -235,6 +266,18 @@ fn arg_max(values: &[f64]) -> usize {
 mod tests {
     use super::*;
     use crate::time::{DAY, HOUR};
+
+    #[test]
+    fn value_area_takes_the_heavier_neighbour() {
+        assert_eq!(value_area_by_rows(&[1.0, 5.0, 9.0, 4.0, 4.0], 2, 0.7), (1, 3));
+    }
+
+    #[test]
+    fn shares_follow_the_overlap() {
+        assert_eq!(shares(0.0, 1.0, 10, 1.5, 3.5).collect::<Vec<_>>(), [(1, 0.25), (2, 0.5), (3, 0.25)]);
+        assert_eq!(shares(0.0, 1.0, 10, 4.2, 4.2).collect::<Vec<_>>(), [(4, 1.0)], "one price, one row");
+        assert_eq!(shares(0.0, 1.0, 10, 9.0, 10.0).collect::<Vec<_>>(), [(9, 1.0)], "the top of the last row");
+    }
 
     fn session(bars: &[(f64, f64, f64)], start: i64) -> Vec<Candle> {
         bars.iter()

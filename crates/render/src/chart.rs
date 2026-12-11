@@ -6,7 +6,7 @@ use tradoor_core::chart::{engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
-use tradoor_core::indicators::profile::value_area;
+use tradoor_core::indicators::profile::{shares, value_area, value_area_by_rows};
 use tradoor_core::indicators::session_volume::{session_profiles, sessions, standing, SessionProfile, Standing};
 use tradoor_core::indicators::bar_delta;
 use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price};
@@ -3758,15 +3758,11 @@ impl Chart {
         }
         let step = (high - low) / rows as f64;
         let (mut up, mut down) = (vec![0.0; rows], vec![0.0; rows]);
-        let row = |price: f64| (((price - low) / step) as usize).min(rows - 1);
         for b in bars() {
-            // A bar with its low over its high still lands somewhere.
-            let first = row(b.low);
-            let last = row(b.high).max(first);
-            let share = b.volume / (last - first + 1) as f64;
             let side = if b.close >= b.open { &mut up } else { &mut down };
-            for v in &mut side[first..=last] {
-                *v += share;
+            // A bar with its low over its high still lands somewhere.
+            for (r, share) in shares(low, step, rows, b.low, b.high) {
+                side[r] += b.volume * share;
             }
         }
         let total: Vec<f64> = up.iter().zip(&down).map(|(a, b)| a + b).collect();
@@ -3774,7 +3770,7 @@ impl Chart {
         if total[poc] <= 0.0 {
             return None;
         }
-        let area = value_area(&total, poc, study.params.get(1).map_or(0.7, |p| p / 100.0));
+        let area = value_area_by_rows(&total, poc, study.params.get(1).map_or(0.7, |p| p / 100.0));
         Some(VisibleProfile { low, step, up, down, total, poc, area })
     }
 
@@ -5689,6 +5685,18 @@ mod tests {
         c.pointer_move(500.0, 200.0);
         let legend = c.legend();
         assert!(legend.values.iter().any(|(id, v)| id == "vpvr:10:70:30:0:poc" && v != "—"));
+    }
+
+    #[test]
+    fn the_visible_profile_spreads_by_overlap() {
+        let mut c = chart();
+        let at = candles(500)[498].open_time;
+        let bar = |i: i64, low: f64, high: f64, volume: f64| Candle { open_time: at + i * HOUR, open: low, high, low, close: high, volume, quote_volume: None, taker_buy: None };
+        c.set_candles(vec![bar(0, 100.0, 110.0, 10.0), bar(1, 102.0, 103.0, 100.0)]);
+        c.set_studies("vpvr:10:70:30:0");
+        c.render(1_800_000_000_000);
+        let p = c.visible_profile(&c.studies[0].clone()).expect("two bars");
+        assert!((p.total[2] - 101.0).abs() < 1e-9 && (p.total[3] - 1.0).abs() < 1e-9, "{:?}", p.total);
     }
 
     #[test]
