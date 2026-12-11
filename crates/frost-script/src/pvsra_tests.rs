@@ -139,3 +139,75 @@ fn it_fits_the_limits_of_a_script() {
     let out = ran(&[]);
     assert!(!out.boxes.is_empty() && !out.lines.is_empty() && !out.labels.is_empty());
 }
+
+/// A box's colour without its transparency, by the reference's name for its class.
+fn class_colour(name: &str) -> u32 {
+    match name {
+        "climax_down" => 0xff52_5200,
+        "climax_up" => 0x00e6_7600,
+        "rising_down" => 0xe040_fb00,
+        "rising_up" => 0x2962_ff00,
+        other => panic!("class {other}"),
+    }
+}
+
+/// The zones as drawn: start time, top, bottom, colour without its transparency.
+fn zones(out: &Output, made: &Made) -> Vec<(f64, f64, f64, u32)> {
+    out.boxes.iter().map(|b| (made.time[b.x1 as usize], b.y1.max(b.y2), b.y1.min(b.y2), b.fill & 0xffff_ff00)).collect()
+}
+
+#[test]
+fn zones_are_those_of_the_reference() {
+    let (made, out) = (hours(), ran(&[]));
+    let want = shapes("zone");
+    let since = want.iter().map(|z| z.1).fold(f64::MAX, f64::min);
+    let got: Vec<_> = zones(&out, &made).into_iter().filter(|z| z.0 >= since).collect();
+    assert_eq!(got.len(), want.len(), "{} zones, the reference has {}", got.len(), want.len());
+    for (name, start, _, top, bottom) in want {
+        let found = got.iter().find(|z| z.0 == start).unwrap_or_else(|| panic!("no zone at {start}"));
+        assert!((found.1 - top).abs() < 0.005 && (found.2 - bottom).abs() < 0.005, "{start}: {}-{} against {bottom}-{top}", found.2, found.1);
+        assert_eq!(found.3, class_colour(&name), "{start}: {name}");
+    }
+}
+
+#[test]
+fn zone_part_and_filling_follow_their_settings() {
+    let (made, usual) = (hours(), ran(&[]));
+    let wicks = ran(&[("zonePart", 1.0)]);
+    let by_body = ran(&[("zoneCleared", 1.0)]);
+    assert_ne!(zones(&usual, &made), zones(&wicks, &made));
+    // Bodies fill less than wicks: no zone smaller, some larger or still open.
+    let (a, b) = (zones(&usual, &made), zones(&by_body, &made));
+    assert!(b.len() >= a.len() && a != b);
+    assert!(a.iter().all(|z| b.iter().any(|y| y.0 == z.0 && y.1 - y.2 >= z.1 - z.2 - 1e-9)));
+    assert!(ran(&[("showZones", 0.0)]).boxes.is_empty());
+}
+
+#[test]
+fn at_most_the_set_number_of_zones_stay_open() {
+    // The oldest is let go as a new one comes, filled or not later: so at most, never more.
+    let out = ran(&[("maxZones", 5.0)]);
+    assert!((1..=5).contains(&out.boxes.len()), "{}", out.boxes.len());
+    let made = hours();
+    let all = zones(&ran(&[]), &made);
+    assert!(zones(&out, &made).iter().all(|z| all.contains(z)), "each as it is among all of them");
+}
+
+#[test]
+fn zones_run_to_the_newest_bar_or_stay_one_bar_wide() {
+    let (made, out) = (hours(), ran(&[]));
+    let last = made.time.len() - 1;
+    assert!(out.boxes.iter().all(|b| b.x2 as usize == last));
+    assert!(ran(&[("extendZones", 0.0)]).boxes.iter().all(|b| b.x2 == b.x1 + 1.0));
+}
+
+#[test]
+fn closed_candles_keep_their_colour_when_more_arrive() {
+    let made = hours();
+    let n = made.time.len();
+    let short = run_on(&made.first(n - 500), "1h", &[], &[], f64::INFINITY);
+    let long = run_on(&made, "1h", &[], &[], f64::INFINITY);
+    let (a, b) = (short.bar_colors.expect("colours"), long.bar_colors.expect("colours"));
+    // Past the 6000 the script works out, bars have none.
+    assert!(a[n - 1500..n - 500] == b[n - 1500..n - 500]);
+}
