@@ -2,7 +2,6 @@
 //! stretch, from one-minute candles: what traded at each price, the point of
 //! control and the value area, and where price stands against them since.
 
-use super::profile::value_area;
 use crate::candle::Candle;
 use crate::time::{civil, days_from_civil, weekday};
 
@@ -92,8 +91,26 @@ pub fn sessions(from: i64, to: i64, split: bool) -> Vec<(i64, i64)> {
     out
 }
 
-/// Each span's profile from `minutes` (oldest first): a candle's volume spread evenly over the rows
-/// its range covers, split by what market buyers took of it. A span is left out where the minutes
+/// The rows holding `pct` of what traded, grown from the point of control by whichever neighbouring
+/// row holds more, the upper one on a tie: as TradingView's volume profiles do it, unlike the two
+/// rows at a time of a market profile.
+fn value_area(total: &[f64], poc: usize, pct: f64) -> (usize, usize) {
+    let target = total.iter().sum::<f64>() * pct;
+    let (mut low, mut high, mut held) = (poc, poc, total[poc]);
+    while held < target && (low > 0 || high + 1 < total.len()) {
+        let up = total.get(high + 1).copied();
+        let down = low.checked_sub(1).map(|r| total[r]);
+        match (up, down) {
+            (Some(u), d) if d.is_none_or(|d| u >= d) => (high, held) = (high + 1, held + u),
+            (_, Some(d)) => (low, held) = (low - 1, held + d),
+            _ => break,
+        }
+    }
+    (low, high)
+}
+
+/// Each span's profile from `minutes` (oldest first): a candle's volume spread evenly over its range,
+/// each row taking the share of the range that lies in it, split by what market buyers took of it. A span is left out where the minutes
 /// begin after it did: part of a session is not its profile.
 pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, value_area_pct: f64, now: i64) -> Vec<SessionProfile> {
     let rows = rows.max(1);
@@ -120,10 +137,12 @@ pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, v
                 continue;
             }
             let (from, to) = (row(c.low), row(c.high).max(row(c.low)));
-            let n = (to - from + 1) as f64;
             let bought = c.taker_buy.filter(|b| *b >= 0.0).unwrap_or(if c.close >= c.open { c.volume } else { 0.0 }).min(c.volume);
-            buy[from..=to].iter_mut().for_each(|v| *v += bought / n);
-            sell[from..=to].iter_mut().for_each(|v| *v += (c.volume - bought) / n);
+            for r in from..=to {
+                let share = if c.high > c.low { (c.high.min(low + step * (r + 1) as f64) - c.low.max(low + step * r as f64)).max(0.0) / (c.high - c.low) } else { 1.0 };
+                buy[r] += bought * share;
+                sell[r] += (c.volume - bought) * share;
+            }
         }
         let total: Vec<f64> = buy.iter().zip(&sell).map(|(a, b)| a + b).collect();
         let mut poc = 0;
@@ -189,14 +208,34 @@ mod tests {
     }
 
     #[test]
+    fn the_levels_a_traders_chart_showed_on_3_december() {
+        // TradingView's session volume profile in a video, 800 rows, 70%, BTCUSDT perpetual, as the day
+        // stood at 17:02 UTC: point of control 52,914.4, value area 50,818.9 to 55,757.9.
+        let minutes: Vec<Candle> = include_str!("../../testdata/btcusdt_1m_2026-12-03.csv")
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let v: Vec<f64> = l.split(',').map(|x| x.parse().unwrap()).collect();
+                Candle { open_time: v[0] as i64, open: v[1], high: v[2], low: v[3], close: v[4], volume: v[5], quote_volume: None, taker_buy: Some(v[6]) }
+            })
+            .collect();
+        let d = utc(2026, 11, 3);
+        let p = &session_profiles(&minutes, &[(d, d + DAY)], 800, 0.7, d + 17 * HOUR)[0];
+        assert!((p.poc_price() - 52_914.4).abs() < 1.0, "{}", p.poc_price());
+        assert!((p.val() - 50_818.9).abs() < 0.05, "{}", p.val());
+        // The second the picture was taken is not known: the upper edge moves by a row or two a minute.
+        assert!((p.vah() - 55_757.9).abs() < 30.0, "{}", p.vah());
+    }
+
+    #[test]
     fn a_hand_worked_day() {
         let d = utc(2026, 11, 10);
         // Ten rows of 1 from 100 to 110.
         let minutes = [
-            minute(d, 100.0, 101.9, 20.0, 20.0),
+            minute(d, 100.0, 102.0, 20.0, 20.0),
             minute(d + MINUTE, 104.0, 104.9, 50.0, 10.0),
             minute(d + 2 * MINUTE, 105.0, 105.9, 30.0, 30.0),
-            minute(d + 3 * MINUTE, 104.0, 105.9, 20.0, 0.0),
+            minute(d + 3 * MINUTE, 104.0, 106.0, 20.0, 0.0),
             minute(d + 4 * MINUTE, 109.0, 110.0, 10.0, 5.0),
         ];
         let p = &session_profiles(&minutes, &[(d, d + DAY)], 10, 0.7, d + HOUR)[0];
