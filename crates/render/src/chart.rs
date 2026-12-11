@@ -3645,6 +3645,10 @@ impl Chart {
         let param = |i: usize, d: f64| study.params.get(i).copied().unwrap_or(d);
         let (width, tones, shade, prior, state, names) = (param(4, 70.0) as f32 / 100.0, param(5, 0.0) == 1.0, param(6, 1.0) == 1.0, param(7, 1.0) == 1.0, param(8, 1.0) == 1.0, param(9, 1.0) == 1.0);
         let size = t.font_px - 1.0;
+        let filled = param(10, 0.0) == 1.0;
+        // On longer bars than asked for, a day is a handful of candles: yesterday's lines are enough.
+        let longest_chart = [15i64, 60, 240][(param(11, 1.0) as usize).min(2)] * 60_000;
+        let drawn = if self.timeframe.approx_ms() <= longest_chart { &self.session_profiles[..] } else { &[] };
         if self.session_profiles.is_empty() {
             f.text(pane.plot.w - 10.0, pane.plot.bottom() - 14.0, "SVP: no one-minute data", t.text, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
             return;
@@ -3658,7 +3662,7 @@ impl Chart {
         let (point, edges) = (ink("poc", Color::rgba(0xef53_50ff)), ink("edges", Color::rgba(0x9598_a1c0)));
         let box_ink = ink("shade", Color::rgba(0x26a6_9a12));
         let y = |price: f64| pane.scale.y(price) as f32;
-        for p in &self.session_profiles {
+        for p in drawn {
             let (x0, x1) = (self.x_of_time(p.start), self.x_of_time(p.end));
             if x1 < 0.0 || x0 > pane.plot.w {
                 continue;
@@ -3668,17 +3672,26 @@ impl Chart {
                 let (top, bottom) = (y(p.low + p.step * rows as f64), y(p.low));
                 f.rect(x0, top, x1 - x0, bottom - top, c);
             }
-            let (longest, room) = (p.total(p.poc), (x1 - x0) * width);
-            for r in 0..rows {
-                if !(p.total(r) > 0.0) {
+            // Separate bars are four points tall at the least, rows drawn together where the scale
+            // makes them thinner; the levels are the rows' own either way.
+            let tall = (y(p.low) - y(p.low + p.step)).abs().max(0.01);
+            let together = if filled { 1 } else { (4.0 / tall).ceil().max(1.0) as usize };
+            let sum = |of: &[f64], from: usize| of[from..(from + together).min(rows)].iter().sum::<f64>();
+            let longest = (0..rows).step_by(together).map(|r| sum(&p.buy, r) + sum(&p.sell, r)).fold(0.0, f64::max);
+            let room = (x1 - x0) * width;
+            for r in (0..rows).step_by(together) {
+                let (bought, sold) = (sum(&p.buy, r), sum(&p.sell, r));
+                if !(bought + sold > 0.0) {
                     continue;
                 }
-                let (top, bottom) = (y(p.low + p.step * (r + 1) as f64), y(p.low + p.step * r as f64));
-                let height = (bottom - top).max(1.0);
-                let inside = r >= p.area.0 && r <= p.area.1;
+                let end = (r + together).min(rows);
+                let (top, bottom) = (y(p.low + p.step * end as f64), y(p.low + p.step * r as f64));
+                // A point of ground between bars; a filled profile's rows meet.
+                let (top, height) = if filled { (top, (bottom - top).max(1.0)) } else { (top + 1.0, (bottom - top - 1.0).max(1.0)) };
+                let middle = (r + end - 1) / 2;
+                let inside = middle >= p.area.0 && middle <= p.area.1;
+                let (a, b) = (room * (bought / longest) as f32, room * (sold / longest) as f32);
                 if tones {
-                    let a = room * (p.buy[r] / longest) as f32;
-                    let b = room * (p.sell[r] / longest) as f32;
                     let strength = |c: Color| if inside { c } else { c.faded(0x38) };
                     if let Some(c) = buy {
                         f.rect(x0, top, a, height, strength(c));
@@ -3687,7 +3700,7 @@ impl Chart {
                         f.rect(x0 + a, top, b, height, strength(c));
                     }
                 } else if let Some(c) = if inside { value } else { profile } {
-                    f.rect(x0, top, room * (p.total(r) / longest) as f32, height, c);
+                    f.rect(x0, top, a + b, height, c);
                 }
             }
             if let Some(c) = edges {
@@ -5319,6 +5332,47 @@ mod tests {
         let mut quiet = svp(":0:10:100:70:70:0:1:0:0:0");
         let said = texts(&mut quiet);
         assert!(said.iter().all(|t| !t.starts_with("SVP:") && t != "yPOC"), "{said:?}");
+    }
+
+    /// The heights, sorted and each once, that rows in the value area's colour are drawn at.
+    fn value_edges(c: &mut Chart) -> Vec<f32> {
+        let ink = Color::rgba(0x26a6_9a80);
+        let mut ys = heights(c.render(1_800_000_000_000), ink);
+        ys.sort_by(f32::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.2);
+        ys
+    }
+
+    #[test]
+    fn bars_stand_apart_and_a_filled_profile_does_not() {
+        // One day, twenty rows: each many points tall.
+        let narrowest = |look: u8| {
+            let mut c = svp(&format!(":0:1:20:70:70:0:0:0:0:0:{look}:2"));
+            value_edges(&mut c).windows(2).map(|w| w[1] - w[0]).fold(f32::MAX, f32::min)
+        };
+        assert!(narrowest(0) <= 1.6, "a gap between bars: {}", narrowest(0));
+        assert!(narrowest(1) > 3.0, "rows meet: {}", narrowest(1));
+    }
+
+    #[test]
+    fn thin_rows_are_drawn_together_into_bars_that_can_be_told_apart() {
+        let mut c = svp(":0:1:500:70:70:0:0:0:0:0:0:2");
+        let edges = value_edges(&mut c);
+        let bars: Vec<f32> = edges.chunks(2).filter(|p| p.len() == 2).map(|p| p[1] - p[0]).collect();
+        assert!(!bars.is_empty() && bars.iter().all(|h| *h >= 2.5), "{bars:?}");
+    }
+
+    #[test]
+    fn past_the_longest_timeframe_asked_for_only_yesterdays_lines_remain() {
+        let marks = |upto: u8| {
+            let mut c = svp(&format!(":0:10:100:70:70:0:1:1:1:1:0:{upto}"));
+            let said = texts(&mut c);
+            let points = heights(c.render(1_800_000_000_000), SVP_POC).len();
+            (points, said.iter().any(|t| t == "yPOC"), said.iter().any(|t| t.starts_with("SVP: ")))
+        };
+        let (full, short) = (marks(1), marks(0));
+        assert!(full.0 > short.0, "no day's own point of control past 15m: {full:?} {short:?}");
+        assert!(short.1 && short.2, "yesterday's lines and the standing stay: {short:?}");
     }
 
     #[test]
