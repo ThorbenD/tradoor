@@ -257,4 +257,18 @@ mod tests {
         assert_eq!(at(&[110.0, 100.0]), Some(Standing::InRange), "an edge counts inside");
         assert_eq!(at(&[]), None);
     }
+
+    #[test]
+    fn a_month_of_minutes_is_worked_out_quickly() {
+        let day = real_day();
+        let first = utc(2026, 10, 1);
+        let month: Vec<Candle> = (0..31).flat_map(|d| day.iter().map(move |c| Candle { open_time: first + d * DAY + (c.open_time - utc(2026, 11, 10)), ..*c })).collect();
+        let spans = sessions(first, first + 31 * DAY - 1, false);
+        let started = std::time::Instant::now();
+        let profiles = session_profiles(&month, &spans, 500, 0.7, first + 31 * DAY);
+        let took = started.elapsed();
+        assert_eq!(profiles.len(), 31);
+        eprintln!("31 days at 500 rows: {took:?}");
+        assert!(took.as_millis() < 500, "{took:?}");
+    }
 }
