@@ -202,7 +202,7 @@ pub static STUDIES: [StudyDefinition; 24] = [
     // `reset` 0 never, else one more than a place in VWAP_ANCHORS; `view` 0 a line, 1 candles; `smooth` an EMA's length, 0 none.
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
     // `side` 0 against the right edge, 1 the left.
-    StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 1000), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1), p("look", 0, 0, 1), p("tones", 1, 0, 1), p("names", 0, 0, 1)] },
+    StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 800, 5, 1000), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1), p("look", 0, 0, 1), p("tones", 0, 0, 1), p("names", 1, 0, 1)] },
     // `split` 0 whole days, 1 Asia, Europe and the US; `width` percent of a session; `tones` 1 buys and sells apart; `area`,
     // `prior` (yesterday's levels), `state` and `names` 1 shown; `look` 0 separate bars, 1 filled; `upto` the longest
     // chart timeframe that draws the profiles themselves: 15m, 1h or 4h.
