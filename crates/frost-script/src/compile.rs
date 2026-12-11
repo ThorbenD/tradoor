@@ -552,6 +552,8 @@ pub struct MarkSpec {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub own_pane: bool,
+    /// Marks of alerts that are not drawn.
+    pub unmarked: Vec<usize>,
     pub inputs: Vec<InputSpec>,
     pub nums: usize,
     pub texts: usize,
@@ -1673,8 +1675,8 @@ impl<'a> Compiler<'a> {
             // An alert draws a mark of its own, amber above the bar, and is told where it holds.
             "mark" | "alert" => {
                 let alert = name == "alert";
-                let spec = if alert { ["condition", "text", "", ""] } else { ["condition", "text", "place", "color"] };
-                let a = self.bind(node.at, name, &spec[..if alert { 2 } else { 4 }], args, named)?;
+                let spec = if alert { ["condition", "text", "mark", ""] } else { ["condition", "text", "place", "color"] };
+                let a = self.bind(node.at, name, &spec[..if alert { 3 } else { 4 }], args, named)?;
                 let Some(cond) = a[0] else {
                     return Err(Error::at(node.at, if alert { "alert(condition, \"Text\"): told on a closed bar where the condition holds" } else { "mark(condition, \"Text\", above or below, color)" }));
                 };
@@ -1692,6 +1694,14 @@ impl<'a> Compiler<'a> {
                         None => Tx::Lit(Rc::from("")),
                     };
                     let cond = self.num(cond, true)?;
+                    // `mark = false`: told all the same, with no dot on the chart.
+                    if let Some(n) = a.get(2).copied().flatten() {
+                        let e = self.num(n, false)?;
+                        let marked = constant(&e).ok_or_else(|| Error::at(n.at, "mark = true or false"))?;
+                        if !truth(marked) {
+                            self.program.unmarked.push(self.program.marks.len());
+                        }
+                    }
                     self.program.marks.push(MarkSpec { text: String::new(), above: true, color: ALERT_COLOUR });
                     self.program.alerts.push(self.program.marks.len() - 1);
                     return Ok(Some(Run::Alert(self.program.alerts.len() - 1, self.program.marks.len() - 1, cond, text)));

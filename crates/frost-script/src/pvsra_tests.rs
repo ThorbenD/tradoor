@@ -728,6 +728,7 @@ fn the_six_alerts_fire_where_they_say() {
     let (made, out) = (hours(), ran(&[]));
     let hits = |k: usize| out.marks[out.alerts[k].mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>();
     assert_eq!(out.alerts.len(), 6);
+    assert_eq!(out.unmarked.len(), 6, "no dots over the candles: the colours say it");
     let colours = out.bar_colors.as_ref().expect("colours");
     let from = made.time.len() - 6000;
     let coloured = |a: u32, b: u32| (from..made.time.len()).filter(|&i| colours[i] == a || colours[i] == b).collect::<Vec<_>>();

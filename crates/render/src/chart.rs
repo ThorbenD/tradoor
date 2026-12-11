@@ -1115,6 +1115,7 @@ impl Chart {
         let mut marks = 0;
         // The marks `alert(…)` calls draw, by their place among the script's marks.
         let mut alerting: Vec<usize> = Vec::new();
+        let mut unmarked: Vec<usize> = Vec::new();
         // The plots kept out of the legend, by their place.
         let mut hushed: Vec<usize> = Vec::new();
         for row in meta.lines() {
@@ -1251,6 +1252,7 @@ impl Chart {
                 ["alert", mark, ..] => alerting.extend(mark.parse::<usize>().ok()),
                 ["table-size", size] => art.table_size = Some(small(size)),
                 ["quiet", plot] => hushed.extend(plot.parse::<usize>().ok()),
+                ["unmarked", mark] => unmarked.extend(mark.parse::<usize>().ok()),
                 ["overlay", height, gap] => art.overlay = Some((int(height).min(80) as f32 / 100.0, int(gap).min(50) as f32 / 100.0)),
                 ["cell", col, row, color, background, words] => art.cells.push(ArtCell { col: small(col), row: small(row), text: text(words), color: int(color), background: int(background) }),
                 ["error", line, _, message] => study.stats.push(("Error", if *line == "0" { (*message).to_string() } else { format!("line {line}: {message}") })),
@@ -1259,9 +1261,11 @@ impl Chart {
         }
         // An alert's mark stands at its candle's high: in a pane of its own that is a value of
         // nothing there, a stray dot where it lands in view. Its alert fires all the same.
-        if study.group != Group::Price {
-            study.markers.retain(|m| !alerting.iter().any(|&a| FORMULA_MARKS[a.min(FORMULA_MARKS.len() - 1)] == m.plot));
+        // Nor one the script asked not to be drawn.
+        if study.group == Group::Price {
+            alerting.retain(|a| unmarked.contains(a));
         }
+        study.markers.retain(|m| !alerting.iter().any(|&a| FORMULA_MARKS[a.min(FORMULA_MARKS.len() - 1)] == m.plot));
         for i in hushed {
             if let Some(line) = study.lines.get_mut(i) {
                 line.badge = false;
@@ -6212,6 +6216,7 @@ mod tests {
         assert_eq!(drawn("1", "alert\t0\t0\t\n"), (0, 0));
         assert!(drawn("0", "alert\t0\t0\t\n").1 == 1, "on the candles it stays");
         assert!(drawn("1", "").1 == 1, "a plain mark() is kept as before");
+        assert_eq!(drawn("0", "unmarked\t0\nalert\t0\t0\t\n"), (0, 0), "asked not to be drawn");
     }
 
     /// A script of two plots in a pane of its own with `more` rows, and a table of twelve rows where asked.

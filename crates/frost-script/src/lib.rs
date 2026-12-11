@@ -391,6 +391,8 @@ pub struct Output {
     pub table: Option<Table>,
     /// Other markets it read and was not given, as it names them: give them, and run it again.
     pub wanted: Vec<String>,
+    /// Marks, by their place, of alerts that are not to be drawn (`mark = false`).
+    pub unmarked: Vec<usize>,
     /// Chart bars (by open time) it asked to look inside (`intrapoc`) and was not given the
     /// one-minute candles of: give them as a series named `intra`, and run it again.
     pub minutes: Vec<f64>,

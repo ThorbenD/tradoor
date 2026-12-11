@@ -237,7 +237,7 @@ if showZones and (climax or rising) {
   b = zonePart == "Body" ? min(open, close) : low
   if t > b {
     // Our definition: not run on, a zone is one bar wide.
-    zIds.push(box(bar, t, extendZones ? bar : bar + 1, b, color = alpha(colour, 0.2), border = alpha(colour, 0.4)))
+    zIds.push(box(bar, t, extendZones ? bar : bar + 1, b, color = alpha(colour, 0.12), border = alpha(colour, 0)))
     zTops.push(t)
     zBottoms.push(b)
     zStarts.push(bar)
@@ -774,9 +774,9 @@ named(htfNamedAll, h100, "100 Ema" + suffix, #8d6e63)
 named(htfNamed, h200, "200 Ema" + suffix, #9c27b0)
 named(htfNamedAll, h800, "800 Ema" + suffix, #d1d4dc)
 
-alert(climax, "PVSRA climax candle")
-alert(rising, "PVSRA rising candle")
-alert(close > adrHigh and prevClose <= adrHigh[1], "ADR high reached")
-alert(close < adrLow and prevClose >= adrLow[1], "ADR low reached")
-alert(not inWil and close > wilHigh and prevClose <= wilHigh, "Close above the WIL")
-alert(not inWil and close < wilLow and prevClose >= wilLow, "Close below the WIL")
+alert(climax, "PVSRA climax candle", mark = false)
+alert(rising, "PVSRA rising candle", mark = false)
+alert(close > adrHigh and prevClose <= adrHigh[1], "ADR high reached", mark = false)
+alert(close < adrLow and prevClose >= adrLow[1], "ADR low reached", mark = false)
+alert(not inWil and close > wilHigh and prevClose <= wilHigh, "Close above the WIL", mark = false)
+alert(not inWil and close < wilLow and prevClose >= wilLow, "Close below the WIL", mark = false)
