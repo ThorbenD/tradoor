@@ -7,6 +7,7 @@ use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
+use tradoor_core::indicators::session_volume::{session_profiles, sessions, standing, SessionProfile, Standing};
 use tradoor_core::indicators::bar_delta;
 use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price};
 use tradoor_core::time::DAY;
@@ -48,7 +49,7 @@ const MARK: f32 = 34.0;
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::SessionProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -555,6 +556,12 @@ pub struct Chart {
     days: Vec<Candle>,
     /// Hourly and daily bars for VWAP levels, which reach further back than the chart's own.
     level_bars: [Vec<Candle>; 2],
+    /// One-minute candles for the session profiles, and what was worked out of them: each session's,
+    /// yesterday's where it was loaded whole, and what they were worked out for.
+    minute_bars: Vec<Candle>,
+    session_profiles: Vec<SessionProfile>,
+    prior_session: Option<SessionProfile>,
+    session_key: [i64; 7],
     times: Vec<f64>,
     live: Option<LiveBar>,
     /// The closed bars and the forming one after them: what the indicators read,
@@ -732,6 +739,10 @@ impl Chart {
             profile_levels: std::cell::Cell::new(None),
             days: Vec::new(),
             level_bars: [Vec::new(), Vec::new()],
+            minute_bars: Vec::new(),
+            session_profiles: Vec::new(),
+            prior_session: None,
+            session_key: [0; 7],
             open_interest: Vec::new(),
             liq_levels: LiqLadder::default(),
             studies: Vec::new(),
@@ -926,6 +937,15 @@ impl Chart {
     }
 
     /// VWAP levels' hourly bars, or with `daily` their daily ones.
+    /// The one-minute candles the session profiles read, oldest first.
+    pub fn set_minute_bars(&mut self, bars: Vec<Candle>) {
+        if self.minute_bars != bars {
+            self.minute_bars = bars;
+            self.session_key = [0; 7];
+            self.touch();
+        }
+    }
+
     pub fn set_level_bars(&mut self, daily: bool, bars: Vec<Candle>) {
         let held = &mut self.level_bars[usize::from(daily)];
         if *held != bars {
@@ -2402,6 +2422,7 @@ impl Chart {
         if self.width >= 40.0 && self.height >= 60.0 {
             // Profiles first: the time scale is warped to their widths.
             self.refresh_tpo();
+            self.refresh_session_profiles();
             self.layout();
             if self.total_bars() == 0 {
                 let message = self.message.clone().unwrap_or_else(|| "Loading…".to_string());
@@ -3031,6 +3052,9 @@ impl Chart {
             if study.kind == StudyKind::VisibleProfile {
                 self.paint_visible_profile(f, &pane, study);
             }
+            if study.kind == StudyKind::SessionProfile {
+                self.paint_session_profiles(f, &pane, study);
+            }
             if study.kind == StudyKind::LiqLevels {
                 self.paint_liq_levels(f, &pane, study);
             }
@@ -3571,6 +3595,136 @@ impl Chart {
 
     /// Volume by price over the bars on screen, each bar's spread evenly across
     /// the rows its range covers, and split by whether it closed up or down.
+    /// Where a moment stands across the chart, past its bars too.
+    fn x_of_time(&self, time: i64) -> f32 {
+        time_to_logical(&self.times, time as f64).map_or(0.0, |l| self.time.x(l) as f32)
+    }
+
+    /// The session profiles worked out again where the minutes, the settings or the day changed.
+    fn refresh_session_profiles(&mut self) {
+        const DAY: i64 = 86_400_000;
+        let study = self.studies.iter().find(|s| s.kind == StudyKind::SessionProfile && !self.hidden.contains(&s.id));
+        let newest = self.candles.last().map(|c| c.open_time);
+        let (Some(study), Some(newest)) = (study, newest) else {
+            self.session_profiles.clear();
+            self.prior_session = None;
+            self.session_key = [0; 7];
+            return;
+        };
+        let param = |i: usize, d: f64| study.params.get(i).copied().unwrap_or(d);
+        let (split, days, rows, area) = (param(0, 0.0) == 1.0, param(1, 10.0) as i64, param(2, 100.0) as usize, param(3, 70.0));
+        let today = newest.div_euclid(DAY) * DAY;
+        let last = self.minute_bars.last().map_or(0, |c| c.open_time);
+        let short = self.timeframe.approx_ms() < DAY;
+        let key = [i64::from(split) + 2 * i64::from(short), days, rows as i64, area as i64, today, last, self.minute_bars.len() as i64];
+        if key == self.session_key {
+            return;
+        }
+        self.session_key = key;
+        if !short {
+            self.session_profiles.clear();
+            self.prior_session = None;
+            return;
+        }
+        // What is read of a day is what its minutes say, however far the chart's bars reach.
+        let now = last + 60_000;
+        let spans = sessions(today - (days - 1) * DAY, newest.max(last), split);
+        self.session_profiles = session_profiles(&self.minute_bars, &spans, rows, area / 100.0, now);
+        self.prior_session = session_profiles(&self.minute_bars, &[(today - DAY, today)], rows, area / 100.0, now).pop().filter(|p| p.complete);
+    }
+
+    /// Each session's profile from its start, the longest row a share of the session; then yesterday's
+    /// levels into today, and where price stands against them.
+    fn paint_session_profiles(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy) {
+        const DAY: i64 = 86_400_000;
+        let t = &self.theme;
+        if self.timeframe.approx_ms() >= DAY {
+            return;
+        }
+        let id = study.id.as_str();
+        let param = |i: usize, d: f64| study.params.get(i).copied().unwrap_or(d);
+        let (width, tones, shade, prior, state, names) = (param(4, 70.0) as f32 / 100.0, param(5, 0.0) == 1.0, param(6, 1.0) == 1.0, param(7, 1.0) == 1.0, param(8, 1.0) == 1.0, param(9, 1.0) == 1.0);
+        let size = t.font_px - 1.0;
+        if self.session_profiles.is_empty() {
+            f.text(pane.plot.w - 8.0, pane.plot.y + 14.0, "SVP: no one-minute data", t.text, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            return;
+        }
+        let ink = |key: &str, otherwise: Color| {
+            let own = self.styles.of(id, key);
+            (!own.off).then(|| own.color.unwrap_or(otherwise))
+        };
+        let (profile, value) = (ink("profile", t.text.with_alpha(0x30)), ink("value", Color::rgba(0x26a6_9a80)));
+        let (buy, sell) = (ink("buy", t.bull.with_alpha(0x80)), ink("sell", t.bear.with_alpha(0x80)));
+        let (point, edges) = (ink("poc", Color::rgba(0xef53_50ff)), ink("edges", Color::rgba(0x9598_a1c0)));
+        let box_ink = ink("shade", Color::rgba(0x26a6_9a12));
+        let y = |price: f64| pane.scale.y(price) as f32;
+        for p in &self.session_profiles {
+            let (x0, x1) = (self.x_of_time(p.start), self.x_of_time(p.end));
+            if x1 < 0.0 || x0 > pane.plot.w {
+                continue;
+            }
+            let rows = p.buy.len();
+            if let Some(c) = box_ink.filter(|_| shade) {
+                let (top, bottom) = (y(p.low + p.step * rows as f64), y(p.low));
+                f.rect(x0, top, x1 - x0, bottom - top, c);
+            }
+            let (longest, room) = (p.total(p.poc), (x1 - x0) * width);
+            for r in 0..rows {
+                if !(p.total(r) > 0.0) {
+                    continue;
+                }
+                let (top, bottom) = (y(p.low + p.step * (r + 1) as f64), y(p.low + p.step * r as f64));
+                let height = (bottom - top).max(1.0);
+                let inside = r >= p.area.0 && r <= p.area.1;
+                if tones {
+                    let a = room * (p.buy[r] / longest) as f32;
+                    let b = room * (p.sell[r] / longest) as f32;
+                    let strength = |c: Color| if inside { c } else { c.faded(0x38) };
+                    if let Some(c) = buy {
+                        f.rect(x0, top, a, height, strength(c));
+                    }
+                    if let Some(c) = sell {
+                        f.rect(x0 + a, top, b, height, strength(c));
+                    }
+                } else if let Some(c) = if inside { value } else { profile } {
+                    f.rect(x0, top, room * (p.total(r) / longest) as f32, height, c);
+                }
+            }
+            if let Some(c) = edges {
+                f.hline(x0, x1, y(p.vah()), 1.0, c);
+                f.hline(x0, x1, y(p.val()), 1.0, c);
+            }
+            if let Some(c) = point {
+                f.hline(x0, x1, y(p.poc_price()), 2.0, c);
+            }
+        }
+        let Some(before) = &self.prior_session else { return };
+        let today = before.end;
+        if prior {
+            let from = self.x_of_time(today).max(0.0);
+            for (price, name, c, w) in [(before.vah(), "yVAH", edges, 1.0), (before.poc_price(), "yPOC", point, 2.0), (before.val(), "yVAL", edges, 1.0)] {
+                let Some(c) = c.filter(|_| !self.styles.of(id, "prior").off) else { continue };
+                f.hline(from, pane.plot.w, y(price), w, self.styles.of(id, "prior").color.unwrap_or(c));
+                if names {
+                    f.text(pane.plot.w - 4.0, y(price) - 3.0, name, c, Align::Right, Baseline::Bottom, size, None, Some(pane.plot));
+                }
+            }
+        }
+        // Decided by closed candles alone: a forming one's breakout may be gone a moment later.
+        let closes: Vec<f64> = self.candles[self.candles.partition_point(|c| c.open_time < today)..].iter().map(|c| c.close).collect();
+        if let Some(stands) = standing(&closes, before.val(), before.vah()).filter(|_| state) {
+            let (word, c) = match stands {
+                Standing::InRange => ("In range", t.text),
+                Standing::BackInRange => ("Back in range", t.text),
+                Standing::Above => ("Above value", t.bull),
+                Standing::Below => ("Below value", t.bear),
+            };
+            let p = self.precision();
+            let said = format!("SVP: {word} · yVAL {} · yPOC {} · yVAH {}", format_price(before.val(), Some(p)), format_price(before.poc_price(), Some(p)), format_price(before.vah(), Some(p)));
+            f.text(pane.plot.w - 8.0, pane.plot.y + 14.0, said, c, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+        }
+    }
+
     fn visible_profile(&self, study: &ComputedStudy) -> Option<VisibleProfile> {
         let rows = study.params.first().map_or(24, |r| *r as usize).max(1);
         let (from, to) = self.time.visible();
@@ -4033,7 +4187,11 @@ impl Chart {
         let values = self
             .visible_studies()
             .flat_map(|(_, s)| {
-                let levels = if s.kind == StudyKind::VisibleProfile { self.profile_levels.get() } else { None };
+                let levels = match s.kind {
+                    StudyKind::VisibleProfile => self.profile_levels.get(),
+                    StudyKind::SessionProfile => self.prior_session.as_ref().map(|p| [Some(p.poc_price()), Some(p.vah()), Some(p.val())]),
+                    _ => None,
+                };
                 let quiet = s.art.as_ref().map_or(&[][..], |a| &a.quiet[..]);
                 s.lines.iter().filter(move |l| !quiet.contains(&l.key)).map(move |l| {
                     // A series that runs into the forming bar is read there.
@@ -5100,6 +5258,101 @@ mod tests {
                 Candle { open_time: 1_700_000_000_000 - 1_700_000_000_000 % HOUR + i as i64 * HOUR, open: p - 0.5, high: p + 1.5, low: p - 2.0, close: p + 0.5, volume: 10.0 + i as f64, quote_volume: None, taker_buy: None }
             })
             .collect()
+    }
+
+    /// Sixty one-minute candles for each of the chart's hours, trading inside the hour's range.
+    fn minutes_of(hours: &[Candle]) -> Vec<Candle> {
+        hours
+            .iter()
+            .flat_map(|h| {
+                (0..60).map(move |m| {
+                    let price = h.low + (h.high - h.low) * f64::from(m % 10) / 10.0;
+                    Candle { open_time: h.open_time + i64::from(m) * 60_000, open: price, high: price + (h.high - h.low) / 10.0, low: price, close: price, volume: h.volume / 60.0, quote_volume: None, taker_buy: Some(h.volume / 120.0) }
+                })
+            })
+            .collect()
+    }
+
+    const SVP_POC: Color = Color::rgba(0xef53_50ff);
+
+    fn svp(params: &str) -> Chart {
+        let mut c = chart();
+        c.set_studies(&format!("svp{params}"));
+        let minutes = minutes_of(c.candles());
+        c.set_minute_bars(minutes);
+        c.render(1_800_000_000_000);
+        c
+    }
+
+    fn texts(c: &mut Chart) -> Vec<String> {
+        c.render(1_800_000_000_000).texts.iter().map(|t| t.text.clone()).collect()
+    }
+
+    #[test]
+    fn a_day_profile_stands_from_its_start_with_its_point_of_control() {
+        let mut c = svp(":0:3:20:70:70:0:1:0:0:0");
+        let frame = c.render(1_800_000_000_000);
+        let xs: Vec<f32> = frame.colors.chunks(4).zip(frame.positions.chunks(2)).filter(|(k, _)| **k == [SVP_POC.r, SVP_POC.g, SVP_POC.b, SVP_POC.a]).map(|(_, p)| p[0]).collect();
+        assert!(!xs.is_empty(), "points of control");
+        assert_eq!(c.session_profiles.len(), 3, "the days asked for");
+        let left = xs.iter().copied().fold(f32::MAX, f32::min);
+        let start = c.x_of_time(c.session_profiles[0].start);
+        assert!((left - start).abs() < 2.0 || start < 0.0, "{left} against {start}");
+    }
+
+    #[test]
+    fn yesterdays_levels_run_into_today_and_the_state_names_where_price_stands() {
+        let mut c = svp("");
+        let said = texts(&mut c);
+        for name in ["yVAH", "yPOC", "yVAL"] {
+            assert!(said.iter().any(|t| t == name), "{name}: {said:?}");
+        }
+        assert!(said.iter().any(|t| ["In range", "Back in range", "Above value", "Below value"].iter().any(|w| t.starts_with(&format!("SVP: {w}")))), "{said:?}");
+        let mut quiet = svp(":0:10:100:70:70:0:1:0:0:0");
+        let said = texts(&mut quiet);
+        assert!(said.iter().all(|t| !t.starts_with("SVP:") && t != "yPOC"), "{said:?}");
+    }
+
+    #[test]
+    fn nothing_from_a_day_that_was_not_loaded_whole() {
+        let mut c = chart();
+        c.set_studies("svp");
+        // The minutes begin an hour into yesterday: no profile of it, no levels from it.
+        let all = c.candles().to_vec();
+        let today = all.last().unwrap().open_time / 86_400_000 * 86_400_000;
+        let from = all.iter().position(|h| h.open_time >= today - 86_400_000 + HOUR).unwrap();
+        c.set_minute_bars(minutes_of(&all[from..]));
+        let said = texts(&mut c);
+        assert!(said.iter().all(|t| t != "yPOC"), "{said:?}");
+        assert_eq!(c.session_profiles.len(), 1, "today alone");
+    }
+
+    #[test]
+    fn without_minutes_a_note_says_so() {
+        let mut c = chart();
+        c.set_studies("svp");
+        assert!(texts(&mut c).iter().any(|t| t == "SVP: no one-minute data"));
+    }
+
+    #[test]
+    fn no_profile_on_a_chart_of_days() {
+        let mut c = svp("");
+        c.set_timeframe(ChartTimeframe::D1);
+        c.set_candles(candles(500));
+        let said = texts(&mut c);
+        assert!(said.iter().all(|t| !t.starts_with("SVP") && !t.starts_with('y')), "{said:?}");
+    }
+
+    #[test]
+    fn profiles_are_not_worked_out_again_each_frame() {
+        let mut c = svp("");
+        let first = c.session_profiles.as_ptr();
+        c.render(1_800_000_000_000);
+        assert_eq!(c.session_profiles.as_ptr(), first);
+        let before = c.session_profiles.len();
+        c.set_studies("svp:0:2:100");
+        c.render(1_800_000_000_000);
+        assert!(c.session_profiles.len() < before, "settings changed: worked out again");
     }
 
     #[test]

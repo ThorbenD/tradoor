@@ -27,6 +27,8 @@ pub enum StudyKind {
     /// Cumulative volume delta: a running sum of each bar's, started again as its anchor turns over.
     Cvd,
     VisibleProfile,
+    /// A volume profile a day (or a session), from one-minute candles the page loads.
+    SessionProfile,
     /// The server's estimated liquidations by price, against an edge of the price pane.
     LiqLevels,
     KeyLevels,
@@ -58,6 +60,7 @@ impl StudyKind {
             Self::VolumeDelta => "volumedelta",
             Self::Cvd => "cvd",
             Self::VisibleProfile => "vpvr",
+            Self::SessionProfile => "svp",
             Self::LiqLevels => "liqmap",
             Self::KeyLevels => "keylevels",
             Self::Avwap => "avwap",
@@ -166,7 +169,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 23] = [
+pub static STUDIES: [StudyDefinition; 24] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -200,6 +203,9 @@ pub static STUDIES: [StudyDefinition; 23] = [
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
     // `side` 0 against the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 200), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1)] },
+    // `split` 0 whole days, 1 Asia, Europe and the US; `width` percent of a session; `tones` 1 buys and sells apart; `area`,
+    // `prior` (yesterday's levels), `state` and `names` 1 shown.
+    StudyDefinition { kind: StudyKind::SessionProfile, short: "SVP", group: Group::Price, params: &[p("split", 0, 0, 1), p("days", 10, 1, 30), p("rows", 100, 20, 500), p("va", 70, 1, 100), p("width", 70, 10, 100), p("tones", 0, 0, 1), p("area", 1, 0, 1), p("prior", 1, 0, 1), p("state", 1, 0, 1), p("names", 1, 0, 1)] },
     // `window` a place in 12h, 1d, 3d, 7d, 14d, 30d; `lev` 0 every assumed leverage, 1 5–10×, 2 20–25×, 3 50–100×; `side` 0 the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::LiqLevels, short: "Liq Levels", group: Group::Price, params: &[p("window", 1, 0, 5), p("width", 25, 5, 90), p("side", 0, 0, 1), p("lev", 0, 0, 3)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
@@ -283,6 +289,9 @@ impl StudySpec {
         }
         if self.kind == StudyKind::VisibleProfile {
             return format!("{short} {}", self.param(0));
+        }
+        if self.kind == StudyKind::SessionProfile {
+            return if self.param(0) == 1 { format!("{short} sessions") } else { short.to_string() };
         }
         if self.kind == StudyKind::LiqLevels {
             return format!("{short} {}", LIQ_WINDOWS[self.param(0).min(5)]);
@@ -657,6 +666,11 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         // draws them, and these only carry the levels for the legend.
         // The levels come from the server and are the chart's to draw.
         StudyKind::LiqLevels => {}
+        // Yesterday's levels, for the legend; the profiles are the chart's to draw.
+        StudyKind::SessionProfile => {
+            let level = |key, label, color| StudyLine { style: LineStyle::None, color: Some(color), badge: false, ..StudyLine::line(key, label, Vec::new()) };
+            study.lines = vec![level("poc", "yPOC", "#ef5350"), level("vah", "yVAH", "#9598a1"), level("val", "yVAL", "#9598a1")];
+        }
         StudyKind::VisibleProfile => {
             let level = |key, label, color| StudyLine { style: LineStyle::None, color: Some(color), badge: false, ..StudyLine::line(key, label, Vec::new()) };
             study.lines = vec![level("poc", "POC", "#e6f5d3"), level("vah", "VAH", "#7c847d"), level("val", "VAL", "#7c847d")];
