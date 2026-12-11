@@ -50,3 +50,15 @@ Deno.test('a load that failed is tried again after a while', async () => {
   await time.tickAsync(1);
   assertEquals([tries, feed.series()!.cols.time.length], [2, 60]);
 });
+
+Deno.test('candles that cannot be had are given up on after a few tries', async () => {
+  using time = new FakeTime();
+  let tries = 0;
+  let due = 0;
+  const feed = new InsideFeed({ load: () => (tries++, Promise.resolve(emptyCols())), due: () => due++ });
+  for (let i = 0; i < 40; i++) {
+    feed.want([0], 3_600_000);
+    await time.tickAsync(60_000);
+  }
+  assertEquals([tries, due <= 3], [3, true]);
+});

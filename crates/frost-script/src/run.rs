@@ -1353,7 +1353,8 @@ impl Machine<'_> {
                 let t = self.ex(t)?;
                 // Of the newest bar alone: what is read there may come later than the bars did, and
                 // earlier bars would then differ between a run going on and a whole one.
-                if self.i + 1 != self.n || t.is_nan() || !(self.interval <= 86_400_000.0) {
+                // Nor of bars under five minutes: a few candles of a minute say nothing of where it traded.
+                if self.i + 1 != self.n || t.is_nan() || !(300_000.0..=86_400_000.0).contains(&self.interval) {
                     return Ok(NA);
                 }
                 let m = Rc::clone(&self.minutes);
