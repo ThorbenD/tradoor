@@ -1774,7 +1774,11 @@ impl<'a> Compiler<'a> {
                 if constant(&e).is_some_and(f64::is_nan) {
                     return Ok(None);
                 }
-                let height = self.fixed_num(Some(h), 0.0, 10.0..=80.0, "an overlay's height, in percent of the candle pane,")?;
+                // 0: a place that takes no room, for a script whose drawings are all on the candles just then.
+                let height = match constant(&e) {
+                    Some(v) if v == 0.0 => 0.0,
+                    _ => self.fixed_num(Some(h), 0.0, 10.0..=80.0, "an overlay's height, in percent of the candle pane,")?,
+                };
                 let gap = self.fixed_num(a[1], 5.0, 0.0..=50.0, "the gap above an overlay, in percent of the candle pane,")?;
                 if self.program.overlay.replace((height, gap)).is_some() {
                     return Err(Error::at(node.at, "overlay(…) once a script"));

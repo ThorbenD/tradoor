@@ -548,4 +548,7 @@ mod wavetrend_tests;
 mod pvsra_tests;
 
 #[cfg(test)]
+mod anchor_tests;
+
+#[cfg(test)]
 mod session_tests;
