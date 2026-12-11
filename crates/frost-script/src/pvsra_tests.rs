@@ -428,3 +428,89 @@ fn too_little_history_draws_no_range() {
     let out = run_on(&hours().first(100), "1h", &RANGES_ON, &[], f64::INFINITY);
     assert!(out.labels.iter().all(|l| !l.text.contains("ADR") && !l.text.contains("AWR") && !l.text.contains("AMR") && !l.text.contains("NaN")), "{:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
 }
+
+/// A session's two lines by its colour: start time, end time, high, low.
+fn session_lines(out: &Output, made: &Made, colour: u32) -> Option<(f64, f64, f64, f64)> {
+    let found: Vec<_> = out.lines.iter().filter(|l| l.color == colour && l.y1 == l.y2 && l.style != 0).collect();
+    let time = |x: f64| made.time.get(x as usize).copied().unwrap_or(f64::NAN);
+    let first = found.first()?;
+    let top = found.iter().map(|l| l.y1).fold(f64::MIN, f64::max);
+    let bottom = found.iter().map(|l| l.y1).fold(f64::MAX, f64::min);
+    Some((time(first.x1), time(first.x2), top, bottom))
+}
+
+const SESSION_COLOURS: [(&str, u32); 7] = [("london", 0x787b_86ff), ("newyork", 0xfd54_57ff), ("tokyo", 0x50ae_55ff), ("hongkong", 0x807f_17ff), ("sydney", 0x25e4_7bff), ("eu_brinks", 0xffeb_3bff), ("us_brinks", 0xffeb_3bff)];
+
+#[test]
+fn each_session_spans_the_reference_hours_with_its_high_and_low() {
+    let made = hours();
+    for (name, start, end, top, bottom) in shapes("session") {
+        // EU and US Brinks share a colour: each looked at alone.
+        let alone: Vec<(&str, f64)> = match name.as_str() {
+            "eu_brinks" => vec![("usBrinksOn", 0.0)],
+            "us_brinks" => vec![("euBrinksOn", 0.0)],
+            _ => Vec::new(),
+        };
+        let colour = SESSION_COLOURS.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("{name}")).1;
+        // As it stood on the session's last bar read: its end, or the newest bar of the data.
+        let upto = made.time.iter().rposition(|&t| t <= end).unwrap();
+        let chart = made.first(upto + 1);
+        let out = run_on(&chart, "1h", &alone, &[], f64::INFINITY);
+        let got = session_lines(&out, &chart, colour).unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!((got.0, got.1), (start, end.min(made.time[upto])), "{name}");
+        // The reference read a bar still forming for a session in progress.
+        if end <= made.time[upto] {
+            assert!((got.2 - top).abs() < 0.005 && (got.3 - bottom).abs() < 0.005, "{name}: {}-{} against {bottom}-{top}", got.3, got.2);
+        }
+    }
+}
+
+/// The hour (UTC) the latest London lines begin, over hourly bars ending on `day` at midnight.
+fn london_hour(end: f64) -> f64 {
+    let mut made = Made::default();
+    for i in 0..48 {
+        let t = end - (48 - i) as f64 * HOUR;
+        made.push([t, 100.0, 101.0, 99.0, 100.0, 10.0, 5.0]);
+    }
+    let out = run_on(&made, "1h", &[], &[], f64::INFINITY);
+    let (start, ..) = session_lines(&out, &made, SESSION_COLOURS[0].1).expect("London");
+    (start % DAY) / HOUR
+}
+
+#[test]
+fn summer_time_moves_london_with_its_clock() {
+    // Midnight UTC after Wednesday 10 March 2027, and after Wednesday 7 April 2027.
+    let march = 1_804_723_200_000.0;
+    assert_eq!(london_hour(march), 8.0);
+    assert_eq!(london_hour(march + 28.0 * DAY), 7.0);
+}
+
+#[test]
+fn no_session_on_a_weekend_unless_asked() {
+    let made = hours();
+    // Up to Sunday 6 December 2026, 20:00 UTC.
+    let chart = made.first(made.at(1_796_587_200_000.0) + 1);
+    let begins = |set: &[(&str, f64)]| session_lines(&run_on(&chart, "1h", set, &[], f64::INFINITY), &chart, SESSION_COLOURS[0].1).expect("London").0;
+    assert_eq!(begins(&[]) % DAY / HOUR, 8.0);
+    assert!(begins(&[("sessionWeekends", 1.0)]) > begins(&[]) + DAY, "Sunday's own, not Friday's");
+}
+
+#[test]
+fn sessions_have_their_switches() {
+    let made = hours();
+    let drawn = |set: &[(&str, f64)], colour: u32| session_lines(&ran(set), &made, colour).is_some();
+    assert!(!drawn(&[], 0xff98_00ff) && drawn(&[("frankfurtOn", 1.0)], 0xff98_00ff), "Frankfurt off as it comes");
+    for (name, colour) in [("londonOn", 0x787b_86ff), ("newYorkOn", 0xfd54_57ff), ("tokyoOn", 0x50ae_55ff), ("hongKongOn", 0x807f_17ff), ("sydneyOn", 0x25e4_7bff), ("showSessions", 0x787b_86ff)] {
+        assert!(drawn(&[], colour) && !drawn(&[(name, 0.0)], colour), "{name}");
+    }
+    let named = |set: &[(&str, f64)], text: &str| ran(set).labels.iter().any(|l| l.text == text);
+    assert!(named(&[], "Tokyo") && !named(&[("tokyoLabel", 0.0)], "Tokyo") && !named(&[("sessionLabels", 0.0)], "London"));
+}
+
+#[test]
+fn no_session_on_bars_longer_than_an_hour() {
+    let made = hours();
+    let four = Made { time: made.time.iter().step_by(4).copied().collect(), open: made.open.iter().step_by(4).copied().collect(), high: made.high.iter().step_by(4).copied().collect(), low: made.low.iter().step_by(4).copied().collect(), close: made.close.iter().step_by(4).copied().collect(), volume: made.volume.iter().step_by(4).copied().collect(), buy: made.buy.iter().step_by(4).copied().collect() };
+    let out = run_on(&four, "4h", &[], &[], f64::INFINITY);
+    assert!(SESSION_COLOURS.iter().all(|s| session_lines(&out, &four, s.1).is_none()));
+}
