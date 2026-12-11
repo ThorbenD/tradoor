@@ -171,7 +171,6 @@ fn the_screenshots_two_4h_dots_on_the_long_rail() {
     let four = fold(&made, 4.0);
     let out = ran(&[], &[four.frame("4h")]);
     assert_eq!(rail(&out, &made, "4h"), [(nov(9, 16), -98.0), (nov(11, 4), -98.0)]);
-    assert!(rail(&out, &made, "4h strong").is_empty());
     assert_eq!(dots(&out, &made).len(), 7, "the chart's own dots are as before");
 }
 
@@ -189,45 +188,62 @@ fn lower_timeframes_and_the_charts_own_draw_no_rail_dots() {
     let out = run_on(&day, "1d", &[], &[four.frame("4h"), made.frame("1h")], f64::INFINITY);
     for tf in ["15m", "1h", "4h", "1d"] {
         assert!(values(&out, tf).iter().all(|v| v.is_nan()), "{tf}");
-        assert!(values(&out, &format!("{tf} strong")).iter().all(|v| v.is_nan()), "{tf}");
     }
     assert_eq!(out.plots.iter().filter(|p| RAILS.contains(&p.title.as_str())).count(), 5);
 }
 
-/// The rule of the spec, written out again here: from the wave and the fixture's highs and
-/// lows, each divergence as (first pivot's bar, second's, whether bearish).
-fn expected_divergences(out: &Output, made: &Made) -> Vec<(usize, usize, bool)> {
-    let wt = values(out, "WaveTrend");
-    let mut found = Vec::new();
+/// A divergence: its pivots' bars, the bars of their prices, and whether bearish.
+#[derive(Clone, Copy, Debug)]
+struct Diverged {
+    pivots: (usize, usize),
+    prices: (usize, usize),
+    bear: bool,
+}
+
+/// The measured rule, written out again here: from the signal line and the fixture's highs
+/// and lows, each divergence of either zone, the outer zone's where both find one.
+fn expected_divergences(out: &Output, made: &Made) -> Vec<Diverged> {
+    let sig = values(out, "Signal");
+    let mut found: Vec<Diverged> = Vec::new();
     for bear in [true, false] {
         let side = if bear { 1.0 } else { -1.0 };
         let price = if bear { &made.high } else { &made.low };
-        let mut last: Option<(usize, f64, f64)> = None;
-        for i in 2..wt.len().saturating_sub(2) {
-            let v = wt[i];
-            let pivot = [i - 2, i - 1, i + 1, i + 2].iter().all(|&j| side * wt[j] < side * v);
-            // Bear pivots from 45 up, bull ones only from -65 down.
-            if !pivot || side * v < if bear { 45.0 } else { 65.0 } {
-                continue;
+        // Where the price of the pivot at `i` was: the furthest of it and the three before, the newest on a tie.
+        let tip = |i: usize| (0..4).map(|k| i - k).fold(i, |best, j| if side * price[j] > side * price[best] { j } else { best });
+        // The inner zone first, so that the outer one's replaces it.
+        for zone in [53.0, if bear { 45.0 } else { 65.0 }] {
+            let mut last: Option<(usize, usize)> = None;
+            for i in 3..sig.len().saturating_sub(2) {
+                let v = sig[i];
+                if ![i - 2, i - 1, i + 1, i + 2].iter().all(|&j| side * sig[j] < side * v) || side * v < zone {
+                    continue;
+                }
+                let at = tip(i);
+                if let Some((first, from)) = last
+                    && i - first <= 60
+                    && side * price[at] > side * price[from]
+                    && side * v < side * sig[first]
+                {
+                    found.retain(|d| !(d.bear == bear && d.pivots.1 == i));
+                    found.push(Diverged { pivots: (first, i), prices: (from, at), bear });
+                }
+                last = Some((i, at));
             }
-            if let Some((at, w, p)) = last
-                && i - at <= 60
-                && side * price[i] > side * p
-                && side * v < side * w
-            {
-                found.push((at, i, bear));
-            }
-            last = Some((i, v, price[i]));
         }
     }
-    found.sort_by_key(|d| (d.1, d.2));
+    found.sort_by_key(|d| (d.pivots.1, d.bear));
     found
+}
+
+fn sorted_lines(mut v: Vec<(usize, usize, bool)>) -> Vec<(usize, usize, bool)> {
+    v.sort_by_key(|d| (d.1, d.2, d.0));
+    v
 }
 
 /// The divergence lines a run drew in its pane (`false`) or on the candles (`true`).
 fn drawn(out: &Output, on_price: bool) -> Vec<(usize, usize, bool)> {
     let mut found: Vec<_> = out.lines.iter().filter(|l| l.on_price == on_price && l.style != 2).map(|l| (l.x1 as usize, l.x2 as usize, l.color >> 24 > 0x80)).collect();
-    found.sort_by_key(|d| (d.1, d.2));
+    found.sort_by_key(|d| (d.1, d.2, d.0));
     found
 }
 
@@ -235,17 +251,17 @@ fn drawn(out: &Output, on_price: bool) -> Vec<(usize, usize, bool)> {
 fn divergences_are_where_the_rule_says_in_the_pane_and_on_the_candles() {
     let (made, out) = (fixture(), ran(&[], &[]));
     let want = expected_divergences(&out, &made);
-    assert!(want.iter().any(|d| d.2) && want.iter().any(|d| !d.2), "the fixture has both kinds: {want:?}");
-    // The newest 60 of each kind are kept.
-    assert_eq!(drawn(&out, false), want);
-    assert_eq!(drawn(&out, true), want);
+    assert!(want.iter().any(|d| d.bear) && want.iter().any(|d| !d.bear), "the fixture has both kinds: {want:?}");
+    // The newest 30 of each kind are kept.
+    assert_eq!(drawn(&out, false), sorted_lines(want.iter().map(|d| (d.pivots.0, d.pivots.1, d.bear)).collect()));
+    assert_eq!(drawn(&out, true), sorted_lines(want.iter().map(|d| (d.prices.0, d.prices.1, d.bear)).collect()));
     for l in out.lines.iter().filter(|l| l.on_price) {
         let bear = l.color >> 24 > 0x80;
         let price = if bear { &made.high } else { &made.low };
         assert_eq!((l.y1, l.y2), (price[l.x1 as usize], price[l.x2 as usize]));
     }
     let said = |start: &str| out.labels.iter().filter(|l| l.on_price && l.text.starts_with(start)).count();
-    assert_eq!((said("Bear div"), said("Bull div")), (want.iter().filter(|d| d.2).count(), want.iter().filter(|d| !d.2).count()));
+    assert_eq!((said("Bear div"), said("Bull div")), (want.iter().filter(|d| d.bear).count(), want.iter().filter(|d| !d.bear).count()));
 }
 
 #[test]
@@ -254,7 +270,7 @@ fn a_divergence_alerts_on_the_bar_that_confirms_it() {
     for (text, bear) in [("Bullish divergence", false), ("Bearish divergence", true)] {
         let alert = out.alerts.iter().enumerate().find(|(i, _)| *i == if bear { 5 } else { 4 }).expect(text).1;
         let hits: Vec<usize> = out.marks[alert.mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect();
-        let want: Vec<usize> = expected_divergences(&out, &made).iter().filter(|d| d.2 == bear).map(|d| d.1 + 2).collect();
+        let want: Vec<usize> = expected_divergences(&out, &made).iter().filter(|d| d.bear == bear).map(|d| d.pivots.1 + 2).collect();
         assert_eq!(hits, want, "{text}");
     }
 }
@@ -316,7 +332,10 @@ fn a_4h_divergence_is_drawn_between_its_two_candles_on_the_1h_chart() {
         v.sort_by_key(|d| (d.1, d.0));
         v
     };
-    assert_eq!(sorted(got), sorted(want));
+    // Another timeframe keeps the newest 15 of each kind on the candles; a bearish line rises.
+    let want = sorted(want);
+    let newest = |rising: bool| want.iter().rev().filter(move |d| (d.3 > d.2) == rising).take(15).copied();
+    assert_eq!(sorted(got), sorted(newest(true).chain(newest(false)).collect()));
     assert!(out.labels.iter().any(|l| l.text.contains("Bear div 4h") || l.text.contains("Bull div 4h")));
 }
 
@@ -349,7 +368,10 @@ fn timeframes_diverging_together_raise_the_multiple_alert_once() {
     let two = ran(&[("div15m", 0.0), ("div1h", 0.0)], &[long.frame("4h")]);
     for (confirmed, multiple) in [(4, 6), (5, 7)] {
         assert!(!alerted(&two, multiple).is_empty());
-        assert_eq!(alerted(&two, multiple), alerted(&two, confirmed));
+        // Once as it becomes so: one confirmed within 12 bars of the last adds nothing.
+        let all = alerted(&two, confirmed);
+        let fresh: Vec<usize> = all.iter().enumerate().filter(|&(k, &i)| k == 0 || i - all[k - 1] > 13).map(|(_, &i)| i).collect();
+        assert_eq!(alerted(&two, multiple), fresh);
     }
 }
 
@@ -553,13 +575,16 @@ fn no_value_changes_when_more_bars_arrive() {
 fn a_divergence_is_only_dotted_while_the_bar_confirming_it_still_forms() {
     let made = fixture();
     let whole = expected_divergences(&ran(&[], &[]), &made);
-    for &(first, second, _) in whole.iter().filter(|d| d.1 > 400) {
+    for &Diverged { pivots: (first, second), prices: (from, to), .. } in whole.iter().filter(|d| d.pivots.1 > 400) {
         // The confirming bar is the live one.
         let cut = made.first(second + 3);
         let out = run_on(&cut, "1h", &[], &[], cut.time[second + 2] + 0.3 * HOUR);
-        let ends = |solid: bool| out.lines.iter().filter(|l| l.x1 as usize == first && l.x2 as usize == second && (l.style != 2) == solid).count();
+        let ends = |solid: bool| {
+            let along = |on_price: bool, a: usize, b: usize| out.lines.iter().any(|l| l.on_price == on_price && l.x1 as usize == a && l.x2 as usize == b && (l.style != 2) == solid);
+            usize::from(along(false, first, second)) + usize::from(along(true, from, to))
+        };
         assert_eq!((ends(true), ends(false)), (0, 2), "bars {first} to {second}");
-        assert!(out.labels.iter().all(|l| l.x as usize != second), "no name until it is confirmed");
+        assert!(out.labels.iter().all(|l| l.x as usize != to || whole.iter().any(|d| d.prices.1 == to && d.pivots.1 < second)), "no name until it is confirmed");
         let row = panel(&out).into_iter().find(|r| r[0] == "1h").expect("the 1h row");
         assert!(row[3].contains('◇') && !row[3].contains('◆'), "forming in the panel too: {row:?}");
     }
@@ -861,7 +886,7 @@ fn a_rail_side_switched_off_draws_none() {
     let four = fold(&long, 4.0);
     let rails = |set: &[(&str, f64)]| {
         let out = run_on(&long, "1h", set, &[four.frame("4h")], f64::INFINITY);
-        let at = |y: f64| ["4h", "4h strong"].iter().map(|t| values(&out, t).iter().filter(|v| **v == y).count()).sum::<usize>();
+        let at = |y: f64| values(&out, "4h").iter().filter(|v| **v == y).count();
         (at(-98.0), at(98.0))
     };
     let (l, s) = rails(&[]);
@@ -1068,7 +1093,7 @@ fn the_newest_bars_agree_whatever_the_depth() {
     // Less of the longer timeframe leaves its older dots out.
     let rails = |o: &Output| values(o, "4h")[..n - 2_100].iter().filter(|v| v.is_finite()).count();
     assert!(rails(&deep) > rails(&shallow));
-    for title in ["WaveTrend", "Signal", "MFI up", "4h", "4h strong"] {
+    for title in ["WaveTrend", "Signal", "MFI up", "4h"] {
         let (a, b) = (&values(&deep, title)[n - 300..], &values(&shallow, title)[n - 300..]);
         assert!(a.iter().zip(b).all(|(a, b)| (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-6), "{title}");
     }
@@ -1143,7 +1168,7 @@ fn every_longer_timeframes_ticks_do_something() {
         let unticked = |name: &str| run(&[(&format!("{name}{frame}"), 0.0), ("divKeep", 1.0)]);
         let pane = |o: &Output| o.lines.iter().filter(|l| !l.on_price).count();
         let candles = |o: &Output| o.lines.iter().filter(|l| l.on_price).count();
-        let rails = |o: &Output| values(o, frame).iter().filter(|v| v.is_finite()).count() + values(o, &format!("{frame} strong")).iter().filter(|v| v.is_finite()).count();
+        let rails = |o: &Output| values(o, frame).iter().filter(|v| v.is_finite()).count();
         assert!(pane(&ticked("line")) > pane(&unticked("line")), "line{frame}");
         assert!(candles(&ticked("div")) > candles(&unticked("div")), "div{frame}");
         assert!(rails(&ticked("rail")) > rails(&unticked("rail")), "rail{frame}");
@@ -1174,4 +1199,82 @@ fn each_side_earns_the_depth_points_past_its_own_level() {
     let out = run_frames(&src, &settings(&[]), &fixture().bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, 1).unwrap_or_else(|e| panic!("{e}"));
     let score = |title: &str| *values(&out, title).last().expect("bars");
     assert_eq!([score("bear 52"), score("bear 54"), score("bull 72"), score("bull 74")], [0.0, 2.0, 0.0, 2.0]);
+}
+
+// BINANCE BTCUSDT.P, 15m, as a stream showed the paid original on 11 December 2026 at 12:50 UTC.
+
+/// A moment on 10 (day 0) or 11 (day 1) December 2026, UTC.
+fn dec(day: u32, hour: u32, minute: u32) -> f64 {
+    1_796_860_800_000.0 + f64::from(day) * 24.0 * HOUR + f64::from(hour) * HOUR + f64::from(minute) * 60_000.0
+}
+
+fn december(text: &str) -> Made {
+    let mut made = Made::default();
+    for line in text.lines().skip(1) {
+        let v: Vec<f64> = line.split(',').map(|x| x.parse().expect("a number")).collect();
+        made.push([v[0], v[1], v[2], v[3], v[4], v[5], v[6]]);
+    }
+    made
+}
+
+/// The 15m chart as the picture had it, with the 1h candles for the rail.
+fn stream() -> (Made, Output) {
+    let chart = december(include_str!("../testdata/btcusdt_perp_15m_2026-12.csv"));
+    let hours = december(include_str!("../testdata/btcusdt_perp_1h_2026-12.csv"));
+    let out = run_on(&chart, "15m", &[], &[hours.frame("1h")], dec(1, 12, 50));
+    (chart, out)
+}
+
+/// The chart's own divergence lines ending from 10 December 15:00 on: on the candles or in the pane.
+fn stream_lines(chart: &Made, out: &Output, on_price: bool) -> Vec<(f64, f64, f64, f64)> {
+    let mut found: Vec<(f64, f64, f64, f64)> = out
+        .lines
+        .iter()
+        .filter(|l| l.style == 0 && (l.y2 > 1000.0) == on_price && chart.time[l.x2 as usize] >= dec(0, 15, 0))
+        .map(|l| (chart.time[l.x1 as usize], l.y1, chart.time[l.x2 as usize], l.y2))
+        .collect();
+    found.sort_by(|a, b| a.2.total_cmp(&b.2));
+    found
+}
+
+#[test]
+fn the_streams_three_long_divergences_on_the_candles() {
+    let (chart, out) = stream();
+    assert_eq!(
+        stream_lines(&chart, &out, true),
+        [(dec(0, 9, 0), 47481.2, dec(0, 16, 0), 47163.0), (dec(0, 9, 0), 47481.2, dec(0, 23, 0), 46666.6), (dec(1, 0, 15), 46713.4, dec(1, 3, 0), 46361.1)]
+    );
+    let named: Vec<f64> = out.labels.iter().filter(|l| l.text.starts_with("Bull div") && !l.text.contains('h') && !l.text.contains("15m") && chart.time[l.x as usize] >= dec(0, 15, 0)).map(|l| chart.time[l.x as usize]).collect();
+    assert_eq!(named, [dec(0, 16, 0), dec(0, 23, 0), dec(1, 3, 0)]);
+    assert!(out.labels.iter().all(|l| !l.text.starts_with("Bear div") || chart.time[l.x as usize] < dec(0, 15, 0)), "the picture had no short one");
+}
+
+#[test]
+fn the_streams_divergence_lines_run_along_the_signal() {
+    let (chart, out) = stream();
+    let got = stream_lines(&chart, &out, false);
+    let want = [(dec(0, 9, 15), -87.5, dec(0, 16, 15), -56.9), (dec(0, 9, 15), -87.5, dec(0, 23, 15), -73.6), (dec(1, 0, 15), -75.7, dec(1, 3, 45), -63.5)];
+    assert_eq!(got.len(), 3, "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!(g.0 == w.0 && g.2 == w.2 && (g.1 - w.1).abs() < 1.0 && (g.3 - w.3).abs() < 1.0, "{g:?} against {w:?}");
+    }
+}
+
+#[test]
+fn the_streams_one_large_dot() {
+    let (chart, out) = stream();
+    let mut found = Vec::new();
+    for i in (0..chart.time.len()).filter(|&i| chart.time[i] >= dec(0, 15, 0)) {
+        found.extend(DOTS.iter().filter(|n| !values(&out, n)[i].is_nan()).map(|n| (chart.time[i], *n)));
+    }
+    assert_eq!(found, [(dec(0, 16, 15), "Long"), (dec(0, 23, 15), "Long"), (dec(1, 0, 15), "Strong long"), (dec(1, 4, 0), "Long")]);
+}
+
+#[test]
+fn the_streams_1h_dots_on_the_rail_are_all_one_size() {
+    let (chart, out) = stream();
+    let v = values(&out, "1h");
+    let at: Vec<f64> = (0..chart.time.len()).filter(|&i| chart.time[i] >= dec(0, 15, 0) && !v[i].is_nan()).map(|i| chart.time[i]).collect();
+    assert_eq!(at, [dec(0, 20, 0), dec(1, 1, 0), dec(1, 6, 0), dec(1, 10, 0)]);
+    assert!(out.plots.iter().all(|p| p.title != "1h strong"));
 }
