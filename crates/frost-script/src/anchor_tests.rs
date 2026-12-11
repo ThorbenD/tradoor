@@ -263,3 +263,62 @@ fn the_daily_open_and_each_switch() {
         assert!(values(&ran(&[(setting, 0.0)]), title).iter().all(|v| v.is_nan()), "{setting}");
     }
 }
+
+/// The gaps drawn: start time, bottom, top.
+fn gaps(out: &Output, made: &Made) -> Vec<(f64, f64, f64)> {
+    let mut found: Vec<(f64, f64, f64)> = out.boxes.iter().filter(|b| b.on_price).map(|b| (made.time[b.x1 as usize], b.y1.min(b.y2), b.y1.max(b.y2))).collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found
+}
+
+#[test]
+fn the_shown_gaps_are_the_references() {
+    let (made, out) = (four(), ran(&[]));
+    let got = gaps(&out, &made);
+    let want = ["fvg_up", "fvg_down"].map(|n| (reference(&format!("{n}_bottom")).0, reference(&format!("{n}_bottom")).1, reference(&format!("{n}_top")).1));
+    assert_eq!(got.len(), 2, "{got:?}");
+    for (got, want) in got.iter().zip(want) {
+        assert_eq!(got.0, want.0);
+        assert!((got.1 - want.1).abs() < 0.2 && (got.2 - want.2).abs() < 0.2, "{got:?} against {want:?}");
+    }
+}
+
+#[test]
+fn gap_counts_each_way_are_kept_apart() {
+    let made = four();
+    let n = |set: &[(&str, f64)]| gaps(&ran(set), &made).len();
+    assert_eq!((n(&[("fvgUp", 0.0)]), n(&[("fvgDown", 0.0)]), n(&[("showFvg", 0.0)])), (1, 1, 0));
+    assert_eq!(n(&[("fvgUp", 2.0), ("fvgDown", 2.0)]), 4);
+}
+
+#[test]
+fn a_filled_gap_goes_and_a_part_filled_one_shrinks() {
+    // A rising gap between 101 and 109, then a candle down to 105, then one down to 100.
+    let bar = |made: &mut Made, h: f64, l: f64| {
+        let i = made.time.len() as f64;
+        made.push([i * 4.0 * HOUR, l, h, l, h, 10.0, 5.0]);
+    };
+    let mut made = Made::default();
+    bar(&mut made, 101.0, 99.0);
+    bar(&mut made, 110.0, 100.0);
+    bar(&mut made, 112.0, 109.0);
+    let held = |made: &Made| gaps(&hosted(made, "4h", made, &[]), made);
+    assert_eq!(held(&made), [(0.0, 101.0, 109.0)]);
+    bar(&mut made, 111.0, 105.0);
+    assert_eq!(held(&made), [(0.0, 101.0, 105.0)]);
+    // Filled to the end; the drop itself leaves a falling gap from the third bar.
+    bar(&mut made, 106.0, 100.0);
+    assert_eq!(held(&made), [(2.0 * 4.0 * HOUR, 106.0, 109.0)]);
+}
+
+#[test]
+fn gaps_follow_their_looks() {
+    let made = four();
+    let last = made.time.len() - 1;
+    let out = ran(&[]);
+    assert!(out.boxes.iter().all(|b| b.x2 as usize == last), "run to the newest bar");
+    assert!(ran(&[("fvgExtend", 0.0)]).boxes.iter().all(|b| b.x2 == b.x1 + 2.0));
+    let alpha = |o: &Output| (o.boxes[0].fill & 0xff, o.boxes[0].border & 0xff);
+    assert_eq!(alpha(&out), (51, 191), "80% and 25% see-through");
+    assert_eq!(alpha(&ran(&[("fvgFill", 0.0), ("fvgBorder", 100.0)])), (255, 0));
+}
