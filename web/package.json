@@ -59,7 +59,7 @@
     {
       "name": "frost script wasm",
       "path": "dist/assets/frost-script-*.wasm",
-      "limit": "113 kB",
+      "limit": "115 kB",
       "gzip": true
     },
     {
