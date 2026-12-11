@@ -1118,6 +1118,7 @@ impl Chart {
         let mut unmarked: Vec<usize> = Vec::new();
         // The plots kept out of the legend, by their place.
         let mut hushed: Vec<usize> = Vec::new();
+        let mut on_candles: Vec<usize> = Vec::new();
         for row in meta.lines() {
             let f: Vec<&str> = row.split('\t').collect();
             match f.as_slice() {
@@ -1241,9 +1242,9 @@ impl Chart {
                     let Some(&[x, y]) = take(2) else { return };
                     art.labels.push(ArtLabel { x, y, text: text(words), color: int(color), text_color: int(text_color), place: small(place), size: small(size), plain: *plain == "1", on_price: *head == "price-label" });
                 }
-                ["box", fill, border, width] => {
+                [head @ ("box" | "price-box"), fill, border, width] => {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
-                    art.boxes.push(ArtBox { x1, y1, x2, y2, fill: int(fill), border: int(border), width: int(width) as f32 / 10.0 });
+                    art.boxes.push(ArtBox { x1, y1, x2, y2, fill: int(fill), border: int(border), width: int(width) as f32 / 10.0, on_price: *head == "price-box" });
                 }
                 [head @ ("table" | "price-table"), down, across] => {
                     art.table = Some((small(down), small(across)));
@@ -1252,6 +1253,7 @@ impl Chart {
                 ["alert", mark, ..] => alerting.extend(mark.parse::<usize>().ok()),
                 ["table-size", size] => art.table_size = Some(small(size)),
                 ["quiet", plot] => hushed.extend(plot.parse::<usize>().ok()),
+                ["priced", plot] => on_candles.extend(plot.parse::<usize>().ok()),
                 ["unmarked", mark] => unmarked.extend(mark.parse::<usize>().ok()),
                 ["overlay", height, gap] => art.overlay = Some((int(height).min(80) as f32 / 100.0, int(gap).min(50) as f32 / 100.0)),
                 ["cell", col, row, color, background, words] => art.cells.push(ArtCell { col: small(col), row: small(row), text: text(words), color: int(color), background: int(background) }),
@@ -1266,6 +1268,10 @@ impl Chart {
             alerting.retain(|a| unmarked.contains(a));
         }
         study.markers.retain(|m| !alerting.iter().any(|&a| FORMULA_MARKS[a.min(FORMULA_MARKS.len() - 1)] == m.plot));
+        // In the price pane they are where they belong already.
+        if study.group != Group::Price {
+            art.priced.extend(on_candles.into_iter().filter_map(|i| study.lines.get(i).map(|l| l.key)));
+        }
         for i in hushed {
             if let Some(line) = study.lines.get_mut(i) {
                 line.badge = false;
@@ -2026,6 +2032,11 @@ impl Chart {
         }
     }
 
+    /// Whether a script's line goes on the candles, away from its own pane.
+    fn priced(study: &ComputedStudy, key: &str) -> bool {
+        study.art.as_ref().is_some_and(|a| a.priced.contains(&key))
+    }
+
     fn visible_studies(&self) -> impl Iterator<Item = (usize, &ComputedStudy)> {
         self.studies.iter().chain(&self.formulas).filter(|s| !self.hidden.contains(&s.id)).enumerate()
     }
@@ -2358,7 +2369,7 @@ impl Chart {
         }
         // VWAP levels are labels at the edge: a year's, far off, would squeeze the bars.
         for (_, study) in self.visible_studies().filter(|(_, s)| self.pane_group(s) == group && s.kind != StudyKind::VwapLevels) {
-            for line in study.lines.iter().filter(|l| !self.styles.of(&study.id, l.key).off) {
+            for line in study.lines.iter().filter(|l| !self.styles.of(&study.id, l.key).off && !Self::priced(study, l.key)) {
                 series(&line.values, &mut take);
                 if line.kind == LineType::Histogram {
                     take(0.0);
@@ -2628,16 +2639,15 @@ impl Chart {
     }
 
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
-    /// `on_price` picks the lines and labels for the candles (`true`, and nothing else with them) or
+    /// `on_price` picks the boxes, lines and labels for the candles (`true`, and nothing else with them) or
     /// those for its own pane (`false`); `None` draws all of it.
     fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt, on_price: Option<bool>) {
         let here = |mine: bool| on_price.is_none_or(|p| p == mine);
-        let candles_only = on_price == Some(true);
         let t = &self.theme;
         let x = |l: f64| self.time.x(l) as f32;
         let y = |p: f64| pane.scale.y(p) as f32;
         let newest = self.candles.len() as f64 - 1.0;
-        for b in art.boxes.iter().filter(|_| !candles_only) {
+        for b in art.boxes.iter().filter(|b| here(b.on_price)) {
             let (x0, x1, y0, y1) = (x(b.x1).min(x(b.x2)), x(b.x1).max(x(b.x2)), y(b.y1).min(y(b.y2)), y(b.y1).max(y(b.y2)));
             if b.fill != 0 {
                 f.rect(x0, y0, x1 - x0, y1 - y0, Color::rgba(b.fill));
@@ -3022,8 +3032,12 @@ impl Chart {
                 self.paint_liq_levels(f, &pane, study);
             }
             let mut tags = Vec::new();
+            let beside = *pane;
             for (li, line) in study.lines.iter().enumerate() {
                 let own = self.styles.of(&study.id, line.key);
+                // A script's line on the candles, from a pane or strip of its own.
+                let pane = if Self::priced(study, line.key) { &price } else { &beside };
+                f.clip(Some(pane.plot));
                 match (line.kind, line.style) {
                     _ if own.off => {}
                     (LineType::Histogram, _) => {
@@ -3052,6 +3066,7 @@ impl Chart {
                     (LineType::Line, style) => self.paint_series(f, &pane.scale, &line.values, i0, far, self.line_color(&study.id, line, index, li), own.width.unwrap_or(line.width), style, own.pattern.unwrap_or(line.pattern)),
                 }
             }
+            f.clip(Some(pane.plot));
             self.paint_tags(f, &pane, tags);
             let last = self.times.len().saturating_sub(1) as f64;
             let ahead = self.styles.number(&study.id, "ahead", LEVEL_AHEAD_BARS).within(0.0, 500.0).round();
@@ -3277,9 +3292,11 @@ impl Chart {
         let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
         // A study's "scale" style off keeps all its values off the axis.
         for (index, study) in self.visible_studies().filter(|(_, s)| !self.styles.of(&s.id, "scale").off) {
-            let Some(pane_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
-            let pane = self.panes[pane_index];
+            let Some(own_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
             for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {
+                let priced = Self::priced(study, line.key);
+                let pane_index = if priced { 0 } else { own_index };
+                let pane = self.panes[pane_index];
                 if let Some(v) = last_value(&line.values) {
                     // Candles take the colour of the last one, as the price badge does.
                     let given = study.art.as_ref().and_then(|a| a.candle_colors.iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
@@ -3290,7 +3307,7 @@ impl Chart {
                         None => self.shown_color(&study.id, line, index, li),
                     };
                     let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
-                    badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(study.group, v), bg: color, fg: color.contrast_text(), mark });
+                    badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(if priced { Group::Price } else { study.group }, v), bg: color, fg: color.contrast_text(), mark });
                 }
             }
         }
@@ -4019,7 +4036,7 @@ impl Chart {
                     // A series that runs into the forming bar is read there.
                     let i = if l.values.len() > self.candles.len() { index } else { at };
                     let value = levels.map_or_else(|| l.values.get(i).copied().flatten(), |p| ["poc", "vah", "val"].iter().position(|k| *k == l.key).and_then(|at| p[at]));
-                    (format!("{}:{}", s.id, l.key), value.map_or("—".to_string(), |v| self.format_value(s.group, v)))
+                    (format!("{}:{}", s.id, l.key), value.map_or("—".to_string(), |v| self.format_value(if Self::priced(s, l.key) { Group::Price } else { s.group }, v)))
                 })
             })
             .collect();
@@ -6152,6 +6169,71 @@ mod tests {
         let frame = c.render(1_800_000_000_000);
         let said = frame.texts.iter().find(|t| t.text == "Bull div").expect("its label");
         assert!(said.y < own.plot.y, "on the candles too");
+    }
+
+    /// A script in `pane` with two plots, the first at `price` and priced, the second at 1.
+    fn priced_plot(c: &mut Chart, pane: &str, price: f64, rows: &str) -> Color {
+        let (n, ink) = (c.candles().len(), 0x12ab_34ff_u32);
+        let meta = format!("pane\t{pane}\nplot\tline\t{ink}\t20\t0\t0\t0\tLevel\nplot\tline\t-\t10\t0\t0\t0\tSum\npriced\t0\n{rows}");
+        let mut values = vec![price; n];
+        values.extend(vec![1.0; n]);
+        c.set_formula("fx-q", "Q", &meta, &values, false);
+        Color::rgba(ink)
+    }
+
+    #[test]
+    fn a_priced_plot_is_drawn_on_the_candles_and_leaves_its_pane_its_own_scale() {
+        let mut c = chart();
+        let price = c.candles()[490].close;
+        let ink = priced_plot(&mut c, "1", price, "");
+        let ys = heights(c.render(1_800_000_000_000), ink);
+        let (pane, own) = (c.panes[0], *c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its own pane"));
+        // The line itself, the price scale's badge beside it left out by looking left of the axis.
+        let y = pane.scale.y(price) as f32;
+        assert!(ys.iter().any(|v| (v - y).abs() < 3.0), "at its price on the candles: {y} {ys:?}");
+        assert!(ys.iter().all(|v| *v < own.plot.y), "none in the script's pane");
+        assert!(own.scale.price(f64::from(own.plot.y)) < price / 10.0, "the pane is scaled to the sum alone: {}", own.scale.price(f64::from(own.plot.y)));
+        let values = c.legend().values;
+        let of = |key: &str| values.iter().find(|(k, _)| k.ends_with(key)).map(|(_, v)| v.clone()).unwrap_or_default();
+        let level = c.studies_meta().into_iter().find(|m| m.id == "fx-q").expect("listed").lines[0].0.clone();
+        assert_eq!(of(&level), c.format_value(Group::Price, price), "read as a price");
+    }
+
+    #[test]
+    fn a_priced_plot_leaves_the_price_scale_alone() {
+        let mut c = chart();
+        let high = c.candles().iter().fold(0.0_f64, |m, k| m.max(k.high));
+        priced_plot(&mut c, "1", high, "");
+        c.render(1_800_000_000_000);
+        let before = c.panes[0].scale.y(high);
+        priced_plot(&mut c, "1", high * 10.0, "");
+        c.render(1_800_000_000_000);
+        assert_eq!(c.panes[0].scale.y(high), before);
+    }
+
+    #[test]
+    fn a_priced_box_is_drawn_on_the_candles() {
+        let mut c = chart();
+        let n = c.candles().len() as f64;
+        let (price, ink) = (c.candles()[490].close, 0x56cd_78ff_u32);
+        c.set_formula("fx-q", "Q", &format!("pane\t1\nprice-box\t{ink}\t0\t10\n"), &[n - 20.0, price * 1.001, n - 2.0, price], false);
+        let ys = heights(c.render(1_800_000_000_000), Color::rgba(ink));
+        let own = *c.panes.iter().find(|p| p.group == Group::Formula(0)).expect("its own pane");
+        assert!(!ys.is_empty() && ys.iter().all(|v| *v < own.plot.y), "{ys:?}");
+    }
+
+    #[test]
+    fn without_a_pane_of_its_own_priced_changes_nothing() {
+        let mut c = chart();
+        let price = c.candles()[490].close;
+        let ink = priced_plot(&mut c, "0", price, "");
+        let with = heights(c.render(1_800_000_000_000), ink);
+        let n = c.candles().len();
+        let meta = format!("pane\t0\nplot\tline\t{}\t20\t0\t0\t0\tLevel\nplot\tline\t-\t10\t0\t0\t0\tSum\n", 0x12ab_34ff_u32);
+        let mut values = vec![price; n];
+        values.extend(vec![1.0; n]);
+        c.set_formula("fx-q", "Q", &meta, &values, false);
+        assert_eq!(heights(c.render(1_800_000_000_000), ink), with);
     }
 
     #[test]
