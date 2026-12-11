@@ -583,6 +583,8 @@ pub struct Program {
     pub table_size: Option<u8>,
     /// The plots kept out of the legend, by their place.
     pub quiet: Vec<usize>,
+    /// Plots drawn on the candles, by their place.
+    pub priced: Vec<usize>,
     /// `history(…)`: the newest chart bars it is worked out over, and the newest of each timeframe.
     pub history: Option<usize>,
     pub frame_history: Option<usize>,
@@ -1545,9 +1547,9 @@ impl<'a> Compiler<'a> {
         match name {
             "plot" | "histogram" | "hline" => {
                 let spec: &[&str] = match name {
-                    "plot" => &["value", "title", "color", "width", "style", "offset", "legend"],
+                    "plot" => &["value", "title", "color", "width", "style", "offset", "legend", "on_price"],
                     "histogram" => &["value", "title", "color", "offset"],
-                    _ => &["value", "title", "color", "width", "style", "legend"],
+                    _ => &["value", "title", "color", "width", "style", "legend", "on_price"],
                 };
                 let a = self.bind(node.at, name, spec, args, named)?;
                 let Some(value_node) = a[0] else { return Err(Error::at(node.at, shape(name, spec))) };
@@ -1593,6 +1595,18 @@ impl<'a> Compiler<'a> {
                 };
                 if quiet {
                     self.program.quiet.push(self.program.plots.len());
+                }
+                // `on_price = true`: on the candles, from a script with a place of its own.
+                let price_at = match name {
+                    "plot" => Some(7),
+                    "hline" => Some(6),
+                    _ => None,
+                };
+                if let Some(n) = price_at.and_then(|i| a[i]) {
+                    let e = self.num(n, false)?;
+                    if truth(constant(&e).ok_or_else(|| Error::at(n.at, "on_price = true or false, the same on every bar"))?) {
+                        self.program.priced.push(self.program.plots.len());
+                    }
                 }
                 let offset = self.fixed_num(offset_at.and_then(|i| a[i]), 0.0, -500.0..=500.0, "an offset")?.round() as i32;
                 let kind = match name {
@@ -2322,7 +2336,7 @@ impl<'a> Compiler<'a> {
                 return Ok(Any::N(Ex::Shape(ShapeOp::Label, v, Some(Box::new(text)), at)));
             }
             "box" => {
-                let spec = ["x1", "y1", "x2", "y2", "color", "border", "width"];
+                let spec = ["x1", "y1", "x2", "y2", "color", "border", "width", "on_price"];
                 let a = self.bind(at, name, &spec, args, named)?;
                 if a[..4].iter().any(Option::is_none) {
                     return Err(Error::at(at, shape(name, &spec)));
@@ -2334,6 +2348,7 @@ impl<'a> Compiler<'a> {
                 v.push(self.opt_num(a[4], f64::from(BLUE & 0xffff_ff00 | 0x33))?);
                 v.push(self.opt_num(a[5], f64::from(BLUE))?);
                 v.push(self.opt_num(a[6], 1.0)?);
+                v.push(self.word(a[7], &YES_NO, 0.0)?);
                 return Ok(Any::N(Ex::Shape(ShapeOp::Box, v, None, at)));
             }
             "get_text" => {
