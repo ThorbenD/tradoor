@@ -2,6 +2,7 @@
 //! stretch, from one-minute candles: what traded at each price, the point of
 //! control and the value area, and where price stands against them since.
 
+use super::profile::{shares, value_area_by_rows};
 use crate::candle::Candle;
 use crate::time::{civil, days_from_civil, weekday};
 
@@ -93,24 +94,6 @@ pub fn sessions(from: i64, to: i64, split: bool) -> Vec<(i64, i64)> {
     out
 }
 
-/// The rows holding `pct` of what traded, grown from the point of control by whichever neighbouring
-/// row holds more, the upper one on a tie: as TradingView's volume profiles do it, unlike the two
-/// rows at a time of a market profile.
-fn value_area(total: &[f64], poc: usize, pct: f64) -> (usize, usize) {
-    let target = total.iter().sum::<f64>() * pct;
-    let (mut low, mut high, mut held) = (poc, poc, total[poc]);
-    while held < target && (low > 0 || high + 1 < total.len()) {
-        let up = total.get(high + 1).copied();
-        let down = low.checked_sub(1).map(|r| total[r]);
-        match (up, down) {
-            (Some(u), d) if d.is_none_or(|d| u >= d) => (high, held) = (high + 1, held + u),
-            (_, Some(d)) => (low, held) = (low - 1, held + d),
-            _ => break,
-        }
-    }
-    (low, high)
-}
-
 /// Each span's profile from `minutes` (oldest first): a candle's volume spread evenly over its range,
 /// each row taking the share of the range that lies in it, split by what market buyers took of it. A span is left out where the minutes
 /// begin after it did or have a hole inside it: part of a session is not its profile.
@@ -141,15 +124,12 @@ pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, v
         // One price all session: a row of nothing wide would divide by zero.
         let step = if high > low { (high - low) / rows as f64 } else { low.abs().max(1.0) * 1e-9 };
         let (mut buy, mut sell) = (vec![0.0; rows], vec![0.0; rows]);
-        let row = |price: f64| (((price - low) / step) as usize).min(rows - 1);
         for c in held {
             if !(c.volume > 0.0) {
                 continue;
             }
-            let (from, to) = (row(c.low), row(c.high).max(row(c.low)));
             let bought = c.taker_buy.filter(|b| *b >= 0.0).unwrap_or(if c.close >= c.open { c.volume } else { 0.0 }).min(c.volume);
-            for r in from..=to {
-                let share = if c.high > c.low { (c.high.min(low + step * (r + 1) as f64) - c.low.max(low + step * r as f64)).max(0.0) / (c.high - c.low) } else { 1.0 };
+            for (r, share) in shares(low, step, rows, c.low, c.high) {
                 buy[r] += bought * share;
                 sell[r] += (c.volume - bought) * share;
             }
@@ -164,7 +144,7 @@ pub fn session_profiles(minutes: &[Candle], spans: &[(i64, i64)], rows: usize, v
         if !(total[poc] > 0.0) {
             continue;
         }
-        let area = value_area(&total, poc, value_area_pct);
+        let area = value_area_by_rows(&total, poc, value_area_pct);
         // Over, its first and last minutes both there.
         let complete = end <= now && held.first().is_some_and(|c| c.open_time == start) && held.last().is_some_and(|c| c.open_time == end - MINUTE);
         out.push(SessionProfile { start, end, low, step, buy, sell, poc, area, complete });
