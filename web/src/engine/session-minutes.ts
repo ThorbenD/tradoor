@@ -3,12 +3,14 @@
  * start of the day before the oldest shown, followed as each closes and cut at a replay's cursor.
  * Shaped like vwap-levels.ts.
  */
-import { lowerBound, sliceCols, type CandleSeries, type Cols } from './history.ts';
+import { emptyCols, lowerBound, sliceCols, type CandleSeries, type Cols } from './history.ts';
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** Past the turn of a minute, for the exchange to have closed its bar. */
 const SETTLE_MS = 4_000;
+/** A replay further behind than this would page tens of thousands of minutes back: the chart's own cap. */
+const MAX_BACK = 60_000;
 
 type Held = { series: CandleSeries; release: () => void };
 
@@ -29,6 +31,8 @@ export class MinuteFeed {
     /** Where a replay stands, or null. */
     private readonly at: () => number | null,
     private readonly set: (bars: Cols) => void,
+    /** Whether the chart shows this market's candles yet: not the last one's, dimmed. */
+    private readonly ready: () => boolean = () => true,
   ) {
     this.tick();
   }
@@ -38,6 +42,7 @@ export class MinuteFeed {
     if (this.stopped) return;
     this.days = days;
     const at = this.at();
+    if (at !== null && (Date.now() - at) / MINUTE > MAX_BACK) return this.set(emptyCols());
     // A replay reads days before today's: as many again as it stands behind.
     const bars = minutesWanted(at ?? Date.now(), days) + (at === null ? 0 : Math.ceil((Date.now() - at) / MINUTE));
     if (bars > this.asked) {
@@ -55,7 +60,7 @@ export class MinuteFeed {
       );
     }
     const c = this.held?.series.cols;
-    if (!c) return;
+    if (!c || !this.ready()) return;
     // Only what the days shown need, whatever else the series holds for a chart of minutes.
     const from = lowerBound(c.time, (Math.floor((at ?? Date.now()) / DAY) - days) * DAY);
     this.set(sliceCols(c, from, at === null ? c.time.length : lowerBound(c.time, at - MINUTE + 1)));
