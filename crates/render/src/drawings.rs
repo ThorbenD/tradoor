@@ -2230,6 +2230,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scripts_drawing_kinds_are_the_charts() {
+        use tradoor_core::studies::DRAWING_KINDS;
+        assert_eq!(DRAWING_KINDS.len(), DrawingKind::ALL.len());
+        for (name, points) in DRAWING_KINDS {
+            let kind = DrawingKind::parse(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(usize::from(points), if kind.open_ended() { 0 } else { kind.arity() }, "{name}");
+        }
+    }
+
+    #[test]
     fn a_positions_legs_change_what_its_target_and_stop_come_to() {
         let s = DrawingStyle::from_pairs([("legs", "t,110,50|a,95,100|x,1,1|c,96")]);
         assert_eq!(s.legs, vec![(b't', 110.0, 50.0), (b'a', 95.0, 100.0)]);

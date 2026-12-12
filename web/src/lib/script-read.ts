@@ -45,6 +45,9 @@ export function readAlerts(meta: string, values: Float64Array, n: number): { hit
       case 'label':
         at += 2;
         break;
+      case 'drawing':
+        at += 2 * Number(f[2]);
+        break;
       case 'alert': {
         alerts += 1;
         const m = marks[Number(f[1])];

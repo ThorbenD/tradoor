@@ -10,6 +10,7 @@
 //! written out, is refused.
 use std::rc::Rc;
 use tradoor_core::num::Within;
+use tradoor_core::studies::{DRAWING_KINDS, MAX_DRAWING_POINTS};
 
 use crate::syntax::{At, Default as Given, Expr, Input, Line, Node, Op, Stmt};
 use crate::{
@@ -302,8 +303,8 @@ const ALERT_COLOUR: u32 = 0xff98_00ff;
 /// What a script draws along the bars, at its top level.
 const DRAWS: [&str; 12] = ["plot", "candles", "ohlc", "histogram", "hline", "fill", "mark", "alert", "background", "barcolor", "overlay", "title"];
 /// Shapes it keeps and moves, anywhere.
-const SHAPES: [&str; 22] = [
-    "line", "label", "box", "delete", "set_x1", "set_y1", "set_x2", "set_y2", "set_xy1", "set_xy2", "set_x", "set_y", "set_xy", "set_text", "set_color", "set_textcolor", "set_width", "get_x1", "get_y1", "get_x2", "get_y2",
+const SHAPES: [&str; 23] = [
+    "line", "label", "box", "drawing", "delete", "set_x1", "set_y1", "set_x2", "set_y2", "set_xy1", "set_xy2", "set_x", "set_y", "set_xy", "set_text", "set_color", "set_textcolor", "set_width", "get_x1", "get_y1", "get_x2", "get_y2",
     "get_text",
 ];
 const OTHERS: [&str; 6] = ["list", "cell", "table", "str", "duration", "barat"];
@@ -395,6 +396,8 @@ pub enum ShapeOp {
     Line,
     Label,
     Box,
+    /// One of the chart's drawing tools: its kind, colour, width, style and how many points, then the points.
+    Drawing,
     Delete,
     SetX1,
     SetY1,
@@ -2102,6 +2105,7 @@ impl<'a> Compiler<'a> {
                 v.push(self.opt_num(a[6], 1.0)?);
                 return Ok(Any::N(Ex::Shape(ShapeOp::Box, v, None, at)));
             }
+            "drawing" => return self.drawing(node, args, named),
             "get_text" => {
                 let [id] = args else { return Err(Error::at(at, "get_text(label)")) };
                 return Ok(Any::T(Tx::Of(Box::new(self.num(id, false)?))));
@@ -2148,6 +2152,41 @@ impl<'a> Compiler<'a> {
             v.push(self.num(a, false)?);
         }
         Ok(Any::N(Ex::Shape(op, v, None, at)))
+    }
+
+    /// `drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)`: one of the chart's
+    /// drawing tools, its kind written out and its points as many as the kind takes.
+    fn drawing(&mut self, node: &Node, args: &[Node], named: &[(String, Node)]) -> Result<Any, Error> {
+        let at = node.at;
+        let usage = "drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)";
+        let Some(Node { expr: Expr::Text(kind), .. }) = args.first() else { return Err(Error::at(at, format!("{usage}: its kind first, written out, as \"fib\""))) };
+        let Some(index) = DRAWING_KINDS.iter().position(|(k, _)| k == kind) else {
+            return Err(Error::at(args[0].at, format!("no drawing is called {kind}: the kinds are listed under Drawing tools in the docs")));
+        };
+        let wants = usize::from(DRAWING_KINDS[index].1);
+        let given = args.len() - 1;
+        let fits = if wants == 0 { given % 2 == 0 && (4..=MAX_DRAWING_POINTS * 2).contains(&given) } else { given == wants * 2 };
+        if !fits {
+            let takes = if wants == 0 { format!("2 to {MAX_DRAWING_POINTS} points") } else if wants == 1 { "1 point: x, y".to_string() } else { format!("{wants} points, an x and a y each") };
+            return Err(Error::at(at, format!("a {kind} drawing takes {takes}")));
+        }
+        let spec = ["text", "color", "width", "style", "options"];
+        let mut a: [Option<&Node>; 5] = [None; 5];
+        for (key, value) in named {
+            let key = if key == "colour" { "color" } else { key.as_str() };
+            let Some(i) = spec.iter().position(|s| *s == key) else { return Err(Error::at(value.at, format!("drawing(…) has no {key}: {usage}"))) };
+            if a[i].is_some() {
+                return Err(Error::at(value.at, format!("{key} is given twice")));
+            }
+            a[i] = Some(value);
+        }
+        let mut v = vec![Ex::Num(index as f64), self.opt_num(a[1], 0.0)?, self.opt_num(a[2], 0.0)?, self.word(a[3], &LINE_STYLES, 0.0)?, Ex::Num((given / 2) as f64)];
+        for n in &args[1..] {
+            v.push(self.num(n, false)?);
+        }
+        let mut text = |n: Option<&Node>| -> Result<Tx, Error> { n.map_or_else(|| Ok(Tx::Lit(Rc::from(""))), |n| self.text(n, false)) };
+        let words = Tx::Join(vec![text(a[0])?, Tx::Lit(Rc::from("\u{1e}")), text(a[4])?]);
+        Ok(Any::N(Ex::Shape(ShapeOp::Drawing, v, Some(Box::new(words)), at)))
     }
 }
 

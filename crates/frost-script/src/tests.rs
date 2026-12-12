@@ -1043,3 +1043,28 @@ fn shapes_placed_from_the_right_edge() {
     // Far past the bars: moved back whole, as wide as it was, not squeezed to nothing.
     assert_eq!((out.boxes[1].x1, out.boxes[1].x2), (n + MAX_AHEAD - 40.0, n + MAX_AHEAD));
 }
+
+#[test]
+fn drawings_of_the_charts_own_tools() {
+    use tradoor_core::studies::{DRAWING_KINDS, RIGHT_EDGE};
+    let kind = |k: &str| DRAWING_KINDS.iter().position(|(name, _)| *name == k).unwrap() as u8;
+    let src = "lo = lowest(low, 50)\nhi = highest(high, 50)\nif islast {\n  f = drawing(\"fib\", bar - 50, lo, bar, hi, color = red, width = 2, style = dashed, options = \"showLevels=1\")\n  set_width(f, 3)\n  drawing(\"text\", rightedge - 3, close, text = \"Now \" + str(close, 0))\n  hs = drawing(\"headshoulders\", bar - 60, 1, bar - 50, 2, bar - 40, 1.5, bar - 30, 3, bar - 20, 1.5, bar - 10, 2, bar, 1)\n  delete(hs)\n  drawing(\"path\", bar - 3, 1, bar - 2, 2, bar - 1, 3)\n}";
+    let out = check(src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.drawings.len(), 3, "the pattern let go");
+    let fib = &out.drawings[0];
+    assert_eq!((fib.kind, fib.points.len(), fib.points[1].0, fib.style, fib.width, fib.options.as_str()), (kind("fib"), 2, 299.0, 1, 3.0, "showLevels=1"));
+    assert_eq!(fib.color, 0xff4d_5fff, "red");
+    assert_eq!(out.drawings[1].points[0].0, RIGHT_EDGE - 3.0);
+    assert!(out.drawings[1].text.starts_with("Now "), "a text worked out: {}", out.drawings[1].text);
+    assert_eq!((out.drawings[2].kind, out.drawings[2].points.len()), (kind("path"), 3));
+    // Its kind and points checked as it is written.
+    fails("drawing(\"fibb\", 1, 2, 3, 4)", 1, "no drawing is called fibb");
+    fails("drawing(\"fib\", 1, 2, 3)", 1, "a fib drawing takes 2 points");
+    fails("drawing(\"text\", 1, 2, 3, 4)", 1, "takes 1 point");
+    fails("drawing(\"path\", 1, 2)", 1, "2 to 10 points");
+    fails("drawing(\"fib\", 1, 2, 3, 4, size = 2)", 1, "drawing(…) has no size");
+    fails("k = \"fib\"\ndrawing(k, 1, 2, 3, 4)", 2, "its kind first, written out");
+    // Past 50, the oldest goes.
+    let many = check("drawing(\"horizontal\", bar, close)").unwrap();
+    assert_eq!(many.drawings.len(), MAX_DRAWINGS);
+}

@@ -1083,7 +1083,7 @@ impl Chart {
     /// over the forming bar too, one value more a series. Values for other bars
     /// than these — the window moved since — are let go.
     pub fn set_formula(&mut self, id: &str, label: &str, meta: &str, values: &[f64], live: bool) {
-        use tradoor_core::studies::{ArtBox, ArtCell, ArtLabel, ArtLine, FormulaArt, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
+        use tradoor_core::studies::{ArtBox, ArtCell, ArtDrawing, ArtLabel, ArtLine, FormulaArt, MAX_DRAWING_POINTS, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
         let n = self.candles.len() + usize::from(live);
         let place = self.formulas.iter().position(|s| s.id == id).unwrap_or(self.formulas.len());
         let mut study = ComputedStudy {
@@ -1239,6 +1239,12 @@ impl Chart {
                 ["box", fill, border, width] => {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
                     art.boxes.push(ArtBox { x1, y1, x2, y2, fill: int(fill), border: int(border), width: int(width) as f32 / 10.0 });
+                }
+                ["drawing", kind, count, color, width, style, words, options] => {
+                    let count = (int(count) as usize).min(MAX_DRAWING_POINTS);
+                    let Some(xy) = take(count * 2) else { return };
+                    let points = xy.chunks(2).map(|p| (p[0], p[1])).collect();
+                    art.drawings.push(ArtDrawing { kind: (*kind).to_string(), points, text: text(words), options: (*options).to_string(), color: int(color), width: int(width) as f32 / 10.0, style: small(style) });
                 }
                 ["table", down, across] => art.table = Some((small(down), small(across))),
                 ["overlay", height, gap] => art.overlay = Some((int(height).min(80) as f32 / 100.0, int(gap).min(50) as f32 / 100.0)),
@@ -2565,6 +2571,30 @@ impl Chart {
         }
     }
 
+    /// A script's drawing as the chart's own drawings are: its points' bar places (or places from
+    /// the right edge, worked out now) at their times, its settings read as a drawing's are.
+    fn script_drawing(&self, d: &tradoor_core::studies::ArtDrawing, pane: &PaneView) -> Option<DrawingShape> {
+        let kind = DrawingKind::parse(&d.kind)?;
+        let mut points = Vec::with_capacity(d.points.len());
+        for &(x, price) in &d.points {
+            let logical = if x > FROM_EDGE { self.time.logical(self.time.width - (RIGHT_EDGE - x) * self.time.bar_spacing) } else { x };
+            points.push(Anchor { time: crate::geometry::logical_to_time(&self.times, logical)?, price });
+        }
+        let mut style = DrawingStyle::from_pairs(d.options.split(';').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())));
+        if d.color != 0 {
+            style.color = Some(Color::rgba(d.color));
+        }
+        if d.width > 0.0 {
+            style.width = Some(d.width);
+        }
+        if d.style != 0 {
+            style.dash = [Dash::Solid, Dash::Dashed, Dash::Dotted][usize::from(d.style.min(2))];
+        }
+        style.pane = self.panes.first().is_some_and(|p| p.group != pane.group).then_some(pane.group);
+        let label = (!d.text.is_empty()).then(|| d.text.clone());
+        Some(DrawingShape { label, style, ..DrawingShape::new(None, kind, points) })
+    }
+
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
     fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt) {
         let t = &self.theme;
@@ -2603,6 +2633,13 @@ impl Chart {
                 1 => f.dashed_line(a.0, a.1, b.0, b.1, l.width, color, 6.0, 4.0),
                 2 => f.dashed_line(a.0, a.1, b.0, b.1, l.width, color, l.width.max(1.5), 3.0),
                 _ => f.line(a.0, a.1, b.0, b.1, l.width, color),
+            }
+        }
+        for d in &art.drawings {
+            if let Some(shape) = self.script_drawing(d, pane) {
+                if let Some(placed) = self.place(&shape, false) {
+                    drawings::paint(f, &placed, placed.plot, t);
+                }
             }
         }
         for l in &art.labels {
@@ -6001,6 +6038,29 @@ mod tests {
         assert_eq!(distinct(study.fills.iter().map(|f| f.key).collect()), 16);
         let mark = |text: &str| study.markers.iter().find(|m| m.text == text).map(|m| m.plot);
         assert_eq!((mark("Mark 0"), mark("Mark 1"), mark("Mark 15")), (Some("m0"), Some("m1"), Some("m15")));
+    }
+
+    #[test]
+    fn a_formula_draws_the_charts_own_drawing_tools() {
+        let mut c = chart();
+        let n = c.candles().len() as f64;
+        let (fib, text, vprofile) = ("fib", "text", "vprofile");
+        // A fib between two bars, a text from the right edge, a volume profile over the last bars.
+        let meta = format!(
+            "pane\t0\ndrawing\t{fib}\t2\t0\t0\t1\t\tlevels=0,1|0.5,1|1,1;showLevels=1\ndrawing\t{text}\t1\t0\t0\t0\tHello edge\t\ndrawing\t{vprofile}\t2\t0\t0\t0\t\trows=12\n"
+        );
+        let values = [n - 40.0, 90.0, n - 10.0, 110.0, RIGHT_EDGE - 5.0, 100.0, n - 30.0, 120.0, n - 1.0, 80.0];
+        c.set_formula("fx-draw:1", "Drawn", &meta, &values, false);
+        let art = c.formulas.iter().find(|s| s.id == "fx-draw:1").and_then(|s| s.art.as_ref()).expect("its drawings");
+        assert_eq!(art.drawings.len(), 3);
+        assert_eq!((art.drawings[0].points.len(), art.drawings[0].style, art.drawings[0].options.as_str()), (2, 1, "levels=0,1|0.5,1|1,1;showLevels=1"));
+        let shape = c.script_drawing(&art.drawings[0], &c.panes[0]).expect("a fib");
+        assert_eq!((shape.kind, shape.style.dash, shape.style.levels.as_ref().map(Vec::len)), (DrawingKind::Fib, Dash::Dashed, Some(3)));
+        c.render(1_800_000_000_000);
+        let width = c.time.width as f32;
+        let frame = c.render(1_800_000_000_000);
+        let hello = frame.texts.iter().find(|t| t.text == "Hello edge").expect("the text drawn");
+        assert!(hello.x > width - 200.0, "from the right edge: {} of {width}", hello.x);
     }
 
     #[test]

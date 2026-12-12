@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::compile::{math, Ex, Field, Fmt, Keep, ListOp, Order, Program, Ret, Run, Series, ShapeOp, Target, Tx};
 use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
-use crate::{Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, MAX_TIMEFRAMES, TABLE_COLUMNS, TABLE_ROWS};
+use crate::{Bars, BoxArt, DrawingArt, MAX_DRAWINGS, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, MAX_TIMEFRAMES, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
 use tradoor_core::studies::{FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::num::Within;
@@ -551,10 +551,12 @@ struct Shapes {
     lines: VecDeque<(u64, LineArt)>,
     labels: VecDeque<(u64, LabelArt)>,
     boxes: VecDeque<(u64, BoxArt)>,
+    /// Few, so a plain list: the oldest taken from its front.
+    drawings: Vec<(u64, DrawingArt)>,
     next: u64,
 }
 
-/// A shape's id, as a script holds it: its serial and its kind (1 line, 2 label, 3 box).
+/// A shape's id, as a script holds it: its serial and its kind (0 drawing, 1 line, 2 label, 3 box).
 fn id(serial: u64, kind: u64) -> f64 {
     (serial * 4 + kind) as f64
 }
@@ -826,9 +828,21 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Optio
         let (x1, x2) = span(b.x1, b.x2, n);
         BoxArt { x1, x2, ..b }
     }).collect();
+    let drawings = m.shapes.drawings.into_iter().map(|(_, d)| d).filter(|d| d.points.iter().all(|(x, y)| x.is_finite() && y.is_finite())).map(|d| {
+        // Its points moved back together where they all reach too far, as a box's are.
+        let points = match d.points.as_slice() {
+            [(x1, _), (x2, _), ..] => {
+                let (a, b) = span(*x1, *x2, n);
+                let shift = a - x1;
+                d.points.iter().enumerate().map(|(i, (x, y))| (match i { 0 => a, 1 => b, _ if *x > FROM_EDGE => reach(*x), _ => reach(x + shift) }, *y)).collect()
+            }
+            _ => d.points.iter().map(|(x, y)| (reach(*x), *y)).collect(),
+        };
+        DrawingArt { points, ..d }
+    }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells });
     let report = m.broker.map(|b| b.finish(bars));
-    Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect() }, report))
+    Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, drawings, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect() }, report))
 }
 
 /// A shape's place kept in reach: up to `MAX_AHEAD` bars either side of the bars, or, counted from
@@ -1486,6 +1500,27 @@ impl Machine<'_> {
     fn shape(&mut self, op: ShapeOp, args: &[Ex], text: Option<&Tx>, _at: At) -> Result<f64, Error> {
         // A shape made, found or let go is a few steps' work.
         self.count(4, None)?;
+        if op == ShapeOp::Drawing {
+            let mut v = Vec::with_capacity(args.len());
+            for a in args {
+                v.push(self.ex(a)?);
+            }
+            let text = match text {
+                Some(t) => self.tx(t)?,
+                None => Rc::from(""),
+            };
+            let points = v[5..].chunks(2).map(|xy| (xy[0], xy[1])).collect();
+            let (words, options) = text.split_once('\u{1e}').unwrap_or(("", ""));
+            let d = DrawingArt { kind: v[0] as u8, points, text: words.to_string(), options: options.to_string(), color: colour(v[1]), width: if v[2] > 0.0 { v[2].within(0.5, 10.0) as f32 } else { 0.0 }, style: if v[3].is_finite() { v[3].round().within(0.0, 2.0) as u8 } else { 0 } };
+            let s = &mut self.shapes;
+            let serial = s.next;
+            s.next += 1;
+            s.drawings.push((serial, d));
+            if s.drawings.len() > MAX_DRAWINGS {
+                s.drawings.remove(0);
+            }
+            return Ok(id(serial, 0));
+        }
         let mut v = [NA; 8];
         for (slot, a) in v.iter_mut().zip(args) {
             *slot = self.ex(a)?;
@@ -1532,6 +1567,19 @@ impl Machine<'_> {
         let Some((serial, kind)) = parts(v[0]) else { return Ok(NA) };
         let (a, b) = (v[1], v[2]);
         Ok(match kind {
+            0 => {
+                let Ok(i) = s.drawings.binary_search_by_key(&serial, |(k, _)| *k) else { return Ok(NA) };
+                // Let go, or its text, colour or width changed: its points are where it was drawn.
+                let d = &mut s.drawings[i].1;
+                match op {
+                    ShapeOp::Delete => _ = s.drawings.remove(i),
+                    ShapeOp::SetText => d.text = text.map_or_else(String::new, |t| t.to_string()),
+                    ShapeOp::SetColor => d.color = colour(a),
+                    ShapeOp::SetWidth => d.width = width(a),
+                    _ => {}
+                }
+                NA
+            }
             1 => {
                 if op == ShapeOp::Delete {
                     if let Ok(i) = s.lines.binary_search_by_key(&serial, |(k, _)| *k) {

@@ -257,6 +257,30 @@ set_x1 set_y1 set_x2 set_y2 (id, v)   set_xy1 set_xy2 (id, x, y)
 set_x set_y (id, v) for a label       set_xy(id, x, y)
 set_text(id, text) set_color(id, c) set_textcolor(id, c) set_width(id, w)
 get_x1 get_y1 get_x2 get_y2(id)  get_text(id)
+
+DRAWING TOOLS (the chart's own, anywhere; a script's cannot be selected or saved)
+
+d = drawing(kind, x1, y1, x2, y2, ..., text, color, width, style, options)
+- kind first, a text written out; then its points, as many as the kind takes:
+  1: horizontal vertical cross ray text circle markup markdown pricelabel flag
+     pin signpost comment avwap avprofile
+  2: trendline rect fib measure disk ellipse regression marker pricenote
+     callout fibtime fibcircles fibfan gannbox gannfan vprofile cyclic
+     timecycles sine
+  3: long short channel triangle rotrect arc curve flat disjoint pitchfork
+     schiff mschiff fibext barspattern
+  4: dcurve abcd tripattern elliott3 elliottwxy   5: xabcd cypher
+  6: elliott5 elliotttri elliottwxyxz   7: headshoulders threedrives
+  2 to 10: path brush
+- text, color, width, style (solid dashed dotted): left out, the tool's own.
+- options: "key=value;key=value", the tool's settings: extendLeft extendRight
+  fill fillOn textColor textSize priceLabels stats; fib/channel levels as
+  "levels=0,1|0.618,1,#ff9800|1,1" showPrices showLevels reverse; profile
+  rows valueArea placement=right volume=total|delta poc=1,#ff0000,2,solid;
+  long/short account risk lot leverage; avwap source bands.
+- its id takes set_text set_color set_width delete; to move one, delete and
+  draw it again. 50 at most.
+- Pine has no twin: convert line.new/box.new to line/box, not to drawing.
 - Named arguments as Pine's: line(a, b, c, d, color=red, width=2, style=dashed).
 - An id is a number: keep it in a state or a list. delete(na) does nothing.
 - The oldest goes past 500 lines, 500 labels or 200 boxes (max_lines_count).

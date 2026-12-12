@@ -39,7 +39,7 @@ pub const MAX_TREE: usize = 100;
 /// are called: what bounds the stack its checking and running take.
 pub const MAX_LEVEL: usize = 200;
 /// What one call is given.
-pub const MAX_ARGS: usize = 12;
+pub const MAX_ARGS: usize = 26;
 /// A text's characters: a label's, a table cell's, one in quotes.
 pub const MAX_TEXT: usize = 200;
 /// A title's: a line's, a setting's label, a mark's name.
@@ -86,6 +86,8 @@ pub const MAX_LIST: usize = 5_000;
 pub const MAX_LINES: usize = 500;
 pub const MAX_LABELS: usize = 500;
 pub const MAX_BOXES: usize = 200;
+/// The chart's drawing tools a script draws: fewer, as some read the bars as they are painted.
+pub const MAX_DRAWINGS: usize = 50;
 pub const TABLE_COLUMNS: usize = 4;
 pub const TABLE_ROWS: usize = 16;
 /// How far past the newest bar a shape may reach, in bars.
@@ -293,6 +295,24 @@ pub struct BoxArt {
     pub width: f32,
 }
 
+/// One of the chart's drawing tools: `drawing(kind, x1, y1, …)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawingArt {
+    /// An index into `tradoor_core::studies::DRAWING_KINDS`.
+    pub kind: u8,
+    /// A bar's place (or `rightedge` less some) and a price each.
+    pub points: Vec<(f64, f64)>,
+    pub text: String,
+    /// More of its settings, `key=value` pairs joined by `;`, as the chart keeps a drawing's.
+    pub options: String,
+    /// 0: the tool's own.
+    pub color: u32,
+    /// 0: the tool's own.
+    pub width: f32,
+    /// 0 solid, 1 dashed, 2 dotted.
+    pub style: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
     pub col: u8,
@@ -334,6 +354,7 @@ pub struct Output {
     pub lines: Vec<LineArt>,
     pub labels: Vec<LabelArt>,
     pub boxes: Vec<BoxArt>,
+    pub drawings: Vec<DrawingArt>,
     pub table: Option<Table>,
     /// Other markets it read and was not given, as it names them: give them, and run it again.
     pub wanted: Vec<String>,
