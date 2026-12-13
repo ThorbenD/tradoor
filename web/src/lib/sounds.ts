@@ -3,7 +3,8 @@
  * envelopes and filtered noise, no files. Loaded the first time a sound is
  * turned on, an alert fires or Settings opens, out of the page's first load.
  * Liquidations and trades pass the gate in lib/sound-logic, so a burst plays
- * its biggest few rather than all of it.
+ * as a run of notes, one after another, through a compressor that keeps a
+ * crowd of them from clipping.
  */
 import { liquidationShape, type Shape, SoundGate, type SoundId, tradeShape } from './sound-logic';
 import { soundPrefs } from './sound-prefs';
@@ -23,10 +24,22 @@ export const SOUND_NAMES: Record<SoundId, string> = {
 
 let audio: AudioContext | null = null;
 let noiseBuffer: AudioBuffer | null = null;
+let bus: AudioNode | null = null;
 
 function context(): AudioContext | null {
   try {
-    audio ??= new AudioContext();
+    if (!audio) {
+      audio = new AudioContext();
+      // Many notes at once are held under the ceiling rather than clipped.
+      const comp = audio.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 8;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.2;
+      comp.connect(audio.destination);
+      bus = comp;
+    }
     if (audio.state === 'suspended') void audio.resume().catch(() => {});
     return audio;
   } catch {
@@ -128,31 +141,31 @@ const VOICES: Record<SoundId, (v: Voice) => void> = {
 
 const PLAIN: Shape = { gain: 1, length: 1, pitch: 1 };
 
-/** Plays a sound now, at `volume` (0 to 1) and the shape's size. */
-export function playSound(id: SoundId, volume: number, shape: Shape = PLAIN): void {
+/** Plays a sound `delay` ms from now, at `volume` (0 to 1) and the shape's size. */
+export function playSound(id: SoundId, volume: number, shape: Shape = PLAIN, delay = 0): void {
   const ctx = context();
   if (!ctx || !(volume > 0)) return;
   try {
     const out = ctx.createGain();
     out.gain.value = Math.min(1, volume * shape.gain);
-    out.connect(ctx.destination);
-    VOICES[id]({ ctx, out, t: ctx.currentTime + 0.01, s: shape });
+    out.connect(bus ?? ctx.destination);
+    VOICES[id]({ ctx, out, t: ctx.currentTime + 0.01 + delay / 1_000, s: shape });
     // Let go of the node once every voice is over.
-    setTimeout(() => out.disconnect(), 4_000 * shape.length);
+    setTimeout(() => out.disconnect(), delay + 4_000 * shape.length);
   } catch {
     // No sound where the browser has none to give.
   }
 }
 
-const gate = new SoundGate<() => void>(soundPrefs().perSecond);
+const gate = new SoundGate<(delay: number) => void>(soundPrefs().perSecond);
 let flushing: ReturnType<typeof setTimeout> | undefined;
 
-function offer(key: string, weight: number, play: () => void): void {
+function offer(key: string, weight: number, play: (delay: number) => void): void {
   gate.perSecond = soundPrefs().perSecond;
   if (!gate.offer(key, play, weight, Date.now()) || flushing !== undefined) return;
   flushing = setTimeout(() => {
     flushing = undefined;
-    for (const p of gate.take(Date.now())) p();
+    for (const { item, delay } of gate.take(Date.now())) item(delay);
   }, gate.batchMs);
 }
 
@@ -160,14 +173,14 @@ function offer(key: string, weight: number, play: () => void): void {
 export function liquidationSound(key: string, usd: number, long: boolean): void {
   const use = soundPrefs().liquidations;
   if (!use.on || usd < use.minUsd) return;
-  offer(`liq|${key}`, usd, () => playSound(use.sound, use.volume, liquidationShape(usd, use.minUsd, long)));
+  offer(`liq|${key}`, usd, (delay) => playSound(use.sound, use.volume, liquidationShape(usd, use.minUsd, long), delay));
 }
 
 /** A big order on a tape, if its sound is on and it is big enough. */
 export function tradeSound(key: string, usd: number, buy: boolean): void {
   const use = soundPrefs().trades;
   if (!use.on || usd < use.minUsd) return;
-  offer(`trade|${key}`, usd, () => playSound(use.sound, use.volume, tradeShape(usd, use.minUsd, buy)));
+  offer(`trade|${key}`, usd, (delay) => playSound(use.sound, use.volume, tradeShape(usd, use.minUsd, buy), delay));
 }
 
 /** An alert firing: its sound plays whatever the gate, an alert being rare and asked for. */

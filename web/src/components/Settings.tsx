@@ -1040,7 +1040,7 @@ function SoundCard(props: { place: SoundPlace; title: string; hint: string }) {
               <For each={SOUND_MIN_USD}>
                 {(v) => (
                   <option value={v} selected={u().minUsd === v}>
-                    {`≥ $${v >= 1e6 ? `${v / 1e6}M` : `${v / 1e3}K`}`}
+                    {`≥ $${v >= 1e6 ? `${v / 1e6}M` : v >= 1e3 ? `${v / 1e3}K` : v}`}
                   </option>
                 )}
               </For>
@@ -1061,7 +1061,7 @@ function SoundsSection() {
       <SoundCard place="liquidations" title="Liquidations" hint="Each liquidation of the Liquidations panel's ticker, a long closed out lower than a short" />
       <SoundCard place="trades" title="Big trades" hint="Each order of the Tape panel's market, buys higher than sells" />
       <div class="set-card">
-        <Row label="At most" tip="In a burst, the biggest play and the rest stay quiet. Alerts always sound.">
+        <Row label="At most" tip="In a burst, sounds play one after another at this pace, biggest first; only those over two seconds behind stay quiet. Alerts always sound.">
           <select class="box wide" onChange={(e) => setSoundPrefs({ perSecond: Number(e.currentTarget.value) })}>
             <For each={PER_SECOND}>
               {(n) => (

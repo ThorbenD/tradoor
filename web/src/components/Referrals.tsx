@@ -61,7 +61,7 @@ const PARTNERS: readonly Partner[] = [
     url: 'https://app.nado.xyz?join=tradoor',
   },
   { name: 'Bybit', Logo: exchangeLogo('bybit'), url: 'https://www.bybitglobal.com/invite?ref=EWPZAPL&medium=referral&utm_campaign=evergreen' },
-  { name: 'Binance', Logo: exchangeLogo('binance'), url: 'https://www.bmwweb.biz/referral/earn-together/refer2earn-usdc/claim?hl=en&ref=GRO_28502_YJYU6&utm_source=referral_entrance' },
+  { name: 'Binance', Logo: exchangeLogo('binance'), url: 'https://www.bmwweb.biz/register?ref=TRADOOR' },
   { name: 'OKX', Logo: exchangeLogo('okx'), url: 'https://okx.ac/join/XVG7SEEM' },
 ];
 

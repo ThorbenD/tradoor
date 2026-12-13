@@ -399,9 +399,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // Minutes whose taker flow ran hard, marked on the candles. They are the Flow
   // study's: without it nothing is asked for and nothing is drawn. The server
   // keeps two days; which minutes count is the size set in the flow panel.
-  const flowOn = () => !isRatio(market()) && splitList(props.panel.studies).some((s) => s.split(':')[0] === 'flow');
+  const studyOn = (id: string) => !isRatio(market()) && splitList(props.panel.studies).some((s) => s.split(':')[0] === id);
+  const flowOn = () => studyOn('flow');
   createEffect(() => {
     if (flowOn()) onCleanup(watchFlowMarks(market()));
+  });
+  // The Liquidations indicator sounds as the panel does, from the panel's shared
+  // tape, so a hit both show plays once. Loaded only with the indicator on.
+  createEffect(() => {
+    if (props.training || !studyOn('liquidations')) return;
+    const m = market();
+    const off = import('../lib/liquidation-sound').then((l) => l.soundIndicator(m));
+    onCleanup(() => void off.then((f) => f()));
   });
   createEffect(() => {
     const list = flowOn() ? flowMarks(market()) : [];
