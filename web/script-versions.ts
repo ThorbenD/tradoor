@@ -5,7 +5,7 @@
  * its old script. Each such script is named with a piece of its content's hash
  * (`/doc.js?v=…`), so a new script is a new address the moment its page is.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 
 /** `html` with every `src="/name.js"` that `hashOf` knows carrying `?v=` and its hash. */
@@ -13,6 +13,15 @@ export function versioned(html: string, hashOf: (name: string) => string | null)
   return html.replace(/(<script\b[^>]*\bsrc=")\/([\w-]+\.js)(")/g, (whole, before: string, name: string, after: string) => {
     const hash = hashOf(name);
     return hash ? `${before}/${name}?v=${hash}${after}` : whole;
+  });
+}
+
+/** Every .html file under `dir`, as paths from it. */
+function htmlFiles(dir: string, from = ''): string[] {
+  return readdirSync(`${dir}/${from}`).flatMap((name) => {
+    const path = from + name;
+    if (statSync(`${dir}/${path}`).isDirectory()) return htmlFiles(dir, `${path}/`);
+    return path.endsWith('.html') ? [path] : [];
   });
 }
 
@@ -33,7 +42,7 @@ export function scriptVersions(): Plugin {
       }
       const hashOf = (name: string) => (existsSync(`${out}/${name}`) ? (hashes.get(name) ?? null) : null);
       // The learn pages sit in folders of their own (learn/{page}/index.html).
-      for (const file of readdirSync(out, { recursive: true }).map(String).filter((f) => f.endsWith('.html'))) {
+      for (const file of htmlFiles(out)) {
         const path = `${out}/${file}`;
         const html = new TextDecoder().decode(readFileSync(path));
         const next = versioned(html, hashOf);
