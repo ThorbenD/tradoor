@@ -5,7 +5,7 @@ import { loadOtherStreams } from './engine/streams';
 import './styles.css';
 import { installTooltips } from './lib/tooltip';
 import { startLang } from './lib/i18n';
-import { collectDiscord, LOCAL_SIGN_IN } from './lib/owner';
+import { collectDiscord, keepSessionInCookie, LOCAL_SIGN_IN } from './lib/owner';
 
 // On the old address public/moved.js, read before this, is already sending the visitor on: nothing to start.
 const leaving = ['tradoor.rsalianto.com', 'www.tradoorterminal.com'].includes(location.hostname);
@@ -19,6 +19,7 @@ function start(): void {
   addEventListener(LOCAL_SIGN_IN, () => void import('./components/LocalSignIn').then((m) => m.signInLocally()), { once: true });
   render(() => <App />, document.getElementById('root')!);
   void collectDiscord();
+  void keepSessionInCookie();
 
   // What every first screen needs, begun before the layout has loaded to ask for
   // it — once the page is up, so a failure here costs the head start and not the

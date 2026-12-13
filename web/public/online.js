@@ -25,11 +25,11 @@
   };
   let key = stored();
   let timer = 0;
-  /** This browser's tradoor session, kept by the app on this origin once signed in. */
+  /** This browser's tradoor session, as the app sends it: from the httpOnly cookie, or a token from before. */
   const session = () => {
     try {
       const s = localStorage.getItem('tradoor:session') ?? '';
-      return /^[0-9a-f]{64}$/.test(s) ? s : '';
+      return /^[0-9a-f]{64}$/.test(s) ? s : /^[0-9a-f]{16}$/.test(s) ? 'cookie' : '';
     } catch {
       return '';
     }
