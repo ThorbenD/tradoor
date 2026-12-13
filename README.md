@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <b>A trading terminal in the browser, built for speed.</b><br>
+  <b>A high-performance, open-source trading terminal in the browser.</b><br>
   Charts, market profile, footprints, an order book heatmap, a DOM, alerts, your own indicators and backtests, drawn by a Rust engine in WebAssembly, live from twenty-six exchanges.
 </p>
 
@@ -59,7 +59,7 @@ https://github.com/user-attachments/assets/b2c01779-4422-43ef-a779-b952d131a8eb
 
 **🧪 Backtests in your browser.** Rules picked from lists or a Frost Script strategy, filled with each exchange's fees, slippage and funding, beside the chart or under it.
 
-**✏️ 46 drawing tools.** Fibonacci, channels, pitchforks, Gann, anchored VWAP, volume profiles, long and short positions, kept with the market on every chart of it.
+**✏️ 62 drawing tools.** Fibonacci, channels, pitchforks, Gann, anchored VWAP, volume profiles, long and short positions, kept with the market on every chart of it.
 
 **📓 Journal and training.** Every position you draw becomes a trade that price settles, and a paper account trades Binance's perpetuals at live prices.
 

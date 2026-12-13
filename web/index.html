@@ -7,22 +7,22 @@
     <!-- Before anything of the app: on the old address, on to tradoorterminal.com (public/moved.js). -->
     <script src="/moved.js"></script>
     <meta name="theme-color" content="#070907" />
-    <title>Tradoor Terminal — crypto charts, footprint, TPO, heatmap &amp; alerts</title>
-    <meta name="description" content="Free, open-source crypto trading terminal in your browser: footprint, TPO market profile, order book heatmap, DOM and tape, alerts and backtests, live from 26 exchanges." />
+    <title>Tradoor Terminal — high-performance order flow trading terminal, open source</title>
+    <meta name="description" content="Footprint charts, TPO market profile, order book heatmap, CVD, DOM and tape, drawn by a Rust and WebAssembly engine. Free and open source, live from 26 exchanges." />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="application-name" content="Tradoor Terminal" />
     <meta name="apple-mobile-web-app-title" content="Tradoor" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Tradoor Terminal" />
-    <meta property="og:title" content="Tradoor Terminal — a free crypto trading terminal in the browser" />
-    <meta property="og:description" content="Footprint, TPO market profile, order book heatmap, DOM and tape, indicator alerts and backtests, live from 17 crypto exchanges. Free and open source." />
+    <meta property="og:title" content="Tradoor Terminal — high-performance trading terminal, open source" />
+    <meta property="og:description" content="Order flow in the browser: footprint, TPO, order book heatmap, CVD, liquidations, DOM and tape, alerts and backtests. A Rust engine in WebAssembly, live from 26 exchanges. Free and open source." />
     <meta property="og:image" content="/og.png?v=3" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Tradoor Terminal: the owl mark and the name" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Tradoor Terminal — a free crypto trading terminal in the browser" />
-    <meta name="twitter:description" content="Footprint, TPO market profile, order book heatmap, DOM and tape, indicator alerts and backtests, live from 17 crypto exchanges." />
+    <meta name="twitter:title" content="Tradoor Terminal — high-performance trading terminal, open source" />
+    <meta name="twitter:description" content="Order flow in the browser: footprint, TPO, order book heatmap, CVD, liquidations, DOM and tape. Live from 26 exchanges, free and open source." />
     <meta name="twitter:image" content="/og.png?v=3" />
     <link rel="icon" href="/favicon.svg?v=4" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" />
@@ -38,7 +38,7 @@
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Any (web browser)",
         "browserRequirements": "Requires JavaScript and WebAssembly",
-        "description": "A free, open-source crypto trading terminal in the browser: charts, footprint, TPO market profile, order book heatmap, DOM and tape, liquidations, indicator alerts and backtests, live from Binance, Bybit, OKX, Bitget, Hyperliquid, Lighter, Kraken, Coinbase and nine more exchanges.",
+        "description": "A high-performance, open-source trading terminal in the browser for order flow: charts drawn by a Rust engine in WebAssembly, footprint, TPO market profile, order book heatmap, CVD, DOM and tape, liquidations, indicator alerts and backtests, live from Binance, Bybit, OKX, Bitget, Hyperliquid, Lighter, Kraken, Coinbase and eighteen more exchanges.",
         "isAccessibleForFree": true,
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
         "sameAs": ["https://github.com/tradoor-terminal/tradoor"],
@@ -48,11 +48,12 @@
           "Footprint charts: bid and ask, delta and volume at every price",
           "TPO market profile with value area, POC, single prints and initial balance",
           "Order book heatmap aggregated across exchanges",
-          "DOM and tape, liquidations and net taker flow",
+          "CVD and volume delta, per exchange or aggregated",
+          "DOM and tape, liquidations, a liquidation map and net taker flow",
           "Indicator and price alerts to Telegram, Discord or browser push",
           "Strategy tester: backtests with fees, slippage and funding",
           "Frost Script: write and share your own indicators",
-          "46 drawing tools, a trading journal and paper trading"
+          "62 drawing tools, a trading journal and paper trading"
         ]
       }
     </script>
@@ -61,8 +62,8 @@
   <body>
     <div id="root"></div>
     <noscript>
-      <h1>Tradoor Terminal — a crypto trading terminal in the browser</h1>
-      <p>Charts, footprints, TPO market profiles, an order book heatmap, a DOM and tape, liquidations, alerts and backtests, live from 17 crypto exchanges. Free and open source. The charts are drawn with WebAssembly and need JavaScript.</p>
+      <h1>Tradoor Terminal — a high-performance, open-source trading terminal in the browser</h1>
+      <p>Charts, footprints, TPO market profiles, an order book heatmap, CVD, a DOM and tape, liquidations, alerts and backtests, live from 26 crypto exchanges. Free and open source. The charts are drawn with WebAssembly and need JavaScript.</p>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
