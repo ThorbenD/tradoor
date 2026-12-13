@@ -1068,3 +1068,25 @@ fn drawings_of_the_charts_own_tools() {
     let many = check("drawing(\"horizontal\", bar, close)").unwrap();
     assert_eq!(many.drawings.len(), MAX_DRAWINGS);
 }
+
+#[test]
+fn profile_is_the_charts_own_volume_profile() {
+    use tradoor_core::indicators::profile::{session_profile, ProfileOptions};
+    let src = "poc, vah, val = profile(100, 24)\nplot(poc, \"POC\")\nplot(vah, \"VAH\")\nplot(val, \"VAL\")\nplot(profile(100, 24), \"Alone\")\nplot(poc[5], \"Back\")";
+    let out = check(src).unwrap_or_else(|e| panic!("{e}"));
+    let c = &candles()[..300];
+    let (poc, vah, val) = (line(&out, "POC"), line(&out, "VAH"), line(&out, "VAL"));
+    assert!(poc[98].is_nan() && !poc[99].is_nan(), "na until the window is full");
+    for i in [99, 200, 299] {
+        let p = session_profile(&c[i - 99..=i], 0, &ProfileOptions { bins: 24, ..ProfileOptions::default() }).unwrap();
+        assert_eq!((poc[i], vah[i], val[i]), (p.poc, p.vah, p.val), "bar {i}");
+        assert!(val[i] <= poc[i] && poc[i] <= vah[i]);
+    }
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(line(&out, "Alone")), bits(poc));
+    assert_eq!(line(&out, "Back")[200], poc[195]);
+    fails("x = profile(100)", 1, "profile(length, rows)");
+    fails("x = profile(100, 0)", 1, "rows is from 1 to 500");
+    fails("if close > open {\n  x = profile(100, 24)\n}", 2, "runs on every bar");
+    fails("a, b = profile(100, 24)", 1, "three names");
+}

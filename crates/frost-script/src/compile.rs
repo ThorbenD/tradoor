@@ -14,7 +14,7 @@ use tradoor_core::studies::{DRAWING_KINDS, MAX_DRAWING_POINTS};
 
 use crate::syntax::{At, Default as Given, Expr, Input, Line, Node, Op, Stmt};
 use crate::{
-    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
+    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_PROFILE_ROWS, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
 };
 
 /// A value every bar has.
@@ -190,6 +190,9 @@ pub enum Keep {
     Cvd,
     /// Another market's CVD: its condition, then that market's delta.
     CvdOf,
+    /// `profile(length, rows)`: the volume profile of the last `length` bars, read as
+    /// its point of control (0), value area high (1) or low (2).
+    Profile(usize, usize, u8),
     /// `cum(x, c)`: the sum since `c` was last true, na until `x` has had a value.
     CumSince,
 }
@@ -202,6 +205,7 @@ impl Keep {
             Keep::Vwma(n) | Keep::Hma(n) | Keep::Mfi(n) | Keep::Stoch(n) | Keep::Correlation(n) => 2 * n,
             Keep::Change(n) | Keep::Roc(n) | Keep::PercentRank(n) | Keep::Rising(n) | Keep::Falling(n) => n + 1,
             Keep::PivotHigh(l, r) | Keep::PivotLow(l, r) => l + r + 1,
+            Keep::Profile(n, ..) => n,
             _ => 1,
         }
     }
@@ -1139,6 +1143,20 @@ impl<'a> Compiler<'a> {
                     let Expr::Call(f, args, named) = &value.expr else {
                         return Err(Error::at(line.at, "a, b = f(…): several names take what a function of the script's gives back"));
                     };
+                    if f == "profile" {
+                        if names.len() != 3 {
+                            return Err(Error::at(line.at, "poc, vah, val = profile(length, rows): three names take it"));
+                        }
+                        if !top {
+                            return Err(Error::at(line.at, "profile(…) remembers past bars and so runs on every bar: call it outside if, for and while (work it out above, use it inside)"));
+                        }
+                        for (part, name) in names.iter().enumerate() {
+                            let level = self.profile(value, args, part as u8)?;
+                            let slot = self.num_slot(name, line.at)?;
+                            out.push(Run::Set(slot, level));
+                        }
+                        continue;
+                    }
                     let Some(index) = self.functions.iter().position(|x| x.name == *f) else {
                         return Err(Error::at(line.at, format!("{f}(…) is not a function of this script's, giving back several values")));
                     };
@@ -1901,6 +1919,12 @@ impl<'a> Compiler<'a> {
                     _ => Err(Error::at(args[0].at, format!("{name}(market) reads another market, named as \"bybit-perp\"; {name}(\"1D\", back) a higher timeframe of this one"))),
                 };
             }
+            "profile" => {
+                if !top {
+                    return Err(Error::at(node.at, "profile(…) remembers past bars and so runs on every bar: call it outside if, for and while (work it out above, use it inside)"));
+                }
+                return Ok(Any::N(self.profile(node, args, 0)?));
+            }
             "barat" => {
                 let [t] = args else { return Err(Error::at(node.at, "barat(time)")) };
                 return Ok(Any::N(Ex::BarAt(Box::new(self.num(t, top)?))));
@@ -2033,6 +2057,25 @@ impl<'a> Compiler<'a> {
         self.hold(keep.held(), node.at)?;
         self.program.sites.push(keep);
         Ok(Any::N(Ex::Keep(self.program.sites.len() - 1, values)))
+    }
+
+    /// `profile(length, rows)`: the last `length` bars' volume spread over `rows` rows, read as `part`.
+    fn profile(&mut self, node: &Node, args: &[Node], part: u8) -> Result<Ex, Error> {
+        let [length, rows] = args else {
+            return Err(Error::at(node.at, "profile(length, rows), or poc, vah, val = profile(length, rows)"));
+        };
+        let mut fixed = [0; 2];
+        for (k, (a, most)) in [(length, MAX_LENGTH), (rows, MAX_PROFILE_ROWS)].into_iter().enumerate() {
+            let e = self.num(a, true)?;
+            let v = constant(&e).ok_or_else(|| Error::at(a.at, "a length is a number or a setting, the same on every bar"))?;
+            if !(1.0..=most as f64).contains(&v.round()) {
+                return Err(Error::at(a.at, format!("{} is from 1 to {most}", if k == 0 { "a length" } else { "a profile's rows" })));
+            }
+            fixed[k] = v.round() as usize;
+        }
+        self.hold(fixed[0], node.at)?;
+        self.program.sites.push(Keep::Profile(fixed[0], fixed[1], part));
+        Ok(Ex::Keep(self.program.sites.len() - 1, vec![Ex::Bar(Series::High), Ex::Bar(Series::Low)]))
     }
 
     fn list_op(&mut self, node: &Node, method: &str, args: &[Node]) -> Result<Any, Error> {

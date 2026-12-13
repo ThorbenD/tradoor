@@ -14,6 +14,7 @@ use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
 use crate::{Bars, BoxArt, DrawingArt, MAX_DRAWINGS, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, MAX_TIMEFRAMES, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
+use tradoor_core::indicators::profile;
 use tradoor_core::studies::{FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::num::Within;
 use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
@@ -218,6 +219,7 @@ enum State {
     Cvd(f64),
     CvdOf(f64),
     CumSince(f64, bool),
+    Profile { bars: VecDeque<(f64, f64, f64)>, len: usize, rows: usize, part: u8 },
 }
 
 /// What a remembering function reads besides what it is given.
@@ -273,6 +275,7 @@ impl State {
             Keep::Cvd => State::Cvd(0.0),
             Keep::CvdOf => State::CvdOf(0.0),
             Keep::CumSince => State::CumSince(0.0, false),
+            Keep::Profile(len, rows, part) => State::Profile { bars: VecDeque::new(), len, rows, part },
         }
     }
 
@@ -410,6 +413,41 @@ impl State {
             }
             State::Rising(p) => trend(p, a, true),
             State::Falling(p) => trend(p, a, false),
+            State::Profile { bars, len, rows, part } => {
+                if a.is_nan() || b.is_nan() {
+                    bars.clear();
+                    return (NA, 1);
+                }
+                bars.push_back((a, b, ctx.volume));
+                if bars.len() > *len {
+                    bars.pop_front();
+                }
+                if bars.len() < *len {
+                    return (NA, 1);
+                }
+                // As the chart's own profile: each bar's volume over the rows its range covers.
+                let (top, low) = bars.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(t, l), (h, lo, _)| (t.max(*h), l.min(*lo)));
+                let steps = *len as u64;
+                if top <= low {
+                    return (top, steps);
+                }
+                let size = (top - low) / *rows as f64;
+                let mut buckets = vec![0.0; *rows];
+                for (h, lo, v) in bars.iter() {
+                    profile::spread(&mut buckets, *lo, *h, *v, low, size);
+                }
+                if !(buckets.iter().sum::<f64>() > 0.0) {
+                    return (NA, steps);
+                }
+                let poc = profile::arg_max(&buckets);
+                let (under, over) = profile::value_area(&buckets, poc, 0.7);
+                let v = match part {
+                    0 => low + (poc as f64 + 0.5) * size,
+                    1 => low + (over as f64 + 1.0) * size,
+                    _ => low + under as f64 * size,
+                };
+                (v, steps)
+            }
             State::Pivot { left, past, high } => {
                 past.push(a);
                 if !past.full() {

@@ -65,6 +65,8 @@ pub const MAX_FUNCTIONS: usize = 64;
 pub const MAX_NODES: usize = 60_000;
 /// The longest length an average or window takes.
 pub const MAX_LENGTH: usize = 5_000;
+/// The most rows `profile(length, rows)` spreads its volume over.
+pub const MAX_PROFILE_ROWS: usize = 500;
 /// How far `x[n]` looks back.
 pub const MAX_LOOKBACK: usize = 5_000;
 /// Past values kept at once, every window and every `[n]` together: what bounds

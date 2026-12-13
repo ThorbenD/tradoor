@@ -164,6 +164,10 @@ highestbars(x, n) lowestbars(x, n) (0 or less, as Pine)
 highest(n) lowest(n) highestbars(n) lowestbars(n)  read high and low, as Pine's
 pivothigh(left, right) pivotlow(left, right)  or with a value first
 crossover(a, b) crossunder(a, b) cross(a, b)  barssince(c)  valuewhen(c, x)
+poc, vah, val = profile(length, rows)  the last length bars' volume profile
+  (rows 1 to 500, value area 70%); profile(length, rows) alone is the POC.
+  Worked out natively: use it instead of building a profile in loops, which
+  runs out of time; poc[n] reads the profile as it stood n bars ago.
 changed(x)  cum(x)  cum(x, c) (since the bar c was last true)
 delta() (the bar's market buys less market sells, in coins; delta() * close is
 its net taker flow in dollars)  cvd() cvd(c) (their sum, from 0 again where c)
