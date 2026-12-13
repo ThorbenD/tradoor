@@ -488,6 +488,7 @@ function StatusBar() {
           <span class="msgr-new" data-tip="A new message from tradoor's developer" />
         </Show>
       </button>
+      <a class="tg" href="https://t.me/tradoorterminal" target="_blank" rel="noopener" data-tip="tradoor announcements on Telegram" aria-label={tl('tradoor on Telegram')} />
       <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="tradoor on Discord — come and talk" aria-label={tl('tradoor on Discord')} />
       <a class="gh" href="https://github.com/tradoor-terminal/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />
       <Show when={messengerOpen()}>
