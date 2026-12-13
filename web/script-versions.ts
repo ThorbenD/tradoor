@@ -32,7 +32,8 @@ export function scriptVersions(): Plugin {
         hashes.set(name, Array.from(digest.slice(0, 5), (b) => b.toString(16).padStart(2, '0')).join(''));
       }
       const hashOf = (name: string) => (existsSync(`${out}/${name}`) ? (hashes.get(name) ?? null) : null);
-      for (const file of readdirSync(out).filter((f) => f.endsWith('.html'))) {
+      // The learn pages sit in folders of their own (learn/{page}/index.html).
+      for (const file of readdirSync(out, { recursive: true }).map(String).filter((f) => f.endsWith('.html'))) {
         const path = `${out}/${file}`;
         const html = new TextDecoder().decode(readFileSync(path));
         const next = versioned(html, hashOf);

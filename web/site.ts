@@ -38,6 +38,9 @@ export function csp(): string {
   ].join('; ');
 }
 
+/** The learn pages, each at /learn/{page}/: one search topic each (web/learn/). */
+export const LEARN = ['footprint-chart', 'tpo-chart', 'order-book-heatmap', 'order-flow'];
+
 export function siteUrl(raw: string | undefined): string {
   const url = (raw ?? '').trim().replace(/\/+$/, '');
   if (url && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url)) throw new Error(`SITE_URL must be the site's https origin, like https://example.com — got ${raw}`);
@@ -55,8 +58,8 @@ export function site(): Plugin {
         if (ctx.server) return html;
         let out = html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp()}" />`);
         if (url) {
-          // Each page its own address: the app at the root, the showcase at its file.
-          const page = ctx.path === '/index.html' ? '/' : ctx.path;
+          // Each page its own address: the app at the root, the showcase at its file, a learn page at its folder.
+          const page = ctx.path.replace(/(^|\/)index\.html$/, '$1');
           out = out
             .replaceAll('content="/og.png', `content="${url}/og.png`)
             .replace('<meta property="og:type"', `<link rel="canonical" href="${url}${page}" />\n    <meta property="og:url" content="${url}${page}" />\n    <meta property="og:type"`);
@@ -68,7 +71,7 @@ export function site(): Plugin {
       const robots = ['User-agent: *', 'Allow: /', 'Disallow: /api/', 'Disallow: /data/', ...(url ? ['', `Sitemap: ${url}/sitemap.xml`] : [])].join('\n');
       this.emitFile({ type: 'asset', fileName: 'robots.txt', source: `${robots}\n` });
       if (url) {
-        const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${url}/community.html</loc><changefreq>daily</changefreq><priority>0.7</priority></url>\n  <url><loc>${url}/doc.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n</urlset>\n`;
+        const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${url}/community.html</loc><changefreq>daily</changefreq><priority>0.7</priority></url>\n  <url><loc>${url}/doc.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n${LEARN.map((page) => `  <url><loc>${url}/learn/${page}/</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>\n`).join('')}</urlset>\n`;
         this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap });
       }
     },
