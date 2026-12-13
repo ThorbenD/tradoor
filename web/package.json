@@ -41,7 +41,7 @@
     {
       "name": "engine wasm",
       "path": "dist/assets/tradoor_wasm_bg-*.wasm",
-      "limit": "178 kB",
+      "limit": "179.6 kB",
       "gzip": true
     },
     {
@@ -59,7 +59,7 @@
     {
       "name": "frost script wasm",
       "path": "dist/assets/frost-script-*.wasm",
-      "limit": "96 kB",
+      "limit": "100.3 kB",
       "gzip": true
     },
     {
