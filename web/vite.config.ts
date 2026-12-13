@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import solid from 'vite-plugin-solid';
 import { compress } from './compress.ts';
 import { preload } from './preload.ts';
+import { scriptVersions } from './script-versions.ts';
 import { site } from './site.ts';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -16,7 +17,7 @@ const version = /^version = "(.+)"$/m.exec(new TextDecoder().decode(readFileSync
 
 export default defineConfig({
   define: { 'import.meta.env.VERSION': JSON.stringify(version) },
-  plugins: [solid(), site(), preload(), compress()],
+  plugins: [solid(), site(), preload(), compress(), scriptVersions()],
   server: {
     port: 5173,
     // ws: the exchange stream relay for networks that block the exchanges.

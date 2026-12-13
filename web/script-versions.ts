@@ -1,0 +1,43 @@
+/**
+ * The pages copied as they are (public/*.html) load scripts that keep their
+ * names (`/doc.js`), and those may be kept by a browser for hours, while the
+ * page itself is asked for afresh each time: a deploy then met a new page with
+ * its old script. Each such script is named with a piece of its content's hash
+ * (`/doc.js?v=…`), so a new script is a new address the moment its page is.
+ */
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import type { Plugin } from 'vite';
+
+/** `html` with every `src="/name.js"` that `hashOf` knows carrying `?v=` and its hash. */
+export function versioned(html: string, hashOf: (name: string) => string | null): string {
+  return html.replace(/(<script\b[^>]*\bsrc=")\/([\w-]+\.js)(")/g, (whole, before: string, name: string, after: string) => {
+    const hash = hashOf(name);
+    return hash ? `${before}/${name}?v=${hash}${after}` : whole;
+  });
+}
+
+export function scriptVersions(): Plugin {
+  let out = 'dist';
+  return {
+    name: 'tradoor-script-versions',
+    apply: 'build',
+    configResolved(config) {
+      out = config.build.outDir;
+    },
+    // After the public files are copied, before nothing else: compress() reads only the bundle.
+    async closeBundle() {
+      const hashes = new Map<string, string>();
+      for (const name of readdirSync(out).filter((f) => f.endsWith('.js'))) {
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', readFileSync(`${out}/${name}`) as Uint8Array<ArrayBuffer>));
+        hashes.set(name, Array.from(digest.slice(0, 5), (b) => b.toString(16).padStart(2, '0')).join(''));
+      }
+      const hashOf = (name: string) => (existsSync(`${out}/${name}`) ? (hashes.get(name) ?? null) : null);
+      for (const file of readdirSync(out).filter((f) => f.endsWith('.html'))) {
+        const path = `${out}/${file}`;
+        const html = new TextDecoder().decode(readFileSync(path));
+        const next = versioned(html, hashOf);
+        if (next !== html) writeFileSync(path, new TextEncoder().encode(next));
+      }
+    },
+  };
+}
