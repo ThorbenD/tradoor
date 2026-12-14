@@ -278,7 +278,10 @@ d = drawing(kind, x1, y1, x2, y2, ..., text, color, width, style, options)
   2 to 10: path brush
 - text, color, width, style (solid dashed dotted): left out, the tool's own.
 - options: "key=value;key=value", the tool's settings: extendLeft extendRight
-  fill fillOn textColor textSize priceLabels stats; fib/channel levels as
+  fill fillOn textColor textSize priceLabels stats; a rect's middle=1 (its
+  dashed middle line; its text sits top left): one drawing("rect", ...,
+  text="Zone", options="middle=1") rather than a box, a line and a label;
+  fib/channel levels as
   "levels=0,1|0.618,1,#ff9800|1,1" showPrices showLevels reverse; profile
   rows valueArea placement=right volume=total|delta poc=1,#ff0000,2,solid;
   long/short account risk lot leverage; avwap source bands.

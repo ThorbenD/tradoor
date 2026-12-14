@@ -411,6 +411,7 @@ hi = highest(high, 100)
 if islast {
   drawing("fib", bar - 100, lo, bar, hi, options = "showPrices=1")
   drawing("vprofile", bar - 100, hi, bar, lo, options = "rows=40;placement=right")
+  drawing("rect", bar - 30, hi, bar, lo, text = "Range", color = orange, options = "middle=1;fillOn=1;fill=#ff980022")
   drawing("text", bar + 3, close, text = "Last " + str(close, decimals))
 }</code></pre>
     <p>Every tool on the drawing rail can be drawn by a script, with the same look and settings as one drawn by hand: <code>drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)</code>. Its kind comes first, written out in quotes; then its points, an <b>x</b> (a bar's place, or <code>rightedge - n</code>) and a <b>y</b> (a price) each, as many as the kind takes. A script's drawings cannot be selected, moved or saved: they are drawn again each time it runs.</p>
@@ -433,6 +434,7 @@ if islast {
       <tr><td>Long, short</td><td><code>profitFill stopFill profitLine stopLine account risk riskUnit lot leverage sizeBy margin qtyDecimals compact alwaysStats</code></td></tr>
       <tr><td>Anchored VWAP</td><td><code>source bandMode=pct bands</code> (as <code>levels</code>, three at most)</td></tr>
       <tr><td>Volume profiles</td><td><code>rows rowsBy=ticks volume=total|delta valueArea profileOn values valuesColor profileWidth placement=right upColor downColor vaUpColor vaDownColor boxColor poc vah val devPoc devVa</code> (a line: <code>on,color,width,dash</code>, as <code>poc=1,#ff0000,2,solid</code>)</td></tr>
+      <tr><td>Rectangles</td><td><code>middle=1</code> a dashed line through the middle; <code>text</code> its words, at the top left; <code>fill fillOn extendLeft extendRight</code></td></tr>
       <tr><td>Arrows</td><td><code>atBar=1</code>: under the bar's low, or over its high</td></tr>
     </table>
     <p>A drawing's id takes <code>set_text set_color set_width</code> and <code>delete</code>; to move one, delete it and draw it again. Up to 50 drawings: past that, the oldest goes. Profiles and VWAPs read the bars each time the chart is drawn, so keep them few.</p>
