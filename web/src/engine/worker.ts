@@ -1779,6 +1779,10 @@ function handle(msg: ToWorker): void {
       schedule();
       break;
     }
+    case 'evict':
+      // Development only: the chart let go as the graphics budget lets one go, shown or not.
+      if (import.meta.env.DEV) evict(slot);
+      break;
     case 'loseGpu':
       // Development only: the GPU context taken as iOS takes it, and given back after `ms` (never when negative).
       if (import.meta.env.DEV) {

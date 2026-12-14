@@ -282,7 +282,15 @@ for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventL
  * which alone carries the menu; `barless`, the one not in use, the single
  * bottom bar being the other's. The one in use has its ticker in the accent.
  */
-export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingChart; lower?: boolean; barless?: boolean; paired?: boolean }) {
+type ChartPanelProps = { panel: ChartPanelState; training?: TrainingChart; lower?: boolean; barless?: boolean; paired?: boolean };
+
+/** A chart panel, mounted afresh if the engine lets its chart go while it is on screen (see engine/client's `lost`). */
+export function ChartPanel(props: ChartPanelProps) {
+  const [mount, setMount] = createSignal(1);
+  return <Show when={mount()} keyed>{(_mount) => <ChartPanelMount {...props} lost={() => setMount((n) => n + 1)} />}</Show>;
+}
+
+function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const id = props.panel.id;
   const market = () => marketOf(props.panel);
   const timeframe = () => timeframeOf(props.panel);
@@ -375,6 +383,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
 
   // The panel's canvases and engine slot outlive this mount: see holdChart.
   const chart = holdChart(id, {
+    lost: () => props.lost(),
     cursor: setCursor,
     legend: takeLegend,
     studies: setStudies,

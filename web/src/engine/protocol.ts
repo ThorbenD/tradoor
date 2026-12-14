@@ -396,6 +396,7 @@ export type ToWorker =
   | { t: 'demoLiquidations'; id: string; perMinute: number }
   /** Development only: the chart's GPU context lost as iOS loses it, and back after `ms` (never when negative). */
   | { t: 'loseGpu'; id: string; ms: number }
+  | { t: 'evict'; id: string }
   /** The ticker's perpetual on each exchange that lists it, for the liquidation feed. */
   | { t: 'liquidationMarkets'; id: string; markets: string[] }
   | { t: 'liquidated'; id: string; usd: number; long: boolean; venue: string }
