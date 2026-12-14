@@ -5,6 +5,7 @@
  */
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
+import { watchPixels } from '../lib/pixel-size';
 import { pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
@@ -794,11 +795,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         setStatus((s) => ({ ...s, loading: false, error: tlf('this browser cannot draw off the main thread ({0})', errorText(e)) }));
       }
     }
-    const observer = new ResizeObserver(() => {
-      const r = box.getBoundingClientRect();
-      send({ t: 'resize', id: sid, width: r.width, height: r.height, dpr: devicePixelRatio });
-    });
-    observer.observe(box);
+    // Sized in the screen's own pixels: a chart in a split layout or at 125% scaling is drawn 1:1, not stretched soft.
+    const unwatch = watchPixels(chart.gl, (r) => send({ t: 'resize', id: sid, width: r.width, height: r.height, dpr: r.dpr }));
     /**
      * With Smooth zoom (Settings, General), a mouse wheel's notch is glided out over
      * a few frames: each takes a share of what is left, so it eases out and adds up
@@ -883,7 +881,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     });
     setControllersChanged((n) => n + 1);
     onCleanup(() => {
-      observer.disconnect();
+      unwatch();
       box.removeEventListener('wheel', onWheel);
       cancelAnimationFrame(glide.frame);
       chartControllers.delete(id);

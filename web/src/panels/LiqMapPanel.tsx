@@ -17,6 +17,7 @@ import { formatDateTime } from '../lib/timezone';
 import { LIQMAP_SPANS, LIQMAP_WINDOWS, type LiqMapPanelState } from '../workspace/model';
 import { marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
+import { watchPixels } from '../lib/pixel-size';
 import { palette, stepDecimals } from './flow-canvas';
 import { tl, tlf } from '../lib/i18n';
 
@@ -97,14 +98,18 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   };
   // A width settles over a few frames as the layout does: the rows follow once it has.
   let settle: ReturnType<typeof setTimeout> | undefined;
-  const observer = new ResizeObserver(() => {
+  // In the screen's own pixels, so the bars and labels are drawn 1:1 at any scaling (see lib/pixel-size).
+  let shown = { width: 0, height: 0, dpr: 1 };
+  let unwatch = () => {};
+  const watch = (el: HTMLElement) => (unwatch = watchPixels(el, (s) => {
+    shown = s;
     clearTimeout(settle);
     settle = setTimeout(() => setRows(rowsFor(plotWidth())), 250);
     draw();
-  });
+  }));
   onCleanup(() => clearTimeout(settle));
   onCleanup(() => {
-    observer.disconnect();
+    unwatch();
     cancelAnimationFrame(frame);
   });
   createEffect(() => {
@@ -115,9 +120,7 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   });
 
   function paint() {
-    const width = host.clientWidth;
-    const height = host.clientHeight;
-    const dpr = devicePixelRatio || 1;
+    const { width, height, dpr } = shown;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
@@ -361,7 +364,7 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
         class="liqmap-plot"
         ref={(el) => {
           host = el;
-          observer.observe(el);
+          watch(el);
         }}
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}

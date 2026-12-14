@@ -254,6 +254,7 @@ impl ChartEngine {
         // Bold text is wider: the layout's character width is measured again either way.
         if ok && (key == "fontPx" || key == "fontBold") {
             self.text.bold = self.chart.theme().font_bold;
+            self.feed.bold = self.text.bold;
             let width = self.text.char_width(self.chart.theme().font_px);
             self.chart.set_char_width(width);
         }

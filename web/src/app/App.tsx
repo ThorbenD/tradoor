@@ -5,6 +5,7 @@
 import { Brand } from '../components/Brand';
 import { drawFavs, FavBar, favsOnChart } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { onCobaltNight } from '../lib/cobalt-night';
 import { lazy } from '../lib/lazy';
 import type { Command } from '../components/CommandPalette';
 import { lastPrice, onEngineFailure, send } from '../engine/client';
@@ -311,6 +312,14 @@ function applyTheme(): void {
   // The marks travel from here so the worker does not carry their artwork, and come a moment after the page.
   void loadMarks().then(({ MARK_ORDER, MARKS, markSpec }) => send({ t: 'marks', list: MARK_ORDER.map((id, index) => ({ index, box: MARKS[id].box, spec: markSpec(MARKS[id]) })) }));
   for (const t of CHART_THEME) createEffect(() => send({ t: 'theme', key: t.name, value: doc.theme[t.name] ?? t.value }));
+  // A workspace stored on Cobalt Night moves to Cobalt Dusk once, every desktop on it; the palette is fetched only then.
+  createEffect(() => {
+    if (!onCobaltNight(doc.theme) && !doc.desktops.some((d) => onCobaltNight(d.theme))) return;
+    void import('../lib/cobalt-dusk').then(({ fromCobaltNight }) => update((d) => {
+      d.theme = fromCobaltNight(d.theme);
+      for (const k of d.desktops) if (k.theme) k.theme = fromCobaltNight(k.theme);
+    }));
+  });
   // A study's up and down: the page's where either candle colour is lost on the chart (white on white), else the candles'.
   createEffect(() => {
     const chart = (name: string) => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)!.value;

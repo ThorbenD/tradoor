@@ -12,8 +12,9 @@
   --border: #232823;
   --grid: color-mix(in oklab, var(--surface), var(--text) 5%);
   --text: #dfe6e0;
-  --muted: color-mix(in oklab, var(--text) 55%, var(--surface));
-  --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
+  /* Nearer the text than they once were: a third of it read as a faint smear on an LCD's glowing black. */
+  --muted: color-mix(in oklab, var(--text) 70%, var(--surface));
+  --dim: color-mix(in oklab, var(--text) 50%, var(--surface));
   --bull: #aafd35;
   --bear: #ff4d5f;
   --warn: #ffc247;
@@ -715,7 +716,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 :root[data-chart-light] :is(.legend, .pane-tools), :root[data-chart-dark] :is(.legend, .pane-tools) {
   --surface: var(--chart-bg); --border: var(--chart-border);
   --surface-2: color-mix(in oklab, var(--surface), var(--text) 4%); --surface-3: color-mix(in oklab, var(--surface), var(--text) 8%);
-  --muted: color-mix(in oklab, var(--text) 55%, var(--surface)); --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
+  --muted: color-mix(in oklab, var(--text) 70%, var(--surface)); --dim: color-mix(in oklab, var(--text) 50%, var(--surface));
 }
 :root[data-chart-light] :is(.legend, .pane-tools) {
   --text: #131722;

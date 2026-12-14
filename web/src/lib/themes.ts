@@ -5,6 +5,8 @@
  * the chart to match, light or dark.
  */
 import { CHART_THEME, SCHEME, UI_THEME } from './theme';
+import { COBALT_DUSK } from './cobalt-dusk';
+import { NIGHT_KEPT } from './cobalt-night';
 
 export interface ThemePreset {
   id: string;
@@ -95,6 +97,14 @@ export const THEMES: readonly ThemePreset[] = [
       drawing: '#FFFFFF', drawingSelected: '#9EC1FF', ...CLASSIC_STUDIES,
       'ui.primary': '#4F86F7', 'ui.bg': '#000000', 'ui.surface': '#0A0A0A', 'ui.border': '#1F1F1F', 'ui.text': '#EDEDED', 'ui.bull': '#FFFFFF', 'ui.bear': '#4F86F7',
     },
+  },
+  {
+    id: 'cobalt-dusk',
+    name: 'Cobalt Dusk',
+    note: 'Slate, soft white and blue candles: easier on desktop screens',
+    // Cobalt Night for a backlit screen: pure white on pure black glows and smears there (an
+    // OLED phone switches its black off and shows none of it), so a slate ground and white held back.
+    colors: COBALT_DUSK,
   },
   {
     id: 'hyperliquid',
@@ -346,5 +356,6 @@ export function themeOf(theme: Record<string, string>): string | null {
 export function withTheme(theme: Record<string, string>, preset: ThemePreset): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(theme)) if (!THEME_KEYS.includes(k)) out[k] = v;
-  return { ...out, ...preset.colors };
+  // Night picked by hand is kept: the move of stored workspaces to Dusk (lib/cobalt-dusk) passes it by.
+  return { ...out, ...preset.colors, ...(preset.id === 'cobalt-night' ? { [NIGHT_KEPT]: '1' } : {}) };
 }

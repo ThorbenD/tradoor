@@ -5520,7 +5520,9 @@ mod tests {
     fn tpo_style_draws_each_session_as_a_profile_in_place_of_candles() {
         let mut c = chart();
         let t = Theme::default();
-        let candle = t.bull.with_alpha(t.candle_alpha);
+        // Wicks in a colour nothing else uses: solid candles share the bull colour with the profiles' own marks.
+        c.set_styles("price/wickUp=#123456,,;price/wickDown=#123456,,");
+        let candle = Color::hex(0x123456).with_alpha(t.candle_alpha);
         assert!(painted(c.render(1_800_000_000_000), candle) > 0, "candles first");
 
         c.set_tpo("1d");
