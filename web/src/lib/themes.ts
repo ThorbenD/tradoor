@@ -5,8 +5,8 @@
  * the chart to match, light or dark.
  */
 import { CHART_THEME, SCHEME, UI_THEME } from './theme';
-import { COBALT_DUSK } from './cobalt-dusk';
-import { NIGHT_KEPT } from './cobalt-night';
+import { BYBIT, COBALT_DUSK } from './black-moves';
+import { NIGHT_KEPT } from './old-black';
 
 export interface ThemePreset {
   id: string;
@@ -136,15 +136,7 @@ export const THEMES: readonly ThemePreset[] = [
     id: 'bybit',
     name: 'Bybit',
     note: "The exchange's app: black, green and red, a faint grid",
-    colors: {
-      background: '#000000', border: '#1E1E1E', text: '#9E9E9E', crosshair: '#6B6B6B', labelBackground: '#1E1E1E',
-      bull: '#06C167', bear: '#F63649', ribbonFast: '#06C167', ribbonSlow: '#F63649', ema200: '#8A63D2',
-      tpo: '#C78500', tpoOutside: '#3A3A3A', tpoPoc: '#EFEFEF',
-      drawing: '#F7A600', drawingSelected: '#FFCB66',
-      study0: '#E4AF27', study1: '#E05BB0', study2: '#8A63D2', study3: '#43AFC4', study4: '#E5534B', study5: '#7BC96F',
-      grid: '1', gridColor: '#1E1E1E',
-      'ui.primary': '#F7A600', 'ui.bg': '#000000', 'ui.surface': '#0B0B0D', 'ui.border': '#1E1E1E', 'ui.text': '#EAEAEA', 'ui.bull': '#06C167', 'ui.bear': '#F63649',
-    },
+    colors: BYBIT,
   },
   {
     id: 'trade-xyz',
@@ -356,6 +348,6 @@ export function themeOf(theme: Record<string, string>): string | null {
 export function withTheme(theme: Record<string, string>, preset: ThemePreset): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(theme)) if (!THEME_KEYS.includes(k)) out[k] = v;
-  // Night picked by hand is kept: the move of stored workspaces to Dusk (lib/cobalt-dusk) passes it by.
+  // Night picked by hand is kept: the move of stored workspaces to Dusk (lib/black-moves) passes it by.
   return { ...out, ...preset.colors, ...(preset.id === 'cobalt-night' ? { [NIGHT_KEPT]: '1' } : {}) };
 }
