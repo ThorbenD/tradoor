@@ -277,14 +277,34 @@ d = drawing(kind, x1, y1, x2, y2, ..., text, color, width, style, options)
   6: elliott5 elliotttri elliottwxyxz   7: headshoulders threedrives
   2 to 10: path brush
 - text, color, width, style (solid dashed dotted): left out, the tool's own.
-- options: "key=value;key=value", the tool's settings: extendLeft extendRight
-  fill fillOn textColor textSize priceLabels stats; a rect's middle=1 (its
-  dashed middle line; its text sits top left): one drawing("rect", ...,
-  text="Zone", options="middle=1") rather than a box, a line and a label;
-  fib/channel levels as
-  "levels=0,1|0.618,1,#ff9800|1,1" showPrices showLevels reverse; profile
-  rows valueArea placement=right volume=total|delta poc=1,#ff0000,2,solid;
-  long/short account risk lot leverage; avwap source bands.
+- options: "key=value;key=value", the tool's own settings; a flag is 1 or 0,
+  a colour #ff9800 or #ff980033. Every tool: color width dash fill fillOn.
+  trendline: extendLeft extendRight leftArrow rightArrow middle (a dot)
+    angle priceLabels stats; its text above its middle.
+  horizontal/cross/vertical: priceLabels labelRight; text at the left edge.
+  rect: middle=1 (dashed middle line) extendLeft extendRight; its text top
+    left. One drawing("rect", ..., text="Zone", options="middle=1") rather
+    than a box, a line and a label.
+  text: its words, "\n" a new line; textColor textSize textBg.
+  callout pricenote: textColor textSize textBg. signpost comment: textColor
+    textBg. markup markdown: atBar=1 (under the low, over the high).
+  fib fibext: levels="0,1|0.618,1,#ff9800|1,1" (value,on,color,dash)
+    levelLabels=0 showPrices=0 showLevels=0 levelsAs=percent reverse=1
+    logLevels=1 labelH/textH=left|center|right labelV/textV=top|middle|bottom
+    trendOn trendWidth trendDash; its text shows (textOn=0 hides it).
+  channel: levels as a fib's, fillOn=0. measure: axis=p price only, axis=t
+    time only.
+  long short: points entry, stop, target; sizeBy=risk (account risk
+    riskUnit=%|cash) or sizeBy=margin (margin leverage); lot qtyDecimals
+    compact alwaysStats profitFill stopFill profitLine stopLine;
+    legs="t,64000,50|a,60500,25" (t take profit, c cut loss, a add; price;
+    percent of the entry's size).
+  avwap: source 0 hlc3 1 open 2 high 3 low 4 close 5 hl2 6 ohlc4 7 hlcc4;
+    bands as levels (3 at most), bandMode=pct for percents.
+  vprofile avprofile: rows rowsBy=ticks volume=total|delta valueArea (%)
+    profileOn=0 profileWidth (%) placement=right values valuesColor upColor
+    downColor vaUpColor vaDownColor boxColor scaleLabels; poc vah val devPoc
+    devVa each "on,color,width,dash": poc=1,#ff0000,2,solid.
 - its id takes set_text set_color set_width delete; to move one, delete and
   draw it again. 50 at most.
 - Pine has no twin: convert line.new/box.new to line/box, not to drawing.

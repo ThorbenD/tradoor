@@ -428,15 +428,28 @@ if islast {
     </table>
     <p><code>text</code> is its words (a text, callout, note or comment's; a line's label). <code>color</code>, <code>width</code> and <code>style</code> (<code>solid dashed dotted</code>) are as a line's; left out, the tool's own. <code>options</code> sets anything else the tool's settings have, as <code>key=value</code> pairs joined by <code>;</code>:</p>
     <table>
-      <tr><th>For</th><th>Keys</th></tr>
-      <tr><td>Any</td><td><code>color width dash fill fillOn extendLeft extendRight leftArrow rightArrow textColor textSize textBg middle priceLabels labelRight stats angle</code></td></tr>
-      <tr><td>Fibs, channels</td><td><code>levels</code> (<code>value,on,color,dash</code> joined by <code>|</code>: <code>levels=0,1|0.618,1,#ff9800|1,1</code>) <code>levelLabels showPrices showLevels levelsAs=percent reverse labelH labelV trendOn trendWidth trendDash logLevels</code></td></tr>
-      <tr><td>Long, short</td><td><code>profitFill stopFill profitLine stopLine account risk riskUnit lot leverage sizeBy margin qtyDecimals compact alwaysStats</code></td></tr>
-      <tr><td>Anchored VWAP</td><td><code>source bandMode=pct bands</code> (as <code>levels</code>, three at most)</td></tr>
-      <tr><td>Volume profiles</td><td><code>rows rowsBy=ticks volume=total|delta valueArea profileOn values valuesColor profileWidth placement=right upColor downColor vaUpColor vaDownColor boxColor poc vah val devPoc devVa</code> (a line: <code>on,color,width,dash</code>, as <code>poc=1,#ff0000,2,solid</code>)</td></tr>
-      <tr><td>Rectangles</td><td><code>middle=1</code> a dashed line through the middle; <code>text</code> its words, at the top left; <code>fill fillOn extendLeft extendRight</code></td></tr>
-      <tr><td>Arrows</td><td><code>atBar=1</code>: under the bar's low, or over its high</td></tr>
+      <tr><th>Tool</th><th>Its <code>text</code></th><th>Its options</th></tr>
+      <tr><td>Every tool</td><td></td><td><code>color width dash</code> (<code>solid dashed dotted</code>) <code>fill</code> a colour, <code>fillOn=1</code> to fill it where the tool fills</td></tr>
+      <tr><td><code>trendline</code></td><td>above its middle</td><td><code>extendLeft=1 extendRight=1 leftArrow=1 rightArrow=1</code>; <code>middle=1</code> a dot at its middle; <code>angle=1</code> its angle; <code>priceLabels=1</code> each end's price; <code>stats=1</code> the change, percent and bars</td></tr>
+      <tr><td><code>horizontal cross vertical</code></td><td>at the plot's left edge, at its price; a horizontal's at the right with <code>labelRight=1</code></td><td><code>priceLabels=1</code> its price, by the price axis; <code>labelRight=1</code></td></tr>
+      <tr><td><code>ray</code></td><td>by its point</td><td><code>priceLabels=1</code> its price</td></tr>
+      <tr><td><code>rect</code></td><td>at the top left</td><td><code>middle=1</code> a dashed line through the middle; <code>extendLeft=1 extendRight=1</code></td></tr>
+      <tr><td><code>text</code></td><td>its words; <code>\n</code> starts a new line</td><td><code>textColor textSize</code> (6 to 40) <code>textBg</code> a colour behind it</td></tr>
+      <tr><td><code>callout pricenote</code></td><td>at the second point</td><td><code>textColor textSize textBg</code></td></tr>
+      <tr><td><code>signpost comment</code></td><td>in its bubble</td><td><code>textColor textBg</code></td></tr>
+      <tr><td><code>markup markdown flag pin</code></td><td>beside it</td><td><code>atBar=1</code>: an arrow under the bar's low, or over its high</td></tr>
+      <tr><td><code>pricelabel</code></td><td>none: it shows its price</td><td></td></tr>
+      <tr><td><code>circle</code></td><td>on it</td><td></td></tr>
+      <tr><td><code>fib fibext</code></td><td>in the middle of its levels; <code>textH textV</code> place it, <code>textOn=0</code> hides it</td><td><code>levels</code> (<code>value,on,color,dash</code> joined by <code>|</code>: <code>levels=0,1|0.618,1,#ff9800|1,1</code>) <code>levelLabels=0 showPrices=0 showLevels=0</code> to hide its labels, prices or ratios; <code>levelsAs=percent reverse=1 logLevels=1</code>; <code>labelH labelV textH</code> (<code>left center right</code>) <code>textV</code> (<code>top middle bottom</code>); <code>trendOn=1 trendWidth trendDash</code> the line between its points</td></tr>
+      <tr><td><code>channel</code></td><td>along it</td><td><code>levels</code> as a fib's (0 and 1 its lines, 0.5 its middle) <code>fillOn=0</code></td></tr>
+      <tr><td><code>regression flat disjoint pitchfork schiff mschiff fibfan gannbox gannfan</code></td><td>along it</td><td><code>fillOn=0</code> to leave it unfilled</td></tr>
+      <tr><td><code>disk ellipse triangle rotrect arc curve dcurve</code></td><td>in its middle</td><td><code>fillOn=0</code> to leave it open</td></tr>
+      <tr><td><code>measure</code></td><td></td><td><code>axis=p</code> its price change alone, <code>axis=t</code> its time alone; left out, both</td></tr>
+      <tr><td><code>long short</code></td><td></td><td>Points: entry, stop, target, each an x and a price. <code>sizeBy=risk</code> (<code>account risk riskUnit=%</code> or <code>riskUnit=cash</code>) or <code>sizeBy=margin</code> (<code>margin leverage</code>); <code>lot qtyDecimals</code>; <code>compact=1 alwaysStats=1</code>; <code>profitFill stopFill profitLine stopLine</code> colours; <code>legs</code> partial exits and adds as <code>kind,price,percent</code> joined by <code>|</code>, the kind <code>t</code> take profit, <code>c</code> cut loss or <code>a</code> add, the percent of the entry's size: <code>legs=t,64000,50|a,60500,25</code></td></tr>
+      <tr><td><code>avwap</code></td><td></td><td><code>source</code> 0 (H+L+C)/3, 1 open, 2 high, 3 low, 4 close, 5 (H+L)/2, 6 (O+H+L+C)/4, 7 (H+L+C+C)/4; <code>bands</code> as <code>levels</code>, three at most, standard deviations or with <code>bandMode=pct</code> percents</td></tr>
+      <tr><td><code>vprofile avprofile</code></td><td></td><td><code>rows</code> (or ticks a row with <code>rowsBy=ticks</code>) <code>volume=total</code> or <code>volume=delta</code> (left out, up and down) <code>valueArea</code> (a percent) <code>profileOn=0</code> to hide its bars <code>profileWidth</code> (a percent) <code>placement=right values=1 valuesColor upColor downColor vaUpColor vaDownColor boxColor scaleLabels=1</code>; lines <code>poc vah val devPoc devVa</code> each as <code>on,color,width,dash</code>: <code>poc=1,#ff0000,2,solid</code></td></tr>
     </table>
+    <p>A flag is <code>1</code> or <code>0</code>; a colour as in a script, <code>#ff9800</code> or with its opacity <code>#ff980033</code>. A key the tool does not have, or a value it cannot read, is passed over.</p>
     <p>A drawing's id takes <code>set_text set_color set_width</code> and <code>delete</code>; to move one, delete it and draw it again. Up to 50 drawings: past that, the oldest goes. Profiles and VWAPs read the bars each time the chart is drawn, so keep them few.</p>
 
     <h2 id="table">The table</h2>
