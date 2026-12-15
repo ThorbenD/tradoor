@@ -207,6 +207,8 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         "discord": state.discord.is_some(),
         // Local mode: the server's own account, and whether other devices need its password.
         "local": state.local.as_ref().map(|l| json!({ "password": l.has_password() })),
+        // The order system is the admin's alone for now: the page shows it only then.
+        "trader": account.is_some() && crate::presence::is_admin(&state, username.as_deref(), via.as_deref()),
         "account": account.map(|r| json!({
             "name": r.get::<_, Option<String>>(1),
             "since": r.get::<_, i64>(2),

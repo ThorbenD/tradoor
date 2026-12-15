@@ -147,9 +147,13 @@ mod tests {
 /// `POST /api/notify/me`: `{text}`, a message the page itself raises (the order
 /// system's liquidation protection), to the places this browser turned on. Only
 /// its own: the owner header names who is told. Plain text, 500 characters at
-/// most, inside the same budget as every other alert.
+/// most, inside the same budget as every other alert. The admin's alone, as the
+/// order system is for now.
 pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
+    if !crate::presence::admin_session(&state, &headers).await {
+        return Err(ApiError::forbidden("the order system is not open to this account"));
+    }
     let text: String = body["text"].as_str().unwrap_or_default().trim().chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
     if text.is_empty() {
         return Err(ApiError::bad_request("text is the message to send"));

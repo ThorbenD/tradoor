@@ -24,6 +24,7 @@ import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, typ
 import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
 import { playSound, SOUND_NAMES } from '../lib/sounds';
 import { pointerDrag } from '../lib/drag';
+import { tradingOpen } from '../trade/present';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -1447,8 +1448,6 @@ const section = settingsSection;
 const setSection = setSettingsSection;
 /** The trading accounts, loaded with the order system the first time they are opened. */
 const TradingSettings = lazy(() => import('../trade/TradingSettings'));
-/** Trading accounts are for those signed in with Telegram; a local build, with no bot to sign in through, opens them as is. */
-const tradingOpen = () => import.meta.env.DEV || !!session();
 
 /** Where the dialog was dragged to, from its place: kept while the page is open, so it opens there again. */
 const [moved, setMoved] = createSignal({ x: 0, y: 0 });
@@ -1517,7 +1516,7 @@ export function Settings(props: { onClose(): void }) {
               <SoundsSection />
             </Show>
             <Show when={section() === 'trading'}>
-              <Show when={tradingOpen()} fallback={<p class="dim">{tl('Sign in (Account, above) to add trading accounts.')}</p>}>
+              <Show when={tradingOpen()} fallback={<p class="dim">{tl('Trading is not open yet.')}</p>}>
                 <TradingSettings />
               </Show>
             </Show>

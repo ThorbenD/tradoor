@@ -325,12 +325,23 @@ pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })))
 }
 
-/// The admin account's username: the only account the status page answers.
-const ADMIN_USERNAME: &str = "rsalianto";
+/// The admin account's username: the only account the status page answers,
+/// and for now the only one the order system opens for.
+pub const ADMIN_USERNAME: &str = "rsalianto";
+
+/// Whether an account signed in through `via` with `username` is the admin's:
+/// a Telegram session of that username. Local mode's one account always is.
+pub fn is_admin(state: &AppState, username: Option<&str>, via: Option<&str>) -> bool {
+    admin_by(state.local.is_some(), username, via)
+}
+
+fn admin_by(local: bool, username: Option<&str>, via: Option<&str>) -> bool {
+    local || (via == Some("telegram") && username.is_some_and(|u| u.eq_ignore_ascii_case(ADMIN_USERNAME)))
+}
 
 /// Whether this request comes from a live Telegram session of the admin
 /// account. No session, or one that has ended, is answered without the database.
-async fn admin_session(state: &AppState, headers: &HeaderMap) -> bool {
+pub async fn admin_session(state: &AppState, headers: &HeaderMap) -> bool {
     if state.local.is_some() {
         return true;
     }
@@ -534,6 +545,16 @@ fn load() -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_is_the_telegram_session_of_its_username() {
+        assert!(admin_by(false, Some("rsalianto"), Some("telegram")));
+        assert!(admin_by(false, Some("RSalianto"), Some("telegram")), "usernames are matched without case");
+        assert!(!admin_by(false, Some("rsalianto"), Some("discord")), "another way in is not enough");
+        assert!(!admin_by(false, Some("rsalianto_"), Some("telegram")));
+        assert!(!admin_by(false, None, Some("telegram")));
+        assert!(admin_by(true, None, None), "local mode's one account");
+    }
 
     fn presence(key: Option<&str>) -> Presence {
         Presence::new(key.map(str::to_string))

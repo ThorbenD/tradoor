@@ -10,6 +10,7 @@ import { PanelView, panelTitle } from './Layout';
 import { addPanel, bareChart, newPanel, PANEL_TITLE, PANEL_TYPES, tabsOf, type ChartPanelState, type Panel, type PanelType } from './model';
 import { activeDesktop, doc, focusedPanelId, focusPanel, marketOf, setPanelLink, setSync, targetChart, timeframeOf, update } from './store';
 import { SYNCS } from '../components/LayoutPicker';
+import { mayAdd } from '../trade/present';
 
 /**
  * A phone shows one chart and nothing else. The panels a wide screen keeps
@@ -183,7 +184,7 @@ export function MobileShell() {
         <nav class="mdrawer">
           {/* Charts have their own section below: `tpo` is one of them, and
               asking for it here would make a new one every time. */}
-          <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
+          <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo' && mayAdd(t))}>
             {(type) => (
               <button onClick={() => show(type)}>
                 <span class="grow">{tl(PANEL_TITLE[type])}</span>

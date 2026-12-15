@@ -55,6 +55,7 @@ import {
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf, tlx } from '../lib/i18n';
+import { mayAdd, tradingOpen } from '../trade/present';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
 const TradeTop = lazy(() => import('../trade/TradeTop'));
@@ -122,7 +123,7 @@ function commands(): Command[] {
     ['right', 'split right'],
     ['bottom', 'split down'],
   ];
-  for (const type of PANEL_TYPES) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
+  for (const type of PANEL_TYPES.filter(mayAdd)) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
   if (focus) {
     list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
     for (const color of LINK_COLORS) list.push({ group: 'Link', label: tlf('Link this panel to {0}', tlx('color', color)), run: () => setPanelLink(focus.id, color) });
@@ -671,7 +672,7 @@ export function App() {
             <LayoutPicker onClose={() => setTopMenu(null)} />
           </Show>
         </span>
-        <Show when={Object.values(doc.panels).some((p) => p.type === 'trade')}>
+        <Show when={tradingOpen() && Object.values(doc.panels).some((p) => p.type === 'trade')}>
           <TradeTop />
         </Show>
         <Health />

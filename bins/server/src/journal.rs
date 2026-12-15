@@ -894,6 +894,10 @@ const MAX_SYNC: usize = 2_000;
 /// are the reader's, and left as they are.
 pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
+    // The order system is the admin's alone for now; trades synced before stay deletable (`delete_synced`).
+    if !crate::presence::admin_session(&state, &headers).await {
+        return Err(ApiError::forbidden("the order system is not open to this account"));
+    }
     let list = body.get("trades").and_then(Value::as_array).ok_or_else(|| ApiError::bad_request("trades must be a list"))?;
     if list.len() > MAX_SYNC {
         return Err(ApiError::bad_request(format!("at most {MAX_SYNC} trades a call")));

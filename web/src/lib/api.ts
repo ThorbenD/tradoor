@@ -616,6 +616,8 @@ export interface AccountStatus {
   discord?: boolean;
   /** Local mode: the server's own account, and whether other devices sign in with its password. */
   local?: { password: boolean } | null;
+  /** Whether the order system is open to this account: for now the admin's alone. */
+  trader?: boolean;
   /** The account and how many browsers are signed in to it. */
   account: {
     name: string | null;
