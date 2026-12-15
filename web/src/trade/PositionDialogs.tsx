@@ -11,11 +11,11 @@ import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, flatten, order } from './client';
 import { coins, pct, price, usd } from './format';
 import { exitPnl } from './liq';
-import { isExit, type AccountRef, type OpenOrder, type Position } from './protocol';
+import { isExit, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
 
 /** A closing order's fee, as a fraction of what it closes: Hyperliquid's base tier, taker or maker; Lighter's standard accounts pay none. */
-const feeOf = (a: AccountRef, maker = false) => (a.venue === 'hyperliquid' ? (maker ? 0.00015 : 0.00045) : 0);
+const feeOf = (a: AccountRef, maker = false) => VENUE_INFO[a.venue].fee[maker ? 'maker' : 'taker'];
 
 /** A number typed, or 0. */
 const n = (s: string) => (Number.isFinite(Number(s)) ? Number(s) : 0);

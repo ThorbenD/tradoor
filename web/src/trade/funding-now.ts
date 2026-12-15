@@ -33,6 +33,12 @@ export async function fundingRate(venue: Venue, network: Network, coin: string):
       const [meta, ctxs] = (await res.json()) as [{ universe: { name: string }[] }, { funding?: string }[]];
       const i = meta.universe.findIndex((u) => u.name === coin);
       rate = i >= 0 && ctxs[i]?.funding !== undefined ? Number(ctxs[i]!.funding) : null;
+    } else if (venue === 'bitget') {
+      // The demo keeps the real exchange's rates. Bitget's is per funding interval (1, 4 or 8 hours): an hour is its share.
+      const q = `category=USDT-FUTURES&symbol=${coin}USDT`;
+      const [t, i] = await Promise.all([fetch(`https://api.bitget.com/api/v3/market/tickers?${q}`), fetch(`https://api.bitget.com/api/v3/market/instruments?${q}`)].map((p) => p.then((r) => r.json() as Promise<{ data?: Record<string, string>[] }>)));
+      const r = t?.data?.[0]?.fundingRate;
+      rate = r !== undefined && r !== '' ? Number(r) / (Number(i?.data?.[0]?.fundInterval) || 8) : null;
     } else {
       // Lighter lists its rate beside other exchanges', each as eight hours' worth: an hour is an eighth.
       const res = await fetch(`${LIGHTER[network]}/api/v1/funding-rates`);

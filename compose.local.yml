@@ -11,7 +11,11 @@
 name: tradoor-local
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      # tradoor's Bitget broker code: the same in every build.
+      VITE_BITGET_API_CODE: b59zu
   image: tradoor-local:latest
   restart: unless-stopped
   depends_on:

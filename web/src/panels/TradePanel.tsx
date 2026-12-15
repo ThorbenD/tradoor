@@ -32,7 +32,7 @@ import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
-import { VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { netName, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
 import { doc, focusPanel, marketOf, setPanelMarket, update } from '../workspace/store';
@@ -95,7 +95,7 @@ const manageAccounts = (signIn = false, add = false) => {
 function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: string): void }) {
   const [open, setOpen] = createSignal(false);
   useDismiss(open, () => setOpen(false));
-  const venues = () => (['hyperliquid', 'lighter'] as const).filter((v) => trade.accounts().some((a) => a.venue === v));
+  const venues = () => VENUE_LIST.filter((v) => trade.accounts().some((a) => a.venue === v));
   return (
     <span class="om-switch">
       <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={open()} data-tip="Which account this ticket trades with" onPointerDown={(e) => e.stopPropagation()} onClick={() => setOpen(!open())}>
@@ -105,7 +105,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
               <ExchangeLogo exchange={EXCHANGES[a().venue]} size={15} />
               <span class="om-switch-name">{a().label}</span>
               <Show when={a().network === 'testnet'}>
-                <span class="om-testnet">Testnet</span>
+                <span class="om-testnet">{netName(a().venue, a().network)}</span>
               </Show>
             </>
           )}
@@ -151,7 +151,7 @@ export function AccountPicker(props: { value: string; onPick: (id: string) => vo
         {(a) => (
           <option value={a.id}>
             {a.label} · {VENUE_NAME[a.venue]}
-            {a.network === 'testnet' ? ` ${tl('testnet')}` : ''}
+            {a.network === 'testnet' ? ` ${tl(netName(a.venue, a.network).toLowerCase())}` : ''}
             {a.mode === 'watch' ? ` ${tl('· watch')}` : ''}
           </option>
         )}
@@ -169,7 +169,7 @@ function AccountLine(props: { account: AccountRef }) {
       <span class={`om-dot ${link()}`} data-tip={tlf('The line to {0}: {1}', VENUE_NAME[a().venue], tl(link()))} />
       <span>{VENUE_NAME[a().venue]}</span>
       <Show when={a().network === 'testnet'}>
-        <span class="om-testnet">Testnet</span>
+        <span class="om-testnet">{netName(a().venue, a().network)}</span>
       </Show>
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
         {(ms) => (

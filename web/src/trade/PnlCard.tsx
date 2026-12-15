@@ -7,7 +7,7 @@
 import { createEffect, createSignal, onMount } from 'solid-js';
 import { toast } from '../lib/toasts';
 import { price } from './format';
-import { VENUE_NAME, type AccountRef, type Position } from './protocol';
+import { netName, VENUE_NAME, type AccountRef, type Position } from './protocol';
 import { tl } from '../lib/i18n';
 
 const W = 1200;
@@ -52,7 +52,7 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   ctx.fillStyle = muted;
   ctx.font = `400 20px ${font}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`${VENUE_NAME[a.venue]}${a.network === 'testnet' ? ' testnet' : ''}`, W - 64, 92);
+  ctx.fillText(`${VENUE_NAME[a.venue]}${a.network === 'testnet' ? ` ${netName(a.venue, a.network).toLowerCase()}` : ''}`, W - 64, 92);
   ctx.textAlign = 'left';
   // The coin, the side, the leverage.
   ctx.fillStyle = text;

@@ -3,16 +3,44 @@
  * trading keys, one socket per exchange and network, and every account as the
  * exchange reports it; the page asks for orders and draws what it reports.
  *
- * Accounts are as many as one likes, on Hyperliquid or Lighter, each with its
- * own key, or none when it is only watched. They are named by an id of
- * tradoor's own, never by their key.
+ * Accounts are as many as one likes, on any venue below, each with its own
+ * key, or none when it is only watched. They are named by an id of tradoor's
+ * own, never by their key.
  */
-export type Venue = 'hyperliquid' | 'lighter';
+export type Venue = 'hyperliquid' | 'lighter' | 'bitget';
 export type Network = 'mainnet' | 'testnet';
 export type Mode = 'trade' | 'watch';
 export type Tif = 'Gtc' | 'Alo' | 'Ioc';
 
-export const VENUE_NAME: Record<Venue, string> = { hyperliquid: 'Hyperliquid', lighter: 'Lighter' };
+/**
+ * What the page knows of each venue: its name, the chart market it trades,
+ * the networks open to it, what its test network is called, and how an
+ * account is added (a wallet that signs, or an API key pasted). A venue added
+ * to tradoor is a line here and a module in `venues/`.
+ */
+export interface VenueInfo {
+  name: string;
+  /** The charts' venue whose markets it trades: `bitget-perp`. */
+  chart: string;
+  networks: readonly Network[];
+  /** Its test network in words: Testnet, Demo. */
+  test: string;
+  connect: 'wallet' | 'apiKey';
+  /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
+  fee: { maker: number; taker: number };
+}
+
+export const VENUE_INFO: Record<Venue, VenueInfo> = {
+  hyperliquid: { name: 'Hyperliquid', chart: 'hyperliquid-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0.00015, taker: 0.00045 } },
+  // Lighter's standard accounts pay none.
+  lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
+  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['testnet', 'mainnet'], test: 'Demo', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0006 } },
+};
+
+export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
+export const VENUE_NAME = Object.fromEntries(VENUE_LIST.map((v) => [v, VENUE_INFO[v].name])) as Record<Venue, string>;
+/** A network in words for a venue: Testnet, Demo, or nothing for the real one. */
+export const netName = (venue: Venue, network: Network): string => (network === 'testnet' ? VENUE_INFO[venue].test : '');
 
 /** An account as tradoor keeps it: everything but its key. */
 export interface AccountRef {
@@ -24,7 +52,7 @@ export interface AccountRef {
   /** What the person calls it. */
   label: string;
   mode: Mode;
-  /** Hyperliquid: the trading key's address. Lighter: the API key's public key. */
+  /** Hyperliquid: the trading key's address. Lighter: the API key's public key. Bitget: the API key (not its secret). */
   agent: string | null;
   /** Lighter: the account's index, and the index the API key sits at. */
   accountIndex?: number;
@@ -283,6 +311,8 @@ export type ToWorker =
   | { t: 'newAgent'; id: number; network: Network; owner: string; validUntil: number }
   | { t: 'approveAgent'; id: number; network: Network; owner: string; label: string; agent: string; action: unknown; nonce: number; signature: { r: string; s: string; v: number } }
   | { t: 'importKey'; id: number; venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }
+  /** An exchange's own API key, its secret and passphrase: kept once the exchange takes a login signed with it. */
+  | { t: 'apiKey'; id: number; venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }
   | { t: 'lighterKey'; id: number; network: Network; owner: string; accountIndex: number; apiKeyIndex: number }
   | { t: 'lighterRegister'; id: number; network: Network; owner: string; label: string; accountIndex: number; apiKeyIndex: number; l1Sig: string }
   | { t: 'rename'; account: string; label: string }

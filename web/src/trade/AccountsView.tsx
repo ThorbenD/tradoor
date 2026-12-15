@@ -6,12 +6,12 @@
  * without an order, and a way to remove every key at once.
  */
 import { createSignal, For, type JSX, Show } from 'solid-js';
-import { addWatch, clearPassphrase, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, NETWORKS, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
+import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, NETWORKS, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
 import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { API } from './hyperliquid';
-import { VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
+import { netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
 import { LIGHTER, TRADOOR_KEY_INDEX } from './venues/lighter';
 import { tl, tlf } from '../lib/i18n';
 
@@ -58,7 +58,7 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
         <input class="om-input" value={a().label} maxlength="40" onKeyDown={(e) => e.key === 'Enter' && (rename(a().id, e.currentTarget.value), setEditing(false))} onBlur={(e) => (rename(a().id, e.currentTarget.value), setEditing(false))} ref={(el) => setTimeout(() => el.focus())} />
       </Show>
       <span class="dim">
-        {VENUE_NAME[a().venue]} {a().network === 'testnet' ? <span class="om-testnet">Testnet</span> : ''} <span class="num">{short(a().owner)}</span>
+        {VENUE_NAME[a().venue]} {a().network === 'testnet' ? <span class="om-testnet">{netName(a().venue, a().network)}</span> : <span class="om-live">{tl('Live')}</span>} <span class="num">{short(a().owner)}</span>
         {a().accountIndex ? <span class="num"> #{a().accountIndex}</span> : ''}
       </span>
       <span class="dim">{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : expires() ? tlf('key until {0}', expires()) : tl('key')}</span>
@@ -121,10 +121,12 @@ export function AddAccount(props: { venue?: Venue } = {}) {
           {tl('Add an account')} <span class="om-testnet">Testnet</span>
         </h3>
       </Show>
-      <p class="om-testnote">{tl('Testnet only for now: test money, nothing real. As many accounts as you like, each with its own key.')}</p>
+      <Show when={VENUE_INFO[venue()].connect === 'wallet'}>
+        <p class="om-testnote">{tl('Testnet only for now: test money, nothing real. As many accounts as you like, each with its own key.')}</p>
+      </Show>
       <Show when={!props.venue}>
         <div class="om-seg" role="radiogroup" aria-label={tl('Exchange')}>
-          <For each={['hyperliquid', 'lighter'] as Venue[]}>
+          <For each={VENUE_LIST}>
             {(v) => (
               <button classList={{ on: venue() === v }} onClick={() => setVenue(v)}>
                 {VENUE_NAME[v]}
@@ -133,6 +135,7 @@ export function AddAccount(props: { venue?: Venue } = {}) {
           </For>
         </div>
       </Show>
+      <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} />}>
       <label class="om-field">
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
@@ -229,7 +232,87 @@ export function AddAccount(props: { venue?: Venue } = {}) {
       <Show when={done()}>
         <p class="dim om-note">✓ {done()}</p>
       </Show>
+      </Show>
     </section>
+  );
+}
+
+/** Where each API-key exchange makes its keys, and what the key must be allowed. */
+const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
+  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with trading on and withdrawals off. A demo key is made in Bitget\'s demo mode.' },
+};
+
+/** An account added with an exchange's own API key, its secret and passphrase. */
+function ApiKeyAccount(props: { venue: Venue }) {
+  const info = () => VENUE_INFO[props.venue];
+  const [network, setNetwork] = createSignal<Network>(info().networks[0] ?? 'testnet');
+  const [label, setLabel] = createSignal('');
+  const [apiKey, setApiKey] = createSignal('');
+  const [secret, setSecret] = createSignal('');
+  const [passphrase, setPassphrase] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const [done, setDone] = createSignal('');
+  const name = () => label().trim() || `${info().name} ${trade.accounts().filter((a) => a.venue === props.venue).length + 1}`;
+  const page = () => KEY_PAGE[props.venue];
+  const connect = async () => {
+    setBusy(true);
+    setError('');
+    setDone('');
+    const no = await connectApiKey({ venue: props.venue, network: network(), label: name(), apiKey: apiKey(), secret: secret(), passphrase: passphrase() });
+    setBusy(false);
+    if (no) return setError(no);
+    setDone('Key connected');
+    setSecret('');
+    setPassphrase('');
+    setApiKey('');
+    setLabel('');
+  };
+  return (
+    <>
+      <Show when={info().networks.length > 1}>
+        <div class="om-seg" role="radiogroup" aria-label={tl('Network')}>
+          <For each={info().networks}>
+            {(n) => (
+              <button classList={{ on: network() === n }} onClick={() => setNetwork(n)}>
+                {n === 'testnet' ? tl(info().test) : tl('Live')}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <p class="om-testnote">{network() === 'testnet' ? tlf('{0}: test money, nothing real.', tl(info().test)) : tl('Live: real money and real orders.')}</p>
+      <label class="om-field">
+        <span>{tl('Name')}</span>
+        <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
+      </label>
+      <Show when={page()}>
+        {(p) => (
+          <p class="dim om-note">
+            {rich(
+              'From {0}: {1}',
+              <a href={p().url} target="_blank" rel="noopener">
+                {tlf("{0}'s API page", info().name)}
+              </a>,
+              tl(p().needs),
+            )}
+          </p>
+        )}
+      </Show>
+      <input class="om-input num" autocomplete="off" placeholder={tl('API key')} value={apiKey()} onInput={(e) => setApiKey(e.currentTarget.value)} />
+      <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Secret key')} value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
+      <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Passphrase')} value={passphrase()} onInput={(e) => setPassphrase(e.currentTarget.value)} />
+      <button class="om-primary" disabled={busy() || !apiKey().trim() || !secret().trim() || !passphrase()} onClick={() => void connect()}>
+        {busy() ? tl('Checking the key…') : tl('Connect the key')}
+      </button>
+      <p class="dim om-note">{tl('The key is kept in this browser, sealed, and never sent to tradoor. tradoor places, changes and cancels orders with it, and has no way to move funds.')}</p>
+      <Show when={error()}>
+        <p class="warn om-note">▲ {error()}</p>
+      </Show>
+      <Show when={done()}>
+        <p class="dim om-note">✓ {done()}</p>
+      </Show>
+    </>
   );
 }
 

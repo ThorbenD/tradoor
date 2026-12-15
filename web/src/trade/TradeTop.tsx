@@ -13,7 +13,7 @@ import { toast } from '../lib/toasts';
 import { tl, tlf } from '../lib/i18n';
 import { doc } from '../workspace/store';
 import { chartPrefs, closePrefs, flatten, setChartPrefs, start, trade } from './client';
-import { VENUE_NAME } from './protocol';
+import { netName, VENUE_NAME } from './protocol';
 import './trade.css';
 
 export default function TradeTop() {
@@ -62,7 +62,7 @@ export default function TradeTop() {
                 {(a) => (
                   <button classList={{ cur: account()?.id === a.id }} onClick={() => setChosen(a.id)}>
                     <span class="grow">
-                      {a.label} <span class="dim">· {VENUE_NAME[a.venue]}{a.network === 'testnet' ? ' testnet' : ''}</span>
+                      {a.label} <span class="dim">· {VENUE_NAME[a.venue]}{a.network === 'testnet' ? ` ${netName(a.venue, a.network).toLowerCase()}` : ''}</span>
                     </span>
                     <span class="dim num">{tlf('{0} pos · {1} orders', held(a.id), orders(a.id))}</span>
                   </button>

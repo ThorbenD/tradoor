@@ -13,7 +13,7 @@ import lighterUrl from '../wasm/lighter/lighter.wasm?url';
 import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
-import { DEFAULT_GUARDS, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
+import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 const COUNT_KEY = 'tradeAccounts';
@@ -147,12 +147,12 @@ function ask<T = unknown>(make: (id: number) => ToWorker): Promise<{ error: stri
 }
 const err = async (p: Promise<{ error: string | null }>) => (await p).error;
 
-/** The networks one may trade on: testnet alone until the order system has been tried in full. */
+/** The networks one may trade on, for the wallet venues: testnet alone until the order system has been tried in full. Each venue's own are in `VENUE_INFO`. */
 export const NETWORKS: readonly Network[] = ['testnet'];
 
 /** Settings asked to open on adding an account (a Trade panel's account menu), not on the list. */
 export const [addAccountAsked, askAddAccount] = createSignal(false);
-const allowed = (n: Network) => NETWORKS.includes(n);
+const allowed = (n: Network, venue?: Venue) => (venue ? VENUE_INFO[venue].networks : NETWORKS).includes(n);
 const TESTNET_ONLY = 'Testnet only for now';
 
 /** How long a Hyperliquid trading key is approved for, in days. */
@@ -193,6 +193,10 @@ export async function connectLighter(network: Network, label: string, apiKeyInde
     return walletError(e);
   }
 }
+
+/** An exchange's own API key, pasted with its secret and passphrase (Bitget). */
+export const connectApiKey = (o: { venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }) =>
+  allowed(o.network, o.venue) ? err(ask((id) => ({ t: 'apiKey', id, ...o }))) : Promise.resolve(`${VENUE_INFO[o.venue].name}: not open on this network yet`);
 
 export const importKey = (o: { venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }) =>
   allowed(o.network) ? err(ask((id) => ({ t: 'importKey', id, ...o, owner: o.owner.trim().toLowerCase() }))) : Promise.resolve(TESTNET_ONLY);

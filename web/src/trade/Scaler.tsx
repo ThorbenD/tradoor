@@ -24,7 +24,7 @@ import { setDraft, type DraftLine } from './chart-live';
 import { cancel, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
-import { isExit, VENUE_NAME, type AccountRef, type MarketInfo, type OrderRequest } from './protocol';
+import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
 /**
@@ -96,8 +96,6 @@ const loadProfiles = (): Profile[] => {
   return list.length ? list : [DEFAULT];
 };
 
-/** The taker fee a stop pays, as a fraction of its worth: Hyperliquid's base tier; Lighter's standard accounts pay none. */
-const TAKER: Record<AccountRef['venue'], number> = { hyperliquid: 0.00045, lighter: 0 };
 
 type Side = 'buy' | 'sell';
 type Shown = Side | 'both' | null;
@@ -270,7 +268,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const lev = data()?.leverage || 1;
     const value = state()?.value ?? 0;
     const usdTotal = ls.reduce((s, l) => s + l.usd, 0);
-    const loss = ls.reduce((s, l) => s + l.loss + stopFee(l, TAKER[a().venue]), 0);
+    const loss = ls.reduce((s, l) => s + l.loss + stopFee(l, VENUE_INFO[a().venue].fee.taker), 0);
     const margin = usdTotal / lev;
     return { usd: usdTotal, loss, margin, lev, value, free: state()?.withdrawable ?? 0, riskShare: value > 0 ? loss / value : 0, marginShare: value > 0 ? margin / value : 0 };
   };
@@ -315,7 +313,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
       });
       if (n > 1 && l.avg > 0) lines.push({ price: l.avg, label: `Avg ${side.toLowerCase()} · ${usd(l.usd)} · ${coins(l.size, dec())}`, tone: 'entry', box: true });
       if (l.stop) {
-        const lost = l.loss + stopFee(l, TAKER[a().venue]);
+        const lost = l.loss + stopFee(l, VENUE_INFO[a().venue].fee.taker);
         const value = state()?.value ?? 0;
         lines.push({ price: l.stop, label: `Stop · ${coins(l.size, dec())} · −${usd(lost)}${value > 0 ? ` (${pct(lost / value, false)})` : ''}`, tone: 'sl' });
       }

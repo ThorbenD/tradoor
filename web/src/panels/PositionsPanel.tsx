@@ -14,7 +14,7 @@ import { toast } from '../lib/toasts';
 import { cancel, closePrefs, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, VENUE_INFO, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
@@ -241,7 +241,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
   };
   /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
-  const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
+  const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: VENUE_INFO[a().venue].fee.taker });
   /** The mark on the side the position gains (true) or loses (false); null at the entry or unknown. */
   const gaining = () => {
     const m = mark(a(), p().coin);

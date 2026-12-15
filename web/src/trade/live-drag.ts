@@ -7,12 +7,16 @@ import { toast } from '../lib/toasts';
 import { holdMove, moveDraft } from './chart-live';
 import { exits, move, trade } from './client';
 import { tl, tlf } from '../lib/i18n';
+import { VENUE_INFO } from './protocol';
 
 type Style = Record<string, string | number | boolean>;
 type Ghost = { side: 'tp' | 'sl'; y: number; from: number; text: string } | null;
 
 /** The taker fee a closing order pays, as a fraction of its worth: Hyperliquid's base tier; Lighter's standard accounts pay none. */
-const feeOf = (account: unknown): number => (trade.accounts().find((a) => a.id === String(account))?.venue === 'hyperliquid' ? 0.00045 : 0);
+const feeOf = (account: unknown): number => {
+  const v = trade.accounts().find((a) => a.id === String(account))?.venue;
+  return v ? VENUE_INFO[v].fee.taker : 0;
+};
 
 /** The dragged line's words: its price, what the position makes or loses there after the fee, and that on its margin. */
 const words = (side: 'tp' | 'sl', px: number | null, s: Style): string => {

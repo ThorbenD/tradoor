@@ -8,7 +8,7 @@ import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
-import { VENUE_NAME, type Venue } from './protocol';
+import { VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import './trade.css';
@@ -26,6 +26,7 @@ const TABS = [
 const ABOUT: Record<Venue, string> = {
   hyperliquid: 'Your wallet approves a trading key once. It places and cancels orders; it cannot withdraw.',
   lighter: 'An API key on your Lighter account, made here. Orders only, never a withdrawal.',
+  bitget: 'An API key made on Bitget, with trading on and withdrawals off. Demo or real.',
 };
 
 export default function TradingSettings() {
@@ -75,7 +76,7 @@ export default function TradingSettings() {
                 <div class="om-step">
                   <h3>{tl('Which exchange?')}</h3>
                   <div class="om-venues">
-                    <For each={['hyperliquid', 'lighter'] as Venue[]}>
+                    <For each={VENUE_LIST}>
                       {(v) => (
                         <button class="om-venue" onClick={() => setAdding(v)}>
                           <ExchangeLogo exchange={EXCHANGES[v]} size={30} />

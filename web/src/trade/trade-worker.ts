@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 /**
  * The trade worker: the one place trading keys are handled. It keeps every
- * account (as many as one likes, on Hyperliquid and Lighter, testnet first),
+ * account (as many as one likes, on every venue in `venues/index.ts`),
  * one hub per venue and network — one socket, however many accounts — and
  * signs what the page asks for after the guards have passed it. A key is
  * decrypted for a signature and wiped; with a passphrase on the keys they are
@@ -16,9 +16,10 @@ import { Runner } from './algos';
 import * as keys from './keystore';
 import type { AccountRef, Activity, FromWorker, Network, ToWorker, Venue } from './protocol';
 import { fromHex, loadSigner, toHex, type Signer } from './signer';
+import { bitgetImport } from './venues/bitget';
 import type { Conn, Env, Hub } from './venues/common';
-import { HlConn, HlHub } from './venues/hl';
-import { LIGHTER, LighterConn, LighterHub } from './venues/lighter';
+import { MODULES } from './venues/index';
+import { LIGHTER, type LighterHub } from './venues/lighter';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const say = (m: FromWorker) => scope.postMessage(m);
@@ -78,7 +79,7 @@ async function hubOf(venue: Venue, network: Network): Promise<Hub> {
   const key = `${venue}:${network}`;
   let hub = hubs.get(key);
   if (!hub) {
-    hub = venue === 'hyperliquid' ? new HlHub(network, env, signer) : new LighterHub(network, env, () => urls.lighter);
+    hub = MODULES[venue].hub(network, env, { hlSigner: signer, lighterSignerUrl: () => urls.lighter });
     hubs.set(key, hub);
     try {
       await hub.start();
@@ -105,7 +106,7 @@ async function attach(ref: AccountRef) {
   const hub = await hubOf(ref.venue, ref.network);
   const old = conns.get(ref.id);
   if (old) hub.remove(ref.id);
-  const conn = ref.venue === 'hyperliquid' ? new HlConn(ref, hub as HlHub) : new LighterConn(ref, hub as LighterHub);
+  const conn = MODULES[ref.venue].conn(ref, hub);
   conns.set(ref.id, conn);
   hub.add(conn);
   say({ t: 'state', account: ref.id, state: conn.state });
@@ -294,6 +295,9 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       return { error: await hlApprove(m) };
     case 'importKey':
       return { error: m.venue === 'hyperliquid' ? await hlImport(m.network, m.owner.toLowerCase(), m.label, m.key) : await lighterImport(m.network, m.owner.toLowerCase(), m.label, m.key, m.accountIndex, m.apiKeyIndex ?? 128) };
+    case 'apiKey':
+      if (m.venue !== 'bitget') return { error: 'This exchange connects with a wallet' };
+      return { error: await bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep) };
     case 'lighterKey':
       return { error: null, data: await lighterKey(m.network, m.owner, m.accountIndex, m.apiKeyIndex) };
     case 'lighterRegister':
