@@ -11,17 +11,17 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { Slider } from '../trade/Slider';
-import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
+import { cancel, closePrefs, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
 import { coins, pct, price, usd } from '../trade/format';
 import { isExit, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
+import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
 import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { fillFocus, pickPrice, setFillOnChart, setPositionsPanels } from '../app/ui';
+import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 /** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
@@ -233,23 +233,12 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const slNow = () => exitOrders().find((o) => /stop/i.test(o.kind) && !partial(o))?.trigger ?? null;
   /** The partial ones, each its own small line in the card with its share. */
   const partials = (side: 'tp' | 'sl') => exitOrders().filter((o) => partial(o) && (side === 'tp') === /take profit/i.test(o.kind));
-  /** How much of the position each box closes: a quarter, half, three quarters or all of it. */
-  const [share, setShare] = createSignal(1);
-  /** The TP / SL card, open under its cell: where it goes on the screen. */
-  const [editing, setEditing] = createSignal<{ top?: number; bottom?: number; right: number } | null>(null);
-  const [tp, setTp] = createSignal('');
-  const [sl, setSl] = createSignal('');
-  /** The box a chart click fills. */
-  const [focused, setFocused] = createSignal<'tp' | 'sl' | null>(null);
-  const openEditor = (el: HTMLElement) => {
+  /** The TP / SL dialog and the Close by… one, each opened beside what opened it. */
+  const [editing, setEditing] = createSignal<Anchor | null>(null);
+  const [closing, setClosing] = createSignal<Anchor | null>(null);
+  const anchor = (el: HTMLElement): Anchor => {
     const r = el.getBoundingClientRect();
-    setTp(tpNow() ? String(tpNow()) : '');
-    setSl(slNow() ? String(slNow()) : '');
-    setFocused(null);
-    setShare(1);
-    // Under the cell where it fits, else over it: near the screen's foot its buttons fell off the bottom.
-    const right = Math.max(8, innerWidth - r.right);
-    setEditing(innerHeight - r.bottom >= 360 ? { top: r.bottom + 4, right } : { bottom: Math.max(8, innerHeight - r.top + 4), right });
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
   };
   /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
   const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: a().venue === 'hyperliquid' ? 0.00045 : 0 });
@@ -257,12 +246,6 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const gaining = () => {
     const m = mark(a(), p().coin);
     return m === null || m === p().entry ? null : m > p().entry === p().size > 0;
-  };
-  const exitAt = at;
-  /** Where closing makes nothing: the entry moved by the taker fee paid in and again out. */
-  const breakEven = () => {
-    const f = a().venue === 'hyperliquid' ? 0.00045 : 0;
-    return p().size > 0 ? (p().entry * (1 + f)) / (1 - f) : (p().entry * (1 - f)) / (1 + f);
   };
   /** An estimate, in the colour of what it does. */
   const Est = (q: { at: number }) => {
@@ -273,26 +256,11 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </span>
     );
   };
-  /** Against the price now, as the exchange takes them: a long's TP over it and its stop under it, a short's
-   *  the other way. A stop past the entry, locking in a gain, is a stop all the same. The wrong way is said, not sent. */
-  const wrong = (side: 'tp' | 'sl', px: number) => {
-    const now = mark(a(), p().coin) ?? 0;
-    return px > 0 && now > 0 && ((side === 'tp') === (p().size > 0)) === px < now;
-  };
-  const wrongSide = () => wrong('tp', Number(tp())) || wrong('sl', Number(sl()));
-  const guess = (side: 'tp' | 'sl', px: number, share = 1) => {
-    if (!(px > 0)) return side === 'tp' ? tl('No take profit') : tl('No stop');
-    if (wrong(side, px)) return tlf(side === 'tp' ? "A {0}'s take profit goes {1} the price now ({2})" : "A {0}'s stop goes {1} the price now ({2})", tl(p().size > 0 ? 'long' : 'short'), tl((side === 'tp') === (p().size > 0) ? 'above' : 'below'), price(mark(a(), p().coin) ?? 0));
-    const e = at(px);
-    return `${usd(e.pnl * share, true)}${e.roe !== null ? ` (${pct(e.roe * share)})` : ''}`;
-  };
   const [busy, setBusy] = createSignal(false);
   const [card, setCard] = createSignal(false);
-  /** The part of it a click asks to close, waiting on a yes; the menu of parts open. */
+  /** Close at the market, waiting on a yes when asked to (Close by… has its own dialog). */
   const [asking, setAsking] = createSignal<number | null>(null);
-  const [parts, setParts] = createSignal(false);
   const want = (f: number) => {
-    setParts(false);
     if (closePrefs().confirm) setAsking(f);
     else void close(f);
   };
@@ -347,7 +315,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </td>
       <td class="om-tpsl-cell">
         {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
-        <button class="om-tpsl" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={(e) => openEditor(e.currentTarget)}>
+        <button class="om-tpsl" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={(e) => setEditing(editing() ? null : anchor(e.currentTarget))}>
           {/* A grid of three columns (name, price, estimate): TP and SL line up even when one is not set. */}
           <b class="bull">TP</b>
           <span class="num">
@@ -367,90 +335,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
           </Show>
         </button>
         <Show when={editing()}>
-          {(at) => (
-            <Portal>
-              <div class="om-tpsl-card" style={{ top: at().top !== undefined ? `${at().top}px` : undefined, bottom: at().bottom !== undefined ? `${at().bottom}px` : undefined, right: `${at().right}px` }} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}>
-                <div class="om-tpsl-head">
-                  <b>
-                    {p().coin} {tl(p().size > 0 ? 'long' : 'short')}
-                  </b>
-                  <span class="dim num">
-                    {price(p().entry)} → {price(mark(a(), p().coin))}
-                  </span>
-                </div>
-                {/* How much of the position both close: all of it replaces the ones for all of it, a part is added beside the others. */}
-                <div class="om-tpsl-size">
-                  <span class="dim">{tl('Size')}</span>
-                  <span class="num">
-                    <b>{share() === 1 ? tl('All') : `${Math.round(share() * 100)}%`}</b> · {coins(Math.abs(p().size) * share(), dec(a(), p().coin))} {p().coin}
-                  </span>
-                  <div class="om-tpsl-slider">
-                    <Slider value={share()} set={(f) => setShare(Math.max(0.01, f))} marks always tip="Of the position: drag, click, or the mouse wheel (Shift 5%)" />
-                  </div>
-                </div>
-                <For each={[['tp', 'TP', tp, setTp], ['sl', 'SL', sl, setSl]] as const}>
-                  {([side, name, value, set]) => (
-                    <div class="om-tpsl-field" classList={{ [side]: true, picking: focused() === side }}>
-                      <b>{name}</b>
-                      <input
-                        class="box num"
-                        inputmode="decimal"
-                        placeholder={tl('Price or click the chart')}
-                        value={value()}
-                        onInput={(e) => set(e.currentTarget.value)}
-                        {...pickPrice((v) => set(String(Number(v.toPrecision(6)))))}
-                        onFocus={() => (setFocused(side), pickPrice((v) => set(String(Number(v.toPrecision(6))))).onFocus())}
-                      />
-                      <span class="om-tpsl-line">
-                        {/* The stop moved to where the position came in: at the entry, or where closing makes nothing after fees. */}
-                        <Show when={side === 'sl'}>
-                          <button class="om-tpsl-quick" data-tip="Stop at the entry price" onClick={() => set(String(p().entry))}>
-                            {tl('Entry')}
-                          </button>
-                          <button class="om-tpsl-quick" data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => set(String(Number(breakEven().toPrecision(6))))}>
-                            B/E
-                          </button>
-                        </Show>
-                        <span class="om-tpsl-est num">{value() ? guess(side, Number(value()), share()) : ''}</span>
-                      </span>
-                      <For each={partials(side)}>
-                        {(o) => (
-                          <span class="om-tpsl-part num">
-                            {name} {Math.round((o.size / Math.abs(p().size)) * 100)}% · {price(o.trigger)}
-                            <span classList={{ bull: exitAt(o.trigger ?? 0).pnl >= 0, bear: exitAt(o.trigger ?? 0).pnl < 0 }}>{usd(exitAt(o.trigger ?? 0).pnl * (o.size / Math.abs(p().size)), true)}</span>
-                            <button class="tb" data-tip="Cancel it" onClick={() => void cancel(a().id, [{ coin: o.coin, oid: o.oid }]).then((no) => no && toast({ tone: 'warn', title: tlf('{0} not changed', p().coin), body: no }, 10_000))}>
-                              ✕
-                            </button>
-                          </span>
-                        )}
-                      </For>
-                    </div>
-                  )}
-                </For>
-                <div class="om-tpsl-acts">
-                  <button class="tb" onClick={() => setEditing(null)}>
-                    {tl('Cancel')}
-                  </button>
-                  <button
-                    class="om-tpsl-save"
-                    disabled={busy() || wrongSide()}
-                    onClick={async () => {
-                      setBusy(true);
-                      const t = Number(tp()) > 0 ? Number(tp()) : null;
-                      const s = Number(sl()) > 0 ? Number(sl()) : null;
-                      // Both for all of it go together; a part goes on its own, and a part placed clears its box for the next.
-                      const no = share() === 1 ? await exits(a().id, p().coin, t, s) : ((t !== null ? await exits(a().id, p().coin, t, null, share()) : null) ?? (s !== null ? await exits(a().id, p().coin, null, s, share()) : null));
-                      setBusy(false);
-                      if (no) return void toast({ tone: 'warn', title: tlf('{0} not changed', p().coin), body: no }, 10_000);
-                      setEditing(null);
-                    }}
-                  >
-                    {tlx('button', 'Set')}
-                  </button>
-                </div>
-              </div>
-            </Portal>
-          )}
+          {(at) => <TpslDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} orders={trade.states()[a().id]?.orders ?? []} at={at()} onClose={() => setEditing(null)} />}
         </Show>
       </td>
       <td class="om-acts">
@@ -467,13 +352,11 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
             when={asking()}
             fallback={
               <span class="om-parts-wrap">
-                <button class="tb om-part-btn" classList={{ on: parts() }} disabled={busy()} data-tip="Close part of it at the market" onClick={() => setParts(!parts())}>
-                  {tl('Close %')}
+                <button class="tb om-part-btn" classList={{ on: !!closing() }} disabled={busy()} data-tip="Close all or part of it, at the market or a limit price" onClick={(e) => setClosing(closing() ? null : anchor(e.currentTarget))}>
+                  {tl('Close by…')}
                 </button>
-                <Show when={parts()}>
-                  <div class="om-parts" onPointerLeave={() => setParts(false)}>
-                    <For each={closePrefs().parts.filter((x) => x < 100)}>{(x) => <button onClick={() => want(x / 100)}>{x}%</button>}</For>
-                  </div>
+                <Show when={closing()}>
+                  {(at) => <CloseDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} at={at()} onClose={() => setClosing(null)} />}
                 </Show>
                 <button class="tb om-close-btn" disabled={busy()} data-tip="Close at the market, and cancel this coin's orders" onClick={() => want(1)}>
                   {tlx('position', 'Close')}

@@ -42,12 +42,13 @@ function NadoLogo(props: { size?: number }) {
 }
 
 const exchangeLogo =
-  (id: 'lighter' | 'bybit' | 'binance' | 'okx' | 'bitget' | 'blofin' | 'bingx' | 'bitunix'): Component<{ size?: number }> =>
+  (id: 'lighter' | 'bybit' | 'binance' | 'okx' | 'bitget' | 'gate' | 'blofin' | 'bingx' | 'bitunix'): Component<{ size?: number }> =>
   (p) => <ExchangeLogo exchange={EXCHANGES[id]} size={p.size} />;
 
 const PARTNERS: readonly Partner[] = [
   { name: 'Bitunix', Logo: exchangeLogo('bitunix'), url: 'https://www.bitunix.com/register?vipCode=tradoor', lead: true },
   { name: 'Bitget', Logo: exchangeLogo('bitget'), url: 'https://partner.bitget.com/bg/tradoorr' },
+  { name: 'Gate', Logo: exchangeLogo('gate'), url: 'https://www.gate.com/signup?ref=SFNBQMGEFT&invite_uid=63950620' },
   { name: 'BingX', Logo: exchangeLogo('bingx'), url: 'https://bingxdao.com/partner/TRADOOR/' },
   { name: 'BloFin', Logo: exchangeLogo('blofin'), url: 'https://blofin.com/register?referral_code=4CYzt5' },
   {
