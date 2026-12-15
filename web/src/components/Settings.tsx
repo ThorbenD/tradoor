@@ -16,6 +16,8 @@ import { AccountCard, Brand, clock, localServer } from './Account';
 import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from '../lib/fp-recorder';
 import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
+import { CAPTURE_NAME, username } from '../lib/username';
+import { readPref, writePref } from '../lib/prefs';
 import { tl, tlf } from '../lib/i18n';
 import { LANGS, useLang } from '../lib/i18n-load';
 import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, type SizedUse, type SoundPrefs, type SoundUse } from '../lib/sound-logic';
@@ -885,6 +887,11 @@ function NumberRow(props: { label: string; tip: string; name: string; fallback: 
 /** The charts' room around the bars, the lines between panes, and the crosshair. */
 function ChartCard() {
   const sepOff = () => doc.theme.separatorOff === '1';
+  const [signed, setSigned] = createSignal(readPref(CAPTURE_NAME) === '1');
+  const sign = (on: boolean) => {
+    setSigned(on);
+    writePref(CAPTURE_NAME, on ? '1' : '0');
+  };
   return (
     <>
       <h3 class="set-sub">{tl('Chart')}</h3>
@@ -904,6 +911,12 @@ function ChartCard() {
         </Row>
         <Row label="Crosshair" tip="The crosshair's lines; the theme's colour unless you pick one">
           <input type="color" value={doc.theme.crosshair ?? '#7c847d'} onInput={(e) => setThemeValue('crosshair', e.currentTarget.value)} />
+        </Row>
+        <Row label="Username on pictures" tip="Chart pictures carry your @username in the line over the chart, in this browser">
+          <label class="set-check">
+            <input type="checkbox" disabled={!username()} checked={signed() && !!username()} onChange={(e) => sign(e.currentTarget.checked)} />
+            <span>{username() ? `@${username()}` : tl('Choose a username in Account first')}</span>
+          </label>
         </Row>
       </div>
     </>

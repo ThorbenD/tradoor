@@ -11,6 +11,8 @@
 import { call } from '../engine/client';
 import { errorText } from './api';
 import { toast } from './toasts';
+import { readPref } from './prefs';
+import { CAPTURE_NAME, username } from './username';
 
 /** Across, in pixels: 4K, the width of a screenshot worth keeping. */
 export const CAPTURE_WIDE = 3840;
@@ -26,7 +28,7 @@ function keep(blob: Blob, name: string): void {
 
 const canWrite = (): boolean => typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
 
-/** What a picture says it is of, top left: see capture-title. */
+/** What a picture says it is of, in a line over it: see capture-title. */
 export interface CaptureTitle {
   symbol: string;
   /** Its timeframe and exchange, as the legend has them. */
@@ -37,6 +39,8 @@ export interface CaptureTitle {
   up: boolean;
   /** When the picture was taken, or the replay's time. */
   time: string;
+  /** The username to sign it with, without its @; none to leave it off. */
+  by?: string | null;
   /** Where the owl goes, as the live chart has it (CSS pixels); none where the pane is too small. */
   mark?: { x: number; y: number };
 }
@@ -46,6 +50,7 @@ export interface CaptureTitle {
  * that refuses the clipboard. `name` is what the file is called.
  */
 export function captureChart(slot: string, name: string, title: CaptureTitle, save = false): void {
+  title = { ...title, by: title.by ?? (readPref(CAPTURE_NAME) === '1' ? username() : null) };
   const picture = Promise.all([call('capture', { id: slot, wide: CAPTURE_WIDE, mark: false }), import('./capture-title')]).then(([shot, { titled }]) => titled(shot, title));
   const failed = (e: unknown) => toast({ tone: 'warn', title: 'Picture not taken', body: errorText(e) });
   if (save || !canWrite()) {
