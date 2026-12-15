@@ -27,8 +27,8 @@ input tfBarsBack = 2000 min 500 max 2000 "Candles of each longer timeframe"
 tab("Divergences")
 section("Lines")
 input showDiv = true "Divergences" hint "Price makes a new high or low and the wave does not."
-input divPreview = true "Dotted in the pane while one forms"
-input divForecast = true "Dotted warning on the candles"
+input divPreview = false "Divergence previews in the oscillator"
+input divForecast = false "Divergence previews on the candles"
 input divKeep = true "Keep past divergences"
 input divOnWave = true "Lines in the oscillator"
 input divOnPrice = true "Lines on the candles"
@@ -58,19 +58,19 @@ input rail1h = true "1h dots on the rails"
 input rail4h = true "4h dots on the rails"
 input rail1d = true "Daily dots on the rails"
 input rail1w = true "Weekly dots on the rails"
-section("Oscillator lines")
-input htfLines = true "Longer divergences in the pane"
-input htfStyle = "Dashed" from "Solid", "Dashed", "Dotted" "Line style"
-input htfKeep = false "Keep older ones"
-input htfEnds = true "Dot at both ends"
-input htfTag = true "Write DIV at the newer end"
+section("Divergence markers")
+input htfLines = true "Confirmed divergences on the rails" hint "A marker such as ◆ 1d means a daily divergence has been confirmed. It appears when the confirming candle closes."
+input htfStyle = "Diamond" from "Triangle", "Diamond", "Square" "Marker shape"
+input htfKeep = false "Keep older markers"
+input htfEnds = true "Show the marker symbol"
+input htfTag = true "Show its timeframe"
 input htfByColour = false "Colour by timeframe" hint "Also colours their lines on the candles."
-input line15m = true "15m lines"
-input line1h = true "1h lines"
-input line4h = true "4h lines"
-input line1d = true "Daily lines"
-input line1w = true "Weekly lines"
-input htfForecast = true "Dotted while one forms" hint "Our rule: read from the longer candle still forming. Never in an alert."
+input line15m = true "15m markers"
+input line1h = true "1h markers"
+input line4h = true "4h markers"
+input line1d = true "Daily markers"
+input line1w = true "Weekly markers"
+input htfForecast = true "Forming divergences in the panel" hint "A hollow diamond marks a candidate in its timeframe row."
 section("Timeframe colours")
 input col15m = #4fc3f7 "15m"
 input col1h = #ff9800 "1h"
@@ -81,7 +81,7 @@ input col5m = #9ccc65 "5m"
 
 tab("Panel")
 section("Display")
-input showPanel = true "Panel"
+input showPanel = false "Show panel" hint "Shows a summary of trends and signals by timeframe."
 input panelPlace = "Oscillator" from "Chart", "Oscillator" "Panel on"
 input panelCorner = "top right" from "top right", "top left", "bottom right", "bottom left" "Corner"
 input panelStyle = "Standard" from "Standard", "Minimal", "Mobile", "Symbols" "View" hint "Minimal: direction and signals. Mobile: two narrow columns. Symbols: no words. They are fixed; the ticks below act in Standard."
@@ -330,10 +330,9 @@ fn flipPrice(wt, esa, d) {
   return c > high ? (3 * src - low) / 2 : c < low ? (3 * src - high) / 2 : c
 }
 
-// A longer timeframe still forming, for a panel row and the warning in the pane: where the wave stands, the flip price, our timing
-// (the side of the last close beyond the latest swing high or low), the latest
-// dot and divergence with their age in candles, and a divergence forming (-1
-// bearish, 1 bullish) with both its pivots' times and waves.
+// A timeframe's panel row: where the wave stands, its flip price, the side of
+// the last close beyond the latest swing, the newest signals and their age, and
+// whether a divergence is forming (-1 bearish, 1 bullish).
 fn panelOn() {
   state hi = na
   state lo = na
@@ -397,31 +396,21 @@ fn panelOn() {
     bullA = formsDiv(false, bullBack, w, p, 65, lat, law, lap)
     bullB = formsDiv(false, bullBack, w, p, 53, lbt, lbw, lbp)
   }
-  formsBear = bearA or bearB
-  formsBull = bullA or bullB
-  back = formsBear ? bearBack : bullBack
-  kind = formsBear ? -1 : formsBull ? 1 : 0
-  t1 = formsBear ? (bearA ? bat : bbt) : (bullA ? lat : lbt)
-  w1 = formsBear ? (bearA ? baw : bbw) : (bullA ? law : lbw)
-  t2 = back == 1 ? time[1] : time
-  w2 = back == 1 ? sig[1] : sig
-  return wt - sig, flip, timing, lastDot, bar - dotBar, lastDiv, bar - divBar, kind, t1, w1, t2, w2
+  kind = bearA or bearB ? -1 : bullA or bullB ? 1 : 0
+  return wt - sig, flip, timing, lastDot, bar - dotBar, lastDiv, bar - divBar, kind
 }
 
 // The latest divergence of each kind on a longer (or shorter) timeframe: its code
 // (1 + score) with how many candles each price lies before its pivot packed in
-// (+8 each for the first, +32 for the second), both pivots' times, prices and
-// signals, and when it was confirmed; the bearish ones first. Our definition: no
-// still longer timeframe is asked there, so it scores 5 at most. Both in one
-// read: each reading works the wave out anew.
-fn latest(code, t1, w1, p1, e1, pivot, p2, e2) {
+// (+8 each for the first, +32 for the second), both pivots' times and prices,
+// and when it was confirmed; the bearish ones first. Our definition: no still
+// longer timeframe is asked there, so it scores 5 at most.
+fn latest(code, t1, p1, e1, p2, e2) {
   state c = 0
   state a = na
   state b = na
   state pa = na
   state pb = na
-  state wa = na
-  state wb = na
   state at = na
   if code > 0 {
     c = code + 8 * (barat(t1) - barat(e1)) + 32 * (bar - 2 - barat(e2))
@@ -429,11 +418,9 @@ fn latest(code, t1, w1, p1, e1, pivot, p2, e2) {
     b = time[2]
     pa = p1
     pb = p2
-    wa = w1
-    wb = pivot
     at = time
   }
-  return c, a, b, pa, pb, wa, wb, at
+  return c, a, b, pa, pb, at
 }
 
 fn divsOn() {
@@ -445,9 +432,9 @@ fn divsOn() {
   bottom = lowest(low, 4)
   bc, bt, bw, bp, be, bpv, bq, bf, x1, x2, x3, x4, x5, x6, x7, x8 = divSide(true, sig, top, area, r, volBase, na)
   lc, lt, lw, lp, le, lpv, lq, lf, y1, y2, y3, y4, y5, y6, y7, y8 = divSide(false, sig, bottom, area, r, volBase, na)
-  v1, v2, v3, v4, v5, v6, v7, v8 = latest(bc, bt, bw, bp, be, bpv, bq, bf)
-  u1, u2, u3, u4, u5, u6, u7, u8 = latest(lc, lt, lw, lp, le, lpv, lq, lf)
-  return v1, v2, v3, v4, v5, v6, v7, v8, u1, u2, u3, u4, u5, u6, u7, u8
+  v1, v2, v3, v4, v5, v6 = latest(bc, bt, bp, be, bq, bf)
+  u1, u2, u3, u4, u5, u6 = latest(lc, lt, lp, le, lq, lf)
+  return v1, v2, v3, v4, v5, v6, u1, u2, u3, u4, u5, u6
 }
 
 // ---------- the pane ----------
@@ -556,34 +543,33 @@ fn drawDiv(code, t1, w1, p1, e1, w2, p2, e2, ink, name, bearish) {
   }
 }
 
-// Another timeframe's divergence drawn once, when it is first known: on the
-// candles where the timeframe is ticked under Divergences, in the pane where it
-// is ticked under Higher TF. And whether it counts towards a multiple one:
-// ticked for the candles and confirmed within 12 of its candles.
-fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
+// A confirmed divergence of a longer timeframe: an optional line on the price
+// chart and a confirmation marker on its rail. Its wave is absent from this pane.
+fn htfDiv(code, a, b, pa, pb, at, length, colour, name, bearish) {
   state onChart = list()
-  state inPane = list()
+  state railMarks = list()
   // Only longer timeframes: a shorter one's pivots fall inside the chart's bars.
   other = length > interval
   fresh = code > 0 and at != nz(at[1], 0)
+  closed = at + length
+  // The mapped signal can arrive on the chart bar that closes the longer one.
+  // Place its marker on the first chart bar opening at or after confirmation.
+  due = htfLines and (htfEnds or htfTag) and code > 0 and time >= closed and (time == closed or time[1] < closed)
   score = code % 8 - 1
-  if fresh and other and showDiv and bar > lastbar - 6000 {
-    x1 = barat(a)
-    x2 = barat(b)
-    c1 = barat(a - floor(code / 8) % 4 * length)
-    c2 = barat(b - floor(code / 32) * length)
-    if not isna(x1) and not isna(x2) and not isna(c1) and not isna(c2) {
-      // Its name a line or more further from price than the chart's own, by how long it is.
-      gap = length <= 300000 ? "\n" : length <= 900000 ? "\n\n" : length <= 3600000 ? "\n\n\n" : length <= 14400000 ? "\n\n\n\n" : length <= 86400000 ? "\n\n\n\n\n" : "\n\n\n\n\n\n"
-      ticked = length <= 300000 ? div5m : length <= 900000 ? div15m : length <= 3600000 ? div1h : length <= 14400000 ? div4h : length <= 86400000 ? div1d : div1w
-      paned = length <= 300000 ? div5m : length <= 900000 ? line15m : length <= 3600000 ? line1h : length <= 14400000 ? line4h : length <= 86400000 ? line1d : line1w
-      ink = htfByColour ? colour : bearish ? colBearDiv : colBullDiv
-      faded = alpha(ink, (100 - divOpacity) / 100)
-      if ticked and divOnPrice {
-        // 15 on the candles, or the latest.
+  if other and showDiv and (fresh or due) and bar > lastbar - 6000 {
+    ticked = length <= 300000 ? div5m : length <= 900000 ? div15m : length <= 3600000 ? div1h : length <= 14400000 ? div4h : length <= 86400000 ? div1d : div1w
+    paned = length <= 300000 ? div5m : length <= 900000 ? line15m : length <= 3600000 ? line1h : length <= 14400000 ? line4h : length <= 86400000 ? line1d : line1w
+    ink = htfByColour ? colour : bearish ? colBearDiv : colBullDiv
+    if fresh and ticked and divOnPrice {
+      c1 = barat(a - floor(code / 8) % 4 * length)
+      c2 = barat(b - floor(code / 32) * length)
+      if not isna(c1) and not isna(c2) {
         most = divKeep ? 15 : 1
+        faded = alpha(ink, (100 - divOpacity) / 100)
         onChart.push(line(c1, pa, c2, pb, color = faded, width = divWidth, style = divStyle, on_price = true))
         if divLabels {
+          // Keep the timeframe labels apart when several signals share a candle.
+          gap = length <= 300000 ? "\n" : length <= 900000 ? "\n\n" : length <= 3600000 ? "\n\n\n" : length <= 14400000 ? "\n\n\n\n" : length <= 86400000 ? "\n\n\n\n\n" : "\n\n\n\n\n\n"
           stars = score >= 5 ? " ★" : score >= 3 ? " ☆" : ""
           onChart.push(label(c2, pb, bearish ? "Bear div " + name + stars + gap : gap + "Bull div " + name + stars, textcolor = ink, place = bearish ? above : below, size = tiny, box = false, on_price = true))
           most = most * 2
@@ -592,20 +578,13 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
           delete(onChart.shift())
         }
       }
-      if paned and htfLines {
-        // The line and its marks in one list: a script keeps 32 lists at most.
-        each = 1 + (htfEnds ? 2 : 0) + (htfTag ? 1 : 0)
-        inPane.push(line(x1, wa, x2, wb, color = faded, width = divWidth, style = htfStyle, on_price = false))
-        if htfEnds {
-          inPane.push(label(x1, wa, "●", textcolor = ink, place = center, size = tiny, box = false))
-          inPane.push(label(x2, wb, "●", textcolor = ink, place = center, size = tiny, box = false))
-        }
-        if htfTag {
-          inPane.push(label(x2, wb, "DIV", textcolor = ink, place = bearish ? above : below, size = tiny, box = false))
-        }
-        while inPane.size() > (htfKeep ? 6 : 1) * each {
-          delete(inPane.shift())
-        }
+    }
+    if due and paned {
+      glyph = htfStyle == "Triangle" ? (bearish ? "▼" : "▲") : htfStyle == "Square" ? "■" : "◆"
+      text = htfEnds ? glyph + (htfTag ? " " + name : "") : name
+      railMarks.push(label(bar, bearish ? lvl98 : -lvl98, text, textcolor = ink, place = bearish ? below : above, size = tiny, box = false))
+      while railMarks.size() > (htfKeep ? 6 : 1) {
+        delete(railMarks.shift())
       }
     }
   }
@@ -618,17 +597,6 @@ fn htfDiv(code, a, b, pa, pb, wa, wb, at, length, colour, name, bearish) {
     }
   }
   return counts
-}
-
-fn drawFormsOn(kind, t1, w1, t2, w2, length, ticked, colour) {
-  if islast and showDiv and htfLines and htfForecast and ticked and length > interval and abs(kind) > 0 {
-    x1 = barat(t1)
-    x2 = barat(t2)
-    if not isna(x1) and not isna(x2) {
-      ink = htfByColour ? colour : kind < 0 ? colBearDiv : colBullDiv
-      line(x1, w1, x2, w2, color = ink, width = divWidth, style = dotted)
-    }
-  }
 }
 
 // The preview on the forming bar: dotted, from a zone's latest pivot to the one
@@ -690,24 +658,24 @@ if islast and showDiv {
 }
 
 // ---------- divergences of other timeframes ----------
-bc5, ba5, bb5, bpa5, bpb5, bwa5, bwb5, bat5, lc5, la5, lb5, lpa5, lpb5, lwa5, lwb5, lat5 = timeframe(div5m ? "5m" : "", divsOn())
-bc15, ba15, bb15, bpa15, bpb15, bwa15, bwb15, bat15, lc15, la15, lb15, lpa15, lpb15, lwa15, lwb15, lat15 = timeframe(div15m or (showDiv and htfLines and line15m) ? "15m" : "", divsOn())
-bc1h, ba1h, bb1h, bpa1h, bpb1h, bwa1h, bwb1h, bat1h, lc1h, la1h, lb1h, lpa1h, lpb1h, lwa1h, lwb1h, lat1h = timeframe(div1h or (showDiv and htfLines and line1h) ? "1h" : "", divsOn())
-bc4h, ba4h, bb4h, bpa4h, bpb4h, bwa4h, bwb4h, bat4h, lc4h, la4h, lb4h, lpa4h, lpb4h, lwa4h, lwb4h, lat4h = timeframe(div4h or (showDiv and htfLines and line4h) ? "4h" : "", divsOn())
-bc1d, ba1d, bb1d, bpa1d, bpb1d, bwa1d, bwb1d, bat1d, lc1d, la1d, lb1d, lpa1d, lpb1d, lwa1d, lwb1d, lat1d = timeframe(div1d or (showDiv and htfLines and line1d) ? "1d" : "", divsOn())
-bc1w, ba1w, bb1w, bpa1w, bpb1w, bwa1w, bwb1w, bat1w, lc1w, la1w, lb1w, lpa1w, lpb1w, lwa1w, lwb1w, lat1w = timeframe(div1w or (showDiv and htfLines and line1w) ? "1w" : "", divsOn())
-bears = htfDiv(bc5, ba5, bb5, bpa5, bpb5, bwa5, bwb5, bat5, 300000, col5m, "5m", true)
-bears = bears + htfDiv(bc15, ba15, bb15, bpa15, bpb15, bwa15, bwb15, bat15, 900000, col15m, "15m", true)
-bears = bears + htfDiv(bc1h, ba1h, bb1h, bpa1h, bpb1h, bwa1h, bwb1h, bat1h, 3600000, col1h, "1h", true)
-bears = bears + htfDiv(bc4h, ba4h, bb4h, bpa4h, bpb4h, bwa4h, bwb4h, bat4h, 14400000, col4h, "4h", true)
-bears = bears + htfDiv(bc1d, ba1d, bb1d, bpa1d, bpb1d, bwa1d, bwb1d, bat1d, 86400000, col1d, "1d", true)
-bears = bears + htfDiv(bc1w, ba1w, bb1w, bpa1w, bpb1w, bwa1w, bwb1w, bat1w, 604800000, col1w, "1w", true)
-bulls = htfDiv(lc5, la5, lb5, lpa5, lpb5, lwa5, lwb5, lat5, 300000, col5m, "5m", false)
-bulls = bulls + htfDiv(lc15, la15, lb15, lpa15, lpb15, lwa15, lwb15, lat15, 900000, col15m, "15m", false)
-bulls = bulls + htfDiv(lc1h, la1h, lb1h, lpa1h, lpb1h, lwa1h, lwb1h, lat1h, 3600000, col1h, "1h", false)
-bulls = bulls + htfDiv(lc4h, la4h, lb4h, lpa4h, lpb4h, lwa4h, lwb4h, lat4h, 14400000, col4h, "4h", false)
-bulls = bulls + htfDiv(lc1d, la1d, lb1d, lpa1d, lpb1d, lwa1d, lwb1d, lat1d, 86400000, col1d, "1d", false)
-bulls = bulls + htfDiv(lc1w, la1w, lb1w, lpa1w, lpb1w, lwa1w, lwb1w, lat1w, 604800000, col1w, "1w", false)
+bc5, ba5, bb5, bpa5, bpb5, bat5, lc5, la5, lb5, lpa5, lpb5, lat5 = timeframe(div5m ? "5m" : "", divsOn())
+bc15, ba15, bb15, bpa15, bpb15, bat15, lc15, la15, lb15, lpa15, lpb15, lat15 = timeframe(div15m or (showDiv and htfLines and line15m) ? "15m" : "", divsOn())
+bc1h, ba1h, bb1h, bpa1h, bpb1h, bat1h, lc1h, la1h, lb1h, lpa1h, lpb1h, lat1h = timeframe(div1h or (showDiv and htfLines and line1h) ? "1h" : "", divsOn())
+bc4h, ba4h, bb4h, bpa4h, bpb4h, bat4h, lc4h, la4h, lb4h, lpa4h, lpb4h, lat4h = timeframe(div4h or (showDiv and htfLines and line4h) ? "4h" : "", divsOn())
+bc1d, ba1d, bb1d, bpa1d, bpb1d, bat1d, lc1d, la1d, lb1d, lpa1d, lpb1d, lat1d = timeframe(div1d or (showDiv and htfLines and line1d) ? "1d" : "", divsOn())
+bc1w, ba1w, bb1w, bpa1w, bpb1w, bat1w, lc1w, la1w, lb1w, lpa1w, lpb1w, lat1w = timeframe(div1w or (showDiv and htfLines and line1w) ? "1w" : "", divsOn())
+bears = htfDiv(bc5, ba5, bb5, bpa5, bpb5, bat5, 300000, col5m, "5m", true)
+bears = bears + htfDiv(bc15, ba15, bb15, bpa15, bpb15, bat15, 900000, col15m, "15m", true)
+bears = bears + htfDiv(bc1h, ba1h, bb1h, bpa1h, bpb1h, bat1h, 3600000, col1h, "1h", true)
+bears = bears + htfDiv(bc4h, ba4h, bb4h, bpa4h, bpb4h, bat4h, 14400000, col4h, "4h", true)
+bears = bears + htfDiv(bc1d, ba1d, bb1d, bpa1d, bpb1d, bat1d, 86400000, col1d, "1d", true)
+bears = bears + htfDiv(bc1w, ba1w, bb1w, bpa1w, bpb1w, bat1w, 604800000, col1w, "1w", true)
+bulls = htfDiv(lc5, la5, lb5, lpa5, lpb5, lat5, 300000, col5m, "5m", false)
+bulls = bulls + htfDiv(lc15, la15, lb15, lpa15, lpb15, lat15, 900000, col15m, "15m", false)
+bulls = bulls + htfDiv(lc1h, la1h, lb1h, lpa1h, lpb1h, lat1h, 3600000, col1h, "1h", false)
+bulls = bulls + htfDiv(lc4h, la4h, lb4h, lpa4h, lpb4h, lat4h, 14400000, col4h, "4h", false)
+bulls = bulls + htfDiv(lc1d, la1d, lb1d, lpa1d, lpb1d, lat1d, 86400000, col1d, "1d", false)
+bulls = bulls + htfDiv(lc1w, la1w, lb1w, lpa1w, lpb1w, lat1w, 604800000, col1w, "1w", false)
 // The chart's own counts as one timeframe more.
 bearNear = barssince(bearCode > 0)
 bearScore = valuewhen(bearCode > 0, bearCode - 1)
@@ -719,21 +687,14 @@ bulls = bulls + (divChart and bullNear <= 12 and bullScore >= multiScore ? 1 : 0
 // ---------- the panel ----------
 table(panelCorner, on_price = panelPlace == "Chart", size = panelSize)
 
-s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w, ft1w, fw1w, fu1w, fv1w = timeframe(showPanel or (showDiv and htfLines and htfForecast and line1w) ? "1w" : "", panelOn(), forming = true)
-s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d, ft1d, fw1d, fu1d, fv1d = timeframe(showPanel or (showDiv and htfLines and htfForecast and line1d) ? "1d" : "", panelOn(), forming = true)
-s4h, f4h, t4h, d4h, da4h, v4h, va4h, vf4h, ft4h, fw4h, fu4h, fv4h = timeframe(showPanel or (showDiv and htfLines and htfForecast and line4h) ? "4h" : "", panelOn(), forming = true)
-s1h, f1h, t1h, d1h, da1h, v1h, va1h, vf1h, ft1h, fw1h, fu1h, fv1h = timeframe(showPanel or (showDiv and htfLines and htfForecast and line1h) ? "1h" : "", panelOn(), forming = true)
-s15, f15, t15, d15, da15, v15, va15, vf15, ft15, fw15, fu15, fv15 = timeframe((showPanel and row15m) or (showDiv and htfLines and htfForecast and line15m) ? "15m" : "", panelOn(), forming = true)
-s5, f5, t5, d5, da5, v5, va5, vf5, ft5, fw5, fu5, fv5 = timeframe(showPanel and row5m ? "5m" : "", panelOn(), forming = true)
-sA, fA, tA, dA, daA, vA, vaA, vfA, ftA, fwA, fuA, fvA = timeframe(showPanel and rowA ? tfA : "", panelOn(), forming = true)
-sB, fB, tB, dB, daB, vB, vaB, vfB, ftB, fwB, fuB, fvB = timeframe(showPanel and rowB ? tfB : "", panelOn(), forming = true)
-
-// The longer ones' warnings in the pane, from the same read.
-drawFormsOn(vf15, ft15, fw15, fu15, fv15, 900000, line15m, col15m)
-drawFormsOn(vf1h, ft1h, fw1h, fu1h, fv1h, 3600000, line1h, col1h)
-drawFormsOn(vf4h, ft4h, fw4h, fu4h, fv4h, 14400000, line4h, col4h)
-drawFormsOn(vf1d, ft1d, fw1d, fu1d, fv1d, 86400000, line1d, col1d)
-drawFormsOn(vf1w, ft1w, fw1w, fu1w, fv1w, 604800000, line1w, col1w)
+s1w, f1w, t1w, d1w, da1w, v1w, va1w, vf1w = timeframe(showPanel ? "1w" : "", panelOn(), forming = true)
+s1d, f1d, t1d, d1d, da1d, v1d, va1d, vf1d = timeframe(showPanel ? "1d" : "", panelOn(), forming = true)
+s4h, f4h, t4h, d4h, da4h, v4h, va4h, vf4h = timeframe(showPanel ? "4h" : "", panelOn(), forming = true)
+s1h, f1h, t1h, d1h, da1h, v1h, va1h, vf1h = timeframe(showPanel ? "1h" : "", panelOn(), forming = true)
+s15, f15, t15, d15, da15, v15, va15, vf15 = timeframe(showPanel and row15m ? "15m" : "", panelOn(), forming = true)
+s5, f5, t5, d5, da5, v5, va5, vf5 = timeframe(showPanel and row5m ? "5m" : "", panelOn(), forming = true)
+sA, fA, tA, dA, daA, vA, vaA, vfA = timeframe(showPanel and rowA ? tfA : "", panelOn(), forming = true)
+sB, fB, tB, dB, daB, vB, vaB, vfB = timeframe(showPanel and rowB ? tfB : "", panelOn(), forming = true)
 
 fn arrow(side) {
   return isna(side) or side == 0 ? "—" : side > 0 ? "▲" : "▼"
@@ -747,13 +708,13 @@ fn starMark(score) {
 fn signalText(dc, da, dv, dva, df) {
   text = ""
   // One confirmed on the forming candle (no age yet) may still go: shown as forming.
-  if abs(dv) > 0 and dva == 0 {
+  if htfForecast and abs(dv) > 0 and dva == 0 {
     text = dv > 0 ? "◇▲" : "◇▼"
   }
   if abs(dv) > 0 and dva > 0 and dva <= signalAge {
     text = (dv > 0 ? "◆▲" : "◆▼") + (panelStyle != "Standard" or panelStars ? starMark(abs(dv) - 1) : "")
   }
-  if abs(df) > 0 and not (abs(dv) > 0 and dva == 0) {
+  if htfForecast and abs(df) > 0 and not (abs(dv) > 0 and dva == 0) {
     text = text + (text == "" ? "" : " ") + (df > 0 ? "◇▲" : "◇▼")
   }
   if abs(dc) > 0 and da <= signalAge {

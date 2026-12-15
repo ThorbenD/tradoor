@@ -176,7 +176,7 @@ fn the_screenshots_two_4h_dots_on_the_long_rail() {
 
 #[test]
 fn rails_switched_off_ask_for_no_timeframe() {
-    assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w", "5m"], "1h is the chart's own; 5m the panel's");
+    assert_eq!(ran(&[], &[]).frames, ["15m", "4h", "1d", "1w"], "1h is the chart's own timeframe");
     let off: Vec<(&str, f64)> = ["rail15m", "rail1h", "rail4h", "rail1d", "rail1w", "div15m", "div1h", "div4h", "showPanel", "showDiv"].iter().map(|n| (*n, 0.0)).collect();
     assert!(ran(&off, &[]).frames.is_empty());
 }
@@ -283,12 +283,13 @@ fn an_unconfirmed_divergence_is_previewed_dotted_on_the_live_bar_only() {
         let now = cut.time[n - 1] + 0.5 * HOUR;
         run_on(&cut, "1h", set, &[], now).lines.iter().filter(|l| l.style == 2).map(|l| (l.x2 as usize, l.on_price)).collect::<Vec<_>>()
     };
-    let n = (700..made.time.len()).find(|&n| !preview(n, &[]).is_empty()).expect("some bar previews one");
-    assert!(preview(n, &[]).iter().all(|(x2, _)| x2 + 2 >= n), "at the newest bars");
+    let enabled = [("divPreview", 1.0), ("divForecast", 1.0)];
+    let n = (700..made.time.len()).find(|&n| !preview(n, &enabled).is_empty()).expect("some bar previews one");
+    assert!(preview(n, &[]).is_empty(), "the chart shows only confirmed divergences by default");
+    assert!(preview(n, &enabled).iter().all(|(x2, _)| x2 + 2 >= n), "at the newest bars");
     // The pane's and the candles' each have their own switch.
-    assert!(preview(n, &[("divPreview", 0.0)]).iter().all(|(_, on_price)| *on_price));
-    assert!(preview(n, &[("divForecast", 0.0)]).iter().all(|(_, on_price)| !on_price));
-    assert!(preview(n, &[("divPreview", 0.0), ("divForecast", 0.0)]).is_empty());
+    assert!(preview(n, &[enabled[1]]).iter().all(|(_, on_price)| *on_price));
+    assert!(preview(n, &[enabled[0]]).iter().all(|(_, on_price)| !on_price));
 }
 
 #[test]
@@ -375,6 +376,16 @@ fn timeframes_diverging_together_raise_the_multiple_alert_once() {
     }
 }
 
+const PANEL_ON: (&str, f64) = ("showPanel", 1.0);
+
+// A hidden panel also avoids loading its optional rows.
+#[test]
+fn the_panel_is_off_by_default() {
+    let out = ran(&[], &[]);
+    assert!(out.table.is_none());
+    assert!(!out.frames.contains(&"5m".to_string()));
+}
+
 /// The panel's cells, a row a list of its columns' texts.
 fn panel(out: &Output) -> Vec<Vec<String>> {
     let cells = &out.table.as_ref().expect("a panel").cells;
@@ -390,7 +401,7 @@ fn panel(out: &Output) -> Vec<Vec<String>> {
 
 #[test]
 fn the_panel_stands_in_its_pane_with_a_row_for_each_ticked_timeframe() {
-    let out = ran(&[], &[]);
+    let out = ran(&[PANEL_ON], &[]);
     assert!(out.table.as_ref().is_some_and(|t| !t.on_price), "in the oscillator's pane by default");
     let rows = panel(&out);
     assert!(rows[0][0].starts_with("Day ") && rows[0][1].starts_with("Swing "), "{:?}", rows[0]);
@@ -398,18 +409,17 @@ fn the_panel_stands_in_its_pane_with_a_row_for_each_ticked_timeframe() {
     let first: Vec<&str> = rows[2..8].iter().map(|r| r[0].as_str()).collect();
     assert_eq!(first, ["1w", "1d", "4h", "1h", "15m", "5m"]);
     assert!(out.table.unwrap().cells.iter().all(|c| c.col < 4 && c.row < 16));
-    assert!(ran(&[("panelPlace", 0.0)], &[]).table.expect("a panel").on_price, "on the candles where chosen");
-    let compact = panel(&ran(&[("panelStyle", 1.0)], &[]));
+    assert!(ran(&[PANEL_ON, ("panelPlace", 0.0)], &[]).table.expect("a panel").on_price, "on the candles where chosen");
+    let compact = panel(&ran(&[PANEL_ON, ("panelStyle", 1.0)], &[]));
     assert_eq!(compact[1], ["1w", "—", ""]);
-    assert!(ran(&[("showPanel", 0.0)], &[]).table.is_none());
 }
 
 #[test]
 fn a_row_switched_off_asks_for_no_timeframe() {
-    assert!(ran(&[], &[]).frames.contains(&"5m".to_string()), "the panel's 5m row");
-    let out = ran(&[("row5m", 0.0)], &[]);
+    assert!(ran(&[PANEL_ON], &[]).frames.contains(&"5m".to_string()), "the panel's 5m row");
+    let out = ran(&[PANEL_ON, ("row5m", 0.0)], &[]);
     assert!(!out.frames.contains(&"5m".to_string()), "{:?}", out.frames);
-    assert!(!ran(&[("rowA", 1.0)], &[]).frames.is_empty() && ran(&[("rowA", 1.0)], &[]).frames.contains(&"30m".to_string()));
+    assert!(ran(&[PANEL_ON, ("rowA", 1.0)], &[]).frames.contains(&"30m".to_string()));
 }
 
 #[test]
@@ -421,7 +431,7 @@ fn day_waits_while_4h_and_1h_disagree() {
     for n in (700..made.time.len()).step_by(9) {
         let cut = made.first(n);
         let h4 = fold(&cut, 4.0);
-        let out = run_on(&cut, "1h", &[], &[h4.frame("4h")], cut.time[n - 1] + HOUR);
+        let out = run_on(&cut, "1h", &[PANEL_ON], &[h4.frame("4h")], cut.time[n - 1] + HOUR);
         let rows = panel(&out);
         let arrow = |tf: &str| rows.iter().find(|r| r[0] == tf).map(|r| r[1].chars().next().unwrap_or(' ')).expect(tf);
         let want = match (arrow("4h"), arrow("1h")) {
@@ -438,7 +448,7 @@ fn day_waits_while_4h_and_1h_disagree() {
 
 /// The flip price of the chart's own row, from a run writing `decimals` of them.
 fn flip(made: &Made, decimals: u8) -> (String, f64) {
-    let out = run_frames(SOURCE, &settings(&[]), &made.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, decimals).unwrap_or_else(|e| panic!("{e}"));
+    let out = run_frames(SOURCE, &settings(&[PANEL_ON]), &made.bars(), &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, decimals).unwrap_or_else(|e| panic!("{e}"));
     let text = panel(&out).iter().find(|r| r[0] == "1h").expect("the 1h row")[1].clone();
     let price = text.split_whitespace().nth(1).unwrap_or_else(|| panic!("no flip price in {text}")).parse().expect("a number");
     (text, price)
@@ -578,7 +588,7 @@ fn a_divergence_is_only_dotted_while_the_bar_confirming_it_still_forms() {
     for &Diverged { pivots: (first, second), prices: (from, to), .. } in whole.iter().filter(|d| d.pivots.1 > 400) {
         // The confirming bar is the live one.
         let cut = made.first(second + 3);
-        let out = run_on(&cut, "1h", &[], &[], cut.time[second + 2] + 0.3 * HOUR);
+        let out = run_on(&cut, "1h", &[PANEL_ON, ("divPreview", 1.0), ("divForecast", 1.0)], &[], cut.time[second + 2] + 0.3 * HOUR);
         let ends = |solid: bool| {
             let along = |on_price: bool, a: usize, b: usize| out.lines.iter().any(|l| l.on_price == on_price && l.x1 as usize == a && l.x2 as usize == b && (l.style != 2) == solid);
             usize::from(along(false, first, second)) + usize::from(along(true, from, to))
@@ -647,7 +657,7 @@ fn a_flip_price_with_no_answer_is_a_dash() {
     // A jump no usual candle explains, on the candle before the forming one.
     made.high[n - 2] *= 40.0;
     made.close[n - 2] *= 40.0;
-    let out = run_on(&made, "1h", &[], &[], f64::INFINITY);
+    let out = run_on(&made, "1h", &[PANEL_ON], &[], f64::INFINITY);
     let cells = &out.table.as_ref().expect("a panel").cells;
     assert!(cells.iter().all(|c| !c.text.contains("NaN")), "{:?}", cells.iter().map(|c| &c.text).collect::<Vec<_>>());
     assert!(panel(&out).iter().any(|r| r.len() > 1 && r[0] == "1h" && r[1].ends_with('—')), "{:?}", panel(&out));
@@ -655,7 +665,7 @@ fn a_flip_price_with_no_answer_is_a_dash() {
 
 #[test]
 fn the_panel_says_which_rules_are_its_own() {
-    let rows = panel(&ran(&[], &[]));
+    let rows = panel(&ran(&[PANEL_ON], &[]));
     let text = rows.concat().join(" ");
     assert!(text.contains("own rules") && text.contains("not tested for profit"), "{text}");
     assert!(rows.len() <= 16);
@@ -853,9 +863,9 @@ fn with_four(set: &[(&str, f64)]) -> Output {
     run_on(&made, "1h", set, &[four.frame("4h")], f64::INFINITY)
 }
 
-/// 4h's divergence lines, told apart by its colour.
-fn four_lines(out: &Output, on_price: bool) -> usize {
-    out.lines.iter().filter(|l| l.on_price == on_price && l.color == FOUR && l.style != 2).count()
+/// 4h's price divergence lines, told apart by its colour.
+fn four_price_lines(out: &Output) -> usize {
+    out.lines.iter().filter(|l| l.on_price && l.color == FOUR && l.style != 2).count()
 }
 
 fn labelled(out: &Output, text: &str) -> usize {
@@ -897,54 +907,67 @@ fn a_rail_side_switched_off_draws_none() {
 }
 
 #[test]
-fn pane_lines_follow_their_own_ticks() {
+fn a_confirmed_daily_divergence_on_a_4h_chart_stays_off_the_wave() {
+    let chart = swinging(3_600, 4.0 * HOUR);
+    let daily = swinging(900, 24.0 * HOUR);
+    let out = run_on(&chart, "4h", &[BY_COLOUR, ("div1d", 1.0)], &[daily.frame("1d")], f64::INFINITY);
+    let daily_colour = 0xff_ff_ff_ff;
+    assert!(out.lines.iter().any(|l| l.on_price && l.color == daily_colour), "the daily signals still have price lines");
+    assert!(!out.lines.iter().any(|l| !l.on_price && l.color == daily_colour), "the daily signal is not the wave in this pane");
+    assert!(out.lines.iter().any(|l| !l.on_price), "the 4h wave still has its own divergence lines");
+    let markers: Vec<_> = out.labels.iter().filter(|l| !l.on_price && l.text == "◆ 1d").collect();
+    assert!(!markers.is_empty(), "the daily confirmation is marked with its timeframe");
+    assert!(markers.iter().all(|l| l.y.abs() == 98.0), "the markers sit on the rails");
+    let own = run_on(&daily, "1d", &[], &[], f64::INFINITY);
+    let confirmed: Vec<_> = [4, 5].into_iter().flat_map(|i| alerted(&own, i)).map(|i| daily.time[i] + 24.0 * HOUR).collect();
+    assert!(markers.iter().all(|l| confirmed.contains(&chart.time[l.x as usize])), "no marker before the daily confirmation candle closes");
+}
+
+#[test]
+fn rail_divergence_markers_and_price_lines_follow_separate_ticks() {
     let on = with_four(&[BY_COLOUR]);
-    assert!(four_lines(&on, false) > 0 && four_lines(&on, true) > 0);
+    assert!(labelled(&on, "◆ 4h") > 0 && four_price_lines(&on) > 0);
     for off in [("line4h", 0.0), ("htfLines", 0.0)] {
         let out = with_four(&[BY_COLOUR, off]);
-        assert_eq!((four_lines(&out, false), four_lines(&out, true)), (0, four_lines(&on, true)), "{off:?}");
+        assert_eq!((labelled(&out, "◆ 4h"), four_price_lines(&out)), (0, four_price_lines(&on)), "{off:?}");
     }
     let out = with_four(&[BY_COLOUR, ("div4h", 0.0)]);
-    assert_eq!((four_lines(&out, false), four_lines(&out, true)), (four_lines(&on, false), 0), "the two ticks are apart");
-    assert!(on.lines.iter().any(|l| !l.on_price && l.color == FOUR && l.style == 1), "dashed unless asked otherwise");
-    let solid = with_four(&[BY_COLOUR, ("htfStyle", 0.0)]);
-    assert!(solid.lines.iter().filter(|l| !l.on_price && l.color == FOUR).all(|l| l.style != 1));
+    assert_eq!((labelled(&out, "◆ 4h"), four_price_lines(&out)), (labelled(&on, "◆ 4h"), 0));
 }
 
 #[test]
-fn endpoints_and_tag_are_drawn_when_asked() {
-    let on = with_four(&[BY_COLOUR]);
-    let lines = four_lines(&on, false);
-    assert!(lines > 0);
-    assert_eq!((labelled(&on, "●"), labelled(&on, "DIV")), (2 * lines, lines));
-    assert_eq!(labelled(&with_four(&[("htfEnds", 0.0)]), "●"), 0);
-    assert_eq!(labelled(&with_four(&[("htfTag", 0.0)]), "DIV"), 0);
+fn a_rail_divergence_marker_can_show_its_symbol_or_timeframe() {
+    let count = labelled(&with_four(&[BY_COLOUR]), "◆ 4h");
+    assert!(count > 0);
+    assert_eq!(labelled(&with_four(&[("htfEnds", 0.0)]), "4h"), count);
+    assert_eq!(labelled(&with_four(&[("htfTag", 0.0)]), "◆"), count);
+    let triangles = with_four(&[("htfStyle", 0.0)]);
+    assert_eq!(labelled(&triangles, "▲ 4h") + labelled(&triangles, "▼ 4h"), count);
 }
 
 #[test]
-fn old_longer_lines_are_dropped_unless_kept() {
-    let latest = with_four(&[BY_COLOUR]);
-    let kept = with_four(&[BY_COLOUR, ("htfKeep", 1.0)]);
-    assert!(four_lines(&latest, false) <= 2, "the latest of each kind");
-    assert!(four_lines(&kept, false) > four_lines(&latest, false));
-    assert!(labelled(&kept, "DIV") == four_lines(&kept, false) && labelled(&latest, "DIV") == four_lines(&latest, false));
+fn old_longer_divergence_markers_are_dropped_unless_kept() {
+    let latest = labelled(&with_four(&[BY_COLOUR]), "◆ 4h");
+    let kept = labelled(&with_four(&[BY_COLOUR, ("htfKeep", 1.0)]), "◆ 4h");
+    assert!(latest <= 2, "the latest of each kind");
+    assert!(kept > latest);
 }
 
 #[test]
-fn a_forming_longer_divergence_is_dotted_on_the_live_bar_only() {
+fn a_forming_longer_divergence_only_has_a_preview_in_its_panel_row() {
     let (made, four) = diverging();
-    // The first 4h candle, still forming, on which the 4h chart itself warns of one.
-    let (n, own) = (300..four.time.len())
-        .map(|n| (n, run_on(&four.first(n), "4h", &[], &[], four.time[n - 1] + HOUR)))
-        .find(|(_, o)| o.lines.iter().any(|l| !l.on_price && l.style == 2))
+    let n = (300..four.time.len())
+        .find(|&n| run_on(&four.first(n), "4h", &[("divPreview", 1.0)], &[], four.time[n - 1] + HOUR)
+            .lines.iter().any(|l| !l.on_price && l.style == 2))
         .expect("a warning somewhere in these swings");
-    let warned: Vec<(f64, f64)> = own.lines.iter().filter(|l| !l.on_price && l.style == 2).map(|l| (l.y1, l.y2)).collect();
     let chart = made.first(made.at(four.time[n - 1]) + 1);
     let now = four.time[n - 1] + HOUR;
-    let run = |set: &[(&str, f64)]| run_on(&chart, "1h", set, &[four.first(n).frame("4h")], now);
-    let theirs = |o: &Output| o.lines.iter().filter(|l| !l.on_price && l.style == 2 && warned.contains(&(l.y1, l.y2))).count();
-    assert!(theirs(&run(&[])) > 0, "{warned:?}");
-    assert_eq!(theirs(&run(&[("htfForecast", 0.0)])), 0);
+    let run = |forecast| run_on(&chart, "1h", &[BY_COLOUR, PANEL_ON, ("divPreview", 0.0), ("htfForecast", forecast)], &[four.first(n).frame("4h")], now);
+    let forming = |out: &Output| panel(out).iter().any(|row| row[0] == "4h" && row[3].contains('◇'));
+    let shown = run(1.0);
+    assert!(!shown.lines.iter().any(|l| !l.on_price && l.color == FOUR && l.style == 2), "the 4h wave is absent from the 1h pane");
+    assert!(forming(&shown), "the preview has a home in the 4h row");
+    assert!(!forming(&run(0.0)), "the panel preview can be switched off");
 }
 
 #[test]
@@ -963,7 +986,7 @@ const MOBILE: f64 = 2.0;
 const SYMBOLS: f64 = 3.0;
 
 fn view(style: f64) -> Vec<Vec<String>> {
-    panel(&ran(&[("panelStyle", style)], &[]))
+    panel(&ran(&[PANEL_ON, ("panelStyle", style)], &[]))
 }
 
 fn row_of(rows: &[Vec<String>], tf: &str) -> Vec<String> {
@@ -994,7 +1017,7 @@ fn each_panel_view_shows_its_own_cells() {
 #[test]
 fn each_part_of_the_standard_panel_can_be_left_out() {
     let full = view(STANDARD);
-    let without = |name: &str| panel(&ran(&[(name, 0.0)], &[]));
+    let without = |name: &str| panel(&ran(&[PANEL_ON, (name, 0.0)], &[]));
     let (h1, text) = (row_of(&full, "1h"), |rows: &[Vec<String>]| rows.concat().join(" "));
     assert!(!text(&without("panelHeader")).contains("Day "));
     assert_eq!(without("panelHeader")[0], ["TF", "Trend", "Timing", "Signals"]);
@@ -1015,7 +1038,7 @@ fn the_stars_can_be_left_out_of_the_panel() {
     let made = fixture();
     let starred = |n: usize, set: &[(&str, f64)]| {
         let cut = made.first(n);
-        let mut with = vec![("signalAge", 100.0)];
+        let mut with = vec![PANEL_ON, ("signalAge", 100.0)];
         with.extend_from_slice(set);
         let out = run_on(&cut, "1h", &with, &[], cut.time[n - 1] + HOUR);
         panel(&out).iter().filter(|r| r[0] == "1h").any(|r| r.iter().any(|c| c.contains('★') || c.contains('☆')))
@@ -1028,10 +1051,10 @@ fn the_stars_can_be_left_out_of_the_panel() {
 fn every_view_fits_with_all_rows_and_with_none_left_on_a_daily_chart() {
     let days = swinging(900, 24.0 * HOUR);
     for style in [STANDARD, MINIMAL, MOBILE, SYMBOLS] {
-        let all = ran(&[("panelStyle", style), ("rowA", 1.0), ("rowB", 1.0)], &[]);
+        let all = ran(&[PANEL_ON, ("panelStyle", style), ("rowA", 1.0), ("rowB", 1.0)], &[]);
         let cells = &all.table.as_ref().expect("a panel").cells;
         assert!(cells.iter().all(|c| c.col < 4 && c.row < 16));
-        let few = [("panelStyle", style), ("row1w", 0.0), ("row4h", 0.0), ("row15m", 0.0), ("row5m", 0.0)];
+        let few = [PANEL_ON, ("panelStyle", style), ("row1w", 0.0), ("row4h", 0.0), ("row15m", 0.0), ("row5m", 0.0)];
         let out = run_on(&days, "1d", &few, &[], f64::INFINITY);
         let rows = panel(&out);
         assert!(rows.iter().all(|r| !r.is_empty()), "no gaps: {rows:?}");
@@ -1041,8 +1064,8 @@ fn every_view_fits_with_all_rows_and_with_none_left_on_a_daily_chart() {
 
 #[test]
 fn the_panels_text_takes_a_size() {
-    assert_eq!(ran(&[], &[]).table.expect("a panel").size, Some(1));
-    assert_eq!(ran(&[("panelSize", 2.0)], &[]).table.expect("a panel").size, Some(2));
+    assert_eq!(ran(&[PANEL_ON], &[]).table.expect("a panel").size, Some(1));
+    assert_eq!(ran(&[PANEL_ON, ("panelSize", 2.0)], &[]).table.expect("a panel").size, Some(2));
 }
 
 fn level(out: &Output, title: &str) -> f64 {
@@ -1127,7 +1150,7 @@ fn no_setting_is_dead() {
     let bases: [(&str, f64, Vec<(&str, f64)>); 4] = [("1h", HOUR, Vec::new()), ("1h", HOUR, every_tick.clone()), ("1m", HOUR / 60.0, Vec::new()), ("1m", HOUR / 60.0, every_tick)];
     let plain: Vec<String> = bases.iter().map(|(tf, every, set)| world(tf, *every, set)).collect();
     // Seen only at the right moment, or where a longer divergence falls within the chart: each has
-    // a test of its own (the previews, the stars, every_pane_line_tick_draws_its_timeframe).
+    // a test of its own (the previews, the stars, and each timeframe's markers).
     const ELSEWHERE: [&str; 13] = ["tfBarsBack", "div1w", "rail1w", "showPreview", "divPreview", "divForecast", "htfForecast", "panelStars", "line15m", "line1h", "line4h", "line1d", "line1w"];
     let mut dead = Vec::new();
     for i in inputs.iter().filter(|i| !ELSEWHERE.contains(&i.name.as_str())) {
@@ -1166,7 +1189,8 @@ fn every_longer_timeframes_ticks_do_something() {
         let run = |set: &[(&str, f64)]| run_on(&made, chart, set, &[longer.frame(frame)], f64::INFINITY);
         let ticked = |name: &str| run(&[(&format!("{name}{frame}"), 1.0), ("divKeep", 1.0)]);
         let unticked = |name: &str| run(&[(&format!("{name}{frame}"), 0.0), ("divKeep", 1.0)]);
-        let pane = |o: &Output| o.lines.iter().filter(|l| !l.on_price).count();
+        let label = format!("◆ {frame}");
+        let pane = |o: &Output| labelled(o, &label);
         let candles = |o: &Output| o.lines.iter().filter(|l| l.on_price).count();
         let rails = |o: &Output| values(o, frame).iter().filter(|v| v.is_finite()).count();
         assert!(pane(&ticked("line")) > pane(&unticked("line")), "line{frame}");
