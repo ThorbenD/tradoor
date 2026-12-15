@@ -40,6 +40,23 @@ export function MobileShell() {
     setPairPref(v);
   };
   const isChart = (id: string | undefined): id is string => !!id && doc.panels[id]?.type === 'chart';
+  // The chart shown is the one this phone last went to, each desktop's own,
+  // kept in this browser: the layout's open tab is the wide screen's (its
+  // chart and footprint side by side in one group), not where the phone was.
+  const chartKey = (desk: string) => `phoneChart:${desk}`;
+  let restored = '';
+  createEffect(() => {
+    const desk = activeDesktop();
+    if (restored === desk) return;
+    const id = readPref(chartKey(desk)) ?? undefined;
+    if (isChart(id)) focusPanel(id);
+    // Until the workspace has its charts, the one kept may still be on its way.
+    if (isChart(id) || charts().length) restored = desk;
+  });
+  createEffect(() => {
+    const id = chart()?.id;
+    if (id && restored === activeDesktop()) writePref(chartKey(restored), id);
+  });
   /** The two shown, top first; none when the phone shows one. */
   const pair = (): string[] => {
     const v = pairPref();
