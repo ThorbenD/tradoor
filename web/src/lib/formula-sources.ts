@@ -78,7 +78,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   'tradoor.wavetrendmtf': {
     name: 'WaveTrend MTF',
     where: 'own pane',
-    about: 'A WaveTrend momentum oscillator with a smoothed Money Flow Index area, dots where the wave turns in an extreme zone, and the signals and divergences of higher timeframes in the same pane. The larger dots, the divergence stars, the panel’s Day and Swing calls and the spot-against-perpetual strip are tradoor’s own rules, and none of the signals is tested for profit. A Frost Script: its source shows how to read other timeframes with timeframe("4h", …).',
+    about: 'A WaveTrend momentum oscillator with a smoothed Money Flow Index area and dots where the wave turns in an extreme zone. Oscillator lines join divergence pivots on the chart’s timeframe. A rail marker such as ◆ 1d shows when a daily divergence was confirmed. The larger dots, the divergence stars, the optional panel’s Day and Swing calls and the spot-against-perpetual strip use tradoor’s own rules. These signals have not been tested for profit. A Frost Script: its source shows how to read other timeframes with timeframe("4h", …).',
     keywords: 'wavetrend wave trend oscillator momentum money flow mfi divergence multi timeframe mtf cipher market overbought oversold frost script',
   },
   'tradoor.aggregatedvolume': {
