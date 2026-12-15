@@ -25,6 +25,7 @@ const scope = self as unknown as DedicatedWorkerGlobalScope;
 const say = (m: FromWorker) => scope.postMessage(m);
 
 let urls = { hyperliquid: '', lighter: '' };
+let auth: Record<string, string> = {};
 let hlSigner: Promise<Signer> | null = null;
 const signer = () => (hlSigner ??= loadSigner(urls.hyperliquid));
 
@@ -71,6 +72,7 @@ const env: Env = {
     const t0 = performance.now();
     return (state, detail, late) => say({ t: 'activity', activity: { id, account, at: Date.now(), what, state, detail, ms: Math.round(performance.now() - t0), ...(late ? { late } : {}) } satisfies Activity });
   },
+  auth: () => auth,
 };
 
 // ---- hubs and accounts --------------------------------------------------------
@@ -277,6 +279,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
   switch (m.t) {
     case 'start': {
       urls = m.signers;
+      auth = m.auth ?? {};
       say({ t: 'vault', vault: await keys.vaultState() });
       const list = await keys.listAccounts();
       say({ t: 'accounts', accounts: list });

@@ -13,6 +13,8 @@ export interface Env {
   secret(account: string): Promise<Uint8Array | null>;
   /** Notes an order on its way: called again with how it went. `late`: the exchange undid it after taking it, so the page says so aloud. */
   activity(account: string, what: string): (state: 'sent' | 'ok' | 'refused', detail: string, late?: boolean) => void;
+  /** The headers tradoor's server knows this browser by: for the relay to an exchange's private REST API. */
+  auth(): Record<string, string>;
 }
 
 export interface Hub {

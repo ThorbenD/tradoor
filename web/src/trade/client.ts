@@ -7,6 +7,7 @@
  */
 import { createSignal } from 'solid-js';
 import { parseMarket } from '../lib/markets';
+import { authHeaders } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import lighterUrl from '../wasm/lighter/lighter.wasm?url';
@@ -67,7 +68,7 @@ export function start(): Worker {
   // Their trades in the journal, for a browser signed in with Telegram.
   void import('./journal-sync').then((m) => m.startJournalSync());
   const abs = (u: string) => new URL(u, location.href).href;
-  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) } } satisfies ToWorker);
+  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, auth: authHeaders() } satisfies ToWorker);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const m = e.data;
     switch (m.t) {
