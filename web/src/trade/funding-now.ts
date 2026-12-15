@@ -39,6 +39,10 @@ export async function fundingRate(venue: Venue, network: Network, coin: string):
       const [t, i] = await Promise.all([fetch(`https://api.bitget.com/api/v3/market/tickers?${q}`), fetch(`https://api.bitget.com/api/v3/market/instruments?${q}`)].map((p) => p.then((r) => r.json() as Promise<{ data?: Record<string, string>[] }>)));
       const r = t?.data?.[0]?.fundingRate;
       rate = r !== undefined && r !== '' ? Number(r) / (Number(i?.data?.[0]?.fundInterval) || 8) : null;
+    } else if (venue === 'gate') {
+      // The testnet's rates are made up: the real exchange's, per funding interval (seconds), an hour's share.
+      const c = (await (await fetch(`https://api.gateio.ws/api/v4/futures/usdt/contracts/${coin}_USDT`)).json()) as { funding_rate?: string; funding_interval?: number };
+      rate = c.funding_rate !== undefined ? Number(c.funding_rate) / ((Number(c.funding_interval) || 28_800) / 3600) : null;
     } else {
       // Lighter lists its rate beside other exchanges', each as eight hours' worth: an hour is an eighth.
       const res = await fetch(`${LIGHTER[network]}/api/v1/funding-rates`);

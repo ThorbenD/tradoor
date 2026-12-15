@@ -57,9 +57,10 @@ RUN cargo build --release --locked -p tradoor-server -p tradoor-recorder -p trad
 RUN ./scripts/build-wasm.sh
 # The site's public address, for its canonical URL, preview image and sitemap (web/site.ts).
 ARG SITE_URL=""
-# tradoor's Bitget broker code, on every order the order system places (web/src/trade/broker.ts holds the same).
+# tradoor's broker codes, on every order the order system places (web/src/trade/broker.ts holds the same).
 ARG VITE_BITGET_API_CODE=b59zu
-RUN cd web && SITE_URL="${SITE_URL}" VITE_BITGET_API_CODE="${VITE_BITGET_API_CODE}" deno task build
+ARG VITE_GATE_CHANNEL_ID=tradoortradoor
+RUN cd web && SITE_URL="${SITE_URL}" VITE_BITGET_API_CODE="${VITE_BITGET_API_CODE}" VITE_GATE_CHANNEL_ID="${VITE_GATE_CHANNEL_ID}" deno task build
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \

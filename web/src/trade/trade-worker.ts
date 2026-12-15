@@ -17,6 +17,7 @@ import * as keys from './keystore';
 import type { AccountRef, Activity, FromWorker, Network, ToWorker, Venue } from './protocol';
 import { fromHex, loadSigner, toHex, type Signer } from './signer';
 import { bitgetImport } from './venues/bitget';
+import { gateImport } from './venues/gate';
 import type { Conn, Env, Hub } from './venues/common';
 import { MODULES } from './venues/index';
 import { LIGHTER, type LighterHub } from './venues/lighter';
@@ -299,8 +300,9 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'importKey':
       return { error: m.venue === 'hyperliquid' ? await hlImport(m.network, m.owner.toLowerCase(), m.label, m.key) : await lighterImport(m.network, m.owner.toLowerCase(), m.label, m.key, m.accountIndex, m.apiKeyIndex ?? 128) };
     case 'apiKey':
-      if (m.venue !== 'bitget') return { error: 'This exchange connects with a wallet' };
-      return { error: await bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep) };
+      if (m.venue === 'bitget') return { error: await bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep) };
+      if (m.venue === 'gate') return { error: await gateImport(m.network, m.label, m.apiKey, m.secret, keep) };
+      return { error: 'This exchange connects with a wallet' };
     case 'lighterKey':
       return { error: null, data: await lighterKey(m.network, m.owner, m.accountIndex, m.apiKeyIndex) };
     case 'lighterRegister':

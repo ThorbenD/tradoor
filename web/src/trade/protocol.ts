@@ -7,7 +7,7 @@
  * key, or none when it is only watched. They are named by an id of tradoor's
  * own, never by their key.
  */
-export type Venue = 'hyperliquid' | 'lighter' | 'bitget';
+export type Venue = 'hyperliquid' | 'lighter' | 'bitget' | 'gate';
 export type Network = 'mainnet' | 'testnet';
 export type Mode = 'trade' | 'watch';
 export type Tif = 'Gtc' | 'Alo' | 'Ioc';
@@ -26,6 +26,8 @@ export interface VenueInfo {
   /** Its test network in words: Testnet, Demo. */
   test: string;
   connect: 'wallet' | 'apiKey';
+  /** An API key that comes with a passphrase of the account's choosing (Bitget's). */
+  passphrase?: boolean;
   /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
   fee: { maker: number; taker: number };
 }
@@ -34,7 +36,8 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   hyperliquid: { name: 'Hyperliquid', chart: 'hyperliquid-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0.00015, taker: 0.00045 } },
   // Lighter's standard accounts pay none.
   lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
-  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['testnet', 'mainnet'], test: 'Demo', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0006 } },
+  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['testnet', 'mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
+  gate: { name: 'Gate', chart: 'gate-perp', networks: ['testnet', 'mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
 };
 
 export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];

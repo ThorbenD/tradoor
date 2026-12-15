@@ -240,9 +240,10 @@ export function AddAccount(props: { venue?: Venue } = {}) {
 /** Where each API-key exchange makes its keys, and what the key must be allowed. */
 const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
   bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with trading on and withdrawals off. A demo key is made in Bitget\'s demo mode.' },
+  gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals. A testnet key is made on Gate\'s testnet page.' },
 };
 
-/** An account added with an exchange's own API key, its secret and passphrase. */
+/** An account added with an exchange's own API key, its secret and (Bitget's) passphrase. */
 function ApiKeyAccount(props: { venue: Venue }) {
   const info = () => VENUE_INFO[props.venue];
   const [network, setNetwork] = createSignal<Network>(info().networks[0] ?? 'testnet');
@@ -301,8 +302,10 @@ function ApiKeyAccount(props: { venue: Venue }) {
       </Show>
       <input class="om-input num" autocomplete="off" placeholder={tl('API key')} value={apiKey()} onInput={(e) => setApiKey(e.currentTarget.value)} />
       <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Secret key')} value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
-      <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Passphrase')} value={passphrase()} onInput={(e) => setPassphrase(e.currentTarget.value)} />
-      <button class="om-primary" disabled={busy() || !apiKey().trim() || !secret().trim() || !passphrase()} onClick={() => void connect()}>
+      <Show when={info().passphrase}>
+        <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Passphrase')} value={passphrase()} onInput={(e) => setPassphrase(e.currentTarget.value)} />
+      </Show>
+      <button class="om-primary" disabled={busy() || !apiKey().trim() || !secret().trim() || (!!info().passphrase && !passphrase())} onClick={() => void connect()}>
         {busy() ? tl('Checking the key…') : tl('Connect the key')}
       </button>
       <p class="dim om-note">{tl('The key is kept in this browser, sealed, and never sent to tradoor. tradoor places, changes and cancels orders with it, and has no way to move funds.')}</p>

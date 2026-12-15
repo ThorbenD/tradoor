@@ -20,6 +20,7 @@
  */
 import { BROKER } from '../broker';
 import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { carry, hmac256b64, queryOf } from './rest';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
@@ -51,13 +52,8 @@ interface Creds {
 
 const enc = new TextEncoder();
 
-export async function sign(secret: string, text: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(text)));
-  let s = '';
-  for (const b of sig) s += String.fromCharCode(b);
-  return btoa(s);
-}
+/** Bitget's signature: HMAC-SHA256 in base64. */
+export const sign = hmac256b64;
 
 /** The docs give the login's time in ms and show it in seconds: the one that worked, kept. */
 let loginUnit: 'ms' | 's' = 'ms';
@@ -135,25 +131,17 @@ async function relay(env: Env, network: Network, c: Creds, method: 'GET' | 'POST
   const ts = String(Date.now());
   const { query, body, text } = prehash(ts, method, path, params);
   const signature = await sign(c.s, text);
-  let res: Response;
-  try {
-    res = await fetch('/api/trade/bitget', { method: 'POST', headers: { ...env.auth(), 'content-type': 'application/json' }, body: JSON.stringify({ method, path, query, body, key: c.k, sign: signature, ts, passphrase: c.p, demo: network === 'testnet' }) });
-  } catch {
-    return { error: "tradoor's server could not be reached", data: null };
-  }
-  const r = await res.json().catch(() => null);
-  if (!r) return { error: `tradoor's server answered ${res.status}`, data: null };
-  // tradoor's own refusal carries `error`; Bitget's answers carry `code`.
-  if (r.code === undefined) return { error: String(r.error ?? `tradoor's server answered ${res.status}`), data: null };
-  if (String(r.code) !== '00000') return { error: refusal(r.code, r.msg), data: r.data ?? null };
-  return { error: null, data: r.data };
+  const r = await carry(env, 'bitget', network === 'testnet', { method, path, query, body, headers: { 'ACCESS-KEY': c.k, 'ACCESS-SIGN': signature, 'ACCESS-TIMESTAMP': ts, 'ACCESS-PASSPHRASE': c.p } });
+  if (r.refused) return { error: r.refused, data: null };
+  if (String(r.json.code) !== '00000') return { error: refusal(r.json.code, r.json.msg), data: r.json.data ?? null };
+  return { error: null, data: r.json.data };
 }
 
 /** What a REST request signs: the query (sorted, unencoded) for a GET, the JSON body for a POST; empty values left out. */
 export function prehash(ts: string, method: 'GET' | 'POST', path: string, params: Record<string, string | number | undefined>): { query: string; body: string; text: string } {
-  const kept = Object.entries(params).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)] as [string, string]]));
-  const query = method === 'GET' ? kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join('&') : '';
-  const body = method === 'POST' ? JSON.stringify(Object.fromEntries(kept)) : '';
+  const kept = Object.fromEntries(Object.entries(params).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])));
+  const query = method === 'GET' ? queryOf(params) : '';
+  const body = method === 'POST' ? JSON.stringify(kept) : '';
   return { query, body, text: `${ts}${method}${path}${query ? `?${query}` : ''}${body}` };
 }
 
