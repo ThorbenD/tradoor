@@ -4023,7 +4023,12 @@ impl Chart {
                 let a = v.abs();
                 format_price(v, Some(if a >= 100.0 { 2 } else if a >= 1.0 { 3 } else if a >= 0.01 { 4 } else { 6 }))
             }
-            _ => format_price(v, Some(2)),
+            // Two decimals, or three figures under one: a MACD on a two-cent coin is 0.0000312, not 0.00.
+            _ => {
+                let a = v.abs();
+                let d = if a >= 1.0 || a == 0.0 || !a.is_finite() { 2 } else { ((-a.log10()).floor() as usize + 3).clamp(2, 8) };
+                format_price(v, Some(d))
+            }
         }
     }
 
@@ -4967,8 +4972,14 @@ impl Chart {
         // Never narrower than a few price steps — past that the axis runs out of
         // float precision and every candle becomes a full-height stripe — and
         // never wider than a thousand times the prices on it.
-        let decimals = if group == Group::Price { self.precision() } else { 2 };
-        let unit = 10f64.powi(-(decimals as i32));
+        // An indicator's step is its own size: a MACD on a two-cent coin moves in millionths.
+        let unit = if group == Group::Price {
+            10f64.powi(-(self.precision() as i32))
+        } else {
+            let (i0, i1) = self.visible_indices(0.0);
+            let (lo, hi) = self.pane_extent(group, i0, i1);
+            (hi.abs().max(lo.abs()).max(hi - lo) * 1e-4).max(1e-12)
+        };
         self.set_manual(pane, |scale| {
             let (lo, hi) = scale.range;
             let mid = scale.untransform((lo + hi) / 2.0).abs();
@@ -5841,6 +5852,28 @@ mod tests {
         }
         let (a, b) = c.panes[0].scale.range;
         assert!((b - a) > (hi - lo) * 10.0, "and out past ten times it");
+    }
+
+    #[test]
+    fn a_two_cent_coins_macd_zooms_and_reads_in_its_own_size() {
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        let tiny = candles(500).into_iter().map(|k| Candle { open: k.open / 4000.0, high: k.high / 4000.0, low: k.low / 4000.0, close: k.close / 4000.0, ..k }).collect();
+        c.set_candles(tiny);
+        c.set_studies("macd");
+        c.render(1_800_000_000_000);
+        let pane = c.panes.iter().position(|p| p.group == Group::Macd).expect("a MACD pane");
+        let (lo, hi) = c.panes[pane].scale.range;
+        assert!(hi - lo < 0.01, "fitted to the MACD, span {}", hi - lo);
+        let x = c.plot_width() + 10.0;
+        let y = c.panes[pane].plot.y + c.panes[pane].plot.h / 2.0;
+        assert!(c.wheel(x, y, 0.0, 240.0));
+        c.render(1_800_000_000_000);
+        let (a, b) = c.panes[pane].scale.range;
+        assert!(b - a < (hi - lo) * 2.0, "one notch out, not a jump to a 0.04 floor: {} to {}", hi - lo, b - a);
+        let values = c.legend().values;
+        let (_, v) = values.iter().find(|(id, _)| id == "macd:12:26:9:macd").expect("a MACD value");
+        assert!(v != "0.00" && v != "-0.00" && v != "—", "a value with figures, got {v}");
     }
 
     #[test]
