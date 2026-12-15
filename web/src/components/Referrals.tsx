@@ -42,7 +42,7 @@ function NadoLogo(props: { size?: number }) {
 }
 
 const exchangeLogo =
-  (id: 'lighter' | 'bybit' | 'binance' | 'okx' | 'bitget' | 'gate' | 'blofin' | 'bingx' | 'bitunix'): Component<{ size?: number }> =>
+  (id: 'lighter' | 'bybit' | 'okx' | 'bitget' | 'gate' | 'blofin' | 'bingx' | 'bitunix'): Component<{ size?: number }> =>
   (p) => <ExchangeLogo exchange={EXCHANGES[id]} size={p.size} />;
 
 const PARTNERS: readonly Partner[] = [
@@ -62,7 +62,6 @@ const PARTNERS: readonly Partner[] = [
     url: 'https://app.nado.xyz?join=tradoor',
   },
   { name: 'Bybit', Logo: exchangeLogo('bybit'), url: 'https://www.bybitglobal.com/invite?ref=EWPZAPL&medium=referral&utm_campaign=evergreen' },
-  { name: 'Binance', Logo: exchangeLogo('binance'), url: 'https://www.bmwweb.biz/register?ref=TRADOOR' },
   { name: 'OKX', Logo: exchangeLogo('okx'), url: 'https://okx.ac/join/XVG7SEEM' },
 ];
 

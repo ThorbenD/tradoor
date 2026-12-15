@@ -350,11 +350,11 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
           <span class="bear">━ {tl('Cumulative longs')}</span>
           <span class="bull">━ {tl('Cumulative shorts')}</span>
           {/* What the map is, in a word: the how and the when on hover. */}
-          <span class="dim" data-tip={`${tl('Estimated: each rise in open interest is spread over a leverage mix, and a level goes when price trades through it. Positions opened before the window are not on it.')}${map() ? ` ${tlf('Worked out {0}.', formatDateTime(map()!.at))}` : ''}`}>
+          <span class="dim" data-tip={`${tl('Estimated: each rise in open interest is spread over a leverage mix, and a level goes when price trades through it. Positions opened before the window are not on it.')}${map() ? ` ${tlf('Worked out {0}.', formatDateTime(map()!.at).slice(0, 16))}` : ''}`}>
             {tl('Estimate')} ⓘ
           </span>
           <Show when={partial().length > 0}>
-            <span class="warn" data-tip={tlf('Recorded for part of the window: {0}.', partial().map((v) => `${v.label} ${tl('since')} ${formatDateTime(v.since!)}`).join(', '))}>
+            <span class="warn" data-tip={tlf('Recorded for part of the window: {0}.', partial().map((v) => `${v.label} ${tl('since')} ${formatDateTime(v.since!).slice(0, 16)}`).join(', '))}>
               ▲ {tl('Partial')}
             </span>
           </Show>
