@@ -732,6 +732,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
    layer already hidden keeps its crossed eye so it can be brought back. */
 /* Larger than the text, but kept from making the row any taller. */
 .layer .btns { display: flex; gap: 1px; padding: 0 1px; opacity: 0.75; transition: opacity 0.1s; }
+/* The legend's letters sit high in their line: the icons, centred in it, looked a step lower than the names. */
+.layer .btns { position: relative; top: -1.5px; }
 .legend:hover .layer .btns { opacity: 0.9; }
 .layer:hover .btns, .layer.off .btns { opacity: 1; }
 /* The row under the pointer in a box, its name and figures with its buttons:
