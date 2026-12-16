@@ -739,8 +739,9 @@ input.box:focus { border-color: var(--primary); outline: 0; }
    (with a border and a negative margin it reached the row above). */
 .layer:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .layer .btns button { padding: 0 3px; }
-/* Settings → Chart legend → Buttons first (the default): the eye, gear and bin before the name, in one place whatever its length. */
-.layer.btns-first .btns { order: -1; padding: 0; }
+/* Settings → Chart legend → Buttons first (the default): the eye, gear and bin before the name, in one column whatever its length;
+   three buttons wide, so a row with fewer (no gear, no bin) starts its name where the others do. */
+.layer.btns-first .btns { order: -1; padding: 0; min-width: 65px; }
 /* A finger cannot hover, so on a touch screen the eye and the rest are always
    out: without them an indicator there could be neither hidden nor removed. */
 @media (hover: none) {
