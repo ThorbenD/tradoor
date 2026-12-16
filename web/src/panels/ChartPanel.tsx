@@ -3174,7 +3174,7 @@ function LayerRow(props: {
   stats?: { label: string; value: string }[];
 }) {
   return (
-    <div class="layer" classList={{ off: props.off }}>
+    <div class="layer" classList={{ off: props.off, 'btns-first': doc.theme[LEGEND.buttonsFirst] !== '0' }}>
       <span
         class="name"
         onDblClick={(e) => {

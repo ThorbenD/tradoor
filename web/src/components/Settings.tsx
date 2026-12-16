@@ -780,6 +780,7 @@ const LEGEND_PARTS = [
   { key: LEGEND.bar, label: 'Bar', tip: 'Beside the symbol: the timeframe and exchange, then the bar\'s open, high, low, close, change and volume', on: 'Timeframe, exchange, open, high, low, close', off: 'The symbol alone' },
   { key: LEGEND.inputs, label: 'Indicator settings', tip: 'The figures an indicator is set with, after its name: Stochastics 14 3 3', on: 'Name and settings', off: 'Name alone' },
   { key: LEGEND.values, label: 'Indicator values', tip: 'Each indicator\'s figures at the crosshair, or at the last bar', on: 'Figures beside the name', off: 'No figures' },
+  { key: LEGEND.buttonsFirst, label: 'Buttons first', tip: 'The eye, gear and bin before an indicator\'s name, where a long name cannot push them away', on: 'Before the name', off: 'After the name and figures' },
 ];
 
 /** What every chart's legend writes, each part on or off; the eye, gear and bin stay. */
