@@ -239,8 +239,8 @@ export function AddAccount(props: { venue?: Venue } = {}) {
 
 /** Where each API-key exchange makes its keys, and what the key must be allowed. */
 const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
-  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with trading on and withdrawals off. A demo key is made in Bitget\'s demo mode.' },
-  gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals. A testnet key is made on Gate\'s testnet page.' },
+  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with Futures orders and holdings read-write and withdrawals off.' },
+  gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals.' },
 };
 
 /** An account added with an exchange's own API key, its secret and (Bitget's) passphrase. */

@@ -26,8 +26,8 @@ const TABS = [
 const ABOUT: Record<Venue, string> = {
   hyperliquid: 'Your wallet approves a trading key once. It places and cancels orders; it cannot withdraw.',
   lighter: 'An API key on your Lighter account, made here. Orders only, never a withdrawal.',
-  bitget: 'An API key made on Bitget, with trading on and withdrawals off. Demo or real.',
-  gate: 'An API key made on Gate, with perpetual futures trading on and withdrawals off. Testnet or real.',
+  bitget: 'An API key made on Bitget, with trading on and withdrawals off. Live only.',
+  gate: 'An API key made on Gate, with perpetual futures trading on and withdrawals off. Live only.',
 };
 
 export default function TradingSettings() {

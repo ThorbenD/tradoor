@@ -36,8 +36,8 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   hyperliquid: { name: 'Hyperliquid', chart: 'hyperliquid-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0.00015, taker: 0.00045 } },
   // Lighter's standard accounts pay none.
   lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
-  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['testnet', 'mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
-  gate: { name: 'Gate', chart: 'gate-perp', networks: ['testnet', 'mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
+  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
+  gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
 };
 
 export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
