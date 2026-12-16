@@ -2,7 +2,9 @@
  * Layouts to start from, in the Layouts menu: Classic, the first visit's;
  * Multi-timeframe, one ticker at four timeframes; Order flow, the footprint
  * and its profile with the flow and liquidations under them; and DOM & Tape,
- * a one-minute chart beside the order book and every trade. Picking one lays
+ * a one-minute chart beside the order book and every trade; and Trading, a
+ * chart over its positions beside the DOM and the order ticket, listed only
+ * where the order system is open. Picking one lays
  * out the panels; the workspace keeps its theme, favourite timeframes and
  * watchlists.
  */
@@ -14,6 +16,8 @@ export interface LayoutPreset {
   name: string;
   /** What it is, for the menu. */
   note: string;
+  /** The order system's: listed only where it is open. */
+  trading?: boolean;
   build(): Pick<WorkspaceDoc, 'root' | 'panels' | 'links' | 'sync'>;
 }
 
@@ -107,6 +111,35 @@ export const LAYOUTS: readonly LayoutPreset[] = [
           split('column', [0.62, 0.38], [tabsFor(tape), tabsFor(watchlist, values, signals, alerts)]),
         ]),
         panels: byId(chart, dom, tape, liquidations, flow, watchlist, values, signals, alerts),
+        links: links(green),
+        sync: { symbol: true, interval: false, crosshair: false, time: false },
+      };
+    },
+  },
+  {
+    id: 'trading',
+    name: 'Trading',
+    note: 'A five-minute chart over your positions, the DOM to click orders on, and the order ticket, with the tape and watchlist under it',
+    trading: true,
+    build: () => {
+      // All on the green link: a ticker picked anywhere is the one charted, booked and traded.
+      const green = { market: DEFAULT_MARKET, timeframe: '5m' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = { ...bareChart(at), hidden: 'ribbon,ema200', legendShut: false };
+      const positions = newPanel('positions', at);
+      const alerts = newPanel('alerts', at);
+      const dom = newPanel('dom', at);
+      const trade = newPanel('trade', at);
+      const tape = newPanel('tape', at);
+      const watchlist = newPanel('watchlist', at);
+      const liquidations = newPanel('liquidations', at);
+      return {
+        root: split('row', [0.56, 0.2, 0.24], [
+          split('column', [0.7, 0.3], [tabsFor(chart), tabsFor(positions, alerts)]),
+          tabsFor(dom),
+          split('column', [0.58, 0.42], [tabsFor(trade), tabsFor(tape, watchlist, liquidations)]),
+        ]),
+        panels: byId(chart, positions, alerts, dom, trade, tape, watchlist, liquidations),
         links: links(green),
         sync: { symbol: true, interval: false, crosshair: false, time: false },
       };
