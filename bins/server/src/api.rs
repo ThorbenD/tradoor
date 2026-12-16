@@ -29,6 +29,7 @@ pub struct AppState {
     /// tradoor messenger's room.
     pub messenger: Arc<crate::messenger::Messenger>,
     pub data: DataDir,
+    pub heatmap: Arc<heatmap::Heatmap>,
     pub catalog: Arc<Catalog>,
     /// Absent when no ticker's liquidations are being kept.
     pub liquidations: Option<Arc<liquidations::Collector>>,

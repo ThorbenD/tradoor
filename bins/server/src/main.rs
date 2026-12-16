@@ -23,6 +23,7 @@ mod favourites;
 mod flow;
 mod footprint;
 mod heatmap;
+mod heatmap_archive;
 mod heatmap_history;
 mod footprint_history;
 mod footprint_lighter;
@@ -77,6 +78,9 @@ struct Cli {
     database_url: Option<String>,
     #[arg(long, env = "TRADOOR_DATA_DIR", default_value = "./data", global = true)]
     data_dir: PathBuf,
+    /// Append new heatmap history to this directory, outside the public candle directory.
+    #[arg(long, env = "TRADOOR_HEATMAP_DIR")]
+    heatmap_dir: Option<PathBuf>,
     #[arg(long, env = "TRADOOR_BIND", default_value = "127.0.0.1:8080")]
     bind: SocketAddr,
     /// Serve the built web app from here as well (development and single-box setups).
@@ -316,7 +320,19 @@ async fn main() -> anyhow::Result<()> {
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             settled::start(work.clone(), &cli.data_dir);
-            heatmap::Heatmap::start(work.clone(), doh.clone());
+            let heat_archive = cli.heatmap_dir.as_deref().map(|dir| -> anyhow::Result<_> {
+                std::fs::create_dir_all(dir).context("creating the heatmap archive directory")?;
+                let dir = dir.canonicalize().context("resolving the heatmap archive directory")?;
+                let data = cli.data_dir.canonicalize().context("resolving the public data directory")?;
+                anyhow::ensure!(!dir.starts_with(&data), "TRADOOR_HEATMAP_DIR must be outside TRADOOR_DATA_DIR");
+                if let Some(web) = cli.web_dir.as_ref().and_then(|path| path.canonicalize().ok()) {
+                    anyhow::ensure!(!dir.starts_with(&web), "TRADOOR_HEATMAP_DIR must be outside TRADOOR_WEB_DIR");
+                }
+                let archive = heatmap_archive::Archive::open(&dir).context("opening the heatmap archive")?;
+                tracing::info!(path = %dir.display(), "using append-only heatmap files");
+                Ok(archive)
+            }).transpose()?;
+            let heatmap = heatmap::Heatmap::start(work.clone(), doh.clone(), heat_archive);
             heatmap_history::start(work.clone(), doh.clone());
             let history: Vec<String> = cli.footprint_history.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
             footprint_history::start(work.clone(), &doh, cli.data_dir.join("footprint-archive"), history)?;
@@ -344,6 +360,7 @@ async fn main() -> anyhow::Result<()> {
                 work,
                 presence,
                 data: DataDir::new(&cli.data_dir),
+                heatmap: heatmap.clone(),
                 catalog,
                 relay: relay::Relay::new(doh)?,
                 limits: Arc::new(limits::Limits::default()),
@@ -380,6 +397,7 @@ async fn main() -> anyhow::Result<()> {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 } => {}
             }
+            heatmap.finish().await;
             Ok(())
         }
     }

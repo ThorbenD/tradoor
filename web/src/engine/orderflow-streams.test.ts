@@ -114,6 +114,8 @@ Deno.test('Aster is read as Binance is, its book laid over a REST snapshot', () 
   assertEquals(depthUrl('aster-spot', 'BTCUSDT'), 'https://sapi.asterdex.com/api/v1/depth?symbol=BTCUSDT&limit=1000');
   assertEquals(depthUrl('binance-perp', 'BTCUSDT'), 'https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000');
   assertEquals(depthUrl('binance-spot', 'BTCUSDT'), 'https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=1000');
+  assertEquals(depthUrl('binance-spot', 'BTCUSDT', true), 'https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=7500');
+  assertEquals(depthUrl('binance-perp', 'BTCUSDT', true), depthUrl('binance-perp', 'BTCUSDT'));
 });
 
 Deno.test('HTX names the channel, and a perpetual counts contracts on trades as in its book', () => {

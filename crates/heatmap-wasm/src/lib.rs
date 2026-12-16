@@ -31,12 +31,13 @@
 //! tape_new(ms) -> id, tape_free(id)   a tape of columns `ms` wide
 //! tape_put(id, time, step, base, mid, bid)  a sample from heat_input: its column is the book as it now stands;
 //!                                     `bid` how much of the middle row (ROWS / 2, the price's) is bids
-//! tape_history_in(id, len, step) -> n the reply's columns, as wide as the tape's, behind what is held
+//! tape_history_in(id, len, step, target) -> n the reply's columns, as wide as the tape's, behind what is held
 //! tape_newest/oldest/step(id)
 //! tape_pack(id, k0, n) -> len         3 s columns from k0 packed as the server packs them, at heat_bytes_at(),
 //!                                     for the browser's database
-//! tape_fine_in(id, len, step, over)   such packed 3 s columns (in heat_bytes) into a tape of any width,
+//! tape_fine_in(id, len, step, over, target)  such packed 3 s columns (in heat_bytes) into a tape of any width,
 //!                                     behind the live column unless `over`
+//!                                    target 0 in either import keeps the source price grid
 //! chart_new(tape) -> id, chart_free(id), chart_tape(id, tape), chart_rebuild(id)
 //! chart_colormap(id)                  its colours from heat_lut
 //! chart_set(id, min, max, gamma, usd, group, sensitivity, sides)   0 min or max: worked out; group: rows a cell (SD);
@@ -832,25 +833,51 @@ pub extern "C" fn tape_put(id: u32, time: f64, step: f64, base: i32, mid: f64, b
     with_tape(id, (), |t, s| t.sample(time, step, base, mid, bid as f32, &s.input));
 }
 
+/// Recorded sizes have only their source row's price precision. Place each row at its
+/// centre when changing grids, and keep the bid portion of the new middle row.
+fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, source: f64, step: f64) {
+    let mid_row = column.base + MID as i64;
+    let mut sizes = [0f32; ROWS];
+    if source == step {
+        for (v, q) in sizes.iter_mut().zip(&column.q) {
+            *v = tradoor_codec::heat::size_of(*q) as f32;
+        }
+        let bid = tradoor_codec::heat::size_of(column.bid) as f32;
+        tape.put(k, step, column.base as i32, mid_row as f64 * step, bid, &sizes);
+        return;
+    }
+
+    let price = |row: i64| (row as f64 + 0.5) * source;
+    let mid = price(mid_row);
+    let base = (mid / step).floor() as i64 - MID as i64;
+    let mut bid = 0.0;
+    for r in 0..ROWS {
+        let at = (price(column.base + r as i64) / step).floor() as i64 - base;
+        if (0..ROWS as i64).contains(&at) {
+            let (bids, asks) = column.sides(r);
+            sizes[at as usize] += (bids + asks) as f32;
+            if at == MID as i64 {
+                bid += bids as f32;
+            }
+        }
+    }
+    tape.put(k, step, base as i32, mid, bid, &sizes);
+}
+
 /// A reply of the server's (crates/codec heat, inflated) from heat_bytes into the tape: its
 /// columns as wide as the tape's. Behind what this page recorded, never over it. The columns read, or -1.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64) -> f64 {
+pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, target: f64) -> f64 {
     with_tape(id, -1.0, |t, s| {
         let Some(columns) = tradoor_codec::heat::decode(&s.bytes[..len.min(s.bytes.len())]) else { return -1.0 };
-        if t.step != 0.0 && t.step != step {
+        let grid = if target > 0.0 { target } else { step };
+        if t.step != 0.0 && t.step != grid {
             return -1.0;
         }
-        let mut sizes = [0f32; ROWS];
         for c in &columns {
-            if t.holds(c.k) {
-                continue;
+            if !t.holds(c.k) {
+                put_recorded(t, c.k, c, step, grid);
             }
-            for (v, q) in sizes.iter_mut().zip(&c.q) {
-                *v = tradoor_codec::heat::size_of(*q) as f32;
-            }
-            let mid = (c.base + MID as i64) as f64 * step;
-            t.put(c.k, step, c.base as i32, mid, tradoor_codec::heat::size_of(c.bid) as f32, &sizes);
         }
         columns.len() as f64
     })
@@ -901,27 +928,23 @@ pub extern "C" fn heat_bytes_at() -> *const u8 {
 
 /// 3 s columns this browser kept (as tape_pack packs them, in heat_bytes) into a tape of any
 /// width, the book at each column's last sample; never into the newest column held, which the
-/// live book owns, unless `over` (a tape's own laid over another's). Ones at other rows are
-/// passed over. The columns read, or -1.
+/// live book owns, unless `over` (a tape's own laid over another's). Regridded to `target`
+/// when set. The columns read, or -1.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32) -> f64 {
+pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32, target: f64) -> f64 {
     with_tape(id, -1.0, |t, s| {
         let Some(columns) = tradoor_codec::heat::decode(&s.bytes[..len.min(s.bytes.len())]) else { return -1.0 };
-        if t.step != 0.0 && t.step != step {
+        let grid = if target > 0.0 { target } else { step };
+        if t.step != 0.0 && t.step != grid {
             return -1.0;
         }
         let newest = t.newest;
-        let mut sizes = [0f32; ROWS];
         for c in &columns {
-            let time = c.k as f64 * SAMPLE_MS;
-            if over == 0 && newest >= 0 && t.column_of(time) >= newest {
+            let k = t.column_of(c.k as f64 * SAMPLE_MS);
+            if over == 0 && newest >= 0 && k >= newest {
                 continue;
             }
-            for (v, q) in sizes.iter_mut().zip(&c.q) {
-                *v = tradoor_codec::heat::size_of(*q) as f32;
-            }
-            let mid = (c.base + MID as i64) as f64 * step;
-            t.sample(time, step, c.base as i32, mid, tradoor_codec::heat::size_of(c.bid) as f32, &sizes);
+            put_recorded(t, k, c, step, grid);
         }
         columns.len() as f64
     })
@@ -1251,12 +1274,45 @@ mod tests {
         let bytes = encode(&[Column { k: 10, base: 2272, q: vec![quantize(3.0); ROWS], bid: 0 }, Column { k: 11, base: 2272, q: vec![quantize(3.0); ROWS], bid: 0 }]);
         let p = heat_bytes(bytes.len());
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
-        assert_eq!(tape_history_in(t, bytes.len(), 25.0), 2.0);
+        assert_eq!(tape_history_in(t, bytes.len(), 25.0, 0.0), 2.0);
         with_tape(t, (), |t, _| {
             assert!((t.at(10, 2300) - 3.0).abs() < 0.1, "the server's minute");
             assert_eq!(t.at(11, 2300), 9.0, "this page's own minute stays");
         });
-        assert_eq!(tape_history_in(t, 3, 25.0), -1.0);
+        assert_eq!(tape_history_in(t, 3, 25.0, 0.0), -1.0);
+    }
+
+    #[test]
+    fn older_browser_and_server_records_fit_the_active_price_grid() {
+        use tradoor_codec::heat::{encode, quantize, size_of, Column};
+        let standard = tape_new(60_000.0);
+        let bid = quantize(2.0);
+        let size = quantize(8.0);
+        let mut around_price = vec![0; ROWS];
+        around_price[MID] = size;
+        around_price[MID + 1] = size;
+        let browser = encode(&[Column { k: 200, base: 3000 - MID as i64, q: around_price.clone(), bid }]);
+        let p = heat_bytes(browser.len());
+        unsafe { std::ptr::copy_nonoverlapping(browser.as_ptr(), p, browser.len()) };
+        assert_eq!(tape_fine_in(standard, browser.len(), 20.0, 0, 25.0), 1.0);
+
+        let server = encode(&[Column { k: 9, base: 2400 - MID as i64, q: around_price, bid }]);
+        let p = heat_bytes(server.len());
+        unsafe { std::ptr::copy_nonoverlapping(server.as_ptr(), p, server.len()) };
+        assert_eq!(tape_history_in(standard, server.len(), 25.0, 25.0), 1.0);
+        with_tape(standard, (), |t, _| {
+            assert_eq!(t.step, 25.0);
+            assert!(t.holds(9) && t.holds(10));
+        });
+
+        let wide = tape_new(60_000.0);
+        assert_eq!(tape_history_in(wide, server.len(), 25.0, 100.0), 1.0);
+        with_tape(wide, (), |t, _| {
+            let (bids, asks) = t.sides_at(9, 600);
+            assert_eq!(t.step, 100.0);
+            assert!((f64::from(bids) - size_of(bid)).abs() < 0.01);
+            assert!((f64::from(bids + asks) - 2.0 * size_of(size)).abs() < 0.01);
+        });
     }
 
     #[test]
@@ -1269,7 +1325,7 @@ mod tests {
         let len = tape_pack(a, 40.0, 1_200) as usize;
         assert!(len > 0 && len < 4 * ROWS, "two columns, the second a handful of bytes: {len}");
         let packed = S.with_borrow(|s| s.bytes.clone());
-        assert_eq!(tape_fine_in(b, len, 25.0, 0), 2.0);
+        assert_eq!(tape_fine_in(b, len, 25.0, 0, 0.0), 2.0);
         assert_eq!((tape_newest(b), tape_oldest(b), tape_step(b)), (43.0, 40.0, 25.0));
         with_tape(b, (), |t, _| assert!(t.holds(40) && !t.holds(41) && (t.at(43, 110) - 20.0).abs() < 0.5));
         assert_eq!(tape_pack(a, 1_000.0, 20), 0, "none held: nothing");
@@ -1279,9 +1335,9 @@ mod tests {
         let m = tape_new(60_000.0);
         let at = heat_bytes(packed.len());
         unsafe { std::ptr::copy_nonoverlapping(packed.as_ptr(), at, packed.len()) };
-        assert_eq!(tape_fine_in(m, packed.len(), 25.0, 0), 2.0);
+        assert_eq!(tape_fine_in(m, packed.len(), 25.0, 0, 0.0), 2.0);
         assert_eq!(tape_newest(m), 2.0);
         with_tape(m, (), |t, _| assert!((t.at(2, 110) - 20.0).abs() < 0.5));
-        assert_eq!(tape_fine_in(m, packed.len(), 50.0, 0), -1.0, "another row height: passed over");
+        assert_eq!(tape_fine_in(m, packed.len(), 50.0, 0, 0.0), -1.0, "another row height: passed over");
     }
 }

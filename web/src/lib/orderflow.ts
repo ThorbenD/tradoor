@@ -28,6 +28,9 @@ const PRINTS_FIRST = 4_096;
 const LINGER_MS = 5 * 60_000;
 /** Book levels kept a side: where the exchange sends only the best so many, and Binance's, whose far levels no DOM scrolls to. */
 const KEEP: Partial<Record<Venue, number>> = { 'binance-spot': 10_000, 'binance-perp': 10_000, 'bybit-spot': 1000, 'bybit-perp': 1000, 'okx-spot': 400, 'okx-perp': 400, 'kraken-spot': 1000, 'bitget-spot': 500, 'bitget-perp': 500, 'aster-spot': 1000, 'aster-perp': 1000, 'bitfinex-spot': 100, 'bitfinex-perp': 100, 'deribit-perp': 1000, 'coinbase-spot': 2000 };
+/** Stagger Binance's 500-weight Spot snapshots across charts in this tab. */
+const DEEP_SNAPSHOT_MS = 10_000;
+let nextDeepSnapshot = 0;
 /** Pulls and stacks are kept within this share of the price: no DOM scrolls further, and Binance changes levels everywhere. */
 const PULL_REACH = 0.03;
 /** A trade explains a level's shrinking this long after it, or before. */
@@ -148,7 +151,7 @@ export class Book {
   /** Between the best bid and ask, as of the last change: where pulls are kept around. */
   private mid = 0;
 
-  constructor(readonly keep = Number.POSITIVE_INFINITY) {}
+  constructor(readonly keep = Number.POSITIVE_INFINITY, private readonly trackPulls = true) {}
 
   reset(msg: Pick<BookMsg, 'bids' | 'asks' | 'last'>): void {
     this.bids.load(msg.bids);
@@ -165,6 +168,10 @@ export class Book {
    * gone from beyond the new one's reach is out of sight, not pulled.
    */
   replace(msg: Pick<BookMsg, 'bids' | 'asks'>, now: number): void {
+    if (!this.trackPulls) {
+      this.reset({ ...msg, last: undefined });
+      return;
+    }
     const gone = (side: Side, levels: [number, number][], bids: boolean): [number, number][] => {
       const prices = levels.map(([p]) => p);
       const edge = bids ? Math.min(...prices) : Math.max(...prices);
@@ -196,9 +203,10 @@ export class Book {
     const hits = this.hits[name];
     for (const [p, q] of levels) {
       if (!Number.isFinite(p) || !Number.isFinite(q)) continue;
-      const before = side.get(p) ?? 0;
+      const before = this.trackPulls ? side.get(p) ?? 0 : 0;
       if (q > 0) side.set(p, q);
       else side.delete(p);
+      if (!this.trackPulls) continue;
       let change = q - before;
       if (change < 0) {
         // Traded away, not pulled: as much of it as trades there account for.
@@ -422,7 +430,7 @@ function contractSize(venue: Venue, native: string): Promise<number> {
 }
 
 export class Flow {
-  readonly prints = new Prints();
+  readonly prints: Prints;
   readonly book: Book;
   readonly venue: Venue | null;
   state: Record<FlowKind, FlowState> = { prints: 'connecting', book: 'connecting' };
@@ -445,9 +453,12 @@ export class Flow {
   constructor(
     readonly market: string,
     feed?: (flow: Flow) => () => void,
+    readonly deepBook = false,
+    readonly bookOnly = deepBook,
   ) {
     this.venue = parseMarket(market)?.venue ?? null;
-    this.book = new Book(this.venue ? KEEP[this.venue] : undefined);
+    this.prints = this.bookOnly ? new Prints(1) : new Prints();
+    this.book = new Book(this.venue ? KEEP[this.venue] : undefined, !this.bookOnly);
     this.sync = new BookSync(this.book, !!this.venue && wholeBook(this.venue));
     if (feed) {
       this.state = { prints: 'none', book: 'connecting' };
@@ -465,7 +476,8 @@ export class Flow {
     this.native = await nativeOf(this.market);
     this.size = await contractSize(venue, this.native);
     if (this.closed || this.native === '') return;
-    this.offs.push(this.listen(venue, 'prints'));
+    if (this.bookOnly) this.state.prints = 'none';
+    else this.offs.push(this.listen(venue, 'prints'));
     this.offs.push(this.listen(venue, 'book'));
     if (bookFromRest(venue)) {
       this.sync.await();
@@ -544,11 +556,18 @@ export class Flow {
   }
 
   private async snapshot(): Promise<void> {
-    if (this.loading || this.closed) return;
+    if (this.loading || this.closed || !this.sync.waiting) return;
     this.loading = true;
-    const url = depthUrl(this.venue!, this.native);
+    const url = depthUrl(this.venue!, this.native, this.deepBook);
     let again = false;
     try {
+      if (this.deepBook) {
+        const now = Date.now();
+        const wait = Math.max(0, nextDeepSnapshot - now);
+        nextDeepSnapshot = now + wait + DEEP_SNAPSHOT_MS;
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (this.closed) return;
+      }
       const body = (await rest(url)) as { lastUpdateId: number; bids: [string, string][]; asks: [string, string][] };
       const levels = (rows: [string, string][]) => rows.map(([p, q]): [number, number] => [Number(p), Number(q)]);
       if (this.closed || !this.sync.waiting) return;
@@ -560,7 +579,7 @@ export class Flow {
     } finally {
       this.loading = false;
     }
-    if (again) {
+    if (again && !this.closed) {
       this.sync.await();
       setTimeout(() => void this.snapshot(), 2_000);
     }
@@ -623,27 +642,40 @@ export function listenPrints(market: string, listener: { print(time: number, pri
 }
 
 const flows = new Map<string, Entry>();
+const books = new Map<string, Entry>();
+const deepBooks = new Map<string, Entry>();
 
-/** The market's flow, listening from now on; let go with `releaseFlow`. */
-export function holdFlow(market: string): Flow {
-  let entry = flows.get(market);
+function hold(pool: Map<string, Entry>, market: string, deepBook: boolean, bookOnly: boolean): Flow {
+  let entry = pool.get(market);
   if (!entry) {
-    entry = { flow: new Flow(market), users: 0, linger: undefined };
-    flows.set(market, entry);
+    entry = { flow: new Flow(market, undefined, deepBook, bookOnly), users: 0, linger: undefined };
+    pool.set(market, entry);
   }
   clearTimeout(entry.linger);
   entry.users += 1;
   return entry.flow;
 }
 
+/** Trades and book for DOM and tape. Release with `releaseFlow`. */
+export function holdFlow(market: string): Flow {
+  return hold(flows, market, false, false);
+}
+
+/** The heatmap's order book, without a trade subscription or pull/stack tracking. */
+export function holdBook(market: string, wide = false): Flow {
+  const deep = wide && parseMarket(market)?.venue === 'binance-spot';
+  return hold(deep ? deepBooks : books, market, deep, true);
+}
+
 /** `linger`: how long its sockets stay open for someone to show it again; the heatmap's books, a moment, as each is unticked. */
 export function releaseFlow(flow: Flow, linger = LINGER_MS): void {
-  const entry = flows.get(flow.market);
+  const pool = flow.deepBook ? deepBooks : flow.bookOnly ? books : flows;
+  const entry = pool.get(flow.market);
   if (!entry || entry.flow !== flow) return;
   entry.users -= 1;
   if (entry.users > 0) return;
   entry.linger = setTimeout(() => {
-    flows.delete(flow.market);
+    pool.delete(flow.market);
     flow.close();
   }, linger);
 }

@@ -69,6 +69,17 @@ Deno.test('a whole book sent each time reads as the changes between', () => {
   assertEquals(book.bids.has(99), false);
 });
 
+Deno.test('a heatmap book keeps snapshots and deltas without calculating pulls', () => {
+  const book = new Book(100, false);
+  const sync = new BookSync(book, true);
+  sync.message({ ...change([[100, 5], [99, 5]], [[101, 5]]), reset: true }, 0);
+  sync.message({ ...change([[100, 3]], [[101, 4]]), reset: true }, 10);
+  sync.message(change([[100, 2]], [[101, 0], [102, 3]]), 20);
+  assertEquals([...book.bids], [[100, 2]]);
+  assertEquals([...book.asks], [[102, 3]]);
+  assertEquals(book.pulls.size, 0);
+});
+
 Deno.test('crossed levels are stale and go', () => {
   const book = new Book();
   book.reset({ bids: [[100, 1]], asks: [[101, 1], [102, 1]], last: undefined });
