@@ -2317,6 +2317,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('move', e);
           }}
           onPointerUp={(e) => {
+            // The wheel's press was the market preview's switch (onPointerDown): its release is not the engine's.
+            if (e.button === 1) return;
             if (ladderFrom) {
               const from = ladderFrom;
               const to = local(e);

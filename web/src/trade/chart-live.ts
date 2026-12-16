@@ -120,7 +120,9 @@ export function startChartLive(): void {
       const e = ev as PointerEvent;
       clearTimeout(release);
       ladderPress.on = false;
-      down = e.target instanceof Element && !!e.target.closest('.canvasbox');
+      // The left button only drags a line: the wheel's press (the market preview's switch) or the right one's
+      // held nothing, and a release the browser kept (its scroll-by-dragging) left every line frozen.
+      down = e.button === 0 && e.target instanceof Element && !!e.target.closest('.canvasbox');
       moved = false;
       from = { x: e.clientX, y: e.clientY };
     }, true);
