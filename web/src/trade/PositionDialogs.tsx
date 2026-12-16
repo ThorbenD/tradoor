@@ -152,17 +152,16 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
     // The numbers the sentence is for stand out: the price and the amount bold, the estimate bold in its colour.
     return (
       <>
-        {tl('When the price reaches')} <b class="hi">{price(at)}</b>, {tl('a market order closes')}{' '}
-        <b class="hi">
-          {coins(shown(), props.dec)} {p().coin}
-        </b>
-        . {tl(e.pnl >= 0 ? 'Estimated profit' : 'Estimated loss')}{' '}
+        <span>
+          <b class="hi">
+            {coins(shown(), props.dec)} {p().coin}
+          </b>{' '}
+          {tl('at')} <b class="hi">{price(at)}</b>
+        </span>
         <b classList={{ bull: e.pnl >= 0, bear: e.pnl < 0 }}>
           {usd(e.pnl, true)}
-          {e.roe !== null ? ` (ROI ${pct(e.roe)})` : ''}
+          {e.roe !== null ? ` (${pct(e.roe)})` : ''}
         </b>
-        {', '}
-        {tl('the fee in.')}
       </>
     );
   };
@@ -189,11 +188,11 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
       <Facts p={p()} mark={props.mark} liq={props.liq} dec={props.dec} />
       <div class="om-dlg-tabs">
         <button classList={{ on: !part() }} onClick={() => (setPart(false), tp.fromPrice(tp.was ? String(tp.was) : ''), sl.fromPrice(sl.was ? String(sl.was) : ''))} data-tip="The position's own: they close all of it, however it grows or shrinks, and replace those it had">
-          {tl('Entire position')}
+          {tl('Entire')}
         </button>
         {/* A part's are new orders beside the position's own: their boxes start empty. */}
         <button classList={{ on: part() }} onClick={() => (setPart(true), tp.fromPrice(''), sl.fromPrice(''))} data-tip="For a part of it: separate orders, beside those it has, so several can be set (half at one price, half at another)">
-          {tl('Partial position')}
+          {tl('Partial')}
         </button>
       </div>
       <Show when={part()}>
@@ -202,10 +201,21 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
       <For each={[tp, sl]}>
         {(s) => (
           <section class="om-dlg-side" classList={{ tp: s.tp, sl: !s.tp, picking: focus() === (s.tp ? 'tp' : 'sl') }}>
-            <h4>{tl(s.tp ? 'Take profit' : 'Stop loss')}</h4>
+            <div class="om-dlg-row">
+              <h4>{tl(s.tp ? 'Take profit' : 'Stop loss')}</h4>
+              {/* The stop moved to where the position came in: at the entry, or where closing makes nothing after fees. */}
+              <Show when={!s.tp}>
+                <button class="om-dlg-mini" data-tip="Stop at the entry price" onClick={() => s.fromPrice(String(p().entry))}>
+                  {tl('Entry')}
+                </button>
+                <button class="om-dlg-mini" data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => s.fromPrice(String(Number(breakEven().toPrecision(6))))}>
+                  B/E
+                </button>
+              </Show>
+            </div>
             <div class="om-dlg-pair">
               <label class="om-dlg-box">
-                <span>{tl('Trigger price')}</span>
+                <span>{tl('Price')}</span>
                 <input
                   class="num"
                   inputmode="decimal"
@@ -222,27 +232,12 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
               </label>
               <label class="om-dlg-box">
                 <span>ROI</span>
-                <input class="num" inputmode="decimal" placeholder="0" value={s.roi()} onInput={(e) => s.fromRoi(e.currentTarget.value)} />
+                <input class="num" inputmode="decimal" placeholder="0" value={s.roi()} onFocus={() => setFocus(null)} onInput={(e) => s.fromRoi(e.currentTarget.value)} />
                 <i>%</i>
               </label>
             </div>
             <Slider value={Math.min(1, n(s.roi()) / 100 / s.top)} set={(f) => s.fromRoi((f * s.top * 100).toFixed(1))} text={`${s.tp ? '+' : '−'}${(n(s.roi()) || 0).toFixed(1)}%`} step={(dir, big) => s.fromRoi(Math.max(0, n(s.roi()) + dir * (big ? 10 : 1)).toFixed(1))} tip={s.tp ? 'ROI on the margin, 0 to 150%' : 'ROI on the margin, 0 to 75%'} />
-            <div class="om-dlg-scale num">
-              <span>0%</span>
-              <span>{s.top * 100}%</span>
-            </div>
-            {/* The stop moved to where the position came in: at the entry, or where closing makes nothing after fees. */}
-            <Show when={!s.tp}>
-              <div class="om-dlg-chips">
-                <button data-tip="Stop at the entry price" onClick={() => s.fromPrice(String(p().entry))}>
-                  {tl('Entry')}
-                </button>
-                <button data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => s.fromPrice(String(Number(breakEven().toPrecision(6))))}>
-                  B/E
-                </button>
-              </div>
-            </Show>
-            <p class="om-dlg-say" classList={{ bad: wrong(s) }}>
+            <p class="om-dlg-say" classList={{ bad: wrong(s), est: n(s.px()) > 0 && !wrong(s) }} data-tip={n(s.px()) > 0 && !wrong(s) ? 'When the price reaches it, a market order closes this much. The estimate counts the fee' : undefined}>
               {say(s)}
             </p>
             <For each={partials(s.tp)}>
@@ -262,7 +257,10 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
           </section>
         )}
       </For>
-      <p class="dim om-dlg-hint">{focus() ? tl(focus() === 'tp' ? 'Click the chart to set the take profit there' : 'Click the chart to set the stop there') : tl('Type a price or a ROI, drag the slider, or click a box and then the chart')}</p>
+      {/* Said only while a box waits for a click on the chart. */}
+      <Show when={focus()}>
+        <p class="dim om-dlg-hint">{tl(focus() === 'tp' ? 'Click the chart to set the take profit there' : 'Click the chart to set the stop there')}</p>
+      </Show>
       <div class="om-dlg-acts">
         <button class="tb" onClick={() => props.onClose()}>
           {tl('Cancel')}
