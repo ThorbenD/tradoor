@@ -48,10 +48,15 @@ export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | '
 export type Draft = { account: AccountRef; coin: string; lines: DraftLine[]; move?: (field: string, price: number) => void };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
 
+const sameLines = (x: DraftLine[], y: DraftLine[]) => x.length === y.length && x.every((l, i) => { const m = y[i]!; return l.price === m.price && l.label === m.label && l.tone === m.tone && l.field === m.field && l.box === m.box && l.tag === m.tag; });
+
 /** A form's preview, by the form's own key; null takes it away. */
 export function setDraft(key: string, d: Draft | null): void {
   // Untracked: a form's effect calls this, and must not run again on its own write.
   const all = { ...untrack(drafts) };
+  // The same lines again (a price tick that moved nothing drawn) are not taken: each new set redraws every chart's lines at once.
+  const had = all[key];
+  if (d && had && had.account.id === d.account.id && had.coin === d.coin && sameLines(had.lines, d.lines)) return void (had.move = d.move);
   if (d && d.lines.length) all[key] = d;
   else if (key in all) delete all[key];
   else return;

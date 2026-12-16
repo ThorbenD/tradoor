@@ -14,6 +14,7 @@ import lighterUrl from '../wasm/lighter/lighter.wasm?url';
 import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
+import { settle } from './settle';
 import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
@@ -80,7 +81,10 @@ export function start(): Worker {
         sendFollow();
         return;
       case 'state':
-        setStates((s) => ({ ...s, [m.account]: m.state }));
+        setStates((s) => {
+          const next = settle(s[m.account], m.state, m.sameFills);
+          return next === s[m.account] ? s : { ...s, [m.account]: next };
+        });
         return;
       case 'link':
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));

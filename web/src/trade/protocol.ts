@@ -337,7 +337,8 @@ export type ToWorker =
 
 export type FromWorker =
   | { t: 'accounts'; accounts: AccountRef[] }
-  | { t: 'state'; account: string; state: AccountState }
+  /** `sameFills`: its fills are those sent last (left out, empty here): the page keeps its own. */
+  | { t: 'state'; account: string; state: AccountState; sameFills?: boolean }
   | { t: 'link'; venue: Venue; network: Network; link: Link }
   /** How long the exchange's socket took to answer a ping, ms. */
   | { t: 'rtt'; venue: Venue; network: Network; ms: number }

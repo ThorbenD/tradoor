@@ -67,10 +67,23 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   const { chosen, pick } = useAccount(props.panel.id);
   const shown = createMemo(() => trade.accounts().filter((a) => !chosen() || a.id === chosen()));
   const many = () => !chosen() && trade.accounts().length > 1;
-  const rows = <T,>(get: (a: AccountRef) => T[]) => shown().flatMap((a) => get(a).map((item) => ({ a, item })));
-  const positions = createMemo(() => rows((a) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.size !== 0)));
-  const orders = createMemo(() => rows((a) => trade.states()[a.id]?.orders ?? []).sort((x, y) => y.item.time - x.item.time));
-  const fills = createMemo(() => rows((a) => trade.states()[a.id]?.fills ?? []).sort((x, y) => y.item.time - x.item.time).slice(0, 500));
+  // Each item keeps its row object while the account keeps the item (trade/settle.ts), so a table
+  // redraws only the rows that changed, not all of them on every price.
+  const wraps = new WeakMap<object, { a: AccountRef; item: unknown }>();
+  const same = <T,>(x: T[], y: T[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+  const lists = <K extends 'positions' | 'orders' | 'fills'>(k: K) => createMemo(() => shown().map((a) => trade.states()[a.id]?.[k] ?? []), undefined, { equals: same });
+  const rows = <T extends object>(each: T[][]) =>
+    shown().flatMap((a, i) =>
+      (each[i] ?? []).map((item) => {
+        let w = wraps.get(item) as { a: AccountRef; item: T } | undefined;
+        if (!w || w.a !== a) wraps.set(item, (w = { a, item }));
+        return w;
+      }),
+    );
+  const [posLists, orderLists, fillLists] = [lists('positions'), lists('orders'), lists('fills')];
+  const positions = createMemo(() => rows(posLists()).filter((r) => r.item.size !== 0), undefined, { equals: same });
+  const orders = createMemo(() => rows(orderLists()).sort((x, y) => y.item.time - x.item.time), undefined, { equals: same });
+  const fills = createMemo(() => rows(fillLists()).sort((x, y) => y.item.time - x.item.time).slice(0, 500), undefined, { equals: same });
   // A fill's mark clicked on a chart: its trades, here, lit up a moment and brought into view.
   setPositionsPanels((n) => n + 1);
   onCleanup(() => setPositionsPanels((n) => n - 1));

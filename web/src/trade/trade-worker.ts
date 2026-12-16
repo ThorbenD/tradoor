@@ -23,7 +23,16 @@ import { MODULES } from './venues/index';
 import { LIGHTER, type LighterHub } from './venues/lighter';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-const say = (m: FromWorker) => scope.postMessage(m);
+// An account's fills (up to 2000) cross to the page only when they changed: its state goes up to
+// twenty times a second, mostly for a price or a margin.
+const sentFills = new Map<string, unknown>();
+const say = (m: FromWorker) => {
+  if (m.t === 'state') {
+    if (sentFills.get(m.account) === m.state.fills) m = { ...m, state: { ...m.state, fills: [] }, sameFills: true };
+    else sentFills.set(m.account, m.state.fills);
+  }
+  scope.postMessage(m);
+};
 
 let urls = { hyperliquid: '', lighter: '' };
 let auth: Record<string, string> = {};
