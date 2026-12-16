@@ -237,7 +237,8 @@ pub fn weight(bucket: Bucket, path: &str, query: &str, body: &[u8]) -> f64 {
                 ..=100 => 5.0,
                 101..=500 => 25.0,
                 501..=1000 => 50.0,
-                _ => 250.0,
+                1001..=5000 => 250.0,
+                _ => 500.0,
             },
             "24hr" if has("symbols") => 40.0,
             "24hr" if !has("symbol") => 80.0,
@@ -358,7 +359,8 @@ impl Book {
     /// The most room that piles up unused: two seconds of it, as OKX counts
     /// twenty requests in two seconds, and never less than one heavy request.
     fn capacity(&self, bucket: Bucket) -> f64 {
-        (self.budget(bucket) / 30.0).max(f64::min(105.0, self.budget(bucket)))
+        let heavy: f64 = if bucket == Bucket::BinanceSpot { 500.0 } else { 105.0 };
+        (self.budget(bucket) / 30.0).max(heavy.min(self.budget(bucket)))
     }
 
     fn with<T>(&self, bucket: Bucket, now: i64, f: impl FnOnce(&mut Slot, f64, f64) -> T) -> T {
@@ -571,6 +573,8 @@ mod tests {
         assert_eq!(w(Bucket::BinanceFutures, "/fapi/v1/ticker/24hr", "symbol=BTCUSDT"), 1.0);
         assert_eq!(w(Bucket::BinanceSpot, "/api/v3/ticker/24hr", ""), 80.0);
         assert_eq!(w(Bucket::BinanceSpot, "/api/v3/klines", "symbol=BTCUSDT&limit=1000"), 2.0);
+        assert_eq!(w(Bucket::BinanceSpot, "/api/v3/depth", "symbol=BTCUSDT&limit=5000"), 250.0);
+        assert_eq!(w(Bucket::BinanceSpot, "/api/v3/depth", "symbol=BTCUSDT&limit=7500"), 500.0);
         assert_eq!(weight(Bucket::Hyperliquid, "/info", "", br#"{"type":"candleSnapshot","req":{}}"#), 103.0, "unknown: the most a page can be");
         let three = br#"{"req":{"coin":"BTC","endTime":1800000180000,"interval":"1m","startTime":1800000000000},"type":"candleSnapshot"}"#;
         assert_eq!(weight(Bucket::Hyperliquid, "/info", "", three), 20.0, "three bars");

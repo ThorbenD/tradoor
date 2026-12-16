@@ -29,7 +29,7 @@ use tradoor_core::time::{days_from_civil, iso_date, DAY};
 use tradoor_store::now_ms;
 
 use crate::dns::Doh;
-use crate::heatmap::{pack, Market, MARKETS, MINUTE};
+use crate::heatmap::{pack, Market, MINUTE, PERPETUAL_MARKETS};
 
 /// A market's bands, stored as the recorded market's name marked apart.
 pub(crate) fn bands(market: &str) -> String {
@@ -56,7 +56,7 @@ pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) {
             }
             let yesterday = days_back(now_ms(), 0).next().unwrap_or(0);
             let mut held = true;
-            for m in MARKETS {
+            for m in PERPETUAL_MARKETS {
                 held &= have(&pool, m, yesterday).await.unwrap_or(false);
             }
             sleep(Duration::from_secs(if held { 6 * 3_600 } else { 3_600 })).await;
@@ -71,7 +71,7 @@ async fn round(pool: &deadpool_postgres::Pool, http: &reqwest::Client) -> anyhow
     let first = days_from_civil(y, mo, d) * DAY;
     let mut read = 0;
     for day in days_back(now_ms(), first) {
-        for m in MARKETS {
+        for m in PERPETUAL_MARKETS {
             if have(pool, m, day).await? {
                 continue;
             }
