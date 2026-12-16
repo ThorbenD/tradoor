@@ -12,7 +12,7 @@
  * in step with it.
  */
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
-import { COLUMNS, ROWS, SAMPLE_MS, short, type HeatSettings } from '../lib/heatmap';
+import { COLUMNS, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
 import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour } from './heat-store';
 import { loadWasm } from '../lib/wasm-load';
 
@@ -23,14 +23,25 @@ const TIME_AXIS = 22;
 
 export type HeatIn =
   | { t: 'chart'; id: string; canvas: OffscreenCanvas; port: MessagePort }
-  /** `lut`: the colormap, then bids' and asks' ramps, 256 colours each. */
-  | { t: 'set'; id: string; market: string; settings: HeatSettings; lut: Uint32Array; colors: string[]; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number }
+  | { t: 'set'; id: string; layers: HeatLayerStyle[]; settings: HeatSettings; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number }
   | { t: 'drop'; id: string }
   | { t: 'col'; market: string; time: number; step: number; mid: number; base: number; sizes: Float32Array; bid: number; reach?: [number, number] }
   | { t: 'hover'; id: string; x: number; y: number; grid: number }
   | { t: 'keep'; on: boolean; days: number };
 
+interface HeatLayerStyle {
+  layer: HeatLayer;
+  market: string;
+  visible: boolean;
+  min: number;
+  max: number;
+  /** The colormap, then bids' and asks' ramps, 256 colours each. */
+  lut: Uint32Array;
+  colors: string[];
+}
+
 export interface HeatHover {
+  layer: HeatLayer;
   /** The columns shown, oldest first, and how long each covers. */
   times: number[];
   span: number;
@@ -54,7 +65,9 @@ export interface HeatLevels {
   most: number;
 }
 
-export type HeatOut = { t: 'hover'; id: string; cell: HeatHover | null } | { t: 'levels'; id: string; levels: HeatLevels };
+export type HeatOut =
+  | { t: 'hover'; id: string; cells: HeatHover[] }
+  | { t: 'levels'; id: string; layer: HeatLayer; market: string; levels: HeatLevels };
 
 interface Heat {
   memory: WebAssembly.Memory;
@@ -65,14 +78,13 @@ interface Heat {
   tape_new(ms: number): number;
   heat_bytes(len: number): number;
   heat_bytes_at(): number;
-  tape_history_in(id: number, len: number, step: number): number;
+  tape_history_in(id: number, len: number, step: number, target: number): number;
   tape_free(id: number): void;
   tape_put(id: number, time: number, step: number, base: number, mid: number, bid: number): void;
   tape_newest(id: number): number;
-  tape_oldest(id: number): number;
   tape_step(id: number): number;
   tape_pack(id: number, k0: number, n: number): number;
-  tape_fine_in(id: number, len: number, step: number, over: number): number;
+  tape_fine_in(id: number, len: number, step: number, over: number, target: number): number;
   chart_new(tape: number): number;
   chart_free(id: number): void;
   chart_tape(id: number, tape: number): void;
@@ -86,7 +98,6 @@ interface Heat {
   chart_sync(id: number): number;
   chart_heat_ops(id: number): number;
   chart_profile_ops(id: number): number;
-  chart_clip(id: number): number;
   chart_hover(id: number, x: number, y: number, size: number): number;
 }
 
@@ -109,7 +120,7 @@ const served: Promise<Map<string, number>> = fetch('/api/heatmap/markets')
   .catch(() => new Map());
 
 /** A market's tapes in the module, by `market|width`. */
-const tapes = new Map<string, number>();
+const tapes = new Map<string, { id: number }>();
 const key = (market: string, ms: number) => `${market}|${ms}`;
 /** Settings, General: whether this browser keeps the heatmap it records, and for how many days. */
 let keeping = { on: true, days: 7 };
@@ -131,18 +142,23 @@ function bytesIn(bytes: Uint8Array): void {
 /** A market's tape of columns `ms` wide, made with what this browser kept and what the server holds. */
 function tapeOf(market: string, ms: number): number {
   const held = tapes.get(key(market, ms));
-  if (held !== undefined) return held;
+  if (held) return held.id;
   const tape = x!.tape_new(ms);
-  tapes.set(key(market, ms), tape);
+  const entry = { id: tape };
+  tapes.set(key(market, ms), entry);
   const now = Date.now();
   const nowK = Math.floor(now / SAMPLE_MS);
-  const alive = () => tapes.get(key(market, ms)) === tape;
+  const alive = () => tapes.get(key(market, ms)) === entry;
   const filled = () => {
-    for (const c of charts.values()) if (c.tape === tape) c.rebuild();
+    for (const c of charts.values()) c.rebuild(tape);
   };
   // An aggregated tape (markets joined by `+`) shows its own market's history where it has none of its own.
   const own = market.split('+')[0]!;
   void (async () => {
+    // Choose the live grid before either source can initialize the tape at an old price step.
+    const archive = heatArchive(own, await served);
+    if (!alive()) return;
+    const target = archive?.target ?? 0;
     const since = Math.max(nowK - Math.round((COLUMNS * ms) / SAMPLE_MS) + 1, nowK - keeping.days * DAY_COLUMNS);
     // What this browser kept: the chart's own market's first, then this tape's own laid over it.
     for (const [name, over] of own === market ? ([[market, 0]] as const) : ([[own, 0], [market, 1]] as const)) {
@@ -151,20 +167,20 @@ function tapeOf(market: string, ms: number): number {
         if (!alive()) return;
         if (!bytes) continue;
         bytesIn(bytes);
-        x!.tape_fine_in(tape, bytes.length, hour.step, over);
+        x!.tape_fine_in(tape, bytes.length, hour.step, over, target);
       }
     }
+    if (!alive()) return;
     ready.add(tape);
     filled();
     // And what the server recorded of the chart's own market, folded to this width, behind both.
-    const step = (await served).get(own);
-    if (step === undefined || !alive()) return;
-    const res = await fetch(`/api/heatmap?market=${encodeURIComponent(own)}&from=${now - COLUMNS * ms}&to=${now}&every=${ms}`).catch(() => null);
+    if (!archive) return;
+    const res = await fetch(`/api/heatmap?market=${encodeURIComponent(archive.market)}&from=${now - COLUMNS * ms}&to=${now}&every=${ms}`).catch(() => null);
     if (!res?.ok || !res.body) return;
     const bytes = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().catch(() => new ArrayBuffer(0)));
     if (!alive() || bytes.length === 0) return;
     bytesIn(bytes);
-    if (x!.tape_history_in(tape, bytes.length, step) > 0) filled();
+    if (x!.tape_history_in(tape, bytes.length, archive.step, target) > 0) filled();
   })();
   return tape;
 }
@@ -175,7 +191,9 @@ function tapeOf(market: string, ms: number): number {
  * records (it keeps their 3 s columns a week itself), nor when Settings say not.
  */
 async function keep(market: string, tape: number, k: number, before: number): Promise<void> {
-  if (!keeping.on || !ready.has(tape) || (await served).has(market)) return;
+  const kFine = key(market, SAMPLE_MS);
+  const entry = tapes.get(kFine);
+  if (!keeping.on || !ready.has(tape) || (await served).has(market) || tapes.get(kFine) !== entry) return;
   const save = (h: number) => {
     const len = x!.tape_pack(tape, h * HOUR_COLUMNS, HOUR_COLUMNS);
     if (len === 0) return;
@@ -188,103 +206,44 @@ async function keep(market: string, tape: number, k: number, before: number): Pr
   if (k % 5 === 0 || k - before > 1) save(h);
 }
 
-class Chart {
-  private readonly ctx: OffscreenCanvasRenderingContext2D;
-  private readonly id: number;
+class Layer {
+  private readonly id = x!.chart_new(0);
   /** The picture: a pixel a cell, in a canvas, so a frame is a copy of it on the GPU. */
   private readonly pic = new OffscreenCanvas(COLUMNS, HEIGHT);
   private readonly pctx = this.pic.getContext('2d')!;
-  /** The live column, drawn fresh every frame: the book as it stands. */
   private readonly live = new OffscreenCanvas(1, HEIGHT);
   private readonly lctx = this.live.getContext('2d')!;
   private levelsKey = '';
-  /** The engine's last view, as numbers joined, and whether anything changed since the last frame drawn. */
-  private viewKey = '';
-  private stale = true;
   market = '';
-  /** The tape it shows: the market's, at the width its timeframe wants. */
   tape = -1;
-  private settings: HeatSettings | null = null;
+  visible = true;
   private css: string[] = [];
-  /** Bids' colour and asks', for the book now. */
-  private sides: [string, string] = ['#f45', '#3c9'];
-  private bg = '#000';
-  private barMs = 0;
-  private width = 0;
-  private height = 0;
-  private dpr = 1;
-  private view: number[] | null = null;
-  private frame = 0;
 
-  constructor(
-    private readonly name: string,
-    private readonly canvas: OffscreenCanvas,
-    private readonly port: MessagePort,
-  ) {
-    this.ctx = canvas.getContext('2d')!;
-    this.id = x!.chart_new(0);
-    // Drawn at once, in step with the frame the chart just drew — but only where something moved:
-    // a chart redrawn for a trade, its view the same, leaves the picture as it is.
-    port.onmessage = (e: MessageEvent<number[]>) => {
-      const key = e.data.join();
-      if (key === this.viewKey && !this.stale) return;
-      this.viewKey = key;
-      this.view = e.data;
-      cancelAnimationFrame(this.frame);
-      this.frame = 0;
-      this.paint();
-    };
-  }
+  constructor(readonly layer: HeatLayer) {}
 
-  set(m: Extract<HeatIn, { t: 'set' }>): void {
-    const tape = tapeOf(m.market, widthFor(m.barMs));
-    if (tape !== this.tape) {
-      const was = this.market;
-      // The three-second tape is the one kept in this browser: held while the market is shown.
-      tapeOf(m.market, SAMPLE_MS);
-      x!.chart_tape(this.id, tape);
-      [this.market, this.tape] = [m.market, tape];
-      letGo(was);
-    }
-    Object.assign(this, { market: m.market, settings: m.settings, bg: m.bg, barMs: m.barMs, width: m.width, height: m.height, dpr: m.dpr });
-    new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut.subarray(0, 256 * 3));
-    x!.chart_colormap(this.id);
-    const s = m.settings;
-    x!.chart_set(this.id, s.min, s.max, s.gamma, s.quote ? 1 : 0, s.resolution === 'sd' ? 4 : 1, sensitivity[s.sensitivity], sides[s.sides]);
+  set(m: HeatLayerStyle, s: HeatSettings, barMs: number): void {
+    tapeOf(m.market, SAMPLE_MS);
+    const tape = tapeOf(m.market, widthFor(barMs));
+    if (tape !== this.tape) x!.chart_tape(this.id, tape);
+    if (m.market !== this.market) this.levelsKey = '';
+    this.market = m.market;
+    this.tape = tape;
+    this.visible = m.visible;
     this.css = m.colors;
-    this.sides = m.sides;
-    this.draw();
+    new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut);
+    x!.chart_colormap(this.id);
+    const side = this.layer !== 'combined' && s.sides === 'apart' ? 'together' : s.sides;
+    x!.chart_set(this.id, m.min, m.max, s.gamma, s.quote ? 1 : 0, s.resolution === 'sd' ? 4 : 1, sensitivity[s.sensitivity], sides[side]);
   }
 
   rebuild(): void {
     x!.chart_rebuild(this.id);
-    this.draw();
   }
 
-  /** A frame at the next animation frame, however often it is asked for. */
-  draw(): void {
-    this.stale = true;
-    this.frame ||= requestAnimationFrame(() => {
-      this.frame = 0;
-      this.paint();
-    });
-  }
-
-  private paint(): void {
-    this.stale = false;
-    const { ctx, dpr } = this;
-    const [w, h] = [Math.round(this.width * dpr), Math.round(this.height * dpr)];
-    if (w < 1 || h < 1 || !this.settings) return;
-    if (this.canvas.width !== w || this.canvas.height !== h) [this.canvas.width, this.canvas.height] = [w, h];
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = this.bg;
-    ctx.fillRect(0, 0, this.width, this.height);
-    const v = this.view;
+  prepare(view: number[], foot: number, barMs: number, extend: number, name: string): boolean {
     const id = this.id;
-    // The engine's numbers: the bar at x 0, the room past the newest, two bars' times, three prices, the plot's width, then the panes under it.
-    const s = this.settings;
-    const extend = s.extend === 'viewport' ? -1 : s.extend === 'bars' ? s.extendBars : 0;
-    if (!v || !x!.chart_view(id, v[0]!, v[1]!, v[2]!, v[3]!, v[4]!, v[5]!, v[6]!, v[7]!, v[8] ?? this.height - TIME_AXIS, this.barMs, extend)) return;
+    const [from, room, t0, tn, p0, p500, p1000, width] = view as [number, number, number, number, number, number, number, number];
+    if (!x!.chart_view(id, from, room, t0, tn, p0, p500, p1000, width, foot, barMs, extend)) return false;
     // The columns closed since the last frame, coloured into the picture; the live one, as the book stands.
     const pixels = (n: number) => new ImageData(new Uint8ClampedArray(x!.memory.buffer, x!.heat_scratch(), n * HEIGHT * 4), n, HEIGHT);
     for (;;) {
@@ -295,44 +254,36 @@ class Chart {
       this.pctx.putImageData(pixels(n), at, 0);
     }
     if (x!.chart_live(id)) this.lctx.putImageData(pixels(1), 0, 0);
-    this.levels();
-    x!.chart_clip(id);
-    const [right, foot] = f64(x!.heat_out(), 2);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, right!, foot!);
-    ctx.clip();
-    if (s.show !== 'profile') {
-      ctx.imageSmoothingEnabled = false;
-      ctx.globalAlpha = s.opacity;
-      const n = x!.chart_heat_ops(id);
-      const o = f64(x!.heat_out(), n * 8);
-      for (let i = 0; i < n * 8; i += 8) {
-        const live = o[i]! < 0;
-        const [sx, sy, sw, sh, dx, dy, dw, dh] = [live ? 0 : o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!, o[i + 4]!, o[i + 5]!, o[i + 6]!, o[i + 7]!];
-        // An inverted scale gives a copy upward: a canvas only squares a negative height away, so it is mirrored here.
-        if (dh < 0) {
-          ctx.save();
-          ctx.translate(0, dy);
-          ctx.scale(1, -1);
-          ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, 0, dw, -dh);
-          ctx.restore();
-        } else ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, dy, dw, dh);
-      }
-      ctx.globalAlpha = 1;
-      if (s.cellValues) this.values(s.compact);
+    this.levels(name);
+    return x!.tape_newest(this.tape) >= 0;
+  }
+
+  paint(ctx: OffscreenCanvasRenderingContext2D, opacity: number): void {
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = opacity;
+    const n = x!.chart_heat_ops(this.id);
+    const o = f64(x!.heat_out(), n * 8);
+    for (let i = 0; i < n * 8; i += 8) {
+      const live = o[i]! < 0;
+      const [sx, sy, sw, sh, dx, dy, dw, dh] = [live ? 0 : o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!, o[i + 4]!, o[i + 5]!, o[i + 6]!, o[i + 7]!];
+      // An inverted price scale mirrors the image.
+      if (dh < 0) {
+        ctx.save();
+        ctx.translate(0, dy);
+        ctx.scale(1, -1);
+        ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, 0, dw, -dh);
+        ctx.restore();
+      } else ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, dy, dw, dh);
     }
-    if (s.show !== 'heat') this.book();
-    this.reach();
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   /** The book now against the right edge: each cell a bar as long as its size in the heatmap's colours, and the depth summed out from the price, asks upward and bids downward, in the bull and bear colours. */
-  private book(): void {
+  book(ctx: OffscreenCanvasRenderingContext2D, view: number[], colors: [string, string]): void {
     const n = x!.chart_profile_ops(this.id);
     if (n === 0) return;
     const o = f64(x!.heat_out(), n * 7);
-    const { ctx } = this;
+    const w = view[7]!;
     // Each bar in the heatmap's colour for its size: a wall stands out as it does on the heatmap.
     for (let i = 0; i < n * 7; i += 7) {
       ctx.fillStyle = this.css[o[i + 6]!]!;
@@ -340,9 +291,8 @@ class Chart {
     }
     // The depth summed out from the price: a curve through each cell's middle, from the right edge at the
     // price outward, shaded under — asks upward from the lowest, bids downward from the highest.
-    const w = this.view?.[7] ?? 0;
     // On an inverted scale (the top price below the foot's) asks lie under the price: each curve starts at the edge nearest it.
-    const inverted = (this.view?.[4] ?? 0) < (this.view?.[6] ?? 0);
+    const inverted = view[4]! < view[6]!;
     ctx.lineWidth = 1.25;
     ctx.lineJoin = 'round';
     for (const side of [1, 0]) {
@@ -360,26 +310,24 @@ class Chart {
       const area = new Path2D(curve);
       area.lineTo(w, end);
       area.closePath();
-      ctx.fillStyle = this.sides[side]!;
+      ctx.fillStyle = colors[side]!;
       ctx.globalAlpha = 0.22;
       ctx.fill(area);
-      ctx.strokeStyle = this.sides[side]!;
+      ctx.strokeStyle = colors[side]!;
       ctx.globalAlpha = 0.9;
       ctx.stroke(curve);
     }
     ctx.globalAlpha = 1;
   }
 
-  /** Aggregated: where the summing stops, two short dashed lines at the right edge — past them, the chart's own book alone. */
-  private reach(): void {
+  /** Aggregated: the price interval with coverage from every live book. */
+  reach(ctx: OffscreenCanvasRenderingContext2D, v: number[]): void {
     const r = reaches.get(this.market);
-    const v = this.view;
-    if (!r || !v) return;
+    if (!r) return;
     const [p0, p500, p1000, w] = [v[4]!, v[5]!, v[6]!, v[7]!];
     const log = p0 > 0 && p1000 > 0 && Math.abs(p500 - (p0 + p1000) / 2) > Math.abs(p0 - p1000) * 1e-4;
     const f = (p: number) => (log ? Math.log(p) : p);
     const y = (p: number) => ((f(p0) - f(p)) / (f(p0) - f(p1000))) * 1000;
-    const { ctx } = this;
     ctx.save();
     ctx.setLineDash([3, 3]);
     ctx.lineWidth = 1;
@@ -395,11 +343,10 @@ class Chart {
   }
 
   /** Each cell's size written in it, where the cells are drawn big enough to hold it. */
-  private values(compact: boolean): void {
+  values(ctx: OffscreenCanvasRenderingContext2D, compact: boolean): void {
     const n = x!.chart_cell_ops(this.id, compact ? 30 : 44, 11);
     if (n === 0) return;
     const o = f64(x!.heat_out(), n * 6);
-    const { ctx } = this;
     ctx.font = '10px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -412,30 +359,126 @@ class Chart {
   }
 
   /** The intensity range to the page, for its slider, when it changed. */
-  private levels(): void {
+  private levels(name: string): void {
     x!.chart_levels(this.id);
     const [min = 0, max = 0, autoMin = 0, autoMax = 0, least = 0, most = 0] = f64(x!.heat_out(), 6);
     const levels = { min, max, autoMin, autoMax, least, most };
     const key = JSON.stringify(levels);
     if (key === this.levelsKey) return;
     this.levelsKey = key;
-    say({ t: 'levels', id: this.name, levels });
+    say({ t: 'levels', id: name, layer: this.layer, market: this.market, levels });
   }
 
   hover(px: number, py: number, size: number): HeatHover | null {
-    if (!this.settings || !x!.chart_hover(this.id, px, py, size)) return null;
+    if (!x!.chart_hover(this.id, px, py, size)) return null;
     const n = size >= 5 ? 5 : 3;
     const o = Array.from(f64(x!.heat_out(), 3 * n * n + 2 * n + 3));
     const grid = (from: number) => Array.from({ length: n }, (_, r) => o.slice(from + r * n, from + r * n + n));
-    return { times: o.slice(0, n), span: o[n]!, prices: o.slice(n + 1, 2 * n + 1), step: o[2 * n + 1]!, cells: grid(2 * n + 2), shades: grid(2 * n + 2 + n * n), mid: o[2 * n + 2 + 2 * n * n]! };
+    return { layer: this.layer, times: o.slice(0, n), span: o[n]!, prices: o.slice(n + 1, 2 * n + 1), step: o[2 * n + 1]!, cells: grid(2 * n + 2), shades: grid(2 * n + 2 + n * n), mid: o[2 * n + 2 + 2 * n * n]! };
+  }
+
+  close(): void {
+    x!.chart_free(this.id);
+    // The picture's memory given back now, not whenever it is collected.
+    this.pic.width = this.pic.height = this.live.width = this.live.height = 0;
+  }
+}
+
+class Chart {
+  readonly layers = new Map<HeatLayer, Layer>();
+  private readonly ctx: OffscreenCanvasRenderingContext2D;
+  private options: Extract<HeatIn, { t: 'set' }> | null = null;
+  private view: number[] | null = null;
+  private viewKey = '';
+  private frame = 0;
+  private shown: Layer[] = [];
+
+  constructor(private readonly canvas: OffscreenCanvas, private readonly port: MessagePort) {
+    this.ctx = canvas.getContext('2d')!;
+    port.onmessage = (e: MessageEvent<number[]>) => {
+      const key = e.data.join();
+      if (key === this.viewKey && !this.frame) return;
+      this.viewKey = key;
+      this.view = e.data;
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.paint();
+    };
+  }
+
+  set(m: Extract<HeatIn, { t: 'set' }>): void {
+    this.options = m;
+    for (const [kind, layer] of this.layers) {
+      if (m.layers.some((s) => s.layer === kind)) continue;
+      layer.close();
+      this.layers.delete(kind);
+    }
+    for (const style of m.layers) {
+      const layer = this.layers.get(style.layer) ?? new Layer(style.layer);
+      layer.set(style, m.settings, m.barMs);
+      this.layers.set(style.layer, layer);
+    }
+    this.draw();
+  }
+
+  rebuild(tape: number): void {
+    for (const layer of this.layers.values()) {
+      if (layer.tape !== tape) continue;
+      layer.rebuild();
+      this.draw();
+    }
+  }
+
+  draw(): void {
+    this.frame ||= requestAnimationFrame(() => {
+      this.frame = 0;
+      this.paint();
+    });
+  }
+
+  private paint(): void {
+    this.shown = [];
+    if (!this.options) return;
+    const { width, height, dpr, bg, settings: s, barMs, sides, layers, id } = this.options;
+    const { ctx } = this;
+    const [w, h] = [Math.round(width * dpr), Math.round(height * dpr)];
+    if (w < 1 || h < 1) return;
+    if (this.canvas.width !== w || this.canvas.height !== h) [this.canvas.width, this.canvas.height] = [w, h];
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+    const v = this.view;
+    if (!v) return;
+    const foot = v[8] ?? height - TIME_AXIS;
+    const extend = s.extend === 'viewport' ? -1 : s.extend === 'bars' ? s.extendBars : 0;
+    for (const style of layers) {
+      const layer = this.layers.get(style.layer)!;
+      if (layer.visible && layer.prepare(v, foot, barMs, extend, id)) this.shown.push(layer);
+    }
+    const lead = this.shown[0];
+    if (!lead) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, v[7]!, foot);
+    ctx.clip();
+    // Keep the chart's own market on top, with the other book visible through it.
+    for (let i = this.shown.length - 1; i >= 0; i--) {
+      this.shown[i]!.paint(ctx, s.opacity * (i === 0 && this.shown.length > 1 ? 0.75 : 1));
+    }
+    if (s.cellValues) lead.values(ctx, s.compact);
+    if (s.show === 'both') lead.book(ctx, v, sides);
+    lead.reach(ctx, v);
+    ctx.restore();
+  }
+
+  hover(px: number, py: number, size: number): HeatHover[] {
+    return this.shown.flatMap((layer) => layer.hover(px, py, size) ?? []);
   }
 
   close(): void {
     cancelAnimationFrame(this.frame);
     this.port.close();
-    x!.chart_free(this.id);
-    // The picture's memory given back now, not whenever it is collected.
-    this.pic.width = this.pic.height = this.live.width = this.live.height = 0;
+    for (const layer of this.layers.values()) layer.close();
   }
 }
 
@@ -443,39 +486,47 @@ const charts = new Map<string, Chart>();
 /** Aggregated, the prices between which every book is summed now, by tape. */
 const reaches = new Map<string, [number, number]>();
 
-/** Tapes no chart shows let go, their memory for the next: a market's all once none shows it, else the widths none uses. */
-function letGo(market: string): void {
-  const shown = [...charts.values()].filter((c) => c.market === market);
+/** Give back tapes no chart or recorder uses. */
+function freeTapes(): void {
+  const fine = new Set<string>();
+  const shown = new Set<number>();
+  for (const chart of charts.values()) for (const layer of chart.layers.values()) {
+    shown.add(layer.tape);
+    fine.add(key(layer.market, SAMPLE_MS));
+    fine.add(key(layer.market.split('+')[0]!, SAMPLE_MS));
+  }
   for (const [k, tape] of tapes) {
-    if (!k.startsWith(`${market}|`)) continue;
-    if (shown.length > 0 && (k === key(market, SAMPLE_MS) || shown.some((c) => c.tape === tape))) continue;
-    x!.tape_free(tape);
-    ready.delete(tape);
+    if (fine.has(k) || shown.has(tape.id)) continue;
+    x!.tape_free(tape.id);
+    ready.delete(tape.id);
     tapes.delete(k);
+    if (k.endsWith(`|${SAMPLE_MS}`)) reaches.delete(k.slice(0, k.lastIndexOf('|')));
   }
 }
 
 function handle(m: HeatIn): void {
-  if (m.t === 'chart') charts.set(m.id, new Chart(m.id, m.canvas, m.port));
+  if (m.t === 'chart') charts.set(m.id, new Chart(m.canvas, m.port));
   else if (m.t === 'drop') {
     charts.get(m.id)?.close();
     charts.delete(m.id);
-    for (const market of new Set([...tapes.keys()].map((k) => k.slice(0, k.lastIndexOf('|'))))) letGo(market);
-  } else if (m.t === 'set') charts.get(m.id)?.set(m);
-  else if (m.t === 'col') {
+    freeTapes();
+  } else if (m.t === 'set') {
+    charts.get(m.id)?.set(m);
+    freeTapes();
+  } else if (m.t === 'col') {
     const fine = tapeOf(m.market, SAMPLE_MS);
     const before = x!.tape_newest(fine);
     new Float32Array(x!.memory.buffer, x!.heat_input(), ROWS).set(m.sizes.subarray(0, ROWS));
     // Into every width of it shown: a wider column takes the most at each price.
-    for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape, m.time, m.step, m.base, m.mid, m.bid);
+    for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape.id, m.time, m.step, m.base, m.mid, m.bid);
     void keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
     if (m.reach) reaches.set(m.market, m.reach);
     else reaches.delete(m.market);
-    for (const c of charts.values()) if (c.market === m.market) c.draw();
+    for (const c of charts.values()) if ([...c.layers.values()].some((layer) => layer.market === m.market)) c.draw();
   } else if (m.t === 'keep') {
     keeping = { on: m.on, days: m.days };
     tidy();
-  } else if (m.t === 'hover') say({ t: 'hover', id: m.id, cell: charts.get(m.id)?.hover(m.x, m.y, m.grid) ?? null });
+  } else if (m.t === 'hover') say({ t: 'hover', id: m.id, cells: charts.get(m.id)?.hover(m.x, m.y, m.grid) ?? [] });
 }
 
 // Messages wait for the module, in the order they came.

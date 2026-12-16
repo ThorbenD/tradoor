@@ -48,9 +48,10 @@ export const bookFromRest = (venue: Venue): boolean => venue.startsWith('binance
 export const wholeBook = (venue: Venue): boolean => venue === 'hyperliquid-perp' || /^(gate|htx|bitstamp|bingx|bitunix)-/.test(venue);
 
 /** Where a venue whose book comes from REST keeps it. */
-export function depthUrl(venue: Venue, native: string): string {
+export function depthUrl(venue: Venue, native: string, deepBook = false): string {
   const host = venue === 'binance-perp' ? 'https://fapi.binance.com/fapi/v1' : venue === 'aster-perp' ? 'https://fapi.asterdex.com/fapi/v1' : venue === 'aster-spot' ? 'https://sapi.asterdex.com/api/v1' : 'https://api.binance.com/api/v3';
-  return `${host}/depth?symbol=${native}&limit=1000`;
+  const limit = venue === 'binance-spot' && deepBook ? 7500 : 1000;
+  return `${host}/depth?symbol=${native}&limit=${limit}`;
 }
 
 /**

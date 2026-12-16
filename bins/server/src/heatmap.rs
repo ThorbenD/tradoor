@@ -1,21 +1,20 @@
-//! The order book heatmap's history: what rested in Binance's BTC, ETH and SOL
-//! perpetuals' books at each price, sampled every three seconds, so a chart can show the
-//! book from before it was opened (web/src/components/Heatmap.tsx draws it).
+//! The order book heatmap's history: Binance's BTC, ETH and SOL perpetuals
+//! and BTCUSDT spot, sampled every three seconds so a chart can show the book
+//! from before it was opened (web/src/components/Heatmap.tsx draws it).
 //!
 //! The book is kept from Binance's REST snapshot and its changes on the
-//! stream, lined up as Binance asks: a change names the one before it (`pu`),
-//! and one missed means a new snapshot. Every three seconds the book is summed
+//! stream: a gap in update IDs means a new snapshot. Every three seconds the book is summed
 //! into rows of its market's step around the price, a column of `ROWS` of them.
 //!
-//! Columns are stored in blocks, packed as `tradoor_codec::heat` writes them
-//! and deflated: some sixty bytes a column, under two megabytes a day a market. Two
+//! Columns are stored in blocks, packed as `tradoor_codec::heat` writes them.
+//! The file archive appends only new samples and also reads legacy history from PostgreSQL. Two
 //! resolutions are kept: every column for a week, and a column a minute — the
 //! book as it stood at the minute's close, so what was filled or pulled in it
 //! is gone, as it was from the book — for a year. A reader is sent columns already folded to its chart's
 //! width, never every three-second column of a month.
 
 use tradoor_limits::Limited;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -37,6 +36,7 @@ use tradoor_store::now_ms;
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::dns::Doh;
+use crate::heatmap_archive::Archive;
 
 /// The market recorded, and a row's height in dollars.
 /// A market recorded: its name, Binance's symbol, and a row's height in price —
@@ -49,17 +49,32 @@ pub(crate) struct Market {
     pub(crate) step: f64,
 }
 
-pub(crate) const MARKETS: [Market; 3] = [
+pub(crate) const PERPETUAL_MARKETS: [Market; 3] = [
     Market { market: "binance-perp:BTCUSDT", symbol: "BTCUSDT", step: 25.0 },
     Market { market: "binance-perp:ETHUSDT", symbol: "ETHUSDT", step: 1.0 },
     Market { market: "binance-perp:SOLUSDT", symbol: "SOLUSDT", step: 0.05 },
 ];
 
-pub(crate) fn market_of(name: &str) -> Option<Market> {
-    MARKETS.iter().copied().find(|m| m.market == name)
+const BTC_SPOT: Market = Market { market: "binance-spot:BTCUSDT", symbol: "BTCUSDT", step: 25.0 };
+const BTC_SPOT_WIDE: Market = Market { market: "wide/binance-spot:BTCUSDT", symbol: "BTCUSDT", step: 100.0 };
+
+fn markets() -> impl Iterator<Item = Market> {
+    PERPETUAL_MARKETS.into_iter().chain([BTC_SPOT, BTC_SPOT_WIDE])
 }
-const STREAMS: [&str; 2] = ["wss://fstream.binance.com/public/ws", "wss://fstream.binance.com/ws"];
-const SNAPSHOT: &str = "https://fapi.binance.com/fapi/v1/depth?limit=1000&symbol=";
+
+impl Market {
+    fn is_spot(self) -> bool {
+        self.market == BTC_SPOT.market || self.market == BTC_SPOT_WIDE.market
+    }
+}
+
+pub(crate) fn market_of(name: &str) -> Option<Market> {
+    markets().find(|m| m.market == name)
+}
+const PERP_STREAMS: [&str; 2] = ["wss://fstream.binance.com/public/ws", "wss://fstream.binance.com/ws"];
+const SPOT_STREAMS: [&str; 2] = ["wss://data-stream.binance.vision/ws", "wss://stream.binance.com:9443/ws"];
+const PERP_SNAPSHOT: &str = "https://fapi.binance.com/fapi/v1/depth?limit=1000&symbol=";
+const SPOT_SNAPSHOT: &str = "https://data-api.binance.vision/api/v3/depth?limit=7500&symbol=";
 /// A column this often.
 const SAMPLE_MS: i64 = 3_000;
 /// The two resolutions kept: a block's columns and how long each is kept.
@@ -73,6 +88,10 @@ const MINUTE_FLUSHES: u32 = 10;
 const MAX_COLUMNS: i64 = 4_000;
 /// How often the blocks being filled are written down.
 const FLUSH: Duration = Duration::from_secs(60);
+/// Keep enough minute columns together for the row-delta codec to compress them.
+const MINUTE_FRAME_MS: i64 = 10 * MINUTE.ms;
+/// Bound the retry buffer when the archive disk is unavailable.
+const MAX_PENDING: usize = 300;
 /// Levels further than this share of the price are let go: no row reaches them.
 const REACH: f64 = 0.06;
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
@@ -99,6 +118,7 @@ type Side = BTreeMap<i64, f64>;
 
 #[derive(Default)]
 pub(crate) struct Book {
+    spot: bool,
     bids: Side,
     asks: Side,
     /// The last change applied, once the book is whole.
@@ -131,6 +151,10 @@ impl Book {
         (self.bids, self.asks, self.last, self.at_snapshot) = (Side::new(), Side::new(), None, false);
         apply(&mut self.bids, body.get("bids"));
         apply(&mut self.asks, body.get("asks"));
+        if self.spot {
+            self.last = Some(id);
+            return buffered.iter().all(|change| self.change(change));
+        }
         for change in buffered {
             let (Some(from), Some(to)) = (change.get("U").and_then(Value::as_i64), change.get("u").and_then(Value::as_i64)) else { continue };
             if to < id {
@@ -157,12 +181,16 @@ impl Book {
     /// A change from the stream: false when one was missed and the book is no longer whole.
     fn change(&mut self, change: &Value) -> bool {
         let Some(last) = self.last else { return false };
-        let (Some(to), Some(prev)) = (change.get("u").and_then(Value::as_i64), change.get("pu").and_then(Value::as_i64)) else { return true };
+        let Some(to) = change.get("u").and_then(Value::as_i64) else { return true };
+        let prev = change.get("pu").and_then(Value::as_i64);
+        if !self.spot && prev.is_none() {
+            return true;
+        }
         if to <= last {
             return true;
         }
         let from = change.get("U").and_then(Value::as_i64).unwrap_or(i64::MAX);
-        if if self.at_snapshot { from > last + 1 } else { prev != last } {
+        if if self.spot || self.at_snapshot { from > last + 1 } else { prev != Some(last) } {
             self.last = None;
             return false;
         }
@@ -192,7 +220,8 @@ impl Book {
         // The row the price is in holds the best bid and the best ask: how much of it is bids.
         let bid: f64 = self.bids.iter().filter(|(p, _)| (**p as f64 / 100.0 / step).floor() as i64 - base == MID as i64).map(|(_, s)| s).sum();
         // Far levels are let go: Binance changes them now and then, and nothing reads them.
-        let (lo, hi) = (((mid * (1.0 - REACH)) * 100.0) as i64, ((mid * (1.0 + REACH)) * 100.0) as i64);
+        let reach = if self.spot { REACH * 4.0 } else { REACH };
+        let (lo, hi) = (((mid * (1.0 - reach)) * 100.0) as i64, ((mid * (1.0 + reach)) * 100.0) as i64);
         self.bids.retain(|p, _| *p >= lo);
         self.asks.retain(|p, _| *p <= hi);
         Some(Column { k, base, q: sizes.iter().map(|s| heat::quantize(*s)).collect(), bid: heat::quantize(bid) })
@@ -200,7 +229,11 @@ impl Book {
 }
 
 pub(crate) fn pack(columns: &[Column]) -> Vec<u8> {
-    let mut z = DeflateEncoder::new(Vec::new(), Compression::best());
+    deflate(columns, Compression::best())
+}
+
+fn deflate(columns: &[Column], compression: Compression) -> Vec<u8> {
+    let mut z = DeflateEncoder::new(Vec::new(), compression);
     let _ = z.write_all(&heat::encode(columns));
     z.finish().unwrap_or_default()
 }
@@ -218,32 +251,186 @@ struct Open {
     minute: Vec<Column>,
 }
 
+#[derive(Default)]
+struct Pending {
+    fine: VecDeque<Column>,
+    minute: VecDeque<Column>,
+    dropped: usize,
+}
+
+impl Pending {
+    fn add(&mut self, column: Column) {
+        let minute_k = column.k.div_euclid(MINUTE.ms / SAMPLE_MS);
+        for (queue, column) in [(&mut self.fine, column.clone()), (&mut self.minute, Column { k: minute_k, ..column })] {
+            match queue.back_mut() {
+                Some(last) if last.k == column.k => *last = column,
+                Some(last) if last.k > column.k => continue,
+                _ => queue.push_back(column),
+            }
+            if queue.len() > MAX_PENDING {
+                queue.pop_front();
+                self.dropped += 1;
+            }
+        }
+    }
+
+    fn queue(&mut self, res: Res) -> &mut VecDeque<Column> {
+        if res.ms == SAMPLE_MS { &mut self.fine } else { &mut self.minute }
+    }
+
+    fn take(&mut self, res: Res, now: i64) -> Vec<Column> {
+        let open = now.div_euclid(res.ms);
+        let queue = self.queue(res);
+        let closed = queue.partition_point(|c| c.k < open);
+        queue.drain(..closed).collect()
+    }
+
+    fn retry(&mut self, res: Res, mut batch: Vec<Column>) {
+        let queue = self.queue(res);
+        while let Some(column) = batch.pop() {
+            if queue.front().is_none_or(|first| first.k > column.k) {
+                queue.push_front(column);
+            }
+        }
+        let overflow = queue.len().saturating_sub(MAX_PENDING);
+        queue.drain(..overflow);
+        self.dropped += overflow;
+    }
+}
+
+struct Files {
+    archive: Archive,
+    pending: Mutex<HashMap<&'static str, Pending>>,
+    /// Also used by the final flush on shutdown, which must not overtake an older batch.
+    writer: Mutex<()>,
+}
+
+impl Files {
+    fn restore_minutes(&self, market: &'static str) -> anyhow::Result<()> {
+        let now = now_ms();
+        let earliest = now - FINE.kept_ms;
+        let from = self.archive.last(market, MINUTE.ms, earliest, now)?
+            .map_or(earliest, |last| (last + 1) * MINUTE.ms);
+        let mut batch: Vec<Column> = Vec::new();
+        let mut failure = None;
+        let minutes_per_frame = MINUTE_FRAME_MS / MINUTE.ms;
+        self.minutes_from_fine(market, from, now, |column| {
+            if failure.is_some() {
+                return;
+            }
+            if batch.first().is_some_and(|first| first.k.div_euclid(minutes_per_frame) != column.k.div_euclid(minutes_per_frame)) {
+                if let Err(e) = self.archive.append(market, MINUTE.ms, &batch) {
+                    failure = Some(e);
+                    return;
+                }
+                batch.clear();
+            }
+            batch.push(column);
+        })?;
+        if let Some(e) = failure {
+            return Err(e);
+        }
+        let open = now.div_euclid(MINUTE.ms);
+        let closed = batch.partition_point(|c| c.k < open);
+        self.archive.append(market, MINUTE.ms, &batch[..closed])?;
+        if let Some(column) = batch.into_iter().nth(closed) {
+            self.pending.lock().map_err(|_| anyhow::anyhow!("heatmap samples lock poisoned"))?
+                .entry(market).or_default().minute.push_back(column);
+        }
+        Ok(())
+    }
+
+    fn minutes_from_fine(&self, market: &str, from: i64, to: i64, mut emit: impl FnMut(Column)) -> anyhow::Result<()> {
+        let mut latest: Option<Column> = None;
+        self.archive.read(market, FINE.ms, from.div_euclid(FINE.ms), to.div_euclid(FINE.ms), |mut column| {
+            column.k = column.k.div_euclid(MINUTE.ms / FINE.ms);
+            let k = column.k;
+            if let Some(last) = latest.replace(column).filter(|last| last.k != k) {
+                emit(last);
+            }
+        })?;
+        if let Some(last) = latest {
+            emit(last);
+        }
+        Ok(())
+    }
+
+    fn flush(&self, closing: bool) -> anyhow::Result<()> {
+        let _writer = self.writer.lock().map_err(|_| anyhow::anyhow!("heatmap flush lock poisoned"))?;
+        let now = now_ms();
+        let batches = {
+            let mut pending = self.pending.lock().map_err(|_| anyhow::anyhow!("heatmap samples lock poisoned"))?;
+            let mut batches = Vec::new();
+            for (&market, samples) in pending.iter_mut() {
+                let lost = std::mem::take(&mut samples.dropped);
+                if lost > 0 {
+                    tracing::error!(market, lost, "unwritten heatmap samples dropped after archive I/O failure");
+                }
+                let fine_until = if closing { now + SAMPLE_MS } else { now };
+                batches.push((market, FINE, samples.take(FINE, fine_until)));
+                let minutes_until = if closing { now } else { now - now.rem_euclid(MINUTE_FRAME_MS) };
+                batches.push((market, MINUTE, samples.take(MINUTE, minutes_until)));
+            }
+            batches
+        };
+        for (market, res, batch) in batches.into_iter().filter(|(_, _, batch)| !batch.is_empty()) {
+            if let Err(e) = self.archive.append(market, res.ms, &batch) {
+                tracing::warn!(market, resolution = res.ms, error = %e, "appending heatmap columns; will retry");
+                self.pending.lock().map_err(|_| anyhow::anyhow!("heatmap samples lock poisoned"))?
+                    .entry(market).or_default().retry(res, batch);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Heatmap {
     pool: deadpool_postgres::Pool,
     /// Each market's blocks being filled.
     open: Mutex<HashMap<&'static str, Open>>,
+    files: Option<Arc<Files>>,
+    readers: Arc<tokio::sync::Semaphore>,
 }
 
 impl Heatmap {
-    pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) -> Arc<Self> {
-        let it = Arc::new(Self { pool, open: Mutex::new(HashMap::new()) });
+    pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, archive: Option<Archive>) -> Arc<Self> {
+        let files = archive.map(|archive| Arc::new(Files { archive, pending: Mutex::new(HashMap::new()), writer: Mutex::new(()) }));
+        let it = Arc::new(Self { pool, open: Mutex::new(HashMap::new()), files, readers: Arc::new(tokio::sync::Semaphore::new(2)) });
         let run = it.clone();
         tokio::spawn(async move {
             // The blocks a restart broke into, read back once: every write after is the whole block.
-            for m in MARKETS {
-                if let Err(e) = run.restore(m).await {
-                    tracing::warn!(market = m.market, error = %e, "reading back the heatmap blocks being filled");
+            if run.files.is_none() {
+                for m in markets() {
+                    if let Err(e) = run.restore(m).await {
+                        tracing::warn!(market = m.market, error = %e, "reading back the heatmap blocks being filled");
+                    }
+                }
+            } else if let Some(files) = run.files.clone() {
+                if let Err(e) = tokio::task::spawn_blocking(move || {
+                    for m in markets() {
+                        if let Err(e) = files.restore_minutes(m.market) {
+                            tracing::warn!(market = m.market, error = %e, "restoring minute heatmap columns from fine files");
+                        }
+                    }
+                }).await {
+                    tracing::warn!(error = %e, "restoring minute heatmap columns");
                 }
             }
             tokio::spawn(keep(run.clone()));
             // A socket a market, each started a few seconds after the one before, its snapshot asked for once.
-            for m in MARKETS {
+            for m in PERPETUAL_MARKETS.into_iter().chain([BTC_SPOT]) {
                 tokio::spawn(follow(run.clone(), doh.clone(), m));
                 sleep(Duration::from_secs(5)).await;
             }
         });
-        tracing::info!(markets = ?MARKETS.iter().map(|m| m.market).collect::<Vec<_>>(), "recording the order book heatmap");
+        tracing::info!(markets = ?markets().map(|m| m.market).collect::<Vec<_>>(), "recording the order book heatmap");
         it
+    }
+
+    pub(crate) async fn finish(&self) {
+        if let Some(files) = &self.files {
+            flush_files(files.clone(), true).await;
+        }
     }
 
     /// The blocks the time now falls in, as far as they were written before a restart.
@@ -265,6 +452,12 @@ impl Heatmap {
 
     /// A column into the blocks being filled; a block finished is handed back to be written.
     fn add(&self, m: Market, column: Column) -> Vec<(Res, Vec<Column>)> {
+        if let Some(files) = &self.files {
+            if let Ok(mut pending) = files.pending.lock() {
+                pending.entry(m.market).or_default().add(column);
+            }
+            return Vec::new();
+        }
         let Ok(mut open) = self.open.lock() else { return Vec::new() };
         let Open { fine, minute } = open.entry(m.market).or_default();
         let mut done = Vec::new();
@@ -283,11 +476,19 @@ impl Heatmap {
     }
 }
 
+async fn flush_files(files: Arc<Files>, closing: bool) {
+    let result = tokio::task::spawn_blocking(move || files.flush(closing)).await;
+    if let Err(e) = result.map_err(anyhow::Error::from).and_then(|r| r) {
+        tracing::error!(error = %e, "flushing the heatmap archive");
+    }
+}
+
 async fn follow(it: Arc<Heatmap>, doh: Arc<Doh>, m: Market) {
     let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(15)).build().unwrap_or_default();
+    let streams = if m.is_spot() { SPOT_STREAMS } else { PERP_STREAMS };
     let (mut attempt, mut at) = (0usize, 0usize);
     loop {
-        let url = STREAMS[at % STREAMS.len()];
+        let url = streams[at % streams.len()];
         match session(&it, &doh, &http, url, m).await {
             Ok(()) => attempt = 0,
             Err(e) => {
@@ -301,13 +502,15 @@ async fn follow(it: Arc<Heatmap>, doh: Arc<Doh>, m: Market) {
 
 async fn session(it: &Arc<Heatmap>, doh: &Doh, http: &reqwest::Client, url: &str, m: Market) -> anyhow::Result<()> {
     let mut ws = tokio::time::timeout(Duration::from_secs(15), doh.connect_ws(url)).await.map_err(|_| anyhow::anyhow!("connecting timed out"))??;
-    ws.send(Message::text(format!("{{\"method\":\"SUBSCRIBE\",\"params\":[\"{}@depth@500ms\"],\"id\":1}}", m.symbol.to_lowercase()))).await?;
-    let mut book = Book::default();
+    let depth = if m.is_spot() { "depth" } else { "depth@500ms" };
+    ws.send(Message::text(format!("{{\"method\":\"SUBSCRIBE\",\"params\":[\"{}@{depth}\"],\"id\":1}}", m.symbol.to_lowercase()))).await?;
+    let mut book = Book { spot: m.is_spot(), ..Book::default() };
     let mut buffered: Vec<Value> = Vec::new();
     // The snapshot is asked for a moment after the stream starts, so no change between the two is missed.
     let mut asking = Some(Box::pin(async {
         sleep(Duration::from_millis(1_500)).await;
-        let body = http.get(format!("{SNAPSHOT}{}", m.symbol)).send_limited().await?.error_for_status()?.bytes().await?;
+        let snapshot = if m.is_spot() { SPOT_SNAPSHOT } else { PERP_SNAPSHOT };
+        let body = http.get(format!("{snapshot}{}", m.symbol)).send_limited().await?.error_for_status()?.bytes().await?;
         anyhow::Ok(serde_json::from_slice::<Value>(&body)?)
     }));
     let mut heard = Instant::now();
@@ -345,10 +548,12 @@ async fn session(it: &Arc<Heatmap>, doh: &Doh, http: &reqwest::Client, url: &str
             }
             _ = tick.tick() => {
                 let now = now_ms();
-                if let Some(column) = book.column(now.div_euclid(SAMPLE_MS), m.step) {
-                    for (res, block) in it.add(m, column) {
-                        if let Err(e) = write(&it.pool, m, res, &block).await {
-                            tracing::warn!(error = %e, "writing heatmap columns");
+                for grid in std::iter::once(m).chain(m.is_spot().then_some(BTC_SPOT_WIDE)) {
+                    if let Some(column) = book.column(now.div_euclid(SAMPLE_MS), grid.step) {
+                        for (res, block) in it.add(grid, column) {
+                            if let Err(e) = write(&it.pool, grid, res, &block).await {
+                                tracing::warn!(error = %e, "writing heatmap columns");
+                            }
                         }
                     }
                 }
@@ -373,8 +578,8 @@ async fn write(pool: &deadpool_postgres::Pool, m: Market, res: Res, columns: &[C
     Ok(())
 }
 
-/// The blocks being filled written down — the fine one every minute, the minute one every
-/// ten — and what is past keeping trimmed every hour.
+/// The blocks being filled written down — the fine one every minute, and the minute
+/// one every ten for perpetuals or every minute for spot — and past keeping trimmed every hour.
 async fn keep(it: Arc<Heatmap>) {
     let mut trimmed = Instant::now();
     let mut flushes = 0u32;
@@ -382,23 +587,32 @@ async fn keep(it: Arc<Heatmap>) {
         sleep(FLUSH).await;
         flushes += 1;
         let minutes = flushes.is_multiple_of(MINUTE_FLUSHES);
-        let open: Vec<(Market, Res, Vec<Column>)> = match it.open.lock() {
-            Ok(o) => MARKETS
-                .iter()
-                .filter_map(|m| Some((*m, o.get(m.market)?)))
-                .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), minutes.then(|| (m, MINUTE, o.minute.clone()))].into_iter().flatten())
-                .collect(),
-            Err(_) => continue,
-        };
-        for (m, res, block) in open {
-            if let Err(e) = write(&it.pool, m, res, &block).await {
-                tracing::warn!(error = %e, "writing heatmap columns");
+        if let Some(files) = &it.files {
+            flush_files(files.clone(), false).await;
+        } else {
+            let open: Vec<(Market, Res, Vec<Column>)> = match it.open.lock() {
+                Ok(o) => markets()
+                    .filter_map(|m| Some((m, o.get(m.market)?)))
+                    .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), (minutes || m.is_spot()).then(|| (m, MINUTE, o.minute.clone()))].into_iter().flatten())
+                    .collect(),
+                Err(_) => continue,
+            };
+            for (m, res, block) in open {
+                if let Err(e) = write(&it.pool, m, res, &block).await {
+                    tracing::warn!(error = %e, "writing heatmap columns");
+                }
             }
         }
         if trimmed.elapsed() >= Duration::from_secs(3_600) {
             trimmed = Instant::now();
             for res in [FINE, MINUTE] {
                 let before = now_ms() - res.kept_ms;
+                if let Some(files) = it.files.clone() {
+                    let result = tokio::task::spawn_blocking(move || files.archive.trim(res.ms, before)).await;
+                    if let Err(e) = result.map_err(anyhow::Error::from).and_then(|r| r) {
+                        tracing::warn!(error = %e, "trimming heatmap files");
+                    }
+                }
                 let trim = async { it.pool.get().await?.execute("DELETE FROM heatmap_block WHERE res = $1 AND start < $2", &[&(res.ms as i32), &before]).await.map_err(anyhow::Error::from) };
                 if let Err(e) = trim.await {
                     tracing::warn!(error = %e, "trimming heatmap columns");
@@ -410,7 +624,7 @@ async fn keep(it: Arc<Heatmap>) {
 
 /// `GET /api/heatmap/markets`: what this server records, at what row height, and for how long.
 pub async fn recorded() -> Json<Value> {
-    Json(json!({ "markets": MARKETS.iter().map(|m| json!({ "market": m.market, "step": m.step })).collect::<Vec<_>>(), "sampleMs": SAMPLE_MS, "keptDays": MINUTE.kept_ms / DAY }))
+    Json(json!({ "markets": markets().map(|m| json!({ "market": m.market, "step": m.step })).collect::<Vec<_>>(), "sampleMs": SAMPLE_MS, "keptDays": MINUTE.kept_ms / DAY }))
 }
 
 #[derive(Deserialize)]
@@ -422,6 +636,48 @@ pub struct Ask {
     every: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Bands,
+    Database,
+    File,
+}
+
+/// Keep only the winning sample in each requested column. The latest time wins,
+/// with real recordings ahead of coarse bands where their timestamps coincide.
+struct History {
+    from: i64,
+    to: i64,
+    every: i64,
+    held: BTreeMap<i64, (Source, Column)>,
+}
+
+impl History {
+    fn new(from: i64, to: i64, every: i64) -> Self {
+        Self { from, to, every, held: BTreeMap::new() }
+    }
+
+    fn add(&mut self, column: Column, source: Source) {
+        if !(self.from..=self.to).contains(&column.k) {
+            return;
+        }
+        let k = column.k.div_euclid(self.every);
+        match self.held.entry(k) {
+            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert((source, column)); }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                let (before, held) = slot.get();
+                if (column.k, source) > (held.k, *before) {
+                    slot.insert((source, column));
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> Vec<Column> {
+        self.held.into_iter().map(|(k, (_, column))| Column { k, ..column }).collect()
+    }
+}
+
 /// `GET /api/heatmap?market=&from=&to=&every=`: the columns in that span, each
 /// `every` wide, packed as `tradoor_codec::heat` writes them and deflated; the
 /// rows' height in `x-heat-step`.
@@ -429,37 +685,108 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
     let Some(m) = market_of(&ask.market) else {
         return Err(ApiError::bad_request("this server does not record that market's book"));
     };
-    if ask.every < SAMPLE_MS || ask.every % SAMPLE_MS != 0 || ask.to < ask.from || (ask.to - ask.from) / ask.every > MAX_COLUMNS {
+    if ask.every < SAMPLE_MS || ask.every % SAMPLE_MS != 0 || ask.to < ask.from || ask.to.saturating_sub(ask.from) / ask.every > MAX_COLUMNS {
         return Err(ApiError::bad_request(format!("ask for at most {MAX_COLUMNS} columns, each a whole number of {SAMPLE_MS} ms")));
     }
+    let permit = state.heatmap.readers.clone().acquire_owned().await.map_err(anyhow::Error::from)?;
     // Minutes where a reply's column is a minute or more; else every column.
     let res = if ask.every % MINUTE.ms == 0 { MINUTE } else { FINE };
     let span = res.block * res.ms;
-    let client = state.pool.get().await?;
-    let (k0, k1) = (ask.from.div_euclid(res.ms), ask.to.div_euclid(res.ms));
-    let mut held: BTreeMap<i64, Column> = BTreeMap::new();
-    // What was recorded, and at minutes the bands of Binance's archive behind it, where nothing was.
-    let bands = crate::heatmap_history::bands(m.market);
-    let markets: Vec<&str> = if res.ms == MINUTE.ms { vec![m.market, &bands] } else { vec![m.market] };
-    for market in &markets {
-        let rows = client
-            .query(
+    let now = now_ms();
+    let (from, to) = (ask.from.max(now - res.kept_ms), ask.to.min(now));
+    let mut history = History::new(from.div_euclid(res.ms), to.div_euclid(res.ms), ask.every / res.ms);
+    if from <= to {
+        let client = state.pool.get().await?;
+        // The minute bands from Binance backfill times without a real recording.
+        let bands = crate::heatmap_history::bands(m.market);
+        let sources = std::iter::once((m.market, Source::Database))
+            .chain((res.ms == MINUTE.ms && !m.is_spot()).then_some((bands.as_str(), Source::Bands)));
+        for (market, source) in sources {
+            let r = res.ms as i32;
+            let after = from - span;
+            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &r, &after, &to];
+            let rows = client.query_raw(
                 "SELECT data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start",
-                &[market, &(res.ms as i32), &(ask.from - span), &ask.to],
-            )
-            .await?;
-        for c in rows.iter().filter_map(|r| unpack(r.get::<_, &[u8]>(0))).flatten().filter(|c| (k0..=k1).contains(&c.k)) {
-            held.entry(c.k).or_insert(c);
+                params,
+            ).await?;
+            futures_util::pin_mut!(rows);
+            while let Some(row) = rows.next().await {
+                if let Some(columns) = unpack(row?.get::<_, &[u8]>(0)) {
+                    for column in columns {
+                        history.add(column, source);
+                    }
+                }
+                tokio::task::consume_budget().await;
+            }
         }
     }
-    let held: Vec<Column> = held.into_values().collect();
-    let body = pack(&heat::fold(&held, ask.every / res.ms));
+    let files = state.heatmap.files.clone();
+    let body = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if let Some(files) = files.filter(|_| from <= to) {
+            let result = files.archive.read(m.market, res.ms, history.from, history.to, |column| history.add(column, Source::File));
+            if let Err(e) = result {
+                tracing::warn!(market = m.market, error = %e, "reading heatmap archive files");
+            }
+            if res.ms == MINUTE.ms {
+                let recent = from.max(now - 2 * MINUTE_FRAME_MS);
+                if recent <= to {
+                    let result = files.minutes_from_fine(m.market, recent - recent.rem_euclid(MINUTE.ms), to, |column| history.add(column, Source::File));
+                    if let Err(e) = result {
+                        tracing::warn!(market = m.market, error = %e, "reading the latest heatmap minutes");
+                    }
+                }
+            }
+        }
+        deflate(&history.finish(), Compression::fast())
+    }).await.map_err(anyhow::Error::from)?;
     Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::HeaderName::from_static("x-heat-step"), m.step.to_string().as_str()), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(k: i64, size: u32) -> Column {
+        Column { k, base: 2_272, q: vec![size; ROWS], bid: 0 }
+    }
+
+    #[test]
+    fn file_flush_drains_only_closed_samples_and_keeps_the_minutes_latest_book() {
+        let mut pending = Pending::default();
+        pending.add(sample(1200, 1));
+        pending.add(sample(1219, 2));
+        let fine = pending.take(FINE, 1219 * SAMPLE_MS);
+        assert_eq!(fine, [sample(1200, 1)]);
+        assert!(pending.take(MINUTE, 1219 * SAMPLE_MS).is_empty());
+        pending.add(sample(1220, 3));
+        assert_eq!(pending.take(MINUTE, 1220 * SAMPLE_MS), [sample(60, 2)]);
+        assert_eq!(pending.take(FINE, 1220 * SAMPLE_MS), [sample(1219, 2)]);
+        assert!(pending.take(FINE, 1220 * SAMPLE_MS).is_empty());
+    }
+
+    #[test]
+    fn a_failed_file_flush_requeues_new_columns_without_repeating_the_current_sample() {
+        let mut pending = Pending::default();
+        pending.add(sample(1200, 1));
+        let batch = pending.take(FINE, 1201 * SAMPLE_MS);
+        pending.add(sample(1201, 2));
+        pending.add(sample(1201, 3));
+        pending.retry(FINE, batch);
+        assert_eq!(pending.take(FINE, 1202 * SAMPLE_MS), [sample(1200, 1), sample(1201, 3)]);
+    }
+
+    #[test]
+    fn folding_keeps_the_last_time_and_prefers_a_recording_at_equal_times() {
+        let mut held = History::new(0, 120, 10);
+        held.add(sample(63, 1), Source::File);
+        held.add(sample(66, 2), Source::Bands);
+        held.add(sample(66, 3), Source::Database);
+        held.add(sample(65, 4), Source::File);
+        held.add(sample(66, 5), Source::File);
+        held.add(sample(80, 6), Source::Database);
+        assert_eq!(held.finish(), [sample(6, 5), sample(8, 6)]);
+    }
 
     fn levels(rows: &[(&str, &str)]) -> Value {
         Value::Array(rows.iter().map(|(p, q)| json!([p, q])).collect())
@@ -501,23 +828,46 @@ mod tests {
     }
 
     #[test]
+    fn spot_uses_its_own_sequence_and_preserves_depth_for_wide_recording() {
+        let mut book = Book { spot: true, ..Book::default() };
+        let snapshot = json!({
+            "lastUpdateId": 100,
+            "bids": levels(&[("45999.99", "2"), ("40000.00", "10")]),
+            "asks": levels(&[("46000.01", "3")])
+        });
+        assert!(book.snapshot(&snapshot, &[
+            json!({ "U": 98, "u": 100, "b": levels(&[("40000.00", "0")]), "a": [] }),
+            json!({ "U": 101, "u": 102, "b": levels(&[("45999.99", "4")]), "a": [] }),
+        ]));
+        assert_eq!(book.last, Some(102));
+        let standard = book.column(1, BTC_SPOT.step).unwrap();
+        let wide = book.column(1, BTC_SPOT_WIDE.step).unwrap();
+        assert!(1_600 < standard.base);
+        assert!((heat::size_of(wide.q[(400 - wide.base) as usize]) - 10.0).abs() < 0.3);
+        assert!(!book.change(&json!({ "U": 104, "u": 105, "b": [], "a": [] })));
+        assert!(book.column(2, BTC_SPOT.step).is_none());
+    }
+
+    #[test]
     fn columns_fill_blocks_at_both_resolutions() {
         let it = Heatmap {
             pool: deadpool_postgres::Config { url: Some("postgres://nobody@127.0.0.1:1/none".into()), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap(),
             open: Mutex::new(HashMap::new()),
+            files: None,
+            readers: Arc::new(tokio::sync::Semaphore::new(2)),
         };
         let column = |k: i64, size: f64| Column { k, base: 2_272, q: vec![heat::quantize(size); ROWS], bid: 0 };
         // A block of the fine columns is 200 of them; the next one starts another.
         let first = FINE.block * 1_000;
         for k in first..first + FINE.block {
-            assert!(it.add(MARKETS[0], column(k, 1.0)).is_empty());
+            assert!(it.add(PERPETUAL_MARKETS[0], column(k, 1.0)).is_empty());
         }
-        let done = it.add(MARKETS[0], column(first + FINE.block, 1.0));
+        let done = it.add(PERPETUAL_MARKETS[0], column(first + FINE.block, 1.0));
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].1.len(), FINE.block as usize);
         let open = it.open.lock().unwrap();
         // Twenty three-second columns a minute, folded: ten minutes and the start of the next.
-        assert_eq!(open[MARKETS[0].market].minute.len(), 11);
+        assert_eq!(open[PERPETUAL_MARKETS[0].market].minute.len(), 11);
         let packed = pack(&done[0].1);
         assert_eq!(unpack(&packed).unwrap(), done[0].1);
         assert!(packed.len() < 600, "two hundred columns that never change pack small: {}", packed.len());

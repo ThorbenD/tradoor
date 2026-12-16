@@ -17,13 +17,26 @@ export const ROWS = 256;
 /** The row the price is in: under it bids alone, over it asks alone (the book never crosses), in it both. */
 export const MID = ROWS / 2;
 
+export type HeatPriceRange = 'standard' | 'wide';
+const WIDE_FACTOR = 4;
+
+/** Match the archive's price grid so its original rows fit into the wider rows. */
+export function heatArchive(market: string, steps: ReadonlyMap<string, number>) {
+  const exact = steps.get(market);
+  if (exact !== undefined) return { market, step: exact, target: exact };
+  if (!market.startsWith('wide/')) return undefined;
+  const standard = market.slice('wide/'.length);
+  const step = steps.get(standard);
+  return step === undefined ? undefined : { market: standard, step, target: step * WIDE_FACTOR };
+}
+
 /**
- * A row's height in price: a round step near 0.04% of the price, never finer
- * than the book's own tick. BTC at 60,000 reads in rows of 25.
+ * A row's height in price, rounded for the market. Wide uses bigger rows
+ * to record roughly four times the price span in the same number of rows.
  */
-export function heatStep(price: number, tick = 0): number {
+export function heatStep(price: number, tick = 0, range: HeatPriceRange = 'standard'): number {
   if (!(price > 0)) return 0;
-  const want = Math.max(price * 0.0004, tick);
+  const want = Math.max(price * (range === 'wide' ? WIDE_FACTOR * 0.0004 : 0.0004), tick);
   const pow = 10 ** Math.floor(Math.log10(want));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= want * 0.999) ?? 10 * pow;
   return tick > 0 ? Math.max(tick, Math.round(step / tick) * tick) : step;
@@ -36,7 +49,7 @@ export interface Column {
   sizes: Float32Array;
   /** How much of row MID is bids: the rest of it is asks. */
   bid: number;
-  /** Aggregated, the prices between which every book is summed: beyond, the first book alone. */
+  /** Aggregated, the prices covered by every live book. Outside, coverage is partial. */
   reach?: [number, number];
 }
 
@@ -47,48 +60,58 @@ type Levels = Iterable<[number, number]>;
  * one book, or several — the same coin on other exchanges, aggregated. Sizes
  * are in coins, as each book is read (lib/orderflow turns contracts into coins).
  *
- * Exchanges send books of different depth: Binance's runs thousands of dollars
- * out, OKX's 400 levels some fifty. Where a book stops nothing is known, so the
- * others are summed only between the prices every one of them reaches, and the
- * first book — the chart's own — stands alone beyond. Summed further, rows near
- * the price would gather three books and those past it one, a bright band
- * following the price that is no liquidity at all.
+ * Exchanges send books of different depth. Sum only reported levels, and mark
+ * where every book covers the same prices. Beyond that interval the sum can
+ * understate the actual liquidity because some books are shallower.
  */
 export function sample(books: readonly { bids: Levels; asks: Levels }[], step: number, mid: number): Column {
   const base = Math.floor(mid / step) - ROWS / 2;
   const sizes = new Float32Array(ROWS);
-  // The prices every book reaches: the highest lowest bid, the lowest highest ask.
   let [lo, hi] = [-Infinity, Infinity];
-  if (books.length > 1) {
-    for (const book of books) {
-      let [low, high] = [Infinity, -Infinity];
-      for (const [price] of book.bids) if (price < low) low = price;
-      for (const [price] of book.asks) if (price > high) high = price;
-      [lo, hi] = [Math.max(lo, low), Math.min(hi, high)];
-    }
-  }
   let bid = 0;
-  books.forEach((book, i) => {
+  for (const book of books) {
+    let [low, high] = [Infinity, -Infinity];
     for (const side of [book.bids, book.asks]) {
+      const bids = side === book.bids;
       for (const [price, size] of side) {
-        if (i > 0 && (price < lo || price > hi)) continue;
+        if (!(size > 0)) continue;
+        if (bids && price < low) low = price;
+        if (!bids && price > high) high = price;
         const r = Math.floor(price / step) - base;
-        if (r >= 0 && r < ROWS && size > 0) {
+        if (r >= 0 && r < ROWS) {
           sizes[r]! += size;
-          if (r === MID && side === book.bids) bid += size;
+          if (r === MID && bids) bid += size;
         }
       }
     }
-  });
+    lo = Math.max(lo, low);
+    hi = Math.min(hi, high);
+  }
   return books.length > 1 && lo < hi ? { base, sizes, bid, reach: [lo, hi] } : { base, sizes, bid };
 }
 
-/** Settings as stored on the chart: `key=value;…`, every key optional. */
-export interface HeatSettings {
+export type HeatKind = 'spot' | 'perp';
+export type HeatLayer = HeatKind | 'combined';
+export const HEAT_KINDS = ['spot', 'perp'] as const;
+
+export const heatKind = (market: string): HeatKind => market.split(':', 1)[0]?.endsWith('-spot') ? 'spot' : 'perp';
+
+export interface HeatScale {
   colormap: string;
+  priceRange: HeatPriceRange;
   /** The intensity range, in the unit shown: 0 for the one worked out from the book. */
   min: number;
   max: number;
+}
+
+export interface HeatSource extends HeatScale {
+  visible: boolean;
+}
+
+/** Settings as stored on the chart: `key=value;…`, every key optional. */
+export interface HeatSettings extends HeatScale {
+  mode: 'split' | 'combined';
+  sources: Record<HeatKind, HeatSource>;
   /** Bends the colours between the two: under 1 brings out the middle sizes. */
   gamma: number;
   opacity: number;
@@ -96,8 +119,8 @@ export interface HeatSettings {
   resolution: 'hd' | 'sd';
   /** How much the worked-out range lights: `high` more, `low` only the biggest walls. */
   sensitivity: 'high' | 'med' | 'low';
-  /** The heatmap, the book now against the right edge, or both. */
-  show: 'heat' | 'profile' | 'both';
+  /** Show the live book beside the heatmap. */
+  show: 'heat' | 'both';
   /** The book's two sides: summed in the colormap, apart in bids' and asks' colours, or one alone. */
   sides: 'together' | 'apart' | 'bids' | 'asks';
   /** Each cell's size written in it, where it is big enough. */
@@ -117,12 +140,18 @@ export interface HeatSettings {
   /** The book now's colours, asks and bids: empty follows the candles. */
   askColor: string;
   bidColor: string;
-  /** Other exchanges' books of the same coin summed in, as venues (`bybit-perp,okx-spot`): empty is the chart's own alone. */
+  /** Other venues to include; `auto` selects all compatible venues in split mode. */
   exchanges: string;
 }
 
 export const HEAT_DEFAULTS: HeatSettings = {
+  mode: 'split',
+  sources: {
+    spot: { visible: true, colormap: 'fire', priceRange: 'standard', min: 0, max: 0 },
+    perp: { visible: true, colormap: 'ice', priceRange: 'standard', min: 0, max: 0 },
+  },
   colormap: 'ember',
+  priceRange: 'standard',
   min: 0,
   max: 0,
   gamma: 1,
@@ -141,8 +170,10 @@ export const HEAT_DEFAULTS: HeatSettings = {
   extendBars: 10,
   askColor: '',
   bidColor: '',
-  exchanges: '',
+  exchanges: 'auto',
 };
+
+export const heatScale = (s: HeatSettings, layer: HeatLayer): HeatScale => layer === 'combined' ? s : s.sources[layer];
 
 /** A colour as stored: hex or rgb(a), nothing that would break the `key=value;` list. */
 const COLOUR = /^(#[0-9a-f]{3,8}|rgba?\([0-9., ]{5,40}\))$/i;
@@ -153,38 +184,55 @@ const num = (v: string, lo: number, hi: number): number | null => {
 };
 
 export function readHeat(raw: string | undefined): HeatSettings {
-  const s: HeatSettings = { ...HEAT_DEFAULTS };
+  const s: HeatSettings = {
+    ...HEAT_DEFAULTS,
+    sources: { spot: { ...HEAT_DEFAULTS.sources.spot }, perp: { ...HEAT_DEFAULTS.sources.perp } },
+  };
+  if (raw === undefined) return s;
+  // Saved before there were separate scales.
+  s.mode = 'combined';
   const one = <T extends string>(v: string, of: readonly T[]): T | null => (of.includes(v as T) ? (v as T) : null);
-  for (const part of (raw ?? '').split(';')) {
+  for (const part of raw.split(';')) {
     const [k = '', v = ''] = part.split('=');
-    if (k === 'colormap' && v in COLORMAPS) s.colormap = v;
+    const [kind, field] = k.split('.');
+    if (kind === 'spot' || kind === 'perp') {
+      const source = s.sources[kind];
+      if (field === 'colormap' && Object.hasOwn(COLORMAPS, v)) source.colormap = v;
+      else if (field === 'min' || field === 'max') source[field] = num(v, 0, 1e15) ?? 0;
+      else if (field === 'visible') source.visible = v !== '0';
+      else if (field === 'priceRange') source.priceRange = v === 'wide' ? 'wide' : 'standard';
+    } else if (k === 'mode') s.mode = one(v, ['split', 'combined'] as const) ?? s.mode;
+    else if (k === 'colormap' && Object.hasOwn(COLORMAPS, v)) s.colormap = v;
+    else if (k === 'priceRange') s.priceRange = v === 'wide' ? 'wide' : 'standard';
     else if (k === 'min' || k === 'max') s[k] = num(v, 0, 1e15) ?? 0;
     else if (k === 'gamma') s.gamma = num(v, 0.2, 5) ?? 1;
     else if (k === 'opacity') s.opacity = num(v, 0.1, 1) ?? 1;
     else if (k === 'resolution') s.resolution = one(v, ['hd', 'sd'] as const) ?? s.resolution;
     else if (k === 'sensitivity') s.sensitivity = one(v, ['high', 'med', 'low'] as const) ?? s.sensitivity;
-    else if (k === 'show') s.show = one(v, ['heat', 'profile', 'both'] as const) ?? s.show;
+    else if (k === 'show') s.show = v === 'profile' ? 'both' : one(v, ['heat', 'both'] as const) ?? s.show;
     else if (k === 'sides') s.sides = one(v, ['together', 'apart', 'bids', 'asks'] as const) ?? s.sides;
     else if (k === 'extend') s.extend = one(v, ['off', 'viewport', 'bars'] as const) ?? s.extend;
     else if (k === 'extendBars') s.extendBars = Math.round(num(v, 1, 500) ?? s.extendBars);
     else if (k === 'lensGrid') s.lensGrid = v === '5' ? 5 : 3;
     else if (k === 'askColor' || k === 'bidColor') s[k] = COLOUR.test(v) ? v : '';
     // Every exchange may be chosen: no more than there are venues, each once.
-    else if (k === 'exchanges') s.exchanges = [...new Set(v.split(',').filter((e) => /^[a-z]+-(spot|perp)$/.test(e)))].slice(0, 64).join(',');
+    else if (k === 'exchanges') s.exchanges = v === 'auto' ? v : [...new Set(v.split(',').filter((e) => /^[a-z]+-(spot|perp)$/.test(e)))].slice(0, 64).join(',');
     else if (k === 'cellValues' || k === 'compact' || k === 'quote' || k === 'lens' || k === 'toolbar') s[k] = v !== '0';
     // Before the intensity range: sizes in dollars or coins.
     else if (k === 'usd') s.quote = v !== '0';
   }
+  if (!s.exchanges && !raw.split(';').some((part) => part.startsWith('mode='))) s.exchanges = 'auto';
   return s;
 }
 
-export const writeHeat = (s: HeatSettings): string =>
-  Object.entries(s)
+export const writeHeat = ({ sources, ...settings }: HeatSettings): string =>
+  [...Object.entries(settings), ...HEAT_KINDS.flatMap((kind) => Object.entries(sources[kind]).map(([k, v]) => [`${kind}.${k}`, v]))]
     .map(([k, v]) => `${k}=${typeof v === 'boolean' ? (v ? 1 : 0) : v}`)
     .join(';');
 
 /** Each colormap dark to bright, as stops: a dark start keeps the candles the brightest thing on the chart. */
 export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
+  fire: { name: 'Fire', stops: [0x261011, 0x681510, 0xa62314, 0xdf4518, 0xff932d, 0xffedb5] },
   ember: { name: 'Ember', stops: [0x3a1420, 0x7a2a22, 0xc2502a, 0xf08a2c, 0xffc94a, 0xfff2b0] },
   thermal: { name: 'Thermal', stops: [0x1a0b2e, 0x4b1670, 0x9c2a6e, 0xe0533a, 0xf9a826, 0xfffbd0] },
   magma: { name: 'Magma', stops: [0x120c26, 0x3b1260, 0x80256f, 0xc63e5c, 0xf8805a, 0xfcfdbf] },
@@ -201,7 +249,7 @@ export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
  * white, and only the walls stand solid: a dark ramp half-opaque on white is mud.
  */
 export function colormap(name: string, light = false): [number, number, number, number][] {
-  return ramp((COLORMAPS[name] ?? COLORMAPS.ember!).stops, light);
+  return ramp(COLORMAPS[Object.hasOwn(COLORMAPS, name) ? name : 'ember']!.stops, light);
 }
 
 /** A side's ramp from its colour (`#rrggbb`): dark and faint, to the colour, to near white for the walls. */

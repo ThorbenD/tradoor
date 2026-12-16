@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, HEAT_DEFAULTS, heatStep, isLight, lutWords, MID, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
 
 Deno.test('rows are a round step near 0.04% of the price, never finer than a tick', () => {
   assertEquals(heatStep(60_000), 25);
@@ -23,6 +23,25 @@ Deno.test('a sample sums both sides into rows around the price', () => {
   assertEquals([both.sizes[MID], both.bid], [5, 2]);
 });
 
+Deno.test('the wider range records distant bid and ask walls using the same number of rows', () => {
+  const book = { bids: [[59_995, 1], [51_000, 10]], asks: [[60_005, 1], [70_000, 12]] } satisfies { bids: [number, number][]; asks: [number, number][] };
+  const standard = sample([book], heatStep(60_000), 60_000);
+  const wide = sample([book], heatStep(60_000, 0, 'wide'), 60_000);
+  assertEquals(standard.sizes.reduce((a, b) => a + b), 2);
+  assertEquals(wide.sizes.length, ROWS);
+  assertEquals([wide.sizes[510 - wide.base], wide.sizes[700 - wide.base]], [10, 12]);
+});
+
+Deno.test('a wide Spot archive uses its own depth, and wide Perpetuals can fall back to standard history', () => {
+  const spot = 'binance-spot:BTCUSDT';
+  const perp = 'binance-perp:BTCUSDT';
+  const steps = new Map([[spot, 25], [`wide/${spot}`, 100], [perp, 25]]);
+  assertEquals(heatArchive(`wide/${spot}`, steps), { market: `wide/${spot}`, step: 100, target: 100 });
+  assertEquals(heatArchive(`wide/${perp}`, steps), { market: perp, step: 25, target: 100 });
+  assertEquals(heatArchive(spot, steps), { market: spot, step: 25, target: 25 });
+  assertEquals(heatArchive('binance-spot:ETHUSDT', steps), undefined);
+});
+
 Deno.test("a side's ramp runs dark to its colour to near white", () => {
   const stops = sideStops('#20c060');
   assertEquals(stops[3], 0x20c060);
@@ -32,17 +51,21 @@ Deno.test("a side's ramp runs dark to its colour to near white", () => {
   assertEquals(r[255]!.slice(0, 3).every((c) => c > 190), true);
 });
 
-Deno.test('aggregated books sum into the same rows, only where every book reaches', () => {
+Deno.test('aggregated books retain levels outside their shared depth', () => {
   const c = sample([{ bids: [[59_990, 1]], asks: [[60_010, 3]] }, { bids: [[59_995, 2]], asks: [[60_030, 5]] }], 25, 60_000);
-  // The first book stops at 60,010: the second's 60,030 is past where both reach.
-  assertEquals([c.sizes[2_399 - c.base], c.sizes[2_400 - c.base], c.sizes[2_401 - c.base]], [3, 3, 0]);
+  assertEquals([c.sizes[2_399 - c.base], c.sizes[2_400 - c.base], c.sizes[2_401 - c.base]], [3, 3, 5]);
   assertEquals(c.reach, [59_995, 60_010]);
-  // A shallow book stops at 60,010: its level past that is left out, the chart's own counts everywhere.
   const shallow = sample([{ bids: [[59_000, 4], [59_990, 1]], asks: [[60_010, 3], [61_000, 6]] }, { bids: [[59_950, 2], [59_990, 1]], asks: [[60_010, 1]] }], 25, 60_000);
   assertEquals(shallow.reach, [59_950, 60_010]);
   assertEquals([shallow.sizes[2_360 - shallow.base], shallow.sizes[2_399 - shallow.base], shallow.sizes[2_400 - shallow.base], shallow.sizes[2_440 - shallow.base]], [4, 2, 4, 6]);
   // One book alone: no reach to mark.
   assertEquals(sample([{ bids: [[59_990, 1]], asks: [[60_010, 3]] }], 25, 60_000).reach, undefined);
+});
+
+Deno.test('disjoint books still contribute, with no price interval covered by both', () => {
+  const c = sample([{ bids: [[59_990, 1]], asks: [[60_010, 3]] }, { bids: [[60_095, 2]], asks: [[60_110, 5]] }], 25, 60_000);
+  assertEquals(c.reach, undefined);
+  assertEquals([c.sizes[MID + 3], c.sizes[MID + 4]], [2, 5]);
 });
 
 Deno.test('settings read back what was written, and ignore what they do not know', () => {
@@ -56,6 +79,28 @@ Deno.test('settings read back what was written, and ignore what they do not know
 Deno.test('every exchange can be chosen at once', () => {
   const all = Array.from({ length: 30 }, (_, i) => `x${String.fromCharCode(97 + (i % 26))}${i >= 26 ? 'z' : ''}-${i % 2 ? 'spot' : 'perp'}`);
   assertEquals(readHeat(writeHeat({ ...HEAT_DEFAULTS, exchanges: [...all, all[0]].join(',') })).exchanges.split(',').length, 30);
+});
+
+Deno.test('Spot and Perpetual scales and visibility survive a workspace reload independently', () => {
+  const settings = readHeat(undefined);
+  assertEquals(settings.mode, 'split');
+  settings.sources.spot = { colormap: 'gold', priceRange: 'wide', min: 60_500, max: 5_400_000, visible: false };
+  settings.sources.perp = { colormap: 'ice', priceRange: 'standard', min: 1_400_000, max: 19_500_000, visible: true };
+  settings.exchanges = '';
+  assertEquals(readHeat(writeHeat(settings)), settings);
+  assertEquals(HEAT_DEFAULTS.sources.spot.visible, true);
+});
+
+Deno.test('existing heatmaps keep their combined settings and can use automatic venues in split mode', () => {
+  const old = readHeat('colormap=gold;min=60;max=500;exchanges=');
+  assertEquals([old.mode, old.colormap, old.min, old.max, old.exchanges], ['combined', 'gold', 60, 500, 'auto']);
+  const malformed = readHeat('mode=split;spot.colormap=constructor;perp.min=-1;perp.max=Infinity;spot.visible=0');
+  assertEquals(malformed.sources, { ...HEAT_DEFAULTS.sources, spot: { ...HEAT_DEFAULTS.sources.spot, visible: false } });
+});
+
+Deno.test('a saved Book now view also draws the past heatmap', () => {
+  assertEquals(readHeat('mode=split;show=profile').show, 'both');
+  assertEquals(readHeat('mode=split;show=heat').show, 'heat');
 });
 
 Deno.test('a light chart takes colours whose faint end all but vanishes', () => {

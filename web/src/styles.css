@@ -2217,7 +2217,13 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .dmenu button { padding: 6px 10px; font-size: .75rem; }
 
 /* The order book heatmap (components/Heatmap): its strip over the chart, its settings and the magnifier. */
-.heatbar { position: absolute; z-index: 7; top: 34px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: color-mix(in oklab, var(--surface) 92%, transparent); font-size: .6875rem; white-space: nowrap; }
+.heatbar { position: absolute; z-index: 7; top: 34px; left: 50%; transform: translateX(-50%); display: flex; align-items: flex-start; gap: 6px; width: max-content; max-width: calc(100% - 12px); padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 4px; background: color-mix(in oklab, var(--surface) 92%, transparent); font-size: .6875rem; white-space: nowrap; }
+.heatbar-scales { display: grid; min-width: 0; grid-template-columns: max-content max-content minmax(24px, 128px) max-content fit-content(7ch) max-content; gap: 3px 6px; font-variant-numeric: tabular-nums; }
+.heatbar-scales.heatbar-split { grid-template-columns: max-content max-content max-content minmax(24px, 128px) max-content fit-content(7ch) max-content; }
+.heatbar-scale { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.heatbar-hidden > :not(.switch) { opacity: .48; }
+.heatbar-scale :is(.heat-slider, .heat-ramp) { width: auto; min-width: 0; margin: 0 3px; }
+.heatbar-unit { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .heat-ramp { display: flex; height: 6px; width: 72px; border-radius: 2px; overflow: hidden; }
 .heat-ramp i, .heat-swatch i { flex: 1; }
 .heatmenu { position: fixed; z-index: 60; width: 320px; max-height: calc(100vh - 80px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 6px 20px #000a; white-space: normal; font-size: .6875rem; }
@@ -2242,11 +2248,21 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .heatbar.slim { padding: 2px; }
 .heat-ramp.wide { width: 120px; }
 .heat-slider { display: flex; align-items: center; width: 140px; height: 14px; }
-.heat-track { position: relative; flex: 1; height: 6px; border-radius: 3px; }
-.heat-handle { position: absolute; top: 50%; width: 10px; height: 14px; margin-left: -5px; border: 1px solid var(--bg); border-radius: 2px; background: var(--text); transform: translateY(-50%); cursor: ew-resize; touch-action: none; }
+.heat-track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: var(--border); }
+.heat-scale-ramp { position: absolute; inset-block: 0; border-radius: inherit; }
+.heat-handle { position: absolute; top: 50%; width: 10px; height: 14px; padding: 0; margin-left: -5px; border: 1px solid var(--bg); border-radius: 2px; background: var(--text); transform: translateY(-50%); cursor: ew-resize; touch-action: none; }
 .heat-tabs { flex: 1; padding: 0; }
-.heat-maps { flex-wrap: wrap; }
-.heat-maps .heat-swatch { width: 30px; }
+.heat-maps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; flex: 1; }
+.heat-maps .heat-swatch { width: 100%; }
+.heat-source { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); }
+.heat-source .heat-maps { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.heat-source .heat-scale { gap: 8px; }
+.heat-source .heat-scale :is(.heat-slider, .heat-ramp) { flex: 1; margin: 0 4px; }
+.heat-source .heat-bounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 8px; align-items: end; }
+.heat-bounds .heat-row { flex-direction: column; align-items: stretch; }
+.heat-bounds .heat-row > .dim { width: auto; }
+.heat-bounds-unit { padding-bottom: 3px; }
+.heat-source-exchanges { justify-self: start; }
 .heat-num { flex: 1; min-width: 0; width: auto; padding: 2px 5px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--text); font: inherit; font-size: .6875rem; }
 .heat-row input[type='range'] { flex: 1; min-width: 0; }
 .heat-row .num { width: 36px; text-align: right; }
