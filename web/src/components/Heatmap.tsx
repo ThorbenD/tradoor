@@ -16,7 +16,6 @@ import { catalog, type Product } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
 import { parseMarket, venueLabel, VENUES, type Venue } from '../lib/markets';
 import { resolveOther } from '../lib/other-markets';
-import { DOLLARS } from '../lib/symbol-rank';
 import { CHART_THEME } from '../lib/theme';
 import { recorderSettings } from '../lib/fp-settings';
 import { doc, marketOf, patchPanel, timeframeOf } from '../workspace/store';
@@ -31,6 +30,7 @@ const hovers = new Map<string, (cells: HeatHover[]) => void>();
 type LevelsMessage = Extract<HeatOut, { t: 'levels' }>;
 const levelsOf = new Map<string, (message: LevelsMessage) => void>();
 const layerName = { combined: 'Heatmap', spot: 'Spot', perp: 'Perpetuals' } as const;
+const DOLLAR_QUOTES = /^(USD[CT]?|FDUSD|BUSD)$/;
 
 function heat(): Worker {
   if (worker) return worker;
@@ -298,7 +298,8 @@ export function Heatmap(own: HeatmapProps) {
     }
     const quote = catalogued.find((product) => product.market === props.market)?.quote;
     // Order books share the chart's price axis without currency conversion.
-    const compatible = quote ? catalogued.filter((product) => product.quote === quote || (DOLLARS.has(quote) && DOLLARS.has(product.quote))) : catalogued;
+    const dollars = quote !== undefined && DOLLAR_QUOTES.test(quote);
+    const compatible = quote ? catalogued.filter((product) => product.quote === quote || (dollars && DOLLAR_QUOTES.test(product.quote))) : catalogued;
     return VENUES.flatMap((venue) => {
       const market = venue === own.venue ? props.market : resolveOther(venue, props.market, compatible);
       return market ? [{ venue, market }] : [];
