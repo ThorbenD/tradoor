@@ -2010,8 +2010,9 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
         _ => {}
     }
 
-    // The order system's lines (named at the right, by the price scale) are picked only while held: no handle dot.
-    if d.selected && !d.shape.style.label_right {
+    // The order system's lines (named at the right, or a tag at the left) are picked only while held: no handle
+    // dot; the page draws their grip in the middle (trade/LiveGrip).
+    if d.selected && !d.shape.style.label_right && !(d.shape.style.compact && d.shape.kind == DrawingKind::Horizontal) {
         for (i, p) in handles(d).into_iter().enumerate() {
             if square_handle(d.shape.kind, i) {
                 frame.rect(p.0 - 4.5, p.1 - 4.5, 9.0, 9.0, theme.drawing_selected);

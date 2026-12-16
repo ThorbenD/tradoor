@@ -3,7 +3,7 @@
  * of it or a part, by price or by ROI; and closing it, at the market or a limit, all or a share. Each says
  * in words what will happen and what it makes or loses, the closing fee in.
  */
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { pickPrice } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
@@ -34,9 +34,13 @@ function Card(props: { title: string; at: Anchor; onClose: () => void; children:
     right: `${Math.max(8, innerWidth - props.at.right)}px`,
     ...(below() ? { top: `${props.at.bottom + 4}px`, 'max-height': `${innerHeight - props.at.bottom - 12}px` } : { bottom: `${innerHeight - props.at.top + 4}px`, 'max-height': `${props.at.top - 12}px` }),
   });
+  // Esc closes it wherever the focus is: on the chart picking a price, too.
+  const esc = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+  addEventListener('keydown', esc);
+  onCleanup(() => removeEventListener('keydown', esc));
   return (
     <Portal>
-      <div class="om-dlg" style={style()} role="dialog" aria-label={props.title} onKeyDown={(e) => e.key === 'Escape' && props.onClose()}>
+      <div class="om-dlg" style={style()} role="dialog" aria-label={props.title}>
         <div class="om-dlg-head">
           <b>{props.title}</b>
           <button class="tb" aria-label={tl('Close')} onClick={() => props.onClose()}>

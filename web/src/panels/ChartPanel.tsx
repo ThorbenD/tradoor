@@ -747,16 +747,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
    *  line (they sit at its left, above it; heading there off the line took them away before it got there). */
   const [nearEntry, setNearEntry] = createSignal<{ id: number; y: number } | null>(null);
   const ENTRY_BAND = 30;
-  const hoveredEntry = () => {
+  /** A position's line or an order's (a TP, an SL, a limit) under the pointer, or near it as above. */
+  const isLine = (id: number) => {
+    const l = liveShape(id)?.style.live;
+    return l === 'entry' || l === 'order';
+  };
+  const hoveredLive = () => {
     const h = overEntry() ?? legend()?.live ?? null;
-    if (h && liveShape(h.id)?.style.live === 'entry') return h;
+    if (h && isLine(h.id)) return h;
     const n = nearEntry();
     const cy = legend()?.cursor?.y;
-    return n && cy !== undefined && Math.abs(cy - n.y) <= ENTRY_BAND && liveShape(n.id)?.style.live === 'entry' ? n : null;
+    return n && cy !== undefined && Math.abs(cy - n.y) <= ENTRY_BAND && isLine(n.id) ? n : null;
   };
   createEffect(() => {
     const h = overEntry() ?? legend()?.live ?? null;
-    if (h && liveShape(h.id)?.style.live === 'entry') setNearEntry({ id: h.id, y: h.y });
+    if (h && isLine(h.id)) setNearEntry({ id: h.id, y: h.y });
     else if (!legend()?.cursor && !overEntry()) setNearEntry(null);
   });
   /** A TP or SL dragged out of the entry line: where it is, and the price there. */
@@ -2548,12 +2553,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             )}
           </Show>
           <Show when={hoveredFlow()}>{(h) => <FlowLens mark={h().mark} x={h().x} y={h().y} box={box} market={market()} />}</Show>
-          <Show when={!props.training && hoveredEntry()}>
+          <Show when={!props.training && hoveredLive()}>
             {(h) => (
               <LiveEntry
                 shape={liveShape(h().id)}
                 market={market()}
                 y={h().y}
+                grip={!dragging() && !grabbing()}
                 plotLeft={bandSpan().left}
                 plotRight={bandSpan().left + bandSpan().w}
                 onEnter={() => setOverEntry(h())}

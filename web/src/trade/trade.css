@@ -245,7 +245,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-switch-btn { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: .6875rem; }
 .om-switch-btn:hover { border-color: var(--primary); }
 .om-switch-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.om-switch-menu { right: 0; top: 26px; min-width: 230px; }
+.om-switch-menu { min-width: 230px; }
 .om-switch-group .cap { display: flex; align-items: center; gap: 6px; padding: 7px 10px 3px; color: var(--dim); font-size: .625rem; letter-spacing: 0.12em; text-transform: uppercase; }
 .om-switch-menu button { justify-content: flex-start; gap: 10px; padding: 6px 10px 6px 28px; }
 .om-switch-menu button .grow { flex: 1; }
@@ -414,7 +414,8 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-side-pill { margin: 0 5px 0 6px; padding: 0 4px; border-radius: 2px; background: color-mix(in srgb, var(--side) 20%, transparent); color: var(--side); font-size: .5625rem; letter-spacing: .04em; text-transform: uppercase; }
 .om-liq { color: var(--text); }
 .om-table tr.om-lit td { background: color-mix(in srgb, var(--primary) 18%, transparent); transition: background .4s; }
-.om-fillrow { cursor: pointer; }
+.om-fillrow, .om-posrow { cursor: pointer; }
+.om-posrow:hover td { background: var(--hover, #ffffff0a); }
 .om-fillrow:hover td { background: var(--hover, #ffffff0a); }
 
 /* A position's dialogs (TP/SL, Close by…): a card over the page, the position's facts, tabs, labelled boxes,

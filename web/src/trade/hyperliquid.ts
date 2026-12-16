@@ -176,7 +176,7 @@ export interface ExchangeReply {
 
 /** The first refusal in a reply, in words; null when everything went through. */
 export function refusal(reply: ExchangeReply): string | null {
-  if (reply.status !== 'ok') return typeof reply.response === 'string' ? reply.response : 'Refused';
+  if (reply.status !== 'ok') return typeof reply.response === 'string' ? inWords(reply.response) : 'Refused';
   const statuses = typeof reply.response === 'object' ? (reply.response.data?.statuses ?? []) : [];
   for (const s of statuses) if (typeof s === 'object' && s && 'error' in s) return inWords(s.error);
   return null;
@@ -187,5 +187,7 @@ function inWords(e: string): string {
   // Testnet's book can sit percents away from the oracle (2026-11-15: bid 63,786, oracle 65,507), and
   // a price that far off is refused even at the best bid.
   if (/too far from oracle/i.test(e)) return `The price is too far from Hyperliquid's oracle price, which its book can sit well away from on testnet: a limit nearer the oracle rests until it fills (${e})`;
+  // The trading key is gone: it ran out, or the wallet approved a newer tradoor key elsewhere, which replaces it.
+  if (/User or API Wallet .* does not exist/i.test(e)) return 'Hyperliquid no longer knows this account\'s trading key: it expired, or this wallet approved tradoor again in another browser, which replaces it. Remove the account and connect the wallet again.';
   return e;
 }

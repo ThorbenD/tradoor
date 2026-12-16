@@ -17,6 +17,7 @@ import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { catalog } from '../lib/api';
 import { isTestnetMarket, symbolOf } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
@@ -93,12 +94,18 @@ const manageAccounts = (signIn = false, add = false) => {
 
 /** The account a ticket trades with: its exchange's mark and its name, and a list of them all by exchange. */
 function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: string): void }) {
-  const [open, setOpen] = createSignal(false);
-  useDismiss(open, () => setOpen(false));
+  // Where the menu opens: under the button, its right edge on the button's. Out of the panel (a portal), as
+  // the toolbar clips what goes below it and the menu was cut away.
+  const [open, setOpen] = createSignal<{ top: number; right: number } | null>(null);
+  useDismiss(open, () => setOpen(null));
+  const toggle = (b: HTMLElement) => {
+    const r = b.getBoundingClientRect();
+    setOpen(open() ? null : { top: r.bottom + 4, right: Math.max(4, innerWidth - r.right) });
+  };
   const venues = () => VENUE_LIST.filter((v) => trade.accounts().some((a) => a.venue === v));
   return (
     <span class="om-switch">
-      <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={open()} data-tip="Which account this ticket trades with" onPointerDown={(e) => e.stopPropagation()} onClick={() => setOpen(!open())}>
+      <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip="Which account this ticket trades with" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
         <Show when={props.value}>
           {(a) => (
             <>
@@ -113,29 +120,33 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
         <Icon name="chevron" size={10} />
       </button>
       <Show when={open()}>
-        <div class="menu om-switch-menu" role="listbox" onPointerDown={(e) => e.stopPropagation()}>
-          <For each={venues()}>
-            {(v) => (
-              <div class="om-switch-group">
-                <div class="cap">
-                  <ExchangeLogo exchange={EXCHANGES[v]} size={12} />
-                  {VENUE_NAME[v]}
-                </div>
-                <For each={trade.accounts().filter((a) => a.venue === v)}>
-                  {(a) => (
-                    <button role="option" aria-selected={props.value?.id === a.id} classList={{ cur: props.value?.id === a.id }} onClick={() => (props.onPick(a.id), setOpen(false))}>
-                      <span class="grow">{a.label}</span>
-                      <span class="dim num">{trade.states()[a.id] ? usd(trade.states()[a.id]!.value) : a.mode === 'watch' ? tl('watch') : ''}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            )}
-          </For>
-          <hr />
-          <button onClick={() => (setOpen(false), manageAccounts(!(session() || import.meta.env.DEV), true))}>+ {tl('Add account')}</button>
-          <button onClick={() => (setOpen(false), manageAccounts())}>{tl('Manage accounts…')}</button>
-        </div>
+        {(at) => (
+          <Portal>
+            <div class="menu om-switch-menu" role="listbox" style={{ position: 'fixed', top: `${at().top}px`, right: `${at().right}px`, 'max-height': `${innerHeight - at().top - 8}px`, 'overflow-y': 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
+              <For each={venues()}>
+                {(v) => (
+                  <div class="om-switch-group">
+                    <div class="cap">
+                      <ExchangeLogo exchange={EXCHANGES[v]} size={12} />
+                      {VENUE_NAME[v]}
+                    </div>
+                    <For each={trade.accounts().filter((a) => a.venue === v)}>
+                      {(a) => (
+                        <button role="option" aria-selected={props.value?.id === a.id} classList={{ cur: props.value?.id === a.id }} onClick={() => (props.onPick(a.id), setOpen(null))}>
+                          <span class="grow">{a.label}</span>
+                          <span class="dim num">{trade.states()[a.id] ? usd(trade.states()[a.id]!.value) : a.mode === 'watch' ? tl('watch') : ''}</span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                )}
+              </For>
+              <hr />
+              <button onClick={() => (setOpen(null), manageAccounts(!(session() || import.meta.env.DEV), true))}>+ {tl('Add account')}</button>
+              <button onClick={() => (setOpen(null), manageAccounts())}>{tl('Manage accounts…')}</button>
+            </div>
+          </Portal>
+        )}
       </Show>
     </span>
   );

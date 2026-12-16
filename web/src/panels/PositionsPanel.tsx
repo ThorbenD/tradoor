@@ -24,15 +24,18 @@ import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
-/** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
+/** A coin shown on the chart last used, as the account's own exchange lists it: its lines are on that one. */
+async function showCoin(a: AccountRef, coin: string): Promise<void> {
+  const chart = targetChart();
+  const m = await venueMarket(a, coin);
+  if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
+  if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', coin), body: tlf('tradoor has no market for {0} on this exchange', coin) });
+  setPanelMarket(chart.id, m);
+}
+
+/** A coin in a row: a click shows it on the chart. */
 function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
-  const show = async () => {
-    const chart = targetChart();
-    const m = await venueMarket(props.a, props.coin);
-    if (!chart) return toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
-    if (!m) return toast({ tone: 'warn', title: tlf('No {0} chart', props.coin), body: tlf('tradoor has no market for {0} on this exchange', props.coin) });
-    setPanelMarket(chart.id, m);
-  };
+  const show = () => showCoin(props.a, props.coin);
   return (
     <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
       <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
@@ -273,7 +276,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     if (no) toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
   };
   return (
-    <tr>
+    // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's.
+    <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest('button, input, a, select') && void showCoin(a(), p().coin)}>
       <Who a={a()} many={props.many} />
       {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>

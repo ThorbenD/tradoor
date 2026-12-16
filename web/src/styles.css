@@ -998,6 +998,11 @@ table.venues tr.off td { color: var(--dim); }
 .live-entry .tp { color: var(--bull); }
 .live-entry .sl { color: var(--bear); }
 .live-entry button:hover { background: var(--surface-3); }
+.live-grip { position: absolute; z-index: 6; display: flex; align-items: center; gap: 4px; transform: translate(-9px, -50%); pointer-events: none; }
+.live-grip .grip { width: 18px; height: 18px; border-radius: 50%; background: currentColor; display: grid; place-items: center; }
+.live-grip .grip::before { content: ''; width: 8px; height: 1.5px; background: var(--surface); box-shadow: 0 -3.5px 0 var(--surface), 0 3.5px 0 var(--surface); }
+.live-grip .x { pointer-events: auto; height: 18px; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); color: inherit; font-size: .625rem; cursor: pointer; }
+.live-grip .x:hover { background: var(--surface-3); }
 /* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */
 .live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; background: color-mix(in srgb, currentColor 14%, transparent); pointer-events: none; }
 .live-ghost.down { border-top: 0; border-bottom: 1px dashed currentColor; }
