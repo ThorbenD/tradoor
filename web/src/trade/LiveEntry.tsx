@@ -23,8 +23,12 @@ const tagWidth = (text: string): number => {
   return text.length * font * 0.6 + 14 + (font + 8) / 2;
 };
 
-/** The TP, SL and close buttons' width, about. */
+/** An order's name at the right end of its line, by the price axis (`labelRight`): its words at the chart's text size less one, and 6 px either side. */
+const nameWidth = (text: string): number => text.length * (Number(doc.theme.fontPx ?? 11) - 1) * 0.6 + 12;
+
+/** The TP, SL and close buttons' width, about; an order's ✕ alone. */
 const HANDLES = 90;
+const CROSS = 24;
 
 export default function LiveEntry(props: {
   shape: Shape | undefined;
@@ -41,14 +45,17 @@ export default function LiveEntry(props: {
 }) {
   // The handles go just past the tag's point: after it, or before it when the tag is mirrored at the right.
   // Where the line leaves no room for them (a short span on a narrow chart), they go on the tag's other side.
-  const before = () => {
-    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '') - 6 >= HANDLES;
+  const before = (w = HANDLES) => {
+    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '') - 6 >= w;
     return (props.shape?.style?.flip === true) === room;
   };
-  const left = () => {
+  const left = (w = HANDLES) => {
     const tag = 12 + tagWidth(props.shape?.label ?? '') + 6;
-    return props.shape?.style?.flip === true ? (before() ? props.plotRight - tag : props.plotRight - 6) : before() ? props.plotLeft + 6 : props.plotLeft + tag;
+    return props.shape?.style?.flip === true ? (before(w) ? props.plotRight - tag : props.plotRight - 6) : before(w) ? props.plotLeft + 6 : props.plotLeft + tag;
   };
+  // An order's ✕ beside its name, as the position's buttons are beside its tag: after a TP's or SL's tag,
+  // before the name an order has at the line's right end.
+  const crossAt = () => (st()?.labelRight ? { x: props.plotRight - nameWidth(props.shape?.label ?? '') - 4, before: true } : { x: left(CROSS), before: before(CROSS) });
   const [asking, setAsking] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -81,12 +88,12 @@ export default function LiveEntry(props: {
       <Show when={props.grip}>
         <div class="live-grip" style={{ left: `${(props.plotLeft + props.plotRight) / 2}px`, top: `${props.y}px`, color: String(st()?.color ?? 'currentColor') }}>
           <span class="grip" />
-          <Show when={st()?.live === 'order'}>
-            <button class="x" data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={(e) => e.stopPropagation()} onClick={() => void drop()}>
-              ✕
-            </button>
-          </Show>
         </div>
+      </Show>
+      <Show when={st()?.live === 'order'}>
+        <button class="live-x" style={{ left: `${crossAt().x}px`, top: `${props.y - 9}px`, color: String(st()?.color ?? 'currentColor'), transform: crossAt().before ? 'translateX(-100%)' : undefined }} data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={(e) => e.stopPropagation()} onClick={() => void drop()}>
+          ✕
+        </button>
       </Show>
       <Show when={st()?.live === 'entry'}>
         <div class="live-entry" classList={{ short: props.shape?.style?.long === 0 }} style={{ left: `${left()}px`, top: `${props.y - 10}px`, transform: before() ? 'translateX(-100%)' : undefined }} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave}>

@@ -8,6 +8,8 @@ import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
+import { Group, Line } from './rows';
+import { Switch } from '../components/controls';
 import { VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
@@ -47,27 +49,26 @@ export default function TradingSettings() {
             </button>
           )}
         </For>
-        <span class="om-testnet">Testnet</span>
       </div>
 
       <Show when={tab() === 'accounts'}>
         <Show
           when={adding()}
           fallback={
-            <>
-              <button class="om-addbtn" onClick={() => setAdding('pick')}>
-                + {tl('Add account')}
-              </button>
-              <Show when={trade.accounts().length} fallback={<p class="om-none">{tl('No trading account yet. Add one to trade from a Trade panel.')}</p>}>
-                <div class="om-acc-head">
-                  <span>{tl('Account')}</span>
-                  <span>{tl('Value')}</span>
-                </div>
-                <div class="om-accounts">
+            <div class="om-set">
+              <Group
+                title="Accounts"
+                aside={
+                  <button class="dbtn primary om-add-acc" onClick={() => setAdding('pick')}>
+                    + {tl('Add account')}
+                  </button>
+                }
+              >
+                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc="Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key." />}>
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
-                </div>
-              </Show>
-            </>
+                </Show>
+              </Group>
+            </div>
           }
         >
           {(step) => (
@@ -145,43 +146,51 @@ function Protection() {
     { id: 'none', label: 'Warn only', tip: 'Warn, and leave the rest to the guard stop' },
   ];
   return (
-    <div class="om-closing om-protect">
-      <label class="om-check">
-        <input type="checkbox" checked={o().on} onChange={(e) => setProtectPrefs({ on: e.currentTarget.checked })} />
-        {tl('Protect positions from liquidation')}
-      </label>
-      <p class="dim">{tl('A stop kept just before the liquidation price, on the exchange, so it works with tradoor closed; a warning when the price comes near; and, nearer still, part of the position closed at the market.')}</p>
-      <div class="om-protect-grid" classList={{ off: !o().on }}>
-        <WheelNum label="Guard stop" tip="How far before the liquidation price the guard stop sits" value={o().buffer} set={(v) => setProtectPrefs({ buffer: v })} step={0.1} min={0.2} max={10} digits={1} unit="%" disabled={!o().on} />
-        <WheelNum label="Warn at" tip="Warn when the price is this near liquidation" value={o().warn} set={(v) => setProtectPrefs({ warn: v })} step={0.5} min={1} max={30} digits={1} unit="%" disabled={!o().on} />
-        <WheelNum label="Act at" tip="Act when the price is this near liquidation" value={o().act} set={(v) => setProtectPrefs({ act: v })} step={0.1} min={0.5} max={20} digits={1} unit="%" disabled={!o().on} />
+    <div class="om-set">
+      <Group title="Liquidation">
+        <Line title="Protect positions from liquidation" desc="A stop kept just before the liquidation price, on the exchange, so it works with tradoor closed; a warning when the price comes near; and, nearer still, the action below.">
+          <Switch on={o().on} label={tl('Protect positions from liquidation')} onChange={(on) => setProtectPrefs({ on })} />
+        </Line>
+        <Line title="Distances" desc="How far from the liquidation price, as a share of the price." off={!o().on} stack>
+          <div class="om-protect-grid">
+            <WheelNum label="Guard stop" tip="How far before the liquidation price the guard stop sits" value={o().buffer} set={(v) => setProtectPrefs({ buffer: v })} step={0.1} min={0.2} max={10} digits={1} unit="%" disabled={!o().on} />
+            <WheelNum label="Warn at" tip="Warn when the price is this near liquidation" value={o().warn} set={(v) => setProtectPrefs({ warn: v })} step={0.5} min={1} max={30} digits={1} unit="%" disabled={!o().on} />
+            <WheelNum label="Act at" tip="Act when the price is this near liquidation" value={o().act} set={(v) => setProtectPrefs({ act: v })} step={0.1} min={0.5} max={20} digits={1} unit="%" disabled={!o().on} />
+          </div>
+        </Line>
+        <Line title="Action" desc="What it does once the price is as near as Act at." off={!o().on} stack>
+          <div class="om-seg">
+            <For each={ACTIONS}>
+              {(x) => (
+                <button classList={{ on: o().action === x.id }} disabled={!o().on} data-tip={tl(x.tip)} onClick={() => setProtectPrefs({ action: x.id })}>
+                  {tl(x.label)}
+                </button>
+              )}
+            </For>
+          </div>
+        </Line>
+        <Show when={o().action === 'reduce' || o().action === 'margin'}>
+          <Line title={o().action === 'margin' ? 'Each step' : 'Each reduce'} desc="How much it does each time, and how many times while the price stays near." off={!o().on} stack>
+            <div class="om-protect-grid">
+              <Show when={o().action === 'margin'}>
+                <WheelNum label="Add" tip="USD each step adds to the position's margin, from what is free" value={o().addUsd} set={(v) => setProtectPrefs({ addUsd: v })} step={10} min={1} max={100_000} digits={0} unit="$" disabled={!o().on} />
+              </Show>
+              <WheelNum label="Close" tip="The share of the position each reduce closes" value={o().part} set={(v) => setProtectPrefs({ part: v })} step={5} min={5} max={100} digits={0} unit="%" disabled={!o().on} />
+              <WheelNum label="At most" tip="How many times it reduces while the price stays near" value={o().times} set={(v) => setProtectPrefs({ times: v })} step={1} min={1} max={10} digits={0} unit="×" disabled={!o().on} />
+            </div>
+          </Line>
+        </Show>
+      </Group>
+      <div class="om-foot">
+        <button class="tb" onClick={() => setProtectPrefs(DEFAULT_PROTECT)}>
+          {tl('Back to the defaults')}
+        </button>
       </div>
-      <div class="om-seg om-fillmarks" classList={{ off: !o().on }}>
-        <For each={ACTIONS}>
-          {(x) => (
-            <button classList={{ on: o().action === x.id }} disabled={!o().on} data-tip={tl(x.tip)} onClick={() => setProtectPrefs({ action: x.id })}>
-              {tl(x.label)}
-            </button>
-          )}
-        </For>
-      </div>
-      <Show when={o().action === 'reduce' || o().action === 'margin'}>
-        <div class="om-protect-grid" classList={{ off: !o().on }}>
-          <Show when={o().action === 'margin'}>
-            <WheelNum label="Add" tip="USD each step adds to the position's margin, from what is free" value={o().addUsd} set={(v) => setProtectPrefs({ addUsd: v })} step={10} min={1} max={100_000} digits={0} unit="$" disabled={!o().on} />
-          </Show>
-          <WheelNum label="Close" tip="The share of the position each reduce closes" value={o().part} set={(v) => setProtectPrefs({ part: v })} step={5} min={5} max={100} digits={0} unit="%" disabled={!o().on} />
-          <WheelNum label="At most" tip="How many times it reduces while the price stays near" value={o().times} set={(v) => setProtectPrefs({ times: v })} step={1} min={1} max={10} digits={0} unit="×" disabled={!o().on} />
-        </div>
-      </Show>
-      <button class="tb" onClick={() => setProtectPrefs(DEFAULT_PROTECT)}>
-        {tl('Back to the defaults')}
-      </button>
     </div>
   );
 }
 
-/** How the order system draws on the chart: its fills, and whether amounts show. */
+/** How the order system draws on the chart: its fills, its lines, the market preview, and whether amounts show. */
 function ChartLook() {
   const FILLS: { id: FillMarks; label: string; tip: string }[] = [
     { id: 'arrows', label: '↑ ↓ Arrows', tip: 'A slim arrow under the bar for a buy, over it for a sell' },
@@ -199,47 +208,52 @@ function ChartLook() {
     { id: 'right', label: 'Right' },
   ] as const;
   return (
-    <div class="om-closing">
-      <div>
-        <h3>{tl('Fills on the chart')}</h3>
-        <p class="dim">{tl('Arrows: one for each fill, stacked on a busy bar. B S and Price: fills in the same minute share one box with their count; click it to open.')}</p>
-        <div class="om-seg om-fillmarks">
-          <For each={FILLS}>
-            {(f) => (
-              <button classList={{ on: chartPrefs().fills === f.id }} data-tip={tl(f.tip)} onClick={() => setChartPrefs({ fills: f.id })}>
-                {tl(f.label)}
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
-      <div>
-        <h3>{tl('Order lines')}</h3>
-        <p class="dim">{tl('The position, orders, previews and the band a dragged take profit or stop shades: across the chart, or half or a quarter of it at one side; Left puts the position tag at the right end of the line, pointing left; Right at its left end.')}</p>
-        <div class="om-seg om-fillmarks">
-          <For each={BANDS}>
-            {(b) => (
-              <button classList={{ on: chartPrefs().band === b.id }} onClick={() => setChartPrefs({ band: b.id })}>
-                {tl(b.label)}
-              </button>
-            )}
-          </For>
-        </div>
-        <div class="om-seg om-fillmarks" style={{ 'margin-top': '6px' }}>
-          <For each={SIDES}>
-            {(b) => (
-              <button classList={{ on: chartPrefs().bandSide === b.id }} onClick={() => setChartPrefs({ bandSide: b.id })}>
-                {tl(b.label)}
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
-      <label class="om-check">
-        <input type="checkbox" checked={chartPrefs().hide} onChange={(e) => setChartPrefs({ hide: e.currentTarget.checked })} />
-        {tl('Hide amounts')}
-      </label>
-      <p class="dim">{tl('Balances, sizes and P&L show as ★★★ on the chart and in the Trade and Positions panels: for a stream or a screenshot. Prices stay. The eye in those panels turns it on and off.')}</p>
+    <div class="om-set">
+      <Group title="Fills">
+        <Line title="Fills on the chart" desc="Arrows: one for each fill, stacked on a busy bar. B S and Price: fills in the same minute share one box with their count; click it to open." stack>
+          <div class="om-seg">
+            <For each={FILLS}>
+              {(f) => (
+                <button classList={{ on: chartPrefs().fills === f.id }} data-tip={tl(f.tip)} onClick={() => setChartPrefs({ fills: f.id })}>
+                  {tl(f.label)}
+                </button>
+              )}
+            </For>
+          </div>
+        </Line>
+      </Group>
+      <Group title="Lines">
+        <Line title="Line width" desc="The position, orders and previews, and the band a dragged take profit or stop shades: across the chart, or half or a quarter of it.">
+          <div class="om-seg">
+            <For each={BANDS}>
+              {(b) => (
+                <button classList={{ on: chartPrefs().band === b.id }} onClick={() => setChartPrefs({ band: b.id })}>
+                  {tl(b.label)}
+                </button>
+              )}
+            </For>
+          </div>
+        </Line>
+        <Line title="Side" desc="Left puts the position tag at the right end of the line, pointing left; Right at its left end.">
+          <div class="om-seg">
+            <For each={SIDES}>
+              {(b) => (
+                <button classList={{ on: chartPrefs().bandSide === b.id }} onClick={() => setChartPrefs({ bandSide: b.id })}>
+                  {tl(b.label)}
+                </button>
+              )}
+            </For>
+          </div>
+        </Line>
+        <Line title="Market order preview" desc="Where a market long and a market short would fill, as two lines. Pressing the mouse wheel on a chart switches it too.">
+          <Switch on={chartPrefs().marketLines} label={tl('Market order preview')} onChange={(on) => setChartPrefs({ marketLines: on })} />
+        </Line>
+      </Group>
+      <Group title="Privacy">
+        <Line title="Hide amounts" desc="Balances, sizes and P&L show as ★★★ on the chart and in the Trade and Positions panels: for a stream or a screenshot. Prices stay. The eye in those panels turns it on and off.">
+          <Switch on={chartPrefs().hide} label={tl('Hide amounts')} onChange={(hide) => setChartPrefs({ hide })} />
+        </Line>
+      </Group>
     </div>
   );
 }
@@ -262,17 +276,17 @@ function JournalBox() {
     setSure(false);
   };
   return (
-    <div class="om-closing">
-      <label class="om-check">
-        <input type="checkbox" checked={journalSync()} onChange={(e) => setJournalSync(e.currentTarget.checked)} />
-        {tl('Keep my trades in the journal')}
-      </label>
-      <p class="dim">{tl('Each position from open to close becomes a journal trade, from the exchange fills. Needs a signed-in account. Off, nothing new is written; what is there stays.')}</p>
-      <p class="dim">{tl('A trade deleted in the journal stays deleted: it is not written again.')}</p>
-      <button class="tb" classList={{ danger: sure() }} disabled={busy()} onClick={() => void wipe()} onPointerLeave={() => setSure(false)}>
-        {sure() ? tl('Delete them all for good') : tl('Delete every exchange trade from the journal')}
-      </button>
-      <p class="dim">{tl('Trades written by hand stay.')}</p>
+    <div class="om-set">
+      <Group title="Journal">
+        <Line title="Keep my trades in the journal" desc="Each position from open to close becomes a journal trade, from the exchange fills. Needs a signed-in account. Off, nothing new is written; what is there stays. A trade deleted in the journal is not written again.">
+          <Switch on={journalSync()} label={tl('Keep my trades in the journal')} onChange={setJournalSync} />
+        </Line>
+        <Line title="Delete the exchange trades" desc="Every trade written from the exchange fills. Trades written by hand stay.">
+          <button class="tb" classList={{ danger: sure() }} disabled={busy()} onClick={() => void wipe()} onPointerLeave={() => setSure(false)}>
+            {sure() ? tl('Delete them all for good') : tl('Delete')}
+          </button>
+        </Line>
+      </Group>
     </div>
   );
 }
@@ -285,30 +299,28 @@ function Closing() {
     setClosePrefs({ parts: list });
   };
   return (
-    <div class="om-closing">
-      <label class="om-check">
-        <input type="checkbox" checked={closePrefs().confirm} onChange={(e) => setClosePrefs({ confirm: e.currentTarget.checked })} />
-        {tl('Ask before a position closes')}
-      </label>
-      <p class="dim">{tl('Off, Close and each part close at the market on the first click.')}</p>
-      <label class="om-check">
-        <input type="checkbox" checked={closePrefs().breaker} onChange={(e) => setClosePrefs({ breaker: e.currentTarget.checked })} />
-        {tl('Circuit breaker in the top bar')}
-      </label>
-      <p class="dim">{tl("One click and a confirm cancel an account's orders and close all its positions at the market.")}</p>
-      <div>
-        <h3>{tl('Parts to close')}</h3>
-        <p class="dim">{tl('The percentages Close % offers, of what the position holds; 100% is the Close button.')}</p>
-        <div class="om-pcts">
-          <For each={closePrefs().parts}>
-            {(x, i) => <input class="box num" inputmode="numeric" value={x} onChange={(e) => set(i(), e.currentTarget.value)} />}
-          </For>
-          <span class="dim">%</span>
-        </div>
+    <div class="om-set">
+      <Group title="Closing">
+        <Line title="Ask before a position closes" desc="Off, Close and each part close at the market on the first click.">
+          <Switch on={closePrefs().confirm} label={tl('Ask before a position closes')} onChange={(confirm) => setClosePrefs({ confirm })} />
+        </Line>
+        <Line title="Circuit breaker in the top bar" desc="One click and a confirm cancel an account's orders and close all its positions at the market.">
+          <Switch on={closePrefs().breaker} label={tl('Circuit breaker in the top bar')} onChange={(breaker) => setClosePrefs({ breaker })} />
+        </Line>
+        <Line title="Parts to close" desc="The percentages Close % offers, of what the position holds; 100% is the Close button.">
+          <div class="om-pcts">
+            <For each={closePrefs().parts}>
+              {(x, i) => <input class="box num" inputmode="numeric" value={x} onChange={(e) => set(i(), e.currentTarget.value)} />}
+            </For>
+            <span class="unit">%</span>
+          </div>
+        </Line>
+      </Group>
+      <div class="om-foot">
+        <button class="tb" onClick={() => setClosePrefs({ parts: DEFAULT_PARTS, confirm: true })}>
+          {tl('Back to 10, 25, 50, 75, 100% and asking')}
+        </button>
       </div>
-      <button class="tb" onClick={() => setClosePrefs({ parts: DEFAULT_PARTS, confirm: true })}>
-        {tl('Back to 10, 25, 50, 75, 100% and asking')}
-      </button>
     </div>
   );
 }

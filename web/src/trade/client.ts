@@ -352,7 +352,7 @@ export interface ProtectPrefs {
   part: number;
   times: number;
 }
-export const DEFAULT_PROTECT: ProtectPrefs = { on: true, buffer: 1, warn: 5, act: 2, action: 'reduce', part: 25, times: 3, addUsd: 50 };
+export const DEFAULT_PROTECT: ProtectPrefs = { on: false, buffer: 1, warn: 5, act: 2, action: 'reduce', part: 25, times: 3, addUsd: 50 };
 const [protecting, setProtecting] = createSignal<ProtectPrefs>({ ...DEFAULT_PROTECT, ...((readJson(PROTECT_KEY) as Partial<ProtectPrefs> | null) ?? {}) });
 export const protectPrefs = protecting;
 export function setProtectPrefs(p: Partial<ProtectPrefs>): void {

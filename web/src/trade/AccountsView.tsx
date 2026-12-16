@@ -14,6 +14,7 @@ import { API } from './hyperliquid';
 import { netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
 import { LIGHTER, TRADOOR_KEY_INDEX } from './venues/lighter';
 import { tl, tlf } from '../lib/i18n';
+import { Group, Line } from './rows';
 
 const isAddress = (v: string) => /^0x[0-9a-fA-F]{40}$/.test(v.trim());
 
@@ -45,43 +46,57 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
   return (
     <div class="om-acc">
       <span class="om-acc-logo">
-        <ExchangeLogo exchange={EXCHANGES[a().venue]} size={22} />
+        <ExchangeLogo exchange={EXCHANGES[a().venue]} size={28} />
       </span>
-      <Show
-        when={editing()}
-        fallback={
-          <button class="om-acc-name" data-tip="Trade with this account" onClick={() => props.onPick?.(a().id)}>
-            {a().label}
+      <div class="om-acc-main">
+        <div class="om-acc-top">
+          <Show
+            when={editing()}
+            fallback={
+              <button class="om-acc-name" data-tip="Trade with this account" onClick={() => props.onPick?.(a().id)}>
+                {a().label}
+              </button>
+            }
+          >
+            <input class="om-input" value={a().label} maxlength="40" onKeyDown={(e) => e.key === 'Enter' && (rename(a().id, e.currentTarget.value), setEditing(false))} onBlur={(e) => (rename(a().id, e.currentTarget.value), setEditing(false))} ref={(el) => setTimeout(() => el.focus())} />
+          </Show>
+          {a().network === 'testnet' ? <span class="om-testnet">{netName(a().venue, a().network)}</span> : <span class="om-livetag">{tl('Live')}</span>}
+          <Show when={a().mode === 'watch'}>
+            <span class="badge">{tl('watch')}</span>
+          </Show>
+        </div>
+        <div class="om-acc-sub">
+          <span>{VENUE_NAME[a().venue]}</span>
+          <span class="num">
+            {short(a().owner)}
+            {a().accountIndex ? ` #${a().accountIndex}` : ''}
+          </span>
+          <span>{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : expires() ? tlf('key until {0}', expires()) : tl('API key')}</span>
+        </div>
+      </div>
+      <span class="om-acc-val num">{state() ? `$${state()!.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}</span>
+      <div class="om-acc-acts">
+        <Show
+          when={sure()}
+          fallback={
+            <>
+              <button class="tb" onClick={() => setEditing(true)}>
+                {tl('Rename')}
+              </button>
+              <button class="tb" data-tip="Remove the account and its key from this browser" onClick={() => setSure(true)}>
+                {tl('Remove')}
+              </button>
+            </>
+          }
+        >
+          <button class="tb om-kill on" onClick={() => remove(a().id)}>
+            {tl(a().mode === 'trade' ? 'Remove it and its key?' : 'Remove it?')}
           </button>
-        }
-      >
-        <input class="om-input" value={a().label} maxlength="40" onKeyDown={(e) => e.key === 'Enter' && (rename(a().id, e.currentTarget.value), setEditing(false))} onBlur={(e) => (rename(a().id, e.currentTarget.value), setEditing(false))} ref={(el) => setTimeout(() => el.focus())} />
-      </Show>
-      <span class="dim">
-        {VENUE_NAME[a().venue]} {a().network === 'testnet' ? <span class="om-testnet">{netName(a().venue, a().network)}</span> : <span class="om-live">{tl('Live')}</span>} <span class="num">{short(a().owner)}</span>
-        {a().accountIndex ? <span class="num"> #{a().accountIndex}</span> : ''}
-      </span>
-      <span class="dim">{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : expires() ? tlf('key until {0}', expires()) : tl('key')}</span>
-      <span class="num">{state() ? `$${state()!.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : ''}</span>
-      <span class="spacer" />
-      <button class="tb" onClick={() => setEditing(true)}>
-        {tl('Rename')}
-      </button>
-      <Show
-        when={sure()}
-        fallback={
-          <button class="tb" data-tip="Remove the account and its key from this browser" onClick={() => setSure(true)}>
-            {tl('Remove')}
+          <button class="tb" onClick={() => setSure(false)}>
+            {tl('No')}
           </button>
-        }
-      >
-        <button class="tb om-kill on" onClick={() => remove(a().id)}>
-          {tl(a().mode === 'trade' ? 'Remove it and its key?' : 'Remove it?')}
-        </button>
-        <button class="tb" onClick={() => setSure(false)}>
-          {tl('No')}
-        </button>
-      </Show>
+        </Show>
+      </div>
     </div>
   );
 }
@@ -333,9 +348,9 @@ export function Vault() {
     else (setPass(''), setAgain(''));
   };
   return (
-    <section class="om-add">
-      <h3>{tl('Keys')}</h3>
-      <p class="dim om-note">{tl("Every API key and wallet key stays in this browser. tradoor's server never receives one and has no way to. Each is kept under layers of encryption:")}</p>
+    <div class="om-set">
+      <Group title="How the keys are kept">
+      <Line title="In this browser only" desc="Every API key and wallet key stays in this browser. tradoor's server never receives one and has no way to. Each is kept under layers of encryption:" stack>
       <ol class="om-layers">
         <li class="on">
           <b>{tl('Its own key')}</b> — {tl('AES-256-GCM, made for that key alone')}
@@ -347,14 +362,17 @@ export function Vault() {
           <b>{tl('Your passphrase')}</b> — {tl('PBKDF2-SHA-256, 600,000 rounds')}{tl(v().kind === 'passphrase' ? (v().locked ? ' · locked' : ' · unlocked') : ' · add one below for the third layer')}
         </li>
       </ol>
-      <div class="om-pass" classList={{ on: v().kind === 'passphrase' }}>
-        <div class="om-pass-head">
-          <b>{tl('Passphrase')}</b>
-          <span class="dim">{tl('the third layer')}</span>
+      </Line>
+      </Group>
+      <Group
+        title="Passphrase · the third layer"
+        aside={
           <span class="om-chip" classList={{ on: v().kind === 'passphrase' && !v().locked, lock: v().kind === 'passphrase' && v().locked }}>
             {v().kind !== 'passphrase' ? tl('Off') : v().locked ? tl('Locked') : tl('On · unlocked')}
           </span>
-        </div>
+        }
+      >
+      <div class="om-pass" classList={{ on: v().kind === 'passphrase' }}>
         <Show
           when={v().kind === 'passphrase' && v().locked}
           fallback={
@@ -413,6 +431,7 @@ export function Vault() {
           </div>
         </Show>
       </div>
+      </Group>
       <details class="om-verify">
         <summary>{tl('Check it yourself')}</summary>
         <ol>
@@ -433,43 +452,45 @@ export function Vault() {
         <p class="warn om-note">▲ {error()}</p>
       </Show>
       <Show when={trade.accounts().length}>
-        <Show
-          when={sureAll()}
-          fallback={
-            <button class="om-forget" onClick={() => setSureAll(true)}>
-              {tl('Remove every account and key from this browser')}
-            </button>
-          }
-        >
-          <div class="om-row">
-            <button class="tb om-kill on" onClick={() => (removeAll(), setSureAll(false))}>
-              {tlf('Remove all {0}? It cannot be undone', trade.accounts().length)}
-            </button>
-            <button class="tb" onClick={() => setSureAll(false)}>
-              {tl('No')}
-            </button>
-          </div>
-        </Show>
+        <Group title="Remove everything">
+          <Line title="Every account and key" desc="Taken out of this browser at once. It cannot be undone: the accounts are then connected again.">
+            <Show
+              when={sureAll()}
+              fallback={
+                <button class="tb danger" onClick={() => setSureAll(true)}>
+                  {tl('Remove all')}
+                </button>
+              }
+            >
+              <button class="tb om-kill on" onClick={() => (removeAll(), setSureAll(false))}>
+                {tlf('Remove all {0}? It cannot be undone', trade.accounts().length)}
+              </button>
+              <button class="tb" onClick={() => setSureAll(false)}>
+                {tl('No')}
+              </button>
+            </Show>
+          </Line>
+        </Group>
       </Show>
-    </section>
+    </div>
   );
 }
 
 export function GuardsBox() {
   const g = trade.guards;
   const field = (label: string, tip: string, value: number, set: (v: number) => void, unit: string) => (
-    <label class="om-field" data-tip={tip}>
-      <span>{tl(label)}</span>
-      <input class="om-input num" type="number" min="0" step="any" value={value} onChange={(e) => Number(e.currentTarget.value) >= 0 && set(Number(e.currentTarget.value))} />
-      <span class="dim">{tl(unit)}</span>
-    </label>
+    <Line title={label} desc={tip}>
+      <input class="om-input num" type="number" min="0" step="any" aria-label={tl(label)} value={value} onChange={(e) => Number(e.currentTarget.value) >= 0 && set(Number(e.currentTarget.value))} />
+      <span class="unit">{tl(unit)}</span>
+    </Line>
   );
   return (
-    <section class="om-add">
-      <h3>{tl('Guards on every order')}</h3>
-      {field('At most', 'The most one order may be worth; 0 for no limit', g().maxUsd, (v) => setGuards({ ...g(), maxUsd: v }), 'USD')}
-      {field('Price band', 'A limit this far past the best price is refused: a slip of the finger', +(g().band * 100).toFixed(2), (v) => setGuards({ ...g(), band: v / 100 }), '%')}
-      {field('Slippage', 'The worst a market order may fill at, past the best price', +(g().slippage * 100).toFixed(2), (v) => setGuards({ ...g(), slippage: Math.min(v, 50) / 100 }), '%')}
-    </section>
+    <div class="om-set">
+      <Group title="Guards on every order">
+        {field('At most', 'The most one order may be worth; 0 for no limit.', g().maxUsd, (v) => setGuards({ ...g(), maxUsd: v }), 'USD')}
+        {field('Price band', 'A limit this far past the best price is refused: a slip of the finger.', +(g().band * 100).toFixed(2), (v) => setGuards({ ...g(), band: v / 100 }), '%')}
+        {field('Slippage', 'The worst a market order may fill at, past the best price.', +(g().slippage * 100).toFixed(2), (v) => setGuards({ ...g(), slippage: Math.min(v, 50) / 100 }), '%')}
+      </Group>
+    </div>
   );
 }

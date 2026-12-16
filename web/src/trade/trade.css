@@ -134,8 +134,8 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-ask .om-yes { color: var(--bear); border-color: color-mix(in oklab, var(--bear) 50%, transparent); }
 .om-closing { display: flex; flex-direction: column; gap: 12px; max-width: 460px; }
 .om-closing .om-check { display: flex; align-items: center; gap: 8px; font-size: .8125rem; }
-.om-closing .om-pcts { display: flex; gap: 6px; }
-.om-closing .om-pcts input { width: 56px; text-align: right; }
+.om-pcts { display: flex; align-items: center; gap: 4px; }
+.om-pcts input { width: 44px; text-align: right; }
 .om-cell { padding: 0; font: inherit; }
 .om-cell:hover:not(:disabled) { text-decoration: underline; }
 .om-inline { display: inline-flex; gap: 2px; }
@@ -143,7 +143,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 
 /* Testnet only for now: said on every trading panel. */
 .om-testnet { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--warn); color: var(--warn); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
-.om-live { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--bear); color: var(--bear); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.om-livetag { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--bear); color: var(--bear); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
 .om-connect h3 .om-testnet { margin-left: 6px; vertical-align: 2px; }
 .om-testnote { margin: 0; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); color: var(--muted); line-height: 1.45; }
 
@@ -152,9 +152,18 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-total { padding: 0 6px; }
 .om-acctline { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .om-accounts { display: flex; flex-direction: column; border: 1px solid var(--border); }
-.om-acc { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.om-acc:last-child { border-bottom: 0; }
-.om-acc-name { font-weight: 700; color: var(--text); font-size: .71875rem; }
+.om-acc { display: flex; align-items: center; gap: 12px; padding: 11px 12px; }
+.om-acc + .om-acc { border-top: 1px solid var(--border); }
+.om-accounts .om-acc { padding: 6px 8px; }
+.om-acc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.om-acc-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.om-acc-sub { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--dim); font-size: .6875rem; }
+.om-acc-sub span + span::before { content: '·'; margin-right: 10px; }
+.om-acc-val { color: var(--text); font-size: .8125rem; font-weight: 600; }
+.om-acc-acts { display: flex; gap: 4px; }
+.om-acc-acts .tb { border: 1px solid var(--border); }
+.om-acc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--text); font-size: .8125rem; }
+.om-add-acc { height: 24px; padding: 0 10px; font-size: .6875rem; }
 .om-acc-name:hover { color: var(--primary); }
 .om-acc .om-input { max-width: 180px; }
 .om-add { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--border); }
@@ -253,6 +262,29 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-start { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 16px; color: var(--muted); text-align: center; }
 /* Settings' trading accounts. */
 .om-settings { display: flex; flex-direction: column; gap: 12px; }
+/* The trading settings' layout (trade/rows): groups of cards, a row's words at its left and its control at its right. */
+.om-set { display: flex; flex-direction: column; gap: 18px; max-width: 640px; }
+.om-grp-h { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-bottom: 6px; }
+.om-grp-h h4 { flex: 1; margin: 0; color: var(--dim); font-size: .625rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.om-card { border: 1px solid var(--border); border-radius: 6px; }
+.om-line { display: flex; align-items: center; gap: 16px; padding: 11px 12px; }
+.om-line + .om-line { border-top: 1px solid var(--border); }
+.om-line.stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.om-line.off .om-line-c { opacity: .45; }
+.om-line-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.om-line-t b { color: var(--text); font-size: .75rem; font-weight: 600; }
+.om-line-t span { color: var(--dim); font-size: .6875rem; line-height: 1.45; }
+.om-line-c { flex: none; display: flex; align-items: center; gap: 6px; }
+.om-line.stack .om-line-c { flex-wrap: wrap; }
+.om-line-c .om-seg { min-width: 0; }
+.om-line-c .om-seg button { flex: none; padding: 7px 12px; }
+.om-line.stack .om-line-c .om-seg { flex: 1; }
+.om-line.stack .om-line-c .om-seg button { flex: 1; }
+.om-line-c .om-input { width: 96px; text-align: right; }
+.om-line-c .unit { min-width: 26px; color: var(--dim); font-size: .6875rem; }
+.om-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.om-foot .tb, .om-line-c .tb { border: 1px solid var(--border); }
+.om-line-c .tb.danger { border-color: var(--bear); color: var(--bear); }
 .om-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--border); }
 .om-tabs button { padding: 7px 14px; color: var(--muted); font-size: .75rem; border-bottom: 2px solid transparent; }
 .om-tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
@@ -281,6 +313,9 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 /* The passphrase, the keys' third layer: a card with its state, its fields, how soon it locks. */
 .om-pass { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 .om-pass.on { border-color: color-mix(in oklab, var(--bull) 45%, var(--border)); }
+.om-card > .om-pass { margin: 0; border: 0; border-radius: 6px; background: none; }
+.om-line .om-layers { margin: 0; }
+.om-grp-h .om-chip { flex: none; }
 .om-pass-head { display: flex; align-items: baseline; gap: 8px; }
 .om-pass-head b { font-size: .8125rem; }
 .om-chip { margin-left: auto; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--dim); font-size: .625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }

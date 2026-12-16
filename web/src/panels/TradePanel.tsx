@@ -9,7 +9,7 @@
  * With no account yet, or from the toolbar's Accounts, it shows the accounts:
  * adding one, naming, removing, and how their keys are kept.
  */
-import { setOverlay, setSettingsSection } from '../app/ui';
+import { chartPrefs, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
 import { session } from '../lib/owner';
 import { useDismiss } from '../lib/dismiss';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
@@ -92,8 +92,9 @@ const manageAccounts = (signIn = false, add = false) => {
   setOverlay({ kind: 'settings' });
 };
 
-/** The account a ticket trades with: its exchange's mark and its name, and a list of them all by exchange. */
-function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: string): void }) {
+/** The account a ticket trades with: its exchange's mark and its name, and a list of them all by exchange.
+ *  `all`: "All accounts" first in the list, and the button says so while none is picked (Positions). */
+function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: string): void; all?: boolean; tip?: string }) {
   // Where the menu opens: under the button, its right edge on the button's. Out of the panel (a portal), as
   // the toolbar clips what goes below it and the menu was cut away.
   const [open, setOpen] = createSignal<{ top: number; right: number } | null>(null);
@@ -105,8 +106,8 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
   const venues = () => VENUE_LIST.filter((v) => trade.accounts().some((a) => a.venue === v));
   return (
     <span class="om-switch">
-      <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip="Which account this ticket trades with" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
-        <Show when={props.value}>
+      <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip={props.tip ?? 'Which account this ticket trades with'} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
+        <Show when={props.value} fallback={<span class="om-switch-name">{tl('All accounts')}</span>}>
           {(a) => (
             <>
               <ExchangeLogo exchange={EXCHANGES[a().venue]} size={15} />
@@ -123,6 +124,11 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
         {(at) => (
           <Portal>
             <div class="menu om-switch-menu" role="listbox" style={{ position: 'fixed', top: `${at().top}px`, right: `${at().right}px`, 'max-height': `${innerHeight - at().top - 8}px`, 'overflow-y': 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
+              <Show when={props.all}>
+                <button role="option" aria-selected={!props.value} classList={{ cur: !props.value }} onClick={() => (props.onPick(''), setOpen(null))}>
+                  {tl('All accounts')}
+                </button>
+              </Show>
               <For each={venues()}>
                 {(v) => (
                   <div class="om-switch-group">
@@ -152,23 +158,9 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
   );
 }
 
+/** An account picked for a panel (Positions), or all of them: the Trade panel's switcher, "All accounts" first. */
 export function AccountPicker(props: { value: string; onPick: (id: string) => void; all?: boolean }) {
-  return (
-    <select class="om-pick" data-tip="Which account" value={props.value} onChange={(e) => props.onPick(e.currentTarget.value)}>
-      <Show when={props.all}>
-        <option value="">{tl('All accounts')}</option>
-      </Show>
-      <For each={trade.accounts()}>
-        {(a) => (
-          <option value={a.id}>
-            {a.label} · {VENUE_NAME[a.venue]}
-            {a.network === 'testnet' ? ` ${tl(netName(a.venue, a.network).toLowerCase())}` : ''}
-            {a.mode === 'watch' ? ` ${tl('· watch')}` : ''}
-          </option>
-        )}
-      </For>
-    </select>
-  );
+  return <AccountSwitcher all={props.all} tip="Which account's positions and orders show" value={trade.accounts().find((a) => a.id === props.value)} onPick={props.onPick} />;
 }
 
 /** Where the account stands: its exchange, the line to it, and whether it only watches. */
@@ -387,7 +379,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       // A market order: where a long and a short would fill, walked down the book for this size, and how
       // far that is from the middle. A buy takes the asks above it, a sell the bids below: that, and the
       // levels a large order eats through, is why a market order fills off the price on the chart.
-      if (k === 'market') {
+      if (k === 'market' && chartPrefs().marketLines) {
         const e = estimate();
         const m = mid();
         const off = (px: number) => (m > 0 ? ` · ${px >= m ? '+' : '−'}${((Math.abs(px - m) / m) * 100).toFixed(3)}% from mid` : '');
@@ -613,6 +605,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             </label>
             <label class="om-check" data-tip="Immediate or cancel: what does not fill at once is cancelled">
               <input type="checkbox" checked={ioc()} onChange={(e) => (setIoc(e.currentTarget.checked), e.currentTarget.checked && setPost(false))} /> IOC
+            </label>
+          </Show>
+          <Show when={!algo() && kind() === 'market'}>
+            <label class="om-check" data-tip="Where a long and a short would fill, as lines on the chart">
+              <input type="checkbox" checked={chartPrefs().marketLines} onChange={(e) => setChartPrefs({ marketLines: e.currentTarget.checked })} /> {tl('Preview')}
             </label>
           </Show>
           <label class="om-check" data-tip="Held until a price, a ratio, a candle or a time says so">

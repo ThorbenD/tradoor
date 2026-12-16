@@ -2223,8 +2223,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           class="canvasbox"
           classList={{ 'replay-picking': replayPicking(), 'price-picking': !!pricePick() }}
           style={{ cursor: grabbing() || dragging() ? 'ns-resize' : overLiveLine() ? 'grab' : overFill() ? 'pointer' : pricePick() ? 'crosshair' : cursor() }}
+          // The wheel pressed is the market preview's switch, not the browser's scroll-by-dragging.
+          onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           onPointerDown={(e) => {
             if (e.button === 2) return;
+            // The wheel pressed: a market order's preview lines shown or hidden (the Trade panel's Preview box).
+            if (e.button === 1) return setChartPrefs({ marketLines: !chartPrefs().marketLines });
             held = true;
             // An order's line held: a hand closing on it, and the band saying where it would go.
             const lh = legend()?.live;
