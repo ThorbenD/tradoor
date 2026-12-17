@@ -337,11 +337,12 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   for (const [key, d] of Object.entries(drafts())) {
     const markets = chartsOf(index, `${d.account.venue}-perp`, d.coin, d.account.network);
     if (!markets.length) continue;
-    const net = d.account.network === 'testnet' ? 'Preview · testnet' : 'Preview';
+    // Each a tag like the position's, its words in a box of its colour at the line's start: the dashed line
+    // says it is not placed yet.
     const list = d.lines.filter((l) => l.price > 0).map((l) => {
-      const shape = level(l.price, l.label ? `${net} · ${l.label}` : '', tone[l.tone], 'dashed', 1);
+      const shape = entryLine(l.price, l.label, tone[l.tone]);
       if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
-      return handle(l.box ? solid(shape) : shape, { live: 'draft', draft: key, field: l.field ?? '' });
+      return handle(shape, { live: 'draft', draft: key, field: l.field ?? '' });
     });
     for (const m of markets) (out[m] ??= []).push(...list);
   }

@@ -1004,8 +1004,8 @@ table.venues tr.off td { color: var(--dim); }
 .live-entry .sl { color: var(--bear); }
 .live-entry button:hover { background: var(--surface-3); }
 .live-grip { position: absolute; z-index: 6; transform: translate(-50%, -50%); pointer-events: none; }
-.live-grip .grip { width: 18px; height: 18px; border-radius: 50%; background: currentColor; display: grid; place-items: center; }
-.live-grip .grip::before { content: ''; width: 8px; height: 1.5px; background: var(--surface); box-shadow: 0 -3.5px 0 var(--surface), 0 3.5px 0 var(--surface); }
+.live-grip .grip { width: 12px; height: 12px; border-radius: 50%; background: currentColor; display: grid; place-items: center; }
+.live-grip .grip::before { content: ''; width: 6px; height: 1px; background: var(--surface); box-shadow: 0 -2.5px 0 var(--surface), 0 2.5px 0 var(--surface); }
 .live-x { position: absolute; z-index: 6; height: 18px; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; cursor: pointer; }
 .live-x:hover { background: var(--surface-3); }
 /* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */

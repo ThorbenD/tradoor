@@ -16,11 +16,11 @@ import { cancel, closePrefs, flatten, trade } from './client';
 
 type Shape = Pick<DrawingShape, 'points' | 'label' | 'style'>;
 
-/** The position's tag as the engine draws it (crates/render drawings, `compact`): monospace at the chart's text size
- *  less one, 0.6 of it a character, 7 px either side, and a point half its height long at its right. */
-const tagWidth = (text: string): number => {
-  const font = Number(doc.theme.fontPx ?? 11) - 1;
-  return text.length * font * 0.6 + 14 + (font + 8) / 2;
+/** The position's tag as the engine draws it (crates/render drawings, `compact`): monospace at the chart's text size,
+ *  0.6 of it a character, 7 px either side (5 for a TP's or SL's lighter tag), and a point half its height long. */
+const tagWidth = (text: string, faint = false): number => {
+  const font = Number(doc.theme.fontPx ?? 11);
+  return text.length * font * 0.6 + (faint ? 10 : 14) + (font + (faint ? 5 : 8)) / 2;
 };
 
 /** An order's name at the right end of its line, by the price axis (`labelRight`): its words at the chart's text size less one, and 6 px either side. */
@@ -46,15 +46,21 @@ export default function LiveEntry(props: {
   // The handles go just past the tag's point: after it, or before it when the tag is mirrored at the right.
   // Where the line leaves no room for them (a short span on a narrow chart), they go on the tag's other side.
   const before = (w = HANDLES) => {
-    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '') - 6 >= w;
+    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '', st()?.faint === true) - 6 >= w;
     return (props.shape?.style?.flip === true) === room;
   };
   const left = (w = HANDLES) => {
-    const tag = 12 + tagWidth(props.shape?.label ?? '') + 6;
+    const tag = 12 + tagWidth(props.shape?.label ?? '', st()?.faint === true) + 6;
     return props.shape?.style?.flip === true ? (before(w) ? props.plotRight - tag : props.plotRight - 6) : before(w) ? props.plotLeft + 6 : props.plotLeft + tag;
   };
   // An order's ✕ beside its name, as the position's buttons are beside its tag: after a TP's or SL's tag,
   // before the name an order has at the line's right end.
+  // The grip in the middle of the line as drawn: a tagged line (a position's, a TP's) starts at its tag's point.
+  const gripX = () => {
+    const s = st();
+    const tag = s?.compact === true && props.shape?.label ? 12 + tagWidth(props.shape.label, s.faint === true) : 0;
+    return s?.flip === true ? (props.plotLeft + props.plotRight - tag) / 2 : (props.plotLeft + tag + props.plotRight) / 2;
+  };
   const crossAt = () => (st()?.labelRight ? { x: props.plotRight - nameWidth(props.shape?.label ?? '') - 4, before: true } : { x: left(CROSS), before: before(CROSS) });
   const [asking, setAsking] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +92,7 @@ export default function LiveEntry(props: {
   return (
     <>
       <Show when={props.grip}>
-        <div class="live-grip" style={{ left: `${(props.plotLeft + props.plotRight) / 2}px`, top: `${props.y}px`, color: String(st()?.color ?? 'currentColor') }}>
+        <div class="live-grip" style={{ left: `${gripX()}px`, top: `${props.y}px`, color: String(st()?.color ?? 'currentColor') }}>
           <span class="grip" />
         </div>
       </Show>

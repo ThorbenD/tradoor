@@ -385,13 +385,13 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         const off = (px: number) => (m > 0 ? ` · ${px >= m ? '+' : '−'}${((Math.abs(px - m) / m) * 100).toFixed(3)}% from mid` : '');
         const part = (f: { filled: number }) => (f.filled < 1 ? ` · ${Math.round(f.filled * 100)}% fills` : '');
         const b = book();
-        if (e?.buy) lines.push({ price: e.buy.avg, label: `Market long ≈${what}${off(e.buy.avg)}${part(e.buy)}`, tone: 'buy' });
-        else if (b?.ask) lines.push({ price: b.ask, label: `Market long from ask${off(b.ask)}`, tone: 'buy' });
-        if (e?.sell) lines.push({ price: e.sell.avg, label: `Market short ≈${what}${off(e.sell.avg)}${part(e.sell)}`, tone: 'sell' });
-        else if (b?.bid) lines.push({ price: b.bid, label: `Market short from bid${off(b.bid)}`, tone: 'sell' });
+        if (e?.buy) lines.push({ price: e.buy.avg, label: `▲ Market${what}${off(e.buy.avg)}${part(e.buy)}`, tone: 'buy' });
+        else if (b?.ask) lines.push({ price: b.ask, label: `▲ Market at ask${off(b.ask)}`, tone: 'buy' });
+        if (e?.sell) lines.push({ price: e.sell.avg, label: `▼ Market${what}${off(e.sell.avg)}${part(e.sell)}`, tone: 'sell' });
+        else if (b?.bid) lines.push({ price: b.bid, label: `▼ Market at bid${off(b.bid)}`, tone: 'sell' });
       }
       // What it makes at the take profit, what it loses at the stop: the size, either way from the entry.
-      const at = (px: number, sign: string) => (sz > 0 && entry > 0 ? ` · ${sign}${usd(Math.abs(px - entry) * sz)} (${sign}${((Math.abs(px - entry) / entry) * 100).toFixed(2)}%)` : '');
+      const at = (px: number, sign: string) => (sz > 0 && entry > 0 ? ` ${sign}${usd(Math.abs(px - entry) * sz)} (${sign}${((Math.abs(px - entry) / entry) * 100).toFixed(2)}%)` : '');
       if (exitsOn() && !reduce() && Number(tp()) > 0) lines.push({ price: Number(tp()), label: `TP${at(Number(tp()), '+')}`, tone: 'tp', field: 'tp' });
       if (exitsOn() && !reduce() && Number(sl()) > 0) lines.push({ price: Number(sl()), label: `SL${at(Number(sl()), '−')}`, tone: 'sl', field: 'sl' });
     }

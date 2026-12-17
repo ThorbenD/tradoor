@@ -1587,6 +1587,8 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
             let tag = (style.compact && kind == DrawingKind::Horizontal).then(|| d.shape.label.as_ref().filter(|t| !t.is_empty())).flatten();
             let tip = tag.map(|text| {
+                // A size up from the chart's other words: the tag is read at a glance.
+                let font = font + 1.0;
                 let pad = if style.faint { 5.0 } else { 7.0 };
                 let (w, h) = (text.chars().count() as f32 * font * 0.6 + pad * 2.0, font + if style.faint { 5.0 } else { 8.0 });
                 let (bg, ink) = if style.faint { (color.faded(56), style.text_color.unwrap_or(color)) } else { (style.text_bg.unwrap_or(color), text_color) };
@@ -1599,7 +1601,10 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                     frame.triangle((under.0, under.1), (under.2, a.1), (under.0, under.1 + h), theme.background);
                 }
                 frame.rect(x0, top, w, h, bg);
-                frame.text(x0 + pad, a.1, text.clone(), ink, Align::Left, Baseline::Middle, font, None, Some(plot));
+                // Centred in its box: the font drawn may be narrower than the 0.6 a character the box allows.
+                // A canvas's middle is its em box's, which sets capitals and figures about 0.09 of the size
+                // high (measured at 10 to 13 px): set that much lower, they sit in the box's middle.
+                frame.text(x0 + w / 2.0, a.1 + font * 0.09, text.clone(), ink, Align::Center, Baseline::Middle, font, None, Some(plot));
                 if let Some(t) = frame.texts.last_mut() {
                     t.bold = true;
                 }
