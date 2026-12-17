@@ -1003,7 +1003,7 @@ table.venues tr.off td { color: var(--dim); }
 .live-entry { position: absolute; z-index: 6; display: flex; gap: 2px; }
 .live-entry .close { color: var(--muted); cursor: pointer; }
 .live-entry .close.asking { color: var(--bear); }
-.live-entry button { height: 20px; padding: 0 7px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; font-weight: 700; cursor: ns-resize; touch-action: none; }
+.live-entry button { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 7px; line-height: 1; text-box: trim-both cap alphabetic; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; font-weight: 700; cursor: ns-resize; touch-action: none; }
 .live-entry .tp { color: var(--bull); }
 .live-entry .sl { color: var(--bear); }
 .live-entry button:hover { background: var(--surface-3); }

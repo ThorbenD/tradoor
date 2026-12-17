@@ -105,9 +105,21 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
     const n = ++asked;
     void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: words(o.side, p, s) }));
   };
-  const up = async (u: PointerEvent) => {
+  const off = () => {
     removeEventListener('pointermove', move);
     removeEventListener('pointerup', up);
+    removeEventListener('contextmenu', cancel, true);
+  };
+  // A right-click while it is held lets it go with nothing set, and opens no menu.
+  const cancel = (c: Event) => {
+    c.preventDefault();
+    c.stopImmediatePropagation();
+    off();
+    o.show(null);
+    o.done();
+  };
+  const up = async (u: PointerEvent) => {
+    off();
     const y = u.clientY - o.top;
     const at = await o.priceAt(y);
     const gains = at ? (s.long ? at > mark : at < mark) : false;
@@ -124,6 +136,7 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
+  addEventListener('contextmenu', cancel, true);
 }
 
 /**
