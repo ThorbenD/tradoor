@@ -6,7 +6,7 @@
  * corner "?" of a kind's tab; ← → switch kinds, space pauses.
  */
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
-import { tl } from '../lib/i18n';
+import { tl, tlf, tlx } from '../lib/i18n';
 import './order-guide.css';
 
 export type GuideKind = 'market' | 'limit' | 'stop' | 'chase' | 'twap' | 'scale' | 'swarm' | 'basket';
@@ -187,7 +187,7 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
     );
   },
   scale: (at) => {
-    const l = line([[60, 52], [105, 66], [135, 60], [165, 90], [195, 80], [225, 106], [247, 118], [268, 108], [290, 98]], 0.26, 0.88);
+    const l = line([[60, 52], [105, 66], [135, 60], [165, 90], [195, 80], [225, 106], [247, 118], [266, 109], [282, 101]], 0.26, 0.88);
     // Five buys from 98 down to 94, a dollar size each; y is the price's height.
     const levels = [98, 97, 96, 95, 94].map((px, i) => ({ px, usd: 100 + i * 50, y: 70 + i * 15 }));
     const yOf = (px: number) => 70 + (98 - px) * 15;
@@ -206,7 +206,7 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
         <For each={levels}>
           {(v, i) => (
             <g ref={at(show(0.04 + i() * 0.04))}>
-              <Hline y={v.y} x0={60} x1={300} cls="og-order bull" />
+              <Hline y={v.y} x0={60} x1={292} cls="og-order bull" />
               <T x={54} y={v.y + 3} end cls="og-t num">{`${v.px} $${v.usd}`}</T>
             </g>
           )}
@@ -214,7 +214,7 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
         <For each={hits}>
           {(h) => (
             <>
-              <Hline y={h.y} x0={60} x1={300} cls="og-filled" ref={at(show(h.t))} />
+              <Hline y={h.y} x0={60} x1={292} cls="og-filled" ref={at(show(h.t))} />
               <Fill at={at} x={h.x} y={h.y} t={h.t} />
             </>
           )}
@@ -222,17 +222,17 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
         <l.Draw at={at} />
         <g ref={at(show(hits[0]!.t))}>
           <g ref={at(move(hits.map((h, i): [number, number, number] => [h.t + 0.02, 0, yOf(avgs[i]!)])))}>
-            <line class="og-order avg" x1="60" x2="300" y1="0" y2="0" />
+            <line class="og-order avg" x1="60" x2="292" y1="0" y2="0" />
             <For each={avgs}>
               {(v, i) => (
-                <T x={304} y={3} cls="og-t avg b num" ref={at(show(hits[i()]!.t + 0.02, i() < avgs.length - 1 ? hits[i() + 1]!.t + 0.01 : undefined))}>
-                  {`avg ${v.toFixed(2)}`}
+                <T x={296} y={3} cls="og-t avg b num" ref={at(show(hits[i()]!.t + 0.02, i() < avgs.length - 1 ? hits[i() + 1]!.t + 0.01 : undefined))}>
+                  {tlf('avg {0}', v.toFixed(2))}
                 </T>
               )}
             </For>
           </g>
         </g>
-        <T x={60} y={150} cls="og-t avg b" ref={at(show(last + 0.04))}>{tl('your average entry: ') + avgs.at(-1)!.toFixed(2)}</T>
+        <T x={60} y={150} cls="og-t avg b" ref={at(show(last + 0.04))}>{tlf('your average entry: {0}', avgs.at(-1)!.toFixed(2))}</T>
         <T x={60} y={164} ref={at(show(last + 0.06))}>{tl('4 of 5 filled; the last one not reached (yet)')}</T>
       </>
     );
@@ -416,7 +416,7 @@ export default function OrderGuide(props: { kind: GuideKind; onClose: () => void
           <For each={KINDS}>
             {(k, i) => (
               <button role="tab" aria-selected={index() === i()} classList={{ on: index() === i() }} onClick={() => setIndex(i())}>
-                {tl(k.name)}
+                {k.id === 'stop' ? tlx('order', 'Stop') : tl(k.name)}
               </button>
             )}
           </For>
