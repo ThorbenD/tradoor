@@ -370,6 +370,12 @@ function Play(props: { kind: (typeof KINDS)[number]; paused: boolean; replay: nu
   return (
     <>
       <svg class="og-stage" viewBox="0 0 360 170" role="img" aria-label={tl(props.kind.what)}>
+        {/* tradoor's mark behind every scene, faint and still, as a chart's watermark is. */}
+        <g class="og-wm" aria-hidden="true">
+          <image href="/mark.svg" x="96" y="63" width="56" height="44" />
+          <text x="160" y="86" textLength="104" lengthAdjust="spacing" class="og-wm-big">TRADOOR</text>
+          <text x="160" y="101" textLength="104" lengthAdjust="spacing" class="og-wm-sub">TERMINAL</text>
+        </g>
         <g ref={at([[0, { opacity: 0 }], [0.03, { opacity: 1 }], [0.92, { opacity: 1 }], [0.97, { opacity: 0 }], [1, { opacity: 0 }]])}>{SCENES[props.kind.id](at)}</g>
       </svg>
       <p class="og-what">{tl(props.kind.what)}</p>

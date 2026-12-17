@@ -41,3 +41,10 @@
 .og-axis { stroke: var(--border); }
 .og-progress { fill: var(--primary); transform-box: fill-box; transform-origin: left center; }
 @media (max-width: 640px) { .dialog.og { max-height: none; height: 100%; } }
+/* The watermark: the owl and the name, faint behind the scene; nothing on it moves. */
+.og-wm { pointer-events: none; }
+/* The owl's own dark green fades into a dark stage sooner than the name does. */
+.og-wm image { opacity: .22; }
+.og-wm text { fill: var(--text); font-weight: 700; opacity: .1; }
+.og-wm-big { font-size: 22px; }
+.og-wm-sub { font-size: 9px; }
