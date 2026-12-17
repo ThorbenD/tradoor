@@ -90,12 +90,20 @@ export const actions = {
 };
 
 /** An order's id of tradoor's own: 16 bytes, the first two `7d0a` so tradoor knows its own orders. */
-export function newCloid(): string {
+export function newCloid(market = false): string {
   const b = crypto.getRandomValues(new Uint8Array(16));
   b[0] = 0x7d;
   b[1] = 0x0a;
+  // A market order: the third byte `4d` (M). Hyperliquid has no market orders, only a limit past
+  // the book that fills or is cancelled at once (IOC), and calls it Limit; this is how tradoor knows it again.
+  if (market) b[2] = MARKET_BYTE;
+  else if (b[2] === MARKET_BYTE) b[2] = 0;
   return `0x${toHex(b)}`;
 }
+const MARKET_BYTE = 0x4d;
+
+/** Whether this id is a market order tradoor sent (see newCloid). */
+export const isMarketCloid = (cloid: string | null | undefined): boolean => !!cloid && cloid.toLowerCase().startsWith('0x7d0a4d');
 
 /** Nonces: the time in milliseconds, never the same twice, never going back. */
 export class Nonces {

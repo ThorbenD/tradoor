@@ -5,7 +5,7 @@
  * the coins in use, and the orders themselves, posted over it so an order
  * costs one round trip and no new connection.
  */
-import { actions, API, assetsOf, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
+import { actions, API, assetsOf, isMarketCloid, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
 import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import type { Signer } from '../signer';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
@@ -258,7 +258,8 @@ const readOrder = (o: any): OpenOrder => ({
   price: num(o.limitPx),
   size: num(o.sz),
   origSize: num(o.origSz),
-  kind: o.orderType ?? 'Limit',
+  // Hyperliquid names a market order Limit (an IOC past the book): tradoor's own, by their id, and the site's own (FrontendMarket), are Market.
+  kind: (o.orderType === 'Limit' || !o.orderType) && (isMarketCloid(o.cloid) || /market/i.test(o.tif ?? '')) ? 'Market' : (o.orderType ?? 'Limit'),
   trigger: o.isTrigger ? num(o.triggerPx) : null,
   triggerCondition: o.triggerCondition ?? '',
   reduceOnly: !!o.reduceOnly,
@@ -496,7 +497,7 @@ export class HlConn implements Conn {
     let ref: number;
     if (req.kind === 'market') {
       ref = await this.hub.marketPrice(req.coin, req.buy, g.slippage);
-      wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: 'Ioc', cloid: newCloid() });
+      wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: 'Ioc', cloid: newCloid(true) });
     } else if (req.kind === 'limit') {
       ref = req.price ?? 0;
       wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: req.tif ?? 'Gtc', cloid: newCloid() });
@@ -610,7 +611,7 @@ export class HlConn implements Conn {
       if (!asset) continue;
       const buy = p.size < 0;
       const px = await this.hub.marketPrice(p.coin, buy, Math.max(g.slippage, 0.02));
-      wires.push(orderWire({ asset, buy, price: px, size: Math.abs(p.size), reduceOnly: true, tif: 'Ioc', cloid: newCloid() }));
+      wires.push(orderWire({ asset, buy, price: px, size: Math.abs(p.size), reduceOnly: true, tif: 'Ioc', cloid: newCloid(true) }));
     }
     if (wires.length) {
       const no = await this.send(actions.order(wires), coin ? `Close ${coin} at market` : `Close ${wires.length} position${wires.length > 1 ? 's' : ''} at market`);
