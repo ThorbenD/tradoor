@@ -16,7 +16,7 @@ import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { catalog } from '../lib/api';
 import { isTestnetMarket, symbolOf } from '../lib/markets';
@@ -34,6 +34,7 @@ import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
 import { netName, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
 import { doc, focusPanel, marketOf, setPanelMarket, update } from '../workspace/store';
@@ -213,6 +214,15 @@ export function Unlock() {
 
 type Unit = 'usd' | 'coin';
 
+const OrderGuide = lazy(() => import('../trade/OrderGuide'));
+
+/** A kind tab's corner "?", seen on hover: opens the guide at that kind without picking it. */
+const GuideCorner = (props: { kind: GuideKind; open: (k: GuideKind) => void }) => (
+  <span class="om-q" data-tip="What is this order type?" onClick={(e) => (e.stopPropagation(), props.open(props.kind))}>
+    ?
+  </span>
+);
+
 function Ticket(props: { panel: TradePanelState; account: AccountRef; market: string }) {
   const a = () => props.account;
   const place = () => placeOf(a());
@@ -258,6 +268,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const [algo, setAlgo] = createSignal<AlgoKind | null>((ALGO_KINDS.find((k) => k.id === stored && k.id !== 'scale')?.id as AlgoKind) ?? null);
   const [kind, setPlain] = createSignal<PlainKind>(PLAIN.includes(stored as PlainKind) ? (stored as PlainKind) : 'limit');
   const [basket, setBasket] = createSignal(stored === 'basket');
+  const [guide, setGuide] = createSignal<GuideKind | null>(null);
   const [scaler, setScaler] = createSignal(stored === 'scaler' || stored === 'scale');
   const [hedge, setHedge] = createSignal(false);
   const setKind = (k: PlainKind) => (setAlgo(null), setBasket(false), setScaler(false), setPlain(k), writePref(algoKey, JSON.stringify(k)));
@@ -505,6 +516,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             {(k) => (
               <button role="tab" aria-selected={!algo() && !basket() && !scaler() && kind() === k} classList={{ on: !algo() && !basket() && !scaler() && kind() === k }} onClick={() => setKind(k)}>
                 {k === 'market' ? tl('Market') : k === 'limit' ? tl('Limit') : tlx('order', 'Stop')}
+                <GuideCorner kind={k} open={setGuide} />
               </button>
             )}
           </For>
@@ -513,18 +525,28 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               k.id === 'scale' ? (
                 <button role="tab" aria-selected={scaler()} classList={{ on: scaler(), algo: true }} data-tip="Ladders of limit orders by mouse: click the chart for each order, Scaled fills in a ladder, every field turns with the wheel; each order with its stop, the risk worked out" onClick={pickScaler}>
                   {tl('Scale')}
+                  <GuideCorner kind="scale" open={setGuide} />
                 </button>
               ) : (
                 <button role="tab" aria-selected={algo() === k.id} classList={{ on: algo() === k.id, algo: true }} data-tip={k.tip} onClick={() => pickAlgo(k.id)}>
                   {tl(k.label)}
+                  <GuideCorner kind={k.id} open={setGuide} />
                 </button>
               )
             }
           </For>
           <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
             {tl('Basket')}
+            <GuideCorner kind="basket" open={setGuide} />
           </button>
         </div>
+        <Show when={guide()}>
+          {(k) => (
+            <Portal>
+              <OrderGuide kind={k()} onClose={() => setGuide(null)} />
+            </Portal>
+          )}
+        </Show>
         <Show when={!basket() && !scaler()} fallback={scaler() ? <Scaler account={a()} coin={coin()!} info={info()} book={book} watching={watching()} locked={locked()} /> : <Basket account={a()} coin={coin()!} />}>
         <Show when={!algo() && kind() === 'stop'}>
           <label class="om-field">

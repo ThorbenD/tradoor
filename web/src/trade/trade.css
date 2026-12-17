@@ -496,3 +496,9 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-dlg-hint { margin: 0; }
 .om-dlg-part { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .om-dlg-part .tb { margin-left: auto; }
+/* A kind tab's corner "?" (the order types guide): a triangle into the top right corner, on hover; on touch, on the chosen tab. */
+.om-kinds button { position: relative; }
+.om-q { position: absolute; top: 0; right: 0; width: 17px; height: 17px; padding: 1px 2px 0 0; clip-path: polygon(0 0, 100% 0, 100% 100%); background: color-mix(in oklab, var(--text) 22%, var(--surface)); color: var(--text); font-size: 9px; font-weight: 700; line-height: 1; text-align: right; opacity: 0; cursor: help; transition: opacity .12s; }
+.om-kinds button:hover .om-q, .om-kinds button:focus-visible .om-q { opacity: 1; }
+.om-q:hover { background: var(--primary); color: var(--bg); color: oklch(from var(--primary) clamp(0, (0.62 - l) * 1000, 1) 0 0); }
+@media (hover: none) { .om-kinds button.on .om-q { opacity: 1; } }
