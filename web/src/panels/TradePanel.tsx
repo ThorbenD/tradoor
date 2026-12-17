@@ -393,7 +393,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       if (k === 'market' && chartPrefs().marketLines) {
         const e = estimate();
         const m = mid();
-        const off = (px: number) => (m > 0 ? ` · ${px >= m ? '+' : '−'}${((Math.abs(px - m) / m) * 100).toFixed(3)}% from mid` : '');
+        const off = (px: number) => (m > 0 ? ` · ${px >= m ? '+' : '−'}${((Math.abs(px - m) / m) * 100).toFixed(3)}%` : '');
         const part = (f: { filled: number }) => (f.filled < 1 ? ` · ${Math.round(f.filled * 100)}% fills` : '');
         const b = book();
         if (e?.buy) lines.push({ price: e.buy.avg, label: `▲ Market${what}${off(e.buy.avg)}${part(e.buy)}`, tone: 'buy' });
