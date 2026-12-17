@@ -96,8 +96,8 @@ export function startChartLive(): void {
       const m = new Map<string, string[]>();
       for (const p of c.products) {
         if (!traded.has(p.venue)) continue;
-        // A testnet account's shapes go on its coin's testnet chart (the mainnet one where there is
-        // none), a mainnet account's never on a testnet chart.
+        // A testnet account's shapes go on its coin's testnet chart and its mainnet one (`chartsOf`),
+        // a mainnet account's never on a testnet chart.
         const net = isTestnetMarket(p.market) ? 'testnet' : 'mainnet';
         for (const coin of new Set([p.base, `k${p.base}`])) m.set(`${p.venue}|${coin}|${net}`, [...(m.get(`${p.venue}|${coin}|${net}`) ?? []), p.market]);
       }
@@ -307,6 +307,13 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   return out;
 }
 
+/** The charts an account's shapes go on: its coin's chart on the account's exchange; a testnet account's on the
+ *  testnet chart too, where there is one (its lines at testnet's prices, named so). */
+function chartsOf(index: Map<string, string[]>, venue: string, coin: string, network: string): string[] {
+  const main = index.get(`${venue}|${coin}|mainnet`) ?? [];
+  return network === 'testnet' ? [...(index.get(`${venue}|${coin}|testnet`) ?? []), ...main] : main;
+}
+
 function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   const out: Record<string, Shape[]> = {};
   if (!index.size) return out;
@@ -328,10 +335,11 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   // placed, the position) draws over them, its line and its price on the axis.
   const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
   for (const [key, d] of Object.entries(drafts())) {
-    const markets = index.get(`${d.account.venue}-perp|${d.coin}|${d.account.network}`) ?? index.get(`${d.account.venue}-perp|${d.coin}|mainnet`);
-    if (!markets) continue;
+    const markets = chartsOf(index, `${d.account.venue}-perp`, d.coin, d.account.network);
+    if (!markets.length) continue;
+    const net = d.account.network === 'testnet' ? 'Preview · testnet' : 'Preview';
     const list = d.lines.filter((l) => l.price > 0).map((l) => {
-      const shape = level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1);
+      const shape = level(l.price, l.label ? `${net} · ${l.label}` : '', tone[l.tone], 'dashed', 1);
       if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
       return handle(l.box ? solid(shape) : shape, { live: 'draft', draft: key, field: l.field ?? '' });
     });
@@ -352,8 +360,8 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid);
     const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => String(f.tid) === picked?.tid).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
-      const markets = index.get(`${venue}|${coin}|${a.network}`) ?? index.get(`${venue}|${coin}|mainnet`);
-      if (!markets) continue;
+      const markets = chartsOf(index, venue, coin, a.network);
+      if (!markets.length) continue;
       const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net, ground });
       for (const m of markets) (out[m] ??= []).push(...list);
     }
