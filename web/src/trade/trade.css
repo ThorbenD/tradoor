@@ -237,8 +237,12 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-leg { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .om-leg select { height: 22px; }
 .om-leg .om-input { flex: 0 0 64px; height: 22px; }
-.om-hedge { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 0; }
-.om-hedge input[type=range] { flex: 1 1 80px; accent-color: var(--primary); }
+.om-hedge { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+.om-hedge-say { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.om-hedge-slide { display: flex; padding: 4px 0 2px; }
+.om-hedge-slide .om-slide { margin: 12px 8px 0; }
+.om-hedge-note { margin: 0; font-size: .6875rem; color: var(--warn, #e0a030); }
+.om-hedge-note.dim { color: var(--muted); }
 .om-pos .spacer { flex: 1; }
 
 /* Which wallet: each as it names itself, with its own icon. */

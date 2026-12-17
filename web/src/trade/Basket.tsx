@@ -11,6 +11,8 @@ import { toast } from '../lib/toasts';
 import { order, placeOf, trade } from './client';
 import { coins, usd } from './format';
 import type { AccountRef, Position } from './protocol';
+import { planHedge } from './hedge';
+import { Slider } from './Slider';
 import { tl, tlf } from '../lib/i18n';
 
 interface Leg {
@@ -206,33 +208,47 @@ export function Basket(props: { account: AccountRef; coin: string }) {
   );
 }
 
-/** A position covered by the other side of another coin, as a share of its value. */
+/**
+ * A position covered by the other side of another coin, as a share of its value: one sentence says the
+ * order, the order system's own slider sets the share, and the button sends it at the market.
+ */
 export function Hedge(props: { account: AccountRef; position: Position }) {
   const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
   const [coin, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
-  const [share, setShare] = createSignal(100);
+  const [share, setShare] = createSignal(0.5);
   const [busy, setBusy] = createSignal(false);
-  const worth = () => Math.abs(props.position.value) * (share() / 100);
+  const held = () => trade.states()[props.account.id]?.positions.find((p) => p.coin === coin())?.size ?? 0;
+  const plan = () => planHedge(props.position, share(), mid(props.account, coin()), held());
+  const usdNow = () => Math.abs(props.position.value) * share();
+  const long = () => props.position.size < 0;
   const go = async () => {
-    const px = mid(props.account, coin());
-    if (!(px > 0)) return toast({ tone: 'warn', title: 'No price yet', body: coin() });
+    const p = plan();
+    if (!p) return;
     setBusy(true);
-    const no = await order(props.account.id, { coin: coin(), buy: props.position.size < 0, size: worth() / px, kind: 'market' });
+    const no = await order(props.account.id, { coin: coin(), buy: p.buy, size: p.size, kind: 'market' });
     setBusy(false);
-    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? tlf('{0} {1} of {2} against the {3} {4}', tl(props.position.size < 0 ? 'Long' : 'Short'), usd(worth()), coin(), props.position.coin, tl(props.position.size > 0 ? 'long' : 'short')) });
+    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? tlf('{0} {1} of {2} against the {3} {4}', tl(p.buy ? 'Long' : 'Short'), usd(p.usd), coin(), props.position.coin, tl(props.position.size > 0 ? 'long' : 'short')) });
   };
   return (
     <div class="om-hedge">
-      <span class="dim">{tl('Hedge with')}</span>
-      <select value={coin()} onChange={(e) => setCoin(e.currentTarget.value)}>
-        <For each={coins()}>{(c) => <option value={c}>{c}</option>}</For>
-      </select>
-      <input type="range" min="10" max="150" step="5" value={share()} onInput={(e) => setShare(Number(e.currentTarget.value))} data-tip="The hedge's size as a share of the position's value" />
-      <span class="num">{share()}%</span>
-      <span class="num dim">{usd(worth())}</span>
-      <button class="dbtn" disabled={busy()} onClick={() => void go()}>
-        {tl(props.position.size > 0 ? 'Short it' : 'Long it')}
+      <p class="om-hedge-say">
+        {tlf('Covers {0}% of your {1} {2} with a {3} of', Math.round(share() * 100), props.position.coin, tl(long() ? 'short' : 'long'), tl(long() ? 'long' : 'short'))}{' '}
+        <select value={coin()} onChange={(e) => setCoin(e.currentTarget.value)}>
+          <For each={coins()}>{(c) => <option value={c}>{c}</option>}</For>
+        </select>
+      </p>
+      <div class="om-hedge-slide">
+        <Slider value={share()} set={(f) => setShare(f)} marks always tip="The hedge's size as a share of the position's value" />
+      </div>
+      <Show when={plan()?.effect === 'reduces' || plan()?.effect === 'flips' || plan()?.effect === 'adds'}>
+        <p class="om-hedge-note">
+          {plan()?.effect === 'adds' ? tlf('You already hold a {0} {1}: this adds to it.', coin(), tl(long() ? 'long' : 'short')) : plan()?.effect === 'reduces' ? tlf('You hold a {0} {1}: this makes it smaller, it does not hedge.', coin(), tl(long() ? 'short' : 'long')) : tlf('You hold a {0} {1}: this closes it and opens the rest the other way.', coin(), tl(long() ? 'short' : 'long'))}
+        </p>
+      </Show>
+      <button class={long() ? 'om-buy' : 'om-sell'} disabled={busy() || !plan()} onClick={() => void go()}>
+        {plan() ? tlf('{0} {1} of {2} at market', tl(long() ? 'Long' : 'Short'), usd(usdNow()), coin()) : usdNow() < 10 ? tl('Under the $10 minimum') : tl('No price yet')}
       </button>
+      <p class="om-hedge-note dim">{tl('Its own position: no TP or SL, and it stays open when this one closes.')}</p>
     </div>
   );
 }

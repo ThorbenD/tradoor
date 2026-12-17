@@ -42,6 +42,9 @@ import { MarketButton } from './common';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 /** The account a panel trades with, kept in this browser as the accounts are. */
+/** The ticket's "Only when…": off until the conditions wait on the server, not in an open tab. */
+const ONLY_WHEN = false;
+
 export function useAccount(panelId: string, onlyTrading = false) {
   const key = `tradePanel:${panelId}`;
   const [chosen, setChosen] = createSignal<string>(String((readJson(key) as { account?: string } | null)?.account ?? ''));
@@ -634,9 +637,12 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               <input type="checkbox" checked={chartPrefs().marketLines} onChange={(e) => setChartPrefs({ marketLines: e.currentTarget.checked })} /> {tl('Preview')}
             </label>
           </Show>
-          <label class="om-check" data-tip="Held until a price, a ratio, a candle or a time says so">
-            <input type="checkbox" checked={when.on()} onChange={(e) => when.setOn(e.currentTarget.checked)} /> {tl('Only when…')}
-          </label>
+          {/* "Only when…" is hidden until the server holds the conditions: in the page, a closed tab drops them unsaid. */}
+          <Show when={ONLY_WHEN}>
+            <label class="om-check" data-tip="Held until a price, a ratio, a candle or a time says so">
+              <input type="checkbox" checked={when.on()} onChange={(e) => when.setOn(e.currentTarget.checked)} /> {tl('Only when…')}
+            </label>
+          </Show>
           <Show when={!algo() && !reduce()}>
             <label class="om-check" data-tip="A take profit and a stop, live once the entry fills">
               <input type="checkbox" checked={exitsOn()} onChange={(e) => setExitsOn(e.currentTarget.checked)} /> TP / SL
