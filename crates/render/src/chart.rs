@@ -27,6 +27,8 @@ use crate::ticks;
 const TIME_AXIS_HEIGHT: f32 = 22.0;
 const MIN_AXIS_WIDTH: f32 = 56.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
+const MIN_PANE_WEIGHT: f64 = 0.1;
+const MAX_PANE_WEIGHT: f64 = 50.0;
 const SEPARATOR_GRAB: f32 = 4.0;
 /// A finger takes the footprint table's top edge from further off.
 const TABLE_EDGE_TOUCH: f32 = 12.0;
@@ -502,7 +504,7 @@ enum Drag {
     Press { start: (f32, f32), last_x: f32, last_y: f32, pane: usize, panning: bool, price_pan: bool },
     PriceAxis { pane: usize, last_y: f32 },
     TimeAxis { last_x: f32 },
-    Separator { lower: usize, last_y: f32 },
+    Separator { lower: usize, grab: f32, moved: bool },
     /// The footprint table's top edge, held `grab` below or above where it stands.
     Table { grab: f32 },
     Brush { last: (f32, f32) },
@@ -1785,7 +1787,7 @@ impl Chart {
             let set = !weight.starts_with('~');
             own |= set;
             if let Some(w) = tradoor_core::format::parse_number(weight.trim_start_matches('~')) {
-                self.pane_state.entry(group).weight = if w <= 0.0 { 0.0 } else { w.within(0.1, 50.0) };
+                self.pane_state.entry(group).weight = if w <= 0.0 { 0.0 } else { w.within(MIN_PANE_WEIGHT, MAX_PANE_WEIGHT) };
             }
         }
         if !order.is_empty() {
@@ -4683,9 +4685,9 @@ impl Chart {
                 self.time.zoom_at(at, (f64::from(last_x - x) * 0.01).exp());
                 self.drag = Drag::TimeAxis { last_x: x };
             }
-            Drag::Separator { lower, last_y } => {
-                self.resize_panes(lower, y - last_y);
-                self.drag = Drag::Separator { lower, last_y: y };
+            Drag::Separator { lower, grab, moved } => {
+                let changed = self.resize_panes(lower, y - grab);
+                self.drag = Drag::Separator { lower, grab, moved: moved || changed };
             }
             // The crosshair, set above, is all a held finger moves.
             Drag::Table { grab } => {
@@ -4760,7 +4762,7 @@ impl Chart {
         // taking hold of it: on a touch screen the alert waits for a hold.
         let grab_alerts = !self.touch_input;
         self.drag = match self.zone(x, y) {
-            Zone::Separator(i) if free => Drag::Separator { lower: i, last_y: y },
+            Zone::Separator(i) if free => Drag::Separator { lower: i, grab: y - self.panes[i].plot.y, moved: false },
             Zone::Plot(0) if free && self.on_table_edge(y) => Drag::Table { grab: y - self.table_top().unwrap_or(y) },
             // An alert's badge on the axis picks the alert, and moves it once
             // picked; the bare axis scales.
@@ -4904,9 +4906,10 @@ impl Chart {
                     }
                 }
             }
-            Drag::Separator { .. } => {
-                self.sized = true;
-                self.events.push(Event::PaneWeightsChanged(self.pane_weights()));
+            Drag::Separator { lower, grab, moved } => {
+                if self.resize_panes(lower, y - grab) || moved {
+                    self.events.push(Event::PaneWeightsChanged(self.pane_weights()));
+                }
             }
             Drag::Table { .. } => self.events.push(Event::FootprintTableChanged(self.footprint_table_row)),
             _ => {}
@@ -5274,24 +5277,38 @@ impl Chart {
         self.set_manual(pane, |scale| scale.pan(f64::from(dy)));
     }
 
-    /// The line over pane `lower` moved: it and the pane above it, on screen, trade height.
-    fn resize_panes(&mut self, lower: usize, dy: f32) {
-        let Some(b) = self.panes.get(lower).copied() else { return };
-        let Some(upper) = self.panes.iter().position(|p| !p.over && (p.plot.bottom() - b.plot.y).abs() < 0.5) else { return };
-        let a = self.panes[upper];
-        let (ha, hb) = (a.plot.h + dy, b.plot.h - dy);
-        if ha < MIN_PANE_HEIGHT || hb < MIN_PANE_HEIGHT {
-            return;
+    /// Move the separator to `y`, keeping the outer edges of the two panes fixed.
+    fn resize_panes(&mut self, lower: usize, y: f32) -> bool {
+        let Some(b) = self.panes.get(lower).copied().filter(|p| !p.over && p.plot.h > 0.0) else { return false };
+        let Some(upper) = self.panes.iter().position(|p| !p.over && p.plot.h > 0.0 && (p.plot.bottom() - b.plot.y).abs() < 0.5) else { return false };
+        let top = self.panes[upper].plot.y;
+        let bottom = b.plot.bottom();
+        let (min, max) = (top + MIN_PANE_HEIGHT, bottom - MIN_PANE_HEIGHT);
+        if min > max {
+            return false;
         }
-        let total: f64 = self.panes.iter().map(|p| self.weight(p.group)).sum();
+        let y = y.clamp(min, max);
+        if (y - b.plot.y).abs() < 0.01 {
+            return false;
+        }
+
+        self.panes[upper].plot.h = y - top;
+        self.panes[lower].plot.y = y;
+        self.panes[lower].plot.h = bottom - y;
+
+        // Start from the heights on screen, including room the layout made for
+        // tables. Overlays use space inside their pane. The weights sent back
+        // by the page must fit the same range as weights changed here.
+        let total: f64 = self.panes.iter().filter(|p| !p.over).map(|p| self.weight(p.group)).sum();
         let avail = f64::from(self.time_axis_top());
-        for (group, h) in [(a.group, ha), (b.group, hb)] {
-            self.pane_state.entry(group).weight = f64::from(h) / avail * total;
+        let min_total = MIN_PANE_WEIGHT * avail / f64::from(MIN_PANE_HEIGHT);
+        let total = total.within(min_total.min(MAX_PANE_WEIGHT), MAX_PANE_WEIGHT);
+        for p in self.panes.iter().filter(|p| !p.over) {
+            self.pane_state.entry(p.group).weight = f64::from(p.plot.h) / avail * total;
         }
-        self.panes[upper].plot.h = ha;
-        self.panes[lower].plot.y += dy;
-        self.panes[lower].plot.h = hb;
+        self.sized = true;
         self.touch();
+        true
     }
 }
 
@@ -8507,6 +8524,67 @@ mod tests {
         c.render(1_800_000_000_000);
         assert!((c.panes[1].plot.h - (before + 40.0)).abs() < 2.0);
         assert!(c.take_events().iter().any(|e| matches!(e, Event::PaneWeightsChanged(_))));
+    }
+
+    #[test]
+    fn resizing_a_formula_with_a_table_follows_the_pointer_before_release() {
+        let mut c = chart();
+        scripted(&mut c, "", 12);
+        c.set_pane_weights("price:~3,fx0:~1");
+        c.render(1_800_000_000_000);
+        let y = c.panes[1].plot.y;
+
+        c.pointer_down(300.0, y, 0);
+        for amount in [20.0, 40.0] {
+            c.pointer_move(300.0, y + amount);
+            c.render(1_800_000_000_000);
+            assert!((c.panes[1].plot.y - y - amount).abs() < 1.0, "table sizing must yield to the drag");
+        }
+        c.pointer_move(300.0, c.time_axis_top());
+        c.render(1_800_000_000_000);
+        assert!((c.panes[1].plot.h - MIN_PANE_HEIGHT).abs() < 1.0);
+        c.pointer_up(300.0, y + 40.0);
+        c.render(1_800_000_000_000);
+        assert!((c.panes[1].plot.y - y - 40.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn resizing_a_formula_with_an_overlay_keeps_the_other_panes_in_place() {
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        scripted(&mut c, "", 0);
+        let n = c.candles().len();
+        c.set_formula("fx-overlay", "Overlay", "pane\t1\noverlay\t30\t5\nplot\tline\t-\t15\t0\t0\t0\tFlow\n", &vec![1.0; n], false);
+        c.render(1_800_000_000_000);
+
+        let price_height = c.panes[0].plot.h;
+        let y = c.panes[2].plot.y;
+        assert_eq!(c.panes[2].group, Group::Formula(0));
+        c.pointer_down(300.0, y, 0);
+        c.pointer_move(300.0, y + 30.0);
+        c.render(1_800_000_000_000);
+        assert!((c.panes[2].plot.y - y - 30.0).abs() < 1.0);
+        assert!((c.panes[0].plot.h - price_height).abs() < 1.0);
+    }
+
+    #[test]
+    fn saving_resized_panes_preserves_the_divider_with_large_existing_weights() {
+        let mut c = chart();
+        scripted(&mut c, "", 0);
+        c.set_pane_weights("price:50,fx0:50");
+        c.render(1_800_000_000_000);
+        let target = c.panes[1].plot.y + 60.0;
+
+        c.pointer_down(300.0, target - 60.0, 0);
+        c.pointer_move(300.0, target);
+        c.pointer_up(300.0, target);
+        let saved = c.take_events().into_iter().find_map(|e| match e {
+            Event::PaneWeightsChanged(weights) => Some(weights),
+            _ => None,
+        }).expect("drag publishes pane weights");
+        c.set_pane_weights(&saved);
+        c.render(1_800_000_000_000);
+        assert!((c.panes[1].plot.y - target).abs() < 1.0);
     }
 
     #[test]
