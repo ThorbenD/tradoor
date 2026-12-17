@@ -793,8 +793,14 @@
   // ---- the order system's use: accounts, and what tradoor's own orders filled.
   let tradingRead = 0;
   const NAMES = { hyperliquid: 'Hyperliquid', lighter: 'Lighter', bitget: 'Bitget', gate: 'Gate' };
-  const usd = (v) => (typeof v === 'number' ? `$${v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(1)}k` : v.toFixed(0)}` : '–');
-  const place = (r) => `${NAMES[r.venue] ?? r.venue}${r.network === 'mainnet' ? '' : r.venue === 'bitget' ? ' demo' : ' testnet'}`;
+  const usd = (v) => (typeof v !== 'number' ? '–' : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${v.toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 2 : 0, minimumFractionDigits: v > 0 && v < 100 ? 2 : 0 })}`);
+  const live = (r) => r.network === 'mainnet';
+  const tag = (r) => el('span', `tag ${live(r) ? 'real' : 'test'}`, live(r) ? 'real' : r.venue === 'bitget' ? 'demo' : 'test');
+  const place = (r) => {
+    const s = el('span', 'ex');
+    s.append(el('span', '', NAMES[r.venue] ?? r.venue), tag(r));
+    return [s];
+  };
   async function trading() {
     tradingRead = Date.now();
     const res = await admin('/api/admin/trade-counts').catch(() => null);
@@ -805,22 +811,38 @@
     }
     set('tc-state', '');
     const rows = body.exchanges ?? [];
-    const real = rows.filter((r) => r.network === 'mainnet');
     const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
-    set('tc-accounts', `${n(sum(rows, 'accounts'))} (${n(sum(real, 'accounts'))} real) · ${n(Math.max(0, ...rows.map((r) => r.users)))}`);
-    set('tc-volume', `${usd(sum(real, 'volume'))} · ${usd(sum(real, 'volumeMonth'))}`);
-    set('tc-fills', `${n(sum(real, 'fills'))} · ${n(sum(real, 'fillsMonth'))}`);
-    set('tc-fees', usd(sum(real, 'fees')));
+    // Real money, then test money: the same four numbers each, one plain label each.
+    for (const [key, list] of [['r', rows.filter(live)], ['t', rows.filter((r) => !live(r))]]) {
+      const stat = (id, value, text, sub) => {
+        set(`tc-${key}-${id}`, text);
+        $(`tc-${key}-${id}`).classList.toggle('none', !value);
+        if (sub !== undefined) set(`tc-${key}-${id}-sub`, sub);
+      };
+      const accounts = sum(list, 'accounts');
+      stat('accounts', accounts, n(accounts), `${n(sum(list, 'tradedMonth'))} active · ${n(sum(list, 'newMonth'))} new in 30 days`);
+      stat('fills', sum(list, 'fillsMonth'), n(sum(list, 'fillsMonth')), `${n(sum(list, 'fillsToday'))} today`);
+      stat('volume', sum(list, 'volumeMonth'), usd(sum(list, 'volumeMonth')), `${usd(sum(list, 'volumeToday'))} today`);
+      stat('fees', sum(list, 'fees'), usd(sum(list, 'fees')));
+    }
+    const users = Math.max(0, ...rows.map((r) => r.users ?? 0));
+    set('tc-users', `${n(users)} tradoor ${users === 1 ? 'account has' : 'accounts have'} connected an exchange.`);
     const date = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–');
     const dim = (v, text) => [text ?? n(v), v ? '' : 'zero'];
     $('tc-rows').replaceChildren(
       ...(rows.length
-        ? rows.map((r) => tr([[place(r)], [`${n(r.accounts)} · ${n(r.newMonth)} · ${n(r.seenMonth)}`], dim(r.tradedMonth), [`${n(r.fills)} · ${n(r.fillsMonth)} · ${n(r.fillsToday)}`, r.fills ? '' : 'zero'], dim(r.volume, usd(r.volume)), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.volumeToday, usd(r.volumeToday)), dim(r.fees, usd(r.fees)), [r.fills ? `${Math.round((100 * r.taker) / r.fills)}%` : '–', r.fills ? '' : 'zero'], [date(r.since)]]))
-        : [tr([['No accounts connected yet.', 'zero', 10]])]),
+        ? rows.map((r) => tr([[place(r)], dim(r.accounts), dim(r.tradedMonth), dim(r.fillsMonth), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.fees, usd(r.fees)), [r.fills ? `${Math.round((100 * r.taker) / r.fills)}%` : '–', r.fills ? '' : 'zero'], [date(r.since), r.since ? 'sub' : 'zero']]))
+        : [tr([['No accounts connected yet.', 'zero', 8]])]),
     );
     const label = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
     const days = body.days ?? [];
-    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d)], [n(d.fills)], [usd(d.volume)]])) : [tr([['No fills in 30 days.', 'zero', 4]])]));
+    const top = Math.max(1, ...days.map((d) => d.volume));
+    const bar = (d) => {
+      const i = el('i', live(d) ? '' : 'test');
+      i.style.width = `${Math.round((100 * d.volume) / top)}%`;
+      return [[i], 'tc-bar'];
+    };
+    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d), 'left'], [n(d.fills)], [usd(d.volume)], bar(d)])) : [tr([['No fills in 30 days.', 'zero', 5]])]));
   }
 
   // ---- the sections, one shown at a time, kept in the address's #.

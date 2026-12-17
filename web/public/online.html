@@ -130,6 +130,31 @@
     table.days th, table.days td { padding: 4px 6px; }
     #pr-preview { max-width: 120px; max-height: 120px; }
   }
+  /* The order system: real money beside test money, then each exchange, then each day. */
+  .tc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tc-side { padding: 12px 14px; border: 1px solid var(--border); background: var(--bg); }
+  .tc-side.real { border-color: color-mix(in oklab, var(--bull) 30%, var(--border)); }
+  .tc-side h3 { margin: 0 0 12px; font-size: 11px; font-weight: 400; }
+  .tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+  .tc-stats span { display: block; color: var(--muted); font-size: 11px; }
+  .tc-stats b { display: block; margin-top: 2px; font-size: 22px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tc-side.real .tc-stats b { color: var(--bull); }
+  .tc-side.test .tc-stats b { color: var(--text); }
+  .tc-stats b.none { color: var(--dim) !important; }
+  .tc-stats small { display: block; color: var(--dim); font-size: 11px; min-height: 1.5em; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+  .tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .tag.real { color: var(--bull); border-color: color-mix(in oklab, var(--bull) 40%, transparent); background: color-mix(in oklab, var(--bull) 10%, transparent); }
+  .tag.test { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
+  .tc-table td, .tc-table th { padding-top: 8px; padding-bottom: 8px; white-space: nowrap; }
+  .tc-table .ex { display: inline-flex; align-items: center; gap: 8px; }
+  .tc-table td.left, .tc-table th.left { text-align: left; }
+  .tc-table .tag { font-size: 9px; padding: 1px 6px; }
+  .tc-table .sub { color: var(--dim); font-size: 11px; }
+  .tc-bar { width: 120px; padding-left: 12px !important; }
+  .tc-bar i { display: block; height: 8px; min-width: 2px; background: color-mix(in oklab, var(--bull) 55%, transparent); }
+  .tc-bar i.test { background: color-mix(in oklab, var(--warn) 50%, transparent); }
+  @media (max-width: 620px) { .tc-split { grid-template-columns: 1fr; } .tc-bar { width: 60px; } .tc-stats b { font-size: 20px; } }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -368,28 +393,43 @@
     <div class="tab" id="tab-trading" hidden>
     <div class="card">
       <h2>Order system <span id="tc-state"></span></h2>
-      <div class="rows">
-        <div><span>accounts connected · tradoor users</span><b id="tc-accounts">–</b></div>
-        <div><span>volume, real money · 30 days</span><b id="tc-volume">–</b></div>
-        <div><span>fills, real money · 30 days</span><b id="tc-fills">–</b></div>
-        <div><span>fees paid, real money</span><b id="tc-fees">–</b></div>
+      <div class="tc-split">
+        <div class="tc-side real">
+          <h3><span class="tag real">Real money</span></h3>
+          <div class="tc-stats">
+            <div><span>Accounts</span><b id="tc-r-accounts">–</b><small id="tc-r-accounts-sub"></small></div>
+            <div><span>Fills, 30 days</span><b id="tc-r-fills">–</b><small id="tc-r-fills-sub"></small></div>
+            <div><span>Volume, 30 days</span><b id="tc-r-volume">–</b><small id="tc-r-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-r-fees">–</b><small>since the start</small></div>
+          </div>
+        </div>
+        <div class="tc-side test">
+          <h3><span class="tag test">Test money</span></h3>
+          <div class="tc-stats">
+            <div><span>Accounts</span><b id="tc-t-accounts">–</b><small id="tc-t-accounts-sub"></small></div>
+            <div><span>Fills, 30 days</span><b id="tc-t-fills">–</b><small id="tc-t-fills-sub"></small></div>
+            <div><span>Volume, 30 days</span><b id="tc-t-volume">–</b><small id="tc-t-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-t-fees">–</b><small>since the start</small></div>
+          </div>
+        </div>
       </div>
+      <p class="note" id="tc-users"></p>
     </div>
     <div class="card">
       <h2>By exchange</h2>
-      <table class="days">
-        <thead><tr><th>exchange</th><th>accounts · new 30 d · seen 30 d</th><th>traded 30 d</th><th>fills · 30 d · today</th><th>volume</th><th>30 d</th><th>today</th><th>fees</th><th>taker</th><th>since</th></tr></thead>
-        <tbody id="tc-rows"><tr><td colspan="10" class="zero">–</td></tr></tbody>
+      <table class="days tc-table">
+        <thead><tr><th>exchange</th><th>accounts</th><th>active 30 d</th><th>fills 30 d</th><th>volume 30 d</th><th>fees</th><th>taker</th><th>first fill</th></tr></thead>
+        <tbody id="tc-rows"><tr><td colspan="8" class="zero">–</td></tr></tbody>
       </table>
-      <p class="note">Only orders tradoor placed: each exchange's order id carries tradoor's mark, so trades made elsewhere on the same account are left out. Volume is price × size in USD(T); an account is kept as a hash, never its address or key. Testnet and demo are their own rows.</p>
+      <p class="note">Active: placed an order through tradoor in the last 30 days. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
     </div>
     <div class="card">
       <h2>Volume a day, UTC</h2>
-      <table class="days">
-        <thead><tr><th>day</th><th>exchange</th><th>fills</th><th>volume</th></tr></thead>
-        <tbody id="tc-days"><tr><td colspan="4" class="zero">–</td></tr></tbody>
+      <table class="days tc-table">
+        <thead><tr><th>day</th><th class="left">exchange</th><th>fills</th><th>volume</th><th class="tc-barh"></th></tr></thead>
+        <tbody id="tc-days"><tr><td colspan="5" class="zero">–</td></tr></tbody>
       </table>
-      <p class="note">The last 30 days, the newest first.</p>
+      <p class="note">Only orders tradoor placed are counted (its mark is in each order's id); other trades on the same account are not. Volume is price × size in US dollars. An account is kept as a hash, never its address or key.</p>
     </div>
     </div>
   </section>
