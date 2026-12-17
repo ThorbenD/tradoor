@@ -289,6 +289,14 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-tabs button { padding: 7px 14px; color: var(--muted); font-size: .75rem; border-bottom: 2px solid transparent; }
 .om-tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
 .om-tabs .om-testnet { margin-left: auto; }
+/* On a phone the seven tabs do not fit: the row scrolls across on its own, the page under it stays the screen's width. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .om-settings, .om-set { min-width: 0; }
+  .om-tabs { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .om-tabs::-webkit-scrollbar { display: none; }
+  .om-tabs button, .om-tabs .om-testnet { flex: none; }
+  .om-tabs button { padding: 9px 11px; }
+}
 .om-addbtn { width: 100%; padding: 10px; border: 1px dashed var(--border); border-radius: 6px; color: var(--text); font-weight: 600; letter-spacing: 0.04em; }
 .om-addbtn:hover { border-color: var(--primary); color: var(--primary); }
 /* How the keys are kept: each layer, lit when it is on. */

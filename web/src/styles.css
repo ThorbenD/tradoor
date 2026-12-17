@@ -36,6 +36,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* Phones draw text at the size it is given, never enlarged for a wide block. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* Every text size here is in rem, of this: the page's text size in Settings sets it on the root,
    larger or smaller, and nothing else moves. 16px whatever the browser's own default. */
 html { font-size: 16px; }
@@ -513,11 +515,13 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   .dialog.settings > header { flex-wrap: nowrap; padding: 0 0 0 12px; min-height: 44px; }
   .dialog.settings > header .title { display: block; padding: 0; font-size: .6875rem; }
   .dialog.settings > header .x { padding: 0 14px; font-size: .75rem; }
-  .set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .set-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+  /* The tabs on top, the section under them as wide as the screen and never wider: it scrolls down, not across. */
+  .set { display: flex; flex-direction: column; }
+  .set-body { flex: 1; min-width: 0; overflow-x: hidden; }
+  .set-nav { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
   .set-nav button:has(.short) .full { display: none; }
   .set-nav button .short { display: inline; }
-  .set-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .set-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; text-box: normal; }
   .notify-row { flex-wrap: wrap; gap: 6px 10px; padding-left: 0; }
   .notify-row .who { flex-basis: 100%; }
   .notify-row .since { flex: 1; }

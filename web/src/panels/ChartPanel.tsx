@@ -3008,6 +3008,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     {tl('Paste drawing')}<span class="dim">Ctrl+V</span>
                   </button>
                 </Show>
+                <hr />
+                <button
+                  onClick={() => {
+                    setMenu(null);
+                    setOverlay({ kind: 'settings' });
+                  }}
+                >
+                  {tl('Settings')}
+                </button>
                 </Show>
               </div>
             )}
