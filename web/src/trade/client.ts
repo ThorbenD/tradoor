@@ -68,6 +68,8 @@ export function start(): Worker {
   void import('./protect').then((m) => m.startProtect());
   // Their trades in the journal, for a browser signed in with Telegram.
   void import('./journal-sync').then((m) => m.startJournalSync());
+  // Its use counted for the owner's status page: accounts and tradoor's own fills.
+  void import('./trade-counts').then((m) => m.startTradeCounts());
   const abs = (u: string) => new URL(u, location.href).href;
   worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, auth: authHeaders() } satisfies ToWorker);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {

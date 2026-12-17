@@ -14,6 +14,7 @@ import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
 import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { LIGHTER_TAG } from '../counted';
 
 export const LIGHTER: Record<Network, { http: string; ws: string; chain: number; app: string }> = {
   mainnet: { http: 'https://mainnet.zklighter.elliot.ai', ws: 'wss://mainnet.zklighter.elliot.ai/stream', chain: 304, app: 'https://app.lighter.xyz' },
@@ -268,10 +269,10 @@ export class LighterHub implements Hub {
   }
 }
 
-/** An id of tradoor's own for an order: unique across markets, under 2^47. */
+/** An id of tradoor's own for an order: unique across markets, under 2^47, its top seven bits `LIGHTER_TAG` so tradoor knows its own fills. */
 const clientIndex = () => {
   const b = crypto.getRandomValues(new Uint32Array(2));
-  return (b[0]! & 0x7fff) * 2 ** 32 + b[1]!;
+  return LIGHTER_TAG * 2 ** 40 + (b[0]! & 0xff) * 2 ** 32 + b[1]!;
 };
 
 const KIND: Record<string, string> = { limit: 'Limit', market: 'Market', 'stop-loss': 'Stop Market', 'stop-loss-limit': 'Stop Limit', 'take-profit': 'Take Profit Market', 'take-profit-limit': 'Take Profit Limit', twap: 'TWAP', 'twap-sub': 'TWAP slice', liquidation: 'Liquidation' };

@@ -267,7 +267,7 @@ const readOrder = (o: any): OpenOrder => ({
   time: o.timestamp,
 });
 
-const readFill = (f: any): Fill => ({ coin: f.coin, price: num(f.px), size: num(f.sz), buy: f.side === 'B', time: f.time, dir: f.dir, pnl: num(f.closedPnl), fee: num(f.fee), oid: f.oid, tid: f.tid, crossed: !!f.crossed });
+const readFill = (f: any): Fill => ({ coin: f.coin, price: num(f.px), size: num(f.sz), buy: f.side === 'B', time: f.time, dir: f.dir, pnl: num(f.closedPnl), fee: num(f.fee), oid: f.oid, tid: f.tid, crossed: !!f.crossed, ...(f.cloid ? { cloid: String(f.cloid) } : {}) });
 
 export class HlConn implements Conn {
   state = emptyState();

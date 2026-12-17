@@ -159,6 +159,7 @@
       <button type="button" role="tab" data-tab="alerts">Alerts</button>
       <button type="button" role="tab" data-tab="messenger">Messenger</button>
       <button type="button" role="tab" data-tab="sponsors">Sponsors</button>
+      <button type="button" role="tab" data-tab="trading">Trading</button>
     </nav>
     <div class="tab" id="tab-dashboard">
     <div class="card">
@@ -362,6 +363,33 @@
       <h2 id="pr-summary">Sponsor cards</h2>
       <div id="pr-list" class="list"></div>
       <p class="note">Views count each time a card is shown; clicks, each time its button is used. Written once a minute.</p>
+    </div>
+    </div>
+    <div class="tab" id="tab-trading" hidden>
+    <div class="card">
+      <h2>Order system <span id="tc-state"></span></h2>
+      <div class="rows">
+        <div><span>accounts connected · tradoor users</span><b id="tc-accounts">–</b></div>
+        <div><span>volume, real money · 30 days</span><b id="tc-volume">–</b></div>
+        <div><span>fills, real money · 30 days</span><b id="tc-fills">–</b></div>
+        <div><span>fees paid, real money</span><b id="tc-fees">–</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>By exchange</h2>
+      <table class="days">
+        <thead><tr><th>exchange</th><th>accounts · new 30 d · seen 30 d</th><th>traded 30 d</th><th>fills · 30 d · today</th><th>volume</th><th>30 d</th><th>today</th><th>fees</th><th>taker</th><th>since</th></tr></thead>
+        <tbody id="tc-rows"><tr><td colspan="10" class="zero">–</td></tr></tbody>
+      </table>
+      <p class="note">Only orders tradoor placed: each exchange's order id carries tradoor's mark, so trades made elsewhere on the same account are left out. Volume is price × size in USD(T); an account is kept as a hash, never its address or key. Testnet and demo are their own rows.</p>
+    </div>
+    <div class="card">
+      <h2>Volume a day, UTC</h2>
+      <table class="days">
+        <thead><tr><th>day</th><th>exchange</th><th>fills</th><th>volume</th></tr></thead>
+        <tbody id="tc-days"><tr><td colspan="4" class="zero">–</td></tr></tbody>
+      </table>
+      <p class="note">The last 30 days, the newest first.</p>
     </div>
     </div>
   </section>

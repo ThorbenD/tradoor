@@ -790,8 +790,41 @@
   $('fx-refresh').addEventListener('click', () => void scripts());
   $('fx-find').addEventListener('input', find);
 
+  // ---- the order system's use: accounts, and what tradoor's own orders filled.
+  let tradingRead = 0;
+  const NAMES = { hyperliquid: 'Hyperliquid', lighter: 'Lighter', bitget: 'Bitget', gate: 'Gate' };
+  const usd = (v) => (typeof v === 'number' ? `$${v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(1)}k` : v.toFixed(0)}` : '–');
+  const place = (r) => `${NAMES[r.venue] ?? r.venue}${r.network === 'mainnet' ? '' : r.venue === 'bitget' ? ' demo' : ' testnet'}`;
+  async function trading() {
+    tradingRead = Date.now();
+    const res = await admin('/api/admin/trade-counts').catch(() => null);
+    const body = res?.ok ? await res.json().catch(() => null) : null;
+    if (!body) {
+      set('tc-state', res ? `● the server answered ${res.status}` : '● no answer', 'bad');
+      return;
+    }
+    set('tc-state', '');
+    const rows = body.exchanges ?? [];
+    const real = rows.filter((r) => r.network === 'mainnet');
+    const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
+    set('tc-accounts', `${n(sum(rows, 'accounts'))} (${n(sum(real, 'accounts'))} real) · ${n(Math.max(0, ...rows.map((r) => r.users)))}`);
+    set('tc-volume', `${usd(sum(real, 'volume'))} · ${usd(sum(real, 'volumeMonth'))}`);
+    set('tc-fills', `${n(sum(real, 'fills'))} · ${n(sum(real, 'fillsMonth'))}`);
+    set('tc-fees', usd(sum(real, 'fees')));
+    const date = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–');
+    const dim = (v, text) => [text ?? n(v), v ? '' : 'zero'];
+    $('tc-rows').replaceChildren(
+      ...(rows.length
+        ? rows.map((r) => tr([[place(r)], [`${n(r.accounts)} · ${n(r.newMonth)} · ${n(r.seenMonth)}`], dim(r.tradedMonth), [`${n(r.fills)} · ${n(r.fillsMonth)} · ${n(r.fillsToday)}`, r.fills ? '' : 'zero'], dim(r.volume, usd(r.volume)), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.volumeToday, usd(r.volumeToday)), dim(r.fees, usd(r.fees)), [r.fills ? `${Math.round((100 * r.taker) / r.fills)}%` : '–', r.fills ? '' : 'zero'], [date(r.since)]]))
+        : [tr([['No accounts connected yet.', 'zero', 10]])]),
+    );
+    const label = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
+    const days = body.days ?? [];
+    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d)], [n(d.fills)], [usd(d.volume)]])) : [tr([['No fills in 30 days.', 'zero', 4]])]));
+  }
+
   // ---- the sections, one shown at a time, kept in the address's #.
-  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger', 'sponsors'];
+  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger', 'sponsors', 'trading'];
   let tab = 'dashboard';
   function open(name) {
     tab = TABS.includes(name) ? name : 'dashboard';
@@ -804,6 +837,7 @@
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
     if (key && tab === 'alerts' && Date.now() - alertsRead > 5_000) void alerts();
     if (key && tab === 'sponsors' && Date.now() - sponsorsRead > 5_000) void sponsors();
+    if (key && tab === 'trading' && Date.now() - tradingRead > 5_000) void trading();
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {
@@ -840,6 +874,7 @@
     }
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 60_000) void scripts();
     if (key && tab === 'alerts' && Date.now() - alertsRead > 60_000) void alerts();
+    if (key && tab === 'trading' && Date.now() - tradingRead > 60_000) void trading();
     if (key && $('ms-fold').open && Date.now() - messagesRead > 15_000) void messages();
     if (document.visibilityState === 'visible') timer = setTimeout(read, EVERY_MS);
   }
