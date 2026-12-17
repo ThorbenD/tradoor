@@ -28,7 +28,7 @@ import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
 import { coins, pct, price, usd } from './format';
-import { isExit, type AccountRef, type AlgoState, type Fill } from './protocol';
+import { isExit, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
 
 type Shape = ShownTrades['parts'][number];
 
@@ -89,12 +89,13 @@ export function startChartLive(): void {
   if (started) return;
   started = true;
   createRoot(() => {
-    // The catalog's markets of each exchange the order system trades, by coin: where its shapes go.
+    // The catalog's markets of each exchange the order system trades (all of VENUE_LIST), by coin: where its shapes go.
     const [index, setIndex] = createSignal(new Map<string, string[]>());
+    const traded = new Set(VENUE_LIST.map((v) => `${v}-perp`));
     void catalog().then((c) => {
       const m = new Map<string, string[]>();
       for (const p of c.products) {
-        if (p.venue !== 'hyperliquid-perp' && p.venue !== 'lighter-perp') continue;
+        if (!traded.has(p.venue)) continue;
         // A testnet account's shapes go on its coin's testnet chart (the mainnet one where there is
         // none), a mainnet account's never on a testnet chart.
         const net = isTestnetMarket(p.market) ? 'testnet' : 'mainnet';
