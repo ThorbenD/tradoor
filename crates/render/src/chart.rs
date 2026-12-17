@@ -5287,7 +5287,7 @@ impl Chart {
         if min > max {
             return false;
         }
-        let y = y.clamp(min, max);
+        let y = y.within(min, max);
         if (y - b.plot.y).abs() < 0.01 {
             return false;
         }
