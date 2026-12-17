@@ -23,6 +23,7 @@ import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
+import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 
 /** A coin shown on the chart last used, as the account's own exchange lists it: its lines are on that one. */
 async function showCoin(a: AccountRef, coin: string): Promise<void> {
@@ -218,9 +219,6 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
       <table class="om-positions">
         <thead>
           <tr>
-            <Show when={props.many}>
-              <th>{tl('Account')}</th>
-            </Show>
             <th>{tl('Position')}</th>
             <th class="num">{tl('PnL')}</th>
             <th class="num">{tl('Entry')} · {tl('Mark')}</th>
@@ -291,11 +289,15 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   return (
     // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's.
     <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest('button, input, a, select') && void showCoin(a(), p().coin)}>
-      <Who a={a()} many={props.many} />
       {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
         <span class="om-side-pill">{tl(p().size > 0 ? 'Long' : 'Short')}</span>
         <span class="dim">{p().leverage}×</span>
+        {/* Whose it is, on every row: with several accounts a position says its own. */}
+        <span class="om-owner" data-tip={`${EXCHANGES[a().venue]?.name ?? a().venue} · ${a().label}`}>
+          <ExchangeLogo exchange={EXCHANGES[a().venue] ?? exchangeOfVenue(a().venue)} size={12} />
+          <span>{a().label}</span>
+        </span>
         <span class="om-sub num">
           {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin} · {usd(p().value)} · {usd(p().margin)} {p().cross ? tl('cross') : tl('iso')}
         </span>

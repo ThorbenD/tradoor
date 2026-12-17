@@ -481,6 +481,9 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-sub { display: block; margin-top: 2px; color: var(--muted); font-size: .625rem; font-weight: 400; }
 .om-pnl b { font-size: .75rem; }
 .om-side-pill { margin: 0 5px 0 6px; padding: 0 4px; border-radius: 2px; background: color-mix(in srgb, var(--side) 20%, transparent); color: var(--side); font-size: .5625rem; letter-spacing: .04em; text-transform: uppercase; }
+.om-owner { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; max-width: 140px; color: var(--muted); font-weight: 400; font-size: .6875rem; white-space: nowrap; vertical-align: bottom; }
+.om-owner > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.om-owner svg, .om-owner img { flex: none; border-radius: 2px; }
 .om-liq { color: var(--text); }
 .om-table tr.om-lit td { background: color-mix(in srgb, var(--primary) 18%, transparent); transition: background .4s; }
 .om-fillrow, .om-posrow { cursor: pointer; }
