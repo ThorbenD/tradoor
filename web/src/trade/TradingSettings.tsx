@@ -5,7 +5,7 @@
  */
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
-import { AccountRow, AddAccount, GuardsBox, Vault } from './AccountsView';
+import { AccountRow, AddAccount, GuardsBox, Vault, type NetTag } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
 import { Group, Line } from './rows';
@@ -37,6 +37,8 @@ export default function TradingSettings() {
   const [tab, setTab] = createSignal<(typeof TABS)[number]['id']>('accounts');
   /** Adding one: null shows the list, 'pick' the exchanges, an exchange its details. */
   const [adding, setAdding] = createSignal<null | 'pick' | Venue>(null);
+  /** The network the account being added goes on, shown by its exchange's name. */
+  const [net, setNet] = createSignal<NetTag | null>(null);
   // Opened from a Trade panel's "Add account": straight to the exchanges.
   onMount(() => addAccountAsked() && (setAdding('pick'), askAddAccount(false)));
   return (
@@ -99,12 +101,13 @@ export default function TradingSettings() {
                   <div class="om-step-head">
                     <ExchangeLogo exchange={EXCHANGES[v()]} size={26} />
                     <h3>{VENUE_NAME[v()]}</h3>
+                    <Show when={net()}>{(n) => <span class={`om-nettag ${n().live ? 'live' : 'test'}`}>{n().name}</span>}</Show>
                     <span class="spacer" />
                     <button class="tb" onClick={() => setAdding('pick')}>
                       {tl('Change')}
                     </button>
                   </div>
-                  <AddAccount venue={v()} />
+                  <AddAccount venue={v()} onNetwork={setNet} />
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back to the accounts')}
                   </button>

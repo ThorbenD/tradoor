@@ -5,7 +5,7 @@
  * a passphrase on top of this device's own encryption, a lock after a while
  * without an order, and a way to remove every key at once.
  */
-import { createSignal, For, type JSX, Show } from 'solid-js';
+import { createEffect, createSignal, For, type JSX, Show } from 'solid-js';
 import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, NETWORKS, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
 import { short } from './format';
@@ -102,7 +102,10 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
 }
 
 /** Adding an account: on one exchange when `venue` is given (Settings' second step), else with a choice of both. */
-export function AddAccount(props: { venue?: Venue } = {}) {
+/** The network the form will add to, told to Settings' heading: real money (live) or a test one, by its name. */
+export type NetTag = { live: boolean; name: string };
+
+export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => void } = {}) {
   const [venue, setVenue] = createSignal<Venue>(props.venue ?? 'hyperliquid');
   const network = (): Network => NETWORKS[0] ?? 'testnet';
   const [label, setLabel] = createSignal('');
@@ -129,6 +132,7 @@ export function AddAccount(props: { venue?: Venue } = {}) {
     else (setDone(ok), setKey(''), setLabel(''));
   };
   const app = () => (venue() === 'hyperliquid' ? API[network()].app : LIGHTER[network()].app);
+  createEffect(() => VENUE_INFO[venue()].connect === 'wallet' && props.onNetwork?.({ live: network() === 'mainnet', name: network() === 'mainnet' ? tl('Live') : 'Testnet' }));
   return (
     <section class="om-add">
       <Show when={!props.venue}>
@@ -150,7 +154,7 @@ export function AddAccount(props: { venue?: Venue } = {}) {
           </For>
         </div>
       </Show>
-      <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} />}>
+      <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} onNetwork={props.onNetwork} />}>
       <label class="om-field">
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
@@ -259,9 +263,10 @@ const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
 };
 
 /** An account added with an exchange's own API key, its secret and (Bitget's) passphrase. */
-function ApiKeyAccount(props: { venue: Venue }) {
+function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void }) {
   const info = () => VENUE_INFO[props.venue];
   const [network, setNetwork] = createSignal<Network>(info().networks[0] ?? 'testnet');
+  createEffect(() => props.onNetwork?.({ live: network() !== 'testnet', name: network() === 'testnet' ? tl(info().test) : tl('Live') }));
   const [label, setLabel] = createSignal('');
   const [apiKey, setApiKey] = createSignal('');
   const [secret, setSecret] = createSignal('');
@@ -297,7 +302,10 @@ function ApiKeyAccount(props: { venue: Venue }) {
           </For>
         </div>
       </Show>
-      <p class="om-testnote">{network() === 'testnet' ? tlf('{0}: test money, nothing real.', tl(info().test)) : tl('Live: real money and real orders.')}</p>
+      {/* In Settings the heading carries it, as a tag by the exchange's name. */}
+      <Show when={!props.onNetwork}>
+        <p class="om-testnote">{network() === 'testnet' ? tlf('{0}: test money, nothing real.', tl(info().test)) : tl('Live: real money and real orders.')}</p>
+      </Show>
       <label class="om-field">
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
