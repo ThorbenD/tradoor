@@ -568,7 +568,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           </div>
         }
       >
-        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing()} onClick={() => void send(chartLadders(), 'all')}>
+        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
           {placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : tl('Click the chart')}
         </button>
       </Show>

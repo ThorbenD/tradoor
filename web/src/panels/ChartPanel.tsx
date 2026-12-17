@@ -2233,14 +2233,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             // An order's line held: a hand closing on it, and the band saying where it would go.
             const lh = legend()?.live;
             // A press on an order system line is the line's: the click does not go on to a price field.
-            // A ladder picked on the chart (the Scale tab's, a sticky pick): the press is its first end and
-            // where the button is let go its other, so a drag lays the ladder out. The chart does not pan
+            // A ladder picked on the chart (the Scale tab's, a sticky pick): with Shift held, the press is its
+            // first end and where the button is let go its other, so a Shift-drag lays the ladder out. The chart does not pan
             // under it; a click is one end, as before. Its own preview follows the pointer, so a line is
             // always under it: that one is not a line held, or no click would ever land.
             const sticky = pricePick();
             onLive = !!lh && !(sticky?.sticky && liveShape(lh.id)?.style.live === 'draft');
             pressFill = e.button === 0 ? local(e) : null;
-            if (sticky?.ladder && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
+            // Only with Shift held, and on the plot: a plain drag pans the chart, and the price scale stays the scale's.
+            const inPlot = (x: number) => axisX() <= 0 || (x >= plotLeft() && x < plotRight());
+            if (sticky?.ladder && e.shiftKey && inPlot(local(e).x) && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
               ladderFrom = local(e);
               ladderPress.on = true;
               box.setPointerCapture(e.pointerId);
@@ -2358,7 +2360,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             const pick = pricePick();
             // The price under the click itself, asked of the engine: the crosshair's read-out comes a
             // move behind, and is not there yet for a click straight after the pointer arrives.
-            if (pick && !onLive && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP) {
+            if (pick && !onLive && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && (axisX() <= 0 || (p.x >= plotLeft() && p.x < plotRight()))) {
               const shown = legend()?.cursor?.price;
               void priceHere(p.y).then((at) => {
                 const px = at && at > 0 ? at : shown;

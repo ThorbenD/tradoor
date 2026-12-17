@@ -825,6 +825,9 @@ pub struct Placed<'a> {
     pub bands: Vec<[f32; 6]>,
     /// A volume profile, worked out.
     pub profile: Option<Profile>,
+    /// A position's or order's tag moved off its line, stacked clear of its neighbours (`stack_tags`):
+    /// where its middle is; the line stays at its price and a bend joins the two.
+    pub tag_y: Option<f32>,
 }
 
 /// A volume profile's rows and levels, on screen.
@@ -1487,6 +1490,71 @@ fn qty_text(qty: f64, decimals: Option<usize>) -> String {
     }
 }
 
+/// A trading line's tag (`compact`, on a level): its height, its box's left edge and its width, or None for no tag.
+pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
+    let style = &d.shape.style;
+    if !(style.compact && d.shape.kind == DrawingKind::Horizontal) {
+        return None;
+    }
+    let text = d.shape.label.as_ref().filter(|t| !t.is_empty())?;
+    let font = style.text_size.unwrap_or(theme.font_px - 1.0) + 1.0;
+    let pad = if style.faint { 5.0 } else { 7.0 };
+    let w = text.chars().count() as f32 * font * 0.6 + pad * 2.0;
+    let (left, right) = span(style.part, d.plot);
+    Some((font + if style.faint { 5.0 } else { 8.0 }, if style.flip { right - 12.0 - w } else { left + 12.0 }, w))
+}
+
+/// Tags one over another, as near their own lines as they can be. Each tag is `[drawing, group's top, group's
+/// left, middle, height, group's foot]`: a group is the tags of one pane starting at one place. Its tags get a
+/// middle with a `gap` between neighbours, a run that would overlap kept centred on the lines it stands for,
+/// inside the pane where it is tall enough. They come back sorted, by group and then middle.
+#[inline(never)]
+pub fn stack_tags(tags: &mut [[f32; 6]], gap: f32) {
+    tradoor_core::sort::insertion_sort_by(tags, |a, b| a[1] < b[1] || (a[1] == b[1] && (a[2] < b[2] || (a[2] == b[2] && a[3] < b[3]))));
+    let mut i = 0;
+    while i < tags.len() {
+        let mut end = i + 1;
+        while end < tags.len() && tags[end][1] == tags[i][1] && tags[end][2] == tags[i][2] {
+            end += 1;
+        }
+        stack_group(&mut tags[i..end], gap);
+        i = end;
+    }
+}
+
+fn stack_group(t: &mut [[f32; 6]], gap: f32) {
+    // One slot a tag, the tallest's: a run of n is centred on its lines' mean, (n − 1) slots from its first to its last.
+    let slot = t.iter().fold(0.0, |m, x| if x[4] > m { x[4] } else { m }) + gap;
+    let half = |n: usize| (n - 1) as f32 * slot / 2.0;
+    // Runs of tags touching each other, (first, count, sum of their lines): each merged with the one above while they overlap.
+    let mut runs: Vec<(usize, usize, f32)> = Vec::new();
+    for k in 0..t.len() {
+        runs.push((k, 1, t[k][3]));
+        while runs.len() > 1 {
+            let (_, b_n, b_sum) = runs[runs.len() - 1];
+            let (first, a_n, a_sum) = runs[runs.len() - 2];
+            if a_sum / a_n as f32 + half(a_n) + slot <= b_sum / b_n as f32 - half(b_n) {
+                break;
+            }
+            runs.pop();
+            let last = runs.len() - 1;
+            runs[last] = (first, a_n + b_n, a_sum + b_sum);
+        }
+    }
+    let (top, bottom) = (t[0][1] + slot / 2.0, t[0][5] - slot / 2.0);
+    for (first, n, sum) in runs {
+        let mut y = sum / n as f32 - half(n);
+        // A stack kept in its pane where the pane is tall enough; a tag alone stays by its line.
+        if n > 1 && half(n) * 2.0 <= bottom - top {
+            y = y.within(top, bottom - half(n) * 2.0);
+        }
+        for x in &mut t[first..first + n] {
+            x[3] = y;
+            y += slot;
+        }
+    }
+}
+
 pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
     let Some(&a) = d.points.first() else { return };
     let style = &d.shape.style;
@@ -1585,36 +1653,45 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             // A level over part of the plot: its line and words there only.
             let (left, right) = if kind == DrawingKind::Horizontal { span(style.part, plot) } else { (plot.x, plot.right()) };
             // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
-            let tag = (style.compact && kind == DrawingKind::Horizontal).then(|| d.shape.label.as_ref().filter(|t| !t.is_empty())).flatten();
-            let tip = tag.map(|text| {
+            let tip = tag_box(d, theme).map(|(h, x0, w)| {
+                let text = d.shape.label.clone().unwrap_or_default();
                 // A size up from the chart's other words: the tag is read at a glance.
                 let font = font + 1.0;
-                let pad = if style.faint { 5.0 } else { 7.0 };
-                let (w, h) = (text.chars().count() as f32 * font * 0.6 + pad * 2.0, font + if style.faint { 5.0 } else { 8.0 });
                 let (bg, ink) = if style.faint { (color.faded(56), style.text_color.unwrap_or(color)) } else { (style.text_bg.unwrap_or(color), text_color) };
-                let top = a.1 - h / 2.0;
-                let x0 = if style.flip { right - 12.0 - w } else { left + 12.0 };
+                // Its middle: on the line, or stacked clear of the tags beside it (`tag_y`).
+                let ty = d.tag_y.unwrap_or(a.1);
+                let top = ty - h / 2.0;
                 if style.faint {
                     // Over the chart's own colour first: what is under it (a ribbon, candles) does not show through.
                     frame.rect(x0, top, w, h, theme.background);
                     let under = if style.flip { (x0, top, x0 - h / 2.0) } else { (x0 + w, top, x0 + w + h / 2.0) };
-                    frame.triangle((under.0, under.1), (under.2, a.1), (under.0, under.1 + h), theme.background);
+                    frame.triangle((under.0, under.1), (under.2, ty), (under.0, under.1 + h), theme.background);
                 }
                 frame.rect(x0, top, w, h, bg);
                 // Centred in its box: the font drawn may be narrower than the 0.6 a character the box allows.
                 // A canvas's middle is its em box's, which sets capitals and figures about 0.09 of the size
                 // high (measured at 10 to 13 px): set that much lower, they sit in the box's middle.
-                frame.text(x0 + w / 2.0, a.1 + font * 0.09, text.clone(), ink, Align::Center, Baseline::Middle, font, None, Some(plot));
+                frame.text(x0 + w / 2.0, ty + font * 0.09, text, ink, Align::Center, Baseline::Middle, font, None, Some(plot));
                 if let Some(t) = frame.texts.last_mut() {
                     t.bold = true;
                 }
-                if style.flip {
-                    frame.triangle((x0, top), (x0 - h / 2.0, a.1), (x0, top + h), bg);
+                let point = if style.flip {
+                    frame.triangle((x0, top), (x0 - h / 2.0, ty), (x0, top + h), bg);
                     x0 - h / 2.0
                 } else {
-                    frame.triangle((x0 + w, top), (x0 + w + h / 2.0, a.1), (x0 + w, top + h), bg);
+                    frame.triangle((x0 + w, top), (x0 + w + h / 2.0, ty), (x0 + w, top + h), bg);
                     x0 + w + h / 2.0
+                };
+                // Moved off its line: a bend from its point back to the line, which goes on from there at its price.
+                let dy = a.1 - ty;
+                if dy.abs() < 0.5 {
+                    return point;
                 }
+                let run = (dy.abs() * 1.2).within(14.0, 36.0) * if style.flip { -1.0 } else { 1.0 };
+                // Smoothstep: flat where it leaves the tag and where it meets the line.
+                let bend: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (point + run * t, ty + dy * t * t * (3.0 - 2.0 * t))).collect();
+                frame.polyline(&bend, 1.0, color);
+                point + run
             });
             if kind != DrawingKind::Vertical {
                 let (from, to) = match tip {
@@ -2437,5 +2514,57 @@ mod tests {
         assert_eq!(DrawingStyle::default().levels_for(DrawingKind::Fib).len(), 24);
         assert_eq!(trim_level(0.618), "0.618");
         assert_eq!(trim_level(1.0), "1");
+    }
+
+    /// Tags of one group at these middles and heights, stacked: their new middles, in their lines' order.
+    fn stacked(tags: &[(f32, f32)]) -> Vec<f32> {
+        let mut t: Vec<[f32; 6]> = tags.iter().enumerate().map(|(k, &(y, h))| [k as f32, 0.0, 10.0, y, h, 300.0]).collect();
+        stack_tags(&mut t, 2.0);
+        t.iter().map(|x| x[3]).collect()
+    }
+
+    #[test]
+    fn tags_apart_stay_on_their_lines() {
+        assert_eq!(stacked(&[(100.0, 20.0), (200.0, 20.0)]), vec![100.0, 200.0]);
+    }
+
+    #[test]
+    fn tags_that_would_cover_each_other_stack_centred_on_their_lines() {
+        // Seven lines 13 px apart (a scale's orders), tags 20 px tall: a column 22 px a tag, centred where they are.
+        let tags: Vec<(f32, f32)> = (0..7).map(|k| (100.0 + k as f32 * 13.0, 20.0)).collect();
+        let at = stacked(&tags);
+        for k in 1..7 {
+            assert!((at[k] - at[k - 1] - 22.0).abs() < 1e-3, "{at:?}");
+        }
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!((mean(&at) - mean(&tags.iter().map(|t| t.0).collect::<Vec<_>>())).abs() < 1e-3);
+    }
+
+    #[test]
+    fn stacked_tags_keep_their_lines_order_and_stay_in_the_pane() {
+        // Given out of order, and crowded at the pane's top: sorted, and the first kept inside.
+        let mut t = vec![[0.0, 0.0, 10.0, 12.0, 20.0, 300.0], [1.0, 0.0, 10.0, 2.0, 20.0, 300.0], [2.0, 0.0, 10.0, 8.0, 20.0, 300.0]];
+        stack_tags(&mut t, 2.0);
+        assert_eq!(t.iter().map(|x| x[0]).collect::<Vec<_>>(), vec![1.0, 2.0, 0.0]);
+        assert!((t[0][3] - 11.0).abs() < 1e-3, "{t:?}");
+        // A tag alone, crowding nothing, is left where its line is, even past the edge.
+        assert_eq!(stacked(&[(-5.0, 20.0)]), vec![-5.0]);
+    }
+
+    #[test]
+    fn a_run_that_reaches_another_merges_with_it() {
+        // Two pairs: once each pair spreads, the pairs touch, and all four stack as one.
+        let at = stacked(&[(100.0, 20.0), (105.0, 20.0), (140.0, 20.0), (145.0, 20.0)]);
+        for k in 1..4 {
+            assert!((at[k] - at[k - 1] - 22.0).abs() < 1e-3, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn groups_stack_apart() {
+        // Same height, but one tag at the other side (another left): neither moves.
+        let mut t = vec![[0.0, 0.0, 10.0, 100.0, 20.0, 300.0], [1.0, 0.0, 500.0, 104.0, 20.0, 300.0]];
+        stack_tags(&mut t, 2.0);
+        assert_eq!((t[0][3], t[1][3]), (100.0, 104.0));
     }
 }

@@ -3142,7 +3142,24 @@ impl Chart {
         // The drawing under the pointer, for what shows only on hover.
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
         let mut drawing_tags = Vec::new();
-        for mut placed in self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true))).filter_map(|(d, draft)| self.place(d, draft)) {
+        // Trading lines' tags that would cover each other: stacked, each joined to its line by a bend.
+        // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds).
+        let shapes = || self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true)));
+        let mut tags: Vec<[f32; 6]> = Vec::new();
+        for (k, (d, draft)) in shapes().enumerate() {
+            if d.kind == DrawingKind::Horizontal && d.style.compact {
+                if let Some(p) = self.place(d, draft) {
+                    if let (Some((h, x, _)), Some(&(_, y))) = (drawings::tag_box(&p, t), p.points.first()) {
+                        tags.push([k as f32, p.plot.y, x.round(), y, h, p.plot.bottom()]);
+                    }
+                }
+            }
+        }
+        drawings::stack_tags(&mut tags, 2.0);
+        for (k, (d, draft)) in shapes().enumerate() {
+            let Some(mut placed) = self.place(d, draft) else { continue };
+            // Only a trading line has a tag to look for: every other drawing skips the search.
+            placed.tag_y = (d.style.compact && !tags.is_empty()).then(|| tags.iter().find(|x| x[0] == k as f32)).flatten().map(|x| x[3]).filter(|&y| placed.points.first().is_some_and(|p| (p.1 - y).abs() >= 0.5));
             placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
@@ -3800,7 +3817,7 @@ impl Chart {
             _ => None,
         };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile, billions: index == 0 && self.billions })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile, billions: index == 0 && self.billions, tag_y: None })
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
