@@ -18,10 +18,14 @@ export function startTradeCounts(): void {
   let accountsSent = '';
   createRoot(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
+    // Sent 10 s after the first change, not after 10 s without one: an open position changes the
+    // account every few seconds, and a quiet spell never came while one was open.
     createEffect(() => {
       void [trade.accounts(), trade.states()];
-      clearTimeout(pending);
-      pending = setTimeout(() => void push(), 10_000);
+      pending ??= setTimeout(() => {
+        pending = undefined;
+        void push();
+      }, 10_000);
     });
   });
 
