@@ -220,6 +220,9 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
         <thead>
           <tr>
             <th>{tl('Position')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Value')}</th>
+            <th class="num">{tl('Margin')}</th>
             <th class="num">{tl('PnL')}</th>
             <th class="num">{tl('Entry')} · {tl('Mark')}</th>
             <th class="num">{tl('Liquidation')}</th>
@@ -298,10 +301,16 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
           <ExchangeLogo exchange={EXCHANGES[a().venue] ?? exchangeOfVenue(a().venue)} size={12} />
           <span>{a().label}</span>
         </span>
-        <span class="om-sub num">
-          {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin} · {usd(p().value)} · {usd(p().margin)} {p().cross ? tl('cross') : tl('iso')}
-        </span>
       </Coin>
+      {/* Size, value and margin each a column of their own: read at a glance, not in small print under the coin. */}
+      <td class="num">
+        {coins(Math.abs(p().size), dec(a(), p().coin))} <span class="dim">{p().coin}</span>
+      </td>
+      <td class="num">{usd(p().value)}</td>
+      <td class="num">
+        {usd(p().margin)}
+        <span class="om-sub">{p().cross ? tl('Cross') : tl('Isolated')}</span>
+      </td>
       <td class="num om-pnl" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
         <b>{usd(p().pnl, true)}</b>
         <span class="om-sub">{pct(p().roe)}</span>
