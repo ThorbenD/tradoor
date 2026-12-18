@@ -1010,7 +1010,7 @@ table.venues tr.off td { color: var(--dim); }
 .live-grip { position: absolute; z-index: 6; transform: translate(-50%, -50%); pointer-events: none; }
 .live-grip .grip { width: 12px; height: 12px; border-radius: 50%; background: currentColor; display: grid; place-items: center; }
 .live-grip .grip::before { content: ''; width: 6px; height: 1px; background: var(--surface); box-shadow: 0 -2.5px 0 var(--surface), 0 2.5px 0 var(--surface); }
-.live-x { position: absolute; z-index: 6; height: 18px; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; cursor: pointer; }
+.live-x { position: absolute; z-index: 6; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 18px; padding: 0; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); cursor: pointer; }
 .live-x:hover { background: var(--surface-3); }
 /* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */
 .live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; background: color-mix(in srgb, currentColor 14%, transparent); pointer-events: none; }
