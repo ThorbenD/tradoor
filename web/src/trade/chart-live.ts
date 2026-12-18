@@ -408,7 +408,7 @@ function shapesOf(
 
   // Orders of one kind at one price (a ladder's stops, say) are one line: their total, how many, and a
   // drag moves them all. Drawn one by one they lie on each other and only the last one's size shows.
-  const lines = new Map<string, { at: number; name: string; tone: string; exit: boolean; tp: boolean; size: number; oids: string[] }>();
+  const lines = new Map<string, { at: number; name: string; tone: string; exit: boolean; tp: boolean; size: number; oids: string[]; sizes: number[]; buy: boolean }>();
   for (const o of s.orders.filter((x) => x.coin === coin)) {
     const shown = o.trigger ?? o.price;
     const held = moving.get(String(o.oid));
@@ -421,13 +421,30 @@ function shapesOf(
     const tone = exit && o.reduceOnly ? (tp ? c.bull : c.bear) : o.buy ? c.bull : c.bear;
     const key = `${name}|${o.buy}|${at}`;
     const line = lines.get(key);
-    if (line) line.size += o.size, line.oids.push(String(o.oid));
-    else lines.set(key, { at, name, tone, exit, tp, size: o.size, oids: [String(o.oid)] });
+    if (line) line.size += o.size, line.oids.push(String(o.oid)), line.sizes.push(o.size);
+    else lines.set(key, { at, name, tone, exit, tp, size: o.size, oids: [String(o.oid)], sizes: [o.size], buy: o.buy });
   }
+  // A ladder's stops (the Scale tab's): each sized to a resting order of the other side, which it protects
+  // once that fills. Told as theirs, "SL · 5 buys", not as a stop larger than the position.
+  const entries = s.orders.filter((x) => x.coin === coin && !isExit(x) && x.trigger === null);
+  const theirs = (l: { name: string; sizes: number[]; buy: boolean }): number => {
+    if (l.name !== 'SL' && l.name !== 'TP') return 0;
+    const left = entries.filter((e) => e.buy !== l.buy).map((e) => e.size);
+    let n = 0;
+    for (const z of l.sizes) {
+      const i = left.findIndex((e) => Math.abs(e - z) <= z * 1e-6);
+      if (i < 0) return 0;
+      left.splice(i, 1);
+      n++;
+    }
+    return n;
+  };
   for (const l of lines.values()) {
     // A take profit or stop for part of the position says which part.
     const part = l.exit && p && l.size > 0 && l.size < Math.abs(p.size) * 0.999 ? ` ${Math.round((l.size / Math.abs(p.size)) * 100)}%` : '';
-    const shape = level(l.at, `${l.name}${part} ${amt(l.size)}${l.oids.length > 1 ? ` ×${l.oids.length}` : ''}${c.who}`, l.tone, 'dashed');
+    const of_ = theirs(l);
+    const side = l.buy ? 'sell' : 'buy';
+    const shape = of_ ? level(l.at, `${l.name} · ${of_} ${side}${of_ > 1 ? 's' : ''} ${amt(l.size)}${c.who}`, l.tone, 'dashed') : level(l.at, `${l.name}${part} ${amt(l.size)}${l.oids.length > 1 ? ` ×${l.oids.length}` : ''}${c.who}`, l.tone, 'dashed');
     // A closing order knows its position: dragged, it says what the position makes or loses where it is.
     const of: Record<string, string | number> = l.exit && p ? { exit: l.tp ? 'tp' : 'sl', entry: p.entry, size: p.size, margin: p.margin, long: p.size > 0 ? 1 : 0 } : {};
     // A TP or SL: a lighter tag like the position's, at the same end, its line from the tag's point.
