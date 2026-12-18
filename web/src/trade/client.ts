@@ -370,13 +370,23 @@ export function setProtectPrefs(p: Partial<ProtectPrefs>): void {
 }
 
 /**
- * A position's liquidation price: the exchange's or, where it gives none, worked out from the
- * leverage — the margin gone but the maintenance part, half the initial margin at the coin's
- * most leverage. Null where neither can say.
+ * A position's liquidation price: the exchange's or, where it gives none, worked out. Isolated, from the
+ * leverage: the margin gone but the maintenance part, half the initial margin at the coin's most leverage.
+ * Cross, from the whole account: where this coin's move takes the account's value down to the maintenance
+ * its cross positions need, the others held where they are; none where that is at or past zero (a long
+ * the account covers all the way down). Null where neither can say.
  */
 export function liqOf(a: AccountRef, p: Position): number | null {
   if (p.liquidation) return p.liquidation;
-  const most = markets()[placeOf(a)]?.get(p.coin)?.maxLeverage ?? 0;
-  if (!(p.leverage > 0 && most > 0)) return null;
-  return p.entry * (p.size > 0 ? 1 - 1 / p.leverage + 0.5 / most : 1 + 1 / p.leverage - 0.5 / most);
+  const most = (coin: string) => markets()[placeOf(a)]?.get(coin)?.maxLeverage ?? 0;
+  if (p.cross) {
+    const st = trade.states()[a.id];
+    if (!st || !(st.value > 0) || !p.size) return null;
+    const keep = st.positions.filter((x) => x.cross && x.size !== 0).reduce((n, x) => n + (most(x.coin) > 0 ? Math.abs(x.value) * 0.5 / most(x.coin) : 0), 0);
+    const now = p.entry + p.pnl / p.size;
+    const at = now - (st.value - keep) / p.size;
+    return at > 0 && Number.isFinite(at) ? at : null;
+  }
+  if (!(p.leverage > 0 && most(p.coin) > 0)) return null;
+  return p.entry * (p.size > 0 ? 1 - 1 / p.leverage + 0.5 / most(p.coin) : 1 + 1 / p.leverage - 0.5 / most(p.coin));
 }

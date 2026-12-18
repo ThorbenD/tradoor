@@ -356,8 +356,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
           {price(mark(a(), p().coin))}
         </span>
       </td>
-      <td class="num om-liq" data-tip={p().liquidation ? 'Liquidation, as the exchange gives it' : 'Liquidation, estimated from the leverage'}>
-        {p().liquidation ? '' : '≈ '}
+      <td class="num om-liq" data-tip={p().liquidation ? 'Liquidation, as the exchange gives it' : !p().cross ? 'Liquidation, estimated from the leverage' : liqOf(a(), p()) ? 'Liquidation, estimated from the whole account: cross margin' : 'None: on cross margin the whole account holds it, and it covers this one all the way'}>
+        {p().liquidation || !liqOf(a(), p()) ? '' : '≈ '}
         {price(liqOf(a(), p()))}
         <Show when={liqOf(a(), p())}>
           {(liq) => {
