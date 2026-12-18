@@ -719,11 +719,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const cur = legend()?.cursor;
     return cur && cur.price > 0 && Math.abs(cur.y - y) < 1 ? Promise.resolve(cur.price) : call('priceAt', { id: sid, y });
   };
-  /** An order's or a preview's line under the pointer: it moves when held, so the pointer is a hand. */
+  /** An order's, a position's or a preview's line under the pointer: it moves when held (a position's draws out
+   *  a TP or an SL), so the pointer is a hand. */
   const overLiveLine = () => {
     const l = liveShape(legend()?.live?.id ?? 0)?.style.live;
     // The Scale tab's preview follows the pointer: over it is still a click for the ladder.
-    return l === 'order' || (l === 'draft' && !pricePick()?.sticky);
+    return l === 'order' || l === 'entry' || (l === 'draft' && !pricePick()?.sticky);
   };
   const overFill = () => hoverFill() !== null;
   /** A fill's mark under the pointer (several, merged on one bar): what it was, said beside it; a click shows it in Trades. */
