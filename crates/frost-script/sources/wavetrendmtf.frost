@@ -108,16 +108,16 @@ input rowB = false "Own row 2"
 input tfB = "2h" from "1m", "3m", "30m", "2h", "6h", "12h", "3d" "Own row 2 timeframe"
 
 tab("Spot/Perp")
-section("Strip")
-input showStrip = false "Strip: who buys harder" hint "Our rule: Binance spot against Binance perpetual, by the share bought at market. No alerts while on."
-input stripFrom = 3 min 0 max 50 "From (percentage points)"
-input stripFull = 10 min 1 max 100 "Full strength at (points)"
-input stripWidth = 5 min 1 max 12 "Strip width"
+section("Highlighted line")
+input showStrip = false "Who buys harder (line)" hint "Binance spot's share of volume bought at market minus the perpetual's, in percentage points. Spot leads above zero, perpetuals below. No alerts while on."
+input stripFrom = 3 min 0 max 50 "Highlight from (percentage points)" hint "Smaller differences are shown in gray."
+input stripFull = 10 min 1 max 100 "Full colour at (percentage points)"
+input stripWidth = 2 min 1 max 12 "Highlighted line width"
 input colSpot = #26a69a "Spot"
 input colPerp = #ab47bc "Perpetual"
-section("Line")
-input showSpread = false "Line: spot less perpetual" hint "No alerts while on."
-input spreadWidth = 1 min 1 max 6 "Line width"
+section("Plain line")
+input showSpread = false "Spot − perpetual buy share" hint "The same difference without threshold colouring. This style takes precedence when both options are on. No alerts while on."
+input spreadWidth = 1 min 1 max 6 "Plain line width"
 
 tab("Colours")
 section("Colours")
@@ -826,17 +826,19 @@ if showPanel and islast {
 }
 
 // ---------- spot against perpetual ----------
-// Our definition: the share of each market's volume taken by market buyers (the
-// exchange's own figures), spot less perpetual, in percentage points. Read only
-// when switched on: a script reading another market cannot be alerted on.
+// The share of each market's volume taken by market buyers, spot less
+// perpetual, in percentage points. A script reading another market cannot
+// be alerted on, so read the other markets only if a line is enabled.
 fn buyShare(market) {
   v = volume(market)
   return (v + delta(market)) / 2 / v * 100
 }
 spread = buyShare(showStrip or showSpread ? "binance-spot" : "") - buyShare(showStrip or showSpread ? "binance-perp" : "")
+spreadColor = spread > 0 ? colSpot : spread < 0 ? colPerp : #8a8a8a
 strength = min(1, abs(spread) / stripFull)
-plot(showSpread ? spread : na, "Spot - Perp", spread >= 0 ? colSpot : colPerp, spreadWidth)
-plot(showStrip and abs(spread) >= stripFrom ? 110 : na, "Strip", alpha(spread > 0 ? colSpot : colPerp, strength), stripWidth, dots, legend = false)
+stripColor = abs(spread) >= stripFrom and spread != 0 ? alpha(spreadColor, strength) : #8a8a8a
+plot(showSpread ? spread : na, "Spot - Perp", spreadColor, spreadWidth)
+plot(showStrip and not showSpread ? spread : na, "Strip", stripColor, stripWidth, legend = false)
 
 alert(dot > 0 and showLong, "Long dot")
 alert(dot < 0 and showShort, "Short dot")
