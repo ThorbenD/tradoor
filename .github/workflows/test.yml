@@ -1,0 +1,69 @@
+name: Rust and web checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WASM_BINDGEN: "0.2.128"
+  BINARYEN: version_132
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: "2.9.8"
+
+      - name: Install wasm-bindgen and wasm-opt
+        run: |
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN}/wasm-bindgen-${WASM_BINDGEN}-x86_64-unknown-linux-musl.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 "wasm-bindgen-${WASM_BINDGEN}-x86_64-unknown-linux-musl/wasm-bindgen"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN}/binaryen-${BINARYEN}-x86_64-linux.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin --strip-components=2 "binaryen-${BINARYEN}/bin/wasm-opt"
+
+      - name: Rust tests
+        run: cargo test --workspace --exclude tradoor-wasm --locked
+
+      # Lighter's signer for the order system is Lighter's own Go library, built to WebAssembly.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: signers/lighter/go.mod
+          cache-dependency-path: signers/lighter/go.sum
+
+      - name: Chart engine (WASM)
+        run: ./scripts/build-wasm.sh
+
+      - name: Web dependencies
+        working-directory: web
+        run: deno install
+
+      - name: Web type check
+        working-directory: web
+        run: deno task check
+
+      - name: Web tests
+        working-directory: web
+        run: deno task test
+
+      - name: Web build
+        working-directory: web
+        run: deno task build
+
+      - name: Bundle size budget
+        working-directory: web
+        run: deno task size
