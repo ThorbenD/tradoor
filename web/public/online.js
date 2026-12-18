@@ -274,7 +274,7 @@
     // Switched again before this answers: only the last asked is shown.
     const asked = ++scriptsAsked;
     const list = $('fx-list');
-    const q = `?public=${kind === 'public'}&removed=${showing === 'removed'}`;
+    const q = `?public=${kind === 'public'}${showing === 'flagged' ? '&flagged=true' : `&removed=${showing === 'removed'}`}`;
     let res;
     try {
       res = await admin(`/api/admin/scripts${q}`);
@@ -288,7 +288,7 @@
     }
     const { scripts: rows } = await res.json();
     if (asked !== scriptsAsked) return;
-    const which = `${showing === 'removed' ? 'removed ' : ''}${kind} scripts`;
+    const which = `${showing === 'all' ? '' : `${showing} `}${kind} scripts`;
     // The server gives the newest 300 at most.
     set('fx-summary', rows.length ? `${n(rows.length)} ${which}${rows.length >= 300 ? ', the newest 300' : ''}` : `No ${which}`);
     if (!rows.length) {
@@ -367,6 +367,16 @@
     acts.append(del);
     head.append(acts);
     box.append(head);
+    if (s.flags?.length) {
+      const flags = el('div', 'flags');
+      for (const f of s.flags) {
+        const tag = el('span', 'flag');
+        tag.title = f.text;
+        tag.append(el('b', '', f.kind), el('span', '', f.text));
+        flags.append(tag);
+      }
+      box.append(flags);
+    }
     if (s.about) box.append(el('p', 'about', s.about));
     return box;
   }

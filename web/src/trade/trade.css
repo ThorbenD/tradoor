@@ -557,18 +557,18 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 /* The basket: each leg as it would go, and the baskets open. */
 .om-bk-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px 12px; padding: 8px 9px; border: 1px solid var(--border); font-size: .6875rem; }
 .om-bk-sum > span { text-align: right; white-space: nowrap; color: var(--text); text-box: trim-both cap alphabetic; }
-.om-bk-sum > .l { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.om-bk-sum > .l { text-align: left; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
 .om-bk-sum > .h { font-size: .5625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .om-bk-sum > .bull { color: var(--bull); }
 .om-bk-sum > .bear { color: var(--bear); }
-.om-bk-sum > .om-bk-say { grid-column: 1 / -1; text-align: left; white-space: normal; color: var(--muted); text-box: none; line-height: 1.35; margin-top: -2px; }
+.om-bk-sum > .om-bk-say { grid-column: 1 / -1; text-align: left; white-space: normal; color: var(--muted); text-box: none; line-height: 1.35; }
 .om-bk-sum > .om-bk-say.bad { color: var(--warn, #e0a030); }
 .om-bk-open { display: flex; flex-direction: column; border: 1px solid var(--border); }
 .om-bk-cap { display: flex; align-items: center; height: 22px; padding: 0 8px; background: var(--surface-2); font-size: .5625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .om-bk-cap > span { text-box: trim-both cap alphabetic; }
 .om-bk-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 6px 8px; border-top: 1px solid var(--border); font-size: .6875rem; }
 .om-bk-name { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.om-bk-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-bk-name > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-bk-name > .dim { font-size: .625rem; }
 .om-bk-row > .num { text-box: trim-both cap alphabetic; }
 .om-bk-row b.bull { color: var(--bull); }

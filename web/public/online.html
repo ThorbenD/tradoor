@@ -67,6 +67,11 @@
   .list .pub { color: #8fd3ff; font-size: 11px; }
   .list .about { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; white-space: pre-line; max-width: 80ch; }
   .list .gone { color: var(--bear); font-size: 11px; }
+  .list .flags { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; }
+  .list .flag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); border-radius: 3px; background: color-mix(in oklab, var(--warn) 8%, transparent); font-size: 11px; line-height: 1; }
+  .list .flag b, .list .flag span { text-box: trim-both cap alphabetic; }
+  .list .flag b { color: var(--warn); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+  .list .flag span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list .acts { display: flex; gap: 6px; margin-left: auto; }
   .list .acts button { padding: 3px 9px; font-size: 11px; }
   .list .acts .danger { color: var(--bear); }
@@ -300,10 +305,12 @@
       <div class="bar">
         <button type="button" data-show="all" class="on">All</button>
         <button type="button" data-show="removed">Removed</button>
+        <button type="button" data-show="flagged" title="A link, a wallet, a handle or a scammer's phrase in what it shows, or many other markets read">Flagged</button>
         <input id="fx-find" type="search" placeholder="Find by name or author" spellcheck="false" autocomplete="off" aria-label="Find a script">
         <button type="button" id="fx-refresh">Refresh</button>
       </div>
       <div id="fx-list" class="list"></div>
+      <p class="note">Flagged: a link, a wallet, a @handle or a scammer's phrase in its name, description, texts or comments, or more than 12 other markets read from each reader's browser. A flag asks for a read, not a removal.</p>
       <p class="note">Remove hides a script and runs it for no one: it is kept, its author sees why, and Restore brings it back. Delete is for good.</p>
     </div>
     </div>
