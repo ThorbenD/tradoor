@@ -575,3 +575,13 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-bk-row b.bear { color: var(--bear); }
 .om-bk-row .tb { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1px solid var(--border); }
 .om-bk-row .tb > span { text-box: trim-both cap alphabetic; }
+/* The Trades tab's two views, and the share icon by a closed PnL. */
+.om-fillview { display: inline-flex; margin: 6px 8px 4px; border: 1px solid var(--border); }
+.om-fillview button { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; font-size: .6875rem; color: var(--muted); }
+.om-fillview button + button { border-left: 1px solid var(--border); }
+.om-fillview button.on { background: var(--surface-2); color: var(--text); }
+.om-fillview button > span { text-box: trim-both cap alphabetic; }
+.om-pnlcell { white-space: nowrap; }
+.om-pnlcell > b, .om-pnlcell > span { display: inline-block; vertical-align: middle; }
+.om-share { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 18px; margin-left: 6px; vertical-align: middle; color: var(--muted); border: 1px solid transparent; }
+.om-share:hover { color: var(--primary); border-color: var(--border); }

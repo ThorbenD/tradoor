@@ -6,7 +6,7 @@
  * with a click; and the kill switch cancels every order and closes every
  * position of every account that trades.
  */
-import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
@@ -24,6 +24,8 @@ import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
+import { moveOf, roundTrips, type Trip } from '../trade/round-trips';
+import type { Shot } from '../trade/PnlCard';
 
 /** A coin shown on the chart last used, as the account's own exchange lists it: its lines are on that one. */
 async function showCoin(a: AccountRef, coin: string): Promise<void> {
@@ -85,6 +87,25 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   const positions = createMemo(() => rows(posLists()).filter((r) => r.item.size !== 0), undefined, { equals: same });
   const orders = createMemo(() => rows(orderLists()).sort((x, y) => y.item.time - x.item.time), undefined, { equals: same });
   const fills = createMemo(() => rows(fillLists()).sort((x, y) => y.item.time - x.item.time).slice(0, 500), undefined, { equals: same });
+  // The Trades tab: a row a trade closed (its fills together), or every fill as the exchange gives it.
+  const viewKey = `fillView:${props.panel.id}`;
+  const [fillView, setFillViewSignal] = createSignal<'trades' | 'fills'>(readJson(viewKey) === 'fills' ? 'fills' : 'trades');
+  const setFillView = (v: 'trades' | 'fills') => (setFillViewSignal(v), writePref(viewKey, JSON.stringify(v)));
+  // Worked again only when the fills or a position's size change, not on every price.
+  const sizes = createMemo(() => shown().map((a) => (trade.states()[a.id]?.positions ?? []).map((p) => `${p.coin}:${p.size}`).join()).join('|'));
+  const trips = createMemo(() => {
+    const each = fillLists();
+    sizes();
+    return untrack(() =>
+      shown()
+        .flatMap((a, i) => {
+          const held = (coin: string) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.coin === coin).reduce((s, p) => s + p.size, 0);
+          return roundTrips(each[i] ?? [], held).map((t) => ({ a, t }));
+        })
+        .sort((x, y) => y.t.closed - x.t.closed)
+        .slice(0, 500),
+    );
+  });
   // A fill's mark clicked on a chart: its trades, here, lit up a moment and brought into view.
   setPositionsPanels((n) => n + 1);
   onCleanup(() => setPositionsPanels((n) => n - 1));
@@ -95,6 +116,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
       if (!f) return;
       if (chosen() && chosen() !== f.account) pick(f.account);
       pickTab('fills');
+      setFillViewSignal('fills');
       setLit(new Set(f.tids.map((t) => `${f.account}|${t}`)));
       clearTimeout(unlight);
       unlight = setTimeout(() => setLit(new Set<string>()), 4_000);
@@ -175,7 +197,17 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
               <History accounts={shown()} many={many()} />
             </Show>
             <Show when={tab() === 'fills'}>
-              <Fills list={fills()} many={many()} lit={lit()} />
+              <div class="om-fillview" role="tablist">
+                <button role="tab" aria-selected={fillView() === 'trades'} classList={{ on: fillView() === 'trades' }} data-tip="A row a trade: from the position opening to its closing, however many fills it took" onClick={() => setFillView('trades')}>
+                  <span>{tl('Closed trades')}</span>
+                </button>
+                <button role="tab" aria-selected={fillView() === 'fills'} classList={{ on: fillView() === 'fills' }} data-tip="Every fill, as the exchange gives it" onClick={() => setFillView('fills')}>
+                  <span>{tl('Every fill')}</span>
+                </button>
+              </div>
+              <Show when={fillView() === 'trades'} fallback={<Fills list={fills()} many={many()} lit={lit()} />}>
+                <Trips list={trips()} many={many()} />
+              </Show>
             </Show>
             <Show when={tab() === 'activity'}>
               <Activity accounts={shown()} many={many()} />
@@ -372,7 +404,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         </button>
         <Show when={card()}>
           <Portal>
-            <PnlCard account={a()} position={p()} mark={mark(a(), p().coin)} onClose={() => setCard(false)} />
+            <PnlCard shot={{ coin: p().coin, long: p().size > 0, leverage: p().leverage || null, pct: p().roe, pnl: p().pnl, entry: p().entry, last: mark(a(), p().coin), closed: false, venue: a().venue }} onClose={() => setCard(false)} />
           </Portal>
         </Show>
         <Show when={trading()}>
@@ -555,6 +587,101 @@ async function showFill(a: AccountRef, f: Fill): Promise<void> {
   setFillOnChart({ chart: chart.id, market: m, time: f.time, tid: String(f.tid) });
 }
 
+/** A position's leverage as the account last said it: none once a trade is closed and its coin not followed. */
+const levOf = (a: AccountRef, coin: string): number | null => trade.states()[a.id]?.assetData[coin]?.leverage || trade.states()[a.id]?.positions.find((p) => p.coin === coin)?.leverage || null;
+
+/** A trade closed, as the share card shows it: its return on the margin where the leverage is known, else its price's move. */
+function tripShot(a: AccountRef, t: { coin: string; long: boolean; entry: number; exit: number; pnl: number; closed: number }): Shot {
+  const lev = levOf(a, t.coin);
+  return { coin: t.coin, long: t.long, leverage: lev, pct: moveOf(t) * (lev ?? 1), pnl: t.pnl, entry: t.entry, last: t.exit, closed: true, venue: a.venue, at: t.closed };
+}
+
+/** A fill's closed PnL, shared: the trade it closed, its entry worked from what it made. */
+function fillShot(a: AccountRef, f: Fill): Shot {
+  const long = !f.buy;
+  const entry = f.size > 0 ? (long ? f.price - f.pnl / f.size : f.price + f.pnl / f.size) : f.price;
+  return tripShot(a, { coin: f.coin, long, entry, exit: f.price, pnl: f.pnl, closed: f.time });
+}
+
+/** The share icon by a closed PnL, and the card it opens. */
+function ShareTrade(props: { shot: () => Shot }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <button class="om-share" aria-label={tl('Share')} data-tip="A picture of the trade, to share" onClick={() => setOpen(true)}>
+        {/* Drawn here, not in the icon set: that set loads with the page, this only with trading. */}
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 13v7h14v-7" />
+        </svg>
+      </button>
+      <Show when={open()}>
+        <Portal>
+          <PnlCard shot={props.shot()} onClose={() => setOpen(false)} />
+        </Portal>
+      </Show>
+    </>
+  );
+}
+
+/** How long a trade was held: 40 s, 12 min, 3 h 5 min, 2 d 4 h. */
+const heldFor = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`;
+};
+
+function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
+  return (
+    <Show when={props.list.length} fallback={<p class="empty">{tl('No trades closed yet.')}</p>}>
+      <table class="om-fills om-trips">
+        <thead>
+          <tr>
+            <th class="num">{tl('Closed')}</th>
+            <Show when={props.many}>
+              <th>{tl('Account')}</th>
+            </Show>
+            <th>{tl('Trade')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Entry')}</th>
+            <th class="num">{tl('Exit')}</th>
+            <th class="num">{tl('Held')}</th>
+            <th class="num">{tl('Fees')}</th>
+            <th class="num">{tl('PnL')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.list}>
+            {(r) => (
+              <tr class="om-fillrow" data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.t.fills[r.t.fills.length - 1]!)}>
+                <td class="num dim">{formatDateTime(r.t.closed)}</td>
+                <Who a={r.a} many={props.many} />
+                <Coin a={r.a} coin={r.t.coin} long={r.t.long}>
+                  <span class="om-side-pill">{tl(r.t.long ? 'Long' : 'Short')}</span>
+                </Coin>
+                <td class="num">
+                  {coins(r.t.size, dec(r.a, r.t.coin))} <span class="dim">{r.t.coin}</span>
+                </td>
+                <td class="num">{price(r.t.entry)}</td>
+                <td class="num">{price(r.t.exit)}</td>
+                <td class="num dim">{heldFor(r.t.closed - r.t.opened)}</td>
+                <td class="num dim">{usd(r.t.fee)}</td>
+                <td class="num om-pnlcell">
+                  <b classList={{ bull: r.t.pnl > 0, bear: r.t.pnl < 0 }}>{usd(r.t.pnl, true)}</b>
+                  <ShareTrade shot={() => tripShot(r.a, r.t)} />
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </Show>
+  );
+}
+
 function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string> }) {
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No trades yet.')}</p>}>
@@ -588,8 +715,11 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; li
                 <td class="num">{coins(r.item.size, dec(r.a, r.item.coin))}</td>
                 <td class="num">{usd(r.item.size * r.item.price)}</td>
                 <td class="num dim">{usd(r.item.fee)}</td>
-                <td class="num" classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>
-                  {r.item.pnl ? usd(r.item.pnl, true) : '—'}
+                <td class="num om-pnlcell">
+                  <span classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>{r.item.pnl ? usd(r.item.pnl, true) : '—'}</span>
+                  <Show when={r.item.pnl}>
+                    <ShareTrade shot={() => fillShot(r.a, r.item)} />
+                  </Show>
                 </td>
               </tr>
             )}
