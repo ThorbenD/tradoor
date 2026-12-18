@@ -16,6 +16,8 @@ export function startTradeCounts(): void {
   started = true;
   const sent = new Set<string>();
   let accountsSent = '';
+  // After a failed send (server down, or one without the count), a minute before the next try.
+  let restUntil = 0;
   createRoot(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     // Sent 10 s after the first change, not after 10 s without one: an open position changes the
@@ -30,6 +32,7 @@ export function startTradeCounts(): void {
   });
 
   async function push(): Promise<void> {
+    if (Date.now() < restUntil) return;
     const list = trade.accounts();
     const accounts = list.map((a) => ({ venue: a.venue, network: a.network, account: accountKey(a) })).slice(0, 50);
     const fills = list.flatMap((a) => fillRows(a, trade.states()[a.id]?.fills ?? [])).filter((f) => !sent.has(`${f.venue}:${f.network}:${f.account}:${f.tid}`));
@@ -43,7 +46,8 @@ export function startTradeCounts(): void {
       }
       accountsSent = shown;
     } catch {
-      // Not now (offline, not the order system's account): the next change tries again.
+      // Not now (offline, not the order system's account): a change after a minute tries again.
+      restUntil = Date.now() + 60_000;
     }
   }
 }
