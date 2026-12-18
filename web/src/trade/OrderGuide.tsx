@@ -267,23 +267,19 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
     const last = hits.at(-1)!.t;
     return (
       <>
+        {/* The ladder: a branch a rung, each with its nest where the price will reach it; an egg lands as it fills,
+            and the rung never reached keeps its nest empty. */}
         <For each={levels}>
-          {(v, i) => (
-            <g ref={at(show(0.04 + i() * 0.04))}>
-              <Hline y={v.y} x0={60} x1={292} cls="og-order bull" />
-              <T x={54} y={v.y + 3} end cls="og-t num">{`${v.px} $${v.usd}`}</T>
-            </g>
-          )}
-        </For>
-        <For each={hits}>
-          {(h) => (
-            <>
-              <Hline y={h.y} x0={60} x1={292} cls="og-filled" ref={at(show(h.t))} />
-              <g ref={at(show(0.06))}>
-                <Nest at={at} x={h.x} y={h.y} t={h.t} />
+          {(v, i) => {
+            const h = hits.find((h) => h.px === v.px);
+            return (
+              <g ref={at(show(0.04 + i() * 0.04))}>
+                <Branch x0={60} x1={292} y={v.y} />
+                <T x={54} y={v.y + 3} end cls="og-t num">{`${v.px} $${v.usd}`}</T>
+                <Nest at={at} x={h?.x ?? 262} y={v.y} t={h?.t} />
               </g>
-            </>
-          )}
+            );
+          }}
         </For>
         <l.Draw at={at} />
         <g ref={at(show(hits[0]!.t))}>

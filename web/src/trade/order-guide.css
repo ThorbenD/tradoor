@@ -33,7 +33,6 @@
 .og-order.bull { stroke: var(--bull); }
 .og-order.bear { stroke: var(--bear); }
 .og-order.dim { stroke: var(--dim); }
-.og-filled { stroke: var(--bull); stroke-width: 2; }
 .og-ring { fill: none; stroke-width: 2; }
 .og-ring.bull { stroke: var(--bull); }
 .og-ring.bear { stroke: var(--bear); }
