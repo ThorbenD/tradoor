@@ -375,6 +375,14 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       const c = conn(m.account);
       return { error: null, data: c ? await c.history() : [] };
     }
+    case 'funding': {
+      const c = conn(m.account);
+      try {
+        return { error: null, data: c ? await c.fundingHistory(m.since) : [] };
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e), data: [] };
+      }
+    }
     case 'algo':
       return { error: runner.start(m.spec, m.guards) };
     case 'algoStop':

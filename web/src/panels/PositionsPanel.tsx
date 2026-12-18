@@ -11,11 +11,12 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { cancel, closePrefs, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
+import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
+import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, VENUE_INFO, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
@@ -53,13 +54,14 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
   );
 }
 
-type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'algos' | 'activity';
+type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity';
 const PnlCard = lazy(() => import('../trade/PnlCard').then((m) => ({ default: m.PnlCard })));
 const TABS: { id: Tab; label: string }[] = [
   { id: 'positions', label: 'Positions' },
   { id: 'orders', label: 'Orders' },
   { id: 'history', label: 'Order history' },
   { id: 'fills', label: 'Trades' },
+  { id: 'funding', label: 'Funding' },
   { id: 'algos', label: 'Algos' },
   { id: 'activity', label: 'Activity' },
 ];
@@ -110,6 +112,16 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
         .slice(0, 500),
     );
   });
+  // Funding, read from each exchange while the Trades or Funding tab is open: its own rows, and each closed
+  // trade's share of it. The last 30 days (Bitget keeps no longer a window).
+  const [funding, { refetch: refetchFunding }] = createResource(
+    () => (tab() === 'fills' || tab() === 'funding' ? shown().map((a) => a.id).join() || ' ' : null),
+    async () => {
+      const since = Date.now() - FUNDING_DAYS * 86_400_000;
+      const all = await Promise.all(shown().map(async (a) => (await fundingHistory(a.id, since)).map((f) => ({ a, f }))));
+      return all.flat().sort((x, y) => y.f.time - x.f.time);
+    },
+  );
   // A fill's mark clicked on a chart: its trades, here, lit up a moment and brought into view.
   setPositionsPanels((n) => n + 1);
   onCleanup(() => setPositionsPanels((n) => n - 1));
@@ -210,8 +222,11 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
                 </button>
               </div>
               <Show when={fillView() === 'trades'} fallback={<Fills list={fills()} many={many()} lit={lit()} />}>
-                <Trips list={trips()} many={many()} />
+                <Trips list={trips()} many={many()} funding={funding() ?? []} />
               </Show>
+            </Show>
+            <Show when={tab() === 'funding'}>
+              <FundingList list={funding() ?? []} loading={funding.loading} many={many()} refetch={() => void refetchFunding()} />
             </Show>
             <Show when={tab() === 'activity'}>
               <Activity accounts={shown()} many={many()} />
@@ -261,6 +276,7 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
             <th class="num">{tl('Entry price')}</th>
             <th class="num">{tl('Mark price')}</th>
             <th class="num">{tl('PnL (ROE %)')}</th>
+            <th class="num" data-tip={tl('What the position has made or lost so far: its partial closes, less every fee since it opened, with its funding')}>{tl('Realized PnL')}</th>
             <th class="num">{tl('Liq. price')}</th>
             <th class="num">{tl('Margin')}</th>
             <th class="num" data-tip={tl('Funding since the position opened: + taken, − paid')}>{tl('Funding')}</th>
@@ -330,6 +346,15 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: VENUE_INFO[a().venue].fee.taker });
   /** The mark on the side the position gains (true) or loses (false); null at the entry or unknown. */
   /** The book's middle; with no book followed, the mark the exchange valued the position at (from its PnL). */
+  // Worked again only when the fills or the position change, not on every price.
+  const real = createMemo(() => realizedOf(trade.states()[a().id]?.fills ?? [], p().coin, p().size, p().funding), undefined, {
+    equals: (x, y) => x.total === y.total && x.whole === y.whole,
+  });
+  const realTip = () => {
+    const r = real();
+    const sum = `${tl('closes')} ${usd(r.closes, true)} · ${tl('fees')} ${usd(-r.fees, true)} · ${tl('funding')} ${usd(r.funding, true)}`;
+    return r.whole ? sum : `${sum} · ${tl('older fills than the exchange gives are not counted')}`;
+  };
   const markNow = () => mark(a(), p().coin) ?? (p().size ? markOf(p()) : null);
   const gaining = () => {
     const m = markNow();
@@ -386,6 +411,9 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         <span>
           <b>{usd(p().pnl, true)}</b> ({pct(p().roe)})
         </span>
+      </td>
+      <td class="num" data-l={tl('Realized PnL')} classList={{ bull: real().total >= 0.005, bear: real().total <= -0.005 }} data-tip={realTip()}>
+        {usd(Math.abs(real().total) < 0.005 ? 0 : real().total, true)}
       </td>
       <Liq a={a()} p={p()} />
       <td class="num" data-l={tl('Margin')}>
@@ -658,7 +686,74 @@ const heldFor = (ms: number): string => {
   return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`;
 };
 
-function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
+const FUNDING_DAYS = 30;
+const FUNDING_ROWS = 500;
+type FundingRow = { a: AccountRef; f: FundingPay };
+
+/** Funding paid and taken, a row a payment, newest first, with the total over the rows. */
+function FundingList(props: { list: FundingRow[]; loading: boolean; many: boolean; refetch: () => void }) {
+  const total = () => props.list.reduce((s, r) => s + r.f.amount, 0);
+  // An account holding many coins pays thousands a day: the exchange is read back only so far, and the newest
+  // rows are drawn. The note says from when the total runs.
+  const oldest = () => props.list[props.list.length - 1]?.f.time ?? 0;
+  const shownRows = () => props.list.slice(0, FUNDING_ROWS);
+  return (
+    <>
+      <div class="om-refresh">
+        <button class="tb" onClick={props.refetch}>
+          <span>{tl('Refresh')}</span>
+        </button>
+        <span class="dim">{props.loading ? tl('Reading…') : props.list.length ? tlf('{0} payments since {1}', props.list.length, formatDateTime(oldest())) : tlf('The last {0} days', FUNDING_DAYS)}</span>
+        <Show when={props.list.length}>
+          <span class="dim">·</span>
+          <b class="num" classList={{ bull: total() >= 0.005, bear: total() <= -0.005 }}>{usd(total(), true)}</b>
+        </Show>
+      </div>
+      <Show when={props.list.length} fallback={<p class="empty">{props.loading ? '' : tl('No funding in these days.')}</p>}>
+        <Show when={props.list.length > FUNDING_ROWS}>
+          <p class="dim om-more">{tlf('The newest {0} shown; the total counts all {1}.', FUNDING_ROWS, props.list.length)}</p>
+        </Show>
+        <table class="om-fills om-fundings">
+          <thead>
+            <tr>
+              <th class="num">{tl('Time')}</th>
+              <Show when={props.many}>
+                <th>{tl('Account')}</th>
+              </Show>
+              <th>{tl('Coin')}</th>
+              <th class="num">{tl('Position')}</th>
+              <th class="num">{tl('Rate')}</th>
+              <th class="num">{tl('Funding')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={shownRows()}>
+              {(r) => (
+                <tr>
+                  <td class="num dim">{formatDateTime(r.f.time)}</td>
+                  <Who a={r.a} many={props.many} />
+                  <Coin a={r.a} coin={r.f.coin} long={r.f.size ? r.f.size > 0 : undefined} />
+                  <td class="num" classList={{ bull: r.f.size > 0, bear: r.f.size < 0 }}>
+                    {r.f.size ? `${r.f.size < 0 ? '−' : ''}${coins(Math.abs(r.f.size), dec(r.a, r.f.coin))}` : '—'}
+                  </td>
+                  <td class="num dim">{Number.isFinite(r.f.rate) ? `${(r.f.rate * 100).toFixed(4)}%` : '—'}</td>
+                  <td class="num" classList={{ bull: r.f.amount > 0, bear: r.f.amount < 0 }}>
+                    {usd(r.f.amount, true)}
+                  </td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </Show>
+    </>
+  );
+}
+
+/** A closed trade's funding, from its own account's payments. */
+const tripFunding = (rows: FundingRow[], a: AccountRef, t: Trip): number => fundingWhileOpen(rows.filter((r) => r.a.id === a.id).map((r) => r.f), t);
+
+function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean; funding: FundingRow[] }) {
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No trades closed yet.')}</p>}>
       <table class="om-fills om-trips">
@@ -674,7 +769,8 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
             <th class="num">{tl('Exit')}</th>
             <th class="num">{tl('Held')}</th>
             <th class="num">{tl('Fees')}</th>
-            <th class="num">{tl('PnL')}</th>
+            <th class="num" data-tip={tl('Paid or taken while the trade was open (the last 30 days read)')}>{tl('Funding')}</th>
+            <th class="num" data-tip={tl('What the trade made: its PnL, less fees, with its funding')}>{tl('Net PnL')}</th>
           </tr>
         </thead>
         <tbody>
@@ -693,12 +789,21 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
                 <td class="num">{price(r.t.exit)}</td>
                 <td class="num dim">{heldFor(r.t.closed - r.t.opened)}</td>
                 <td class="num dim">{usd(r.t.fee)}</td>
-                <td class="num">
-                  <span class="om-pnlcell">
-                    <b classList={{ bull: r.t.pnl > 0, bear: r.t.pnl < 0 }}>{usd(r.t.pnl, true)}</b>
-                    <ShareTrade shot={() => tripShot(r.a, r.t)} />
-                  </span>
-                </td>
+                {(() => {
+                  const fund = () => tripFunding(props.funding, r.a, r.t);
+                  const net = () => r.t.pnl - r.t.fee + fund();
+                  return (
+                    <>
+                      <td class="num" classList={{ bull: fund() >= 0.005, bear: fund() <= -0.005 }}>{usd(Math.abs(fund()) < 0.005 ? 0 : fund(), true)}</td>
+                      <td class="num" data-tip={`${tl('PnL')} ${usd(r.t.pnl, true)} · ${tl('fees')} ${usd(-r.t.fee, true)} · ${tl('funding')} ${usd(fund(), true)}`}>
+                        <span class="om-pnlcell">
+                          <b classList={{ bull: net() > 0, bear: net() < 0 }}>{usd(net(), true)}</b>
+                          <ShareTrade shot={() => ({ ...tripShot(r.a, r.t), pnl: net() })} />
+                        </span>
+                      </td>
+                    </>
+                  );
+                })()}
               </tr>
             )}
           </For>

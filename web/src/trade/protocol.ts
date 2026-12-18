@@ -111,6 +111,17 @@ export interface OpenOrder {
   time: number;
 }
 
+/** One funding payment on a position: taken above zero, paid below. */
+export interface FundingPay {
+  coin: string;
+  time: number;
+  amount: number;
+  /** The rate it was charged at, a share per period; NaN where the exchange gives none. */
+  rate: number;
+  /** The position it was charged on, signed where the exchange says which side (0 where it does not). */
+  size: number;
+}
+
 /** An order no longer open: filled, cancelled, rejected, triggered. */
 export interface PastOrder extends OpenOrder {
   status: string;
@@ -335,6 +346,7 @@ export type ToWorker =
   | { t: 'margin'; id: number; account: string; coin: string; usd: number }
   | { t: 'flatten'; id: number; account: string | null; coin: string | null; guards: Guards }
   | { t: 'history'; id: number; account: string }
+  | { t: 'funding'; id: number; account: string; since: number }
   | { t: 'algo'; id: number; spec: AlgoSpec; guards: Guards }
   | { t: 'algoStop'; algo: string };
 

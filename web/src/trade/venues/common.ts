@@ -4,7 +4,7 @@
  * there are), an account's connection on it, and the guards every order is
  * held to before it is signed.
  */
-import type { AccountRef, AccountState, Books, FromWorker, Guards, Link, MarketInfo, OpenOrder, OrderRequest, PastOrder } from '../protocol';
+import type { AccountRef, AccountState, Books, FromWorker, FundingPay, Guards, Link, MarketInfo, OpenOrder, OrderRequest, PastOrder } from '../protocol';
 
 /** What the worker gives a venue. */
 export interface Env {
@@ -49,6 +49,8 @@ export interface Conn {
   margin?(coin: string, usd: number): Promise<string | null>;
   flatten(coin: string | null, guards: Guards): Promise<string | null>;
   history(): Promise<PastOrder[]>;
+  /** Funding paid and taken since a time, newest first; what the exchange keeps (Bitget 90 days, others more). */
+  fundingHistory(since: number): Promise<FundingPay[]>;
   /** The smallest step a price may move at that price. */
   tick(coin: string, price: number): number;
   /** An algo's own orders, by tradoor's id for each: placed (several at once), changed, cancelled, and how each stands. */

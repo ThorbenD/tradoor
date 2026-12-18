@@ -19,7 +19,7 @@
  * the server on REST.
  */
 import { BROKER } from '../broker';
-import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
 
@@ -928,6 +928,13 @@ export class GateConn implements Conn {
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
 
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    if (this.ref.mode !== 'trade') return [];
+    // The account book's funding entries, newest first, a thousand at most.
+    const r = await this.rest('GET', '/account_book', { type: 'fund', limit: 1000, from: Math.floor(since / 1000) });
+    return ((r.data ?? []) as any[]).map((f) => readFunding(f, (c) => this.hub.byContract.get(c)?.coin)).filter((f): f is FundingPay => !!f).sort((a, b) => b.time - a.time);
+  }
+
   // ---- an algo's own orders, by their text ----
 
   tick(coin: string): number {
@@ -1001,4 +1008,11 @@ export async function gateImport(network: Network, label: string, apiKey: string
   } finally {
     bytes.fill(0);
   }
+}
+
+/** One funding entry of the account book: seconds, and the change to the balance (paid below zero). Gate gives no rate there. */
+export function readFunding(f: any, coinOf: (contract: string) => string | undefined): FundingPay | null {
+  const coin = coinOf(f.contract);
+  if (!coin) return null;
+  return { coin, time: Math.trunc(num(f.time) * 1000), amount: num(f.change), rate: NaN, size: 0 };
 }

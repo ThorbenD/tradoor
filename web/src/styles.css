@@ -60,6 +60,7 @@ input, select { font: inherit; color: inherit; }
 input[type='checkbox'], input[type='radio'], input[type='range'] { accent-color: var(--primary); }
 select { background: var(--surface-2); border: 1px solid var(--border); padding: 0 2px; height: 18px; font-size: .6875rem; }
 :focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
+.by-pointer :focus-visible:not(input, textarea, select, [contenteditable]) { outline: none; }
 ::selection { background: color-mix(in oklab, var(--primary) 35%, transparent); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg); }

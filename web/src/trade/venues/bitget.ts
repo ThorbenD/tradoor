@@ -19,7 +19,7 @@
  * `../broker.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
  */
 import { BROKER } from '../broker';
-import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
 import { carry, hmac256b64, queryOf } from './rest';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
@@ -930,6 +930,30 @@ export class BitgetConn implements Conn {
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
 
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    if (this.ref.mode !== 'trade') return [];
+    // Bitget keeps 90 days and asks for 30 at most: the last 30. Each kind of funding record on its own (cross,
+    // isolated; in, out), a hundred a page.
+    const from = Math.max(since, Date.now() - 30 * 86_400_000);
+    const out: FundingPay[] = [];
+    await Promise.all(
+      FUNDING_TYPES.map(async (type) => {
+        let cursor = '';
+        for (let page = 0; page < 3; page++) {
+          const r = await this.rest('GET', '/api/v3/account/financial-records', { category: CATEGORY, type, startTime: String(from), limit: '100', ...(cursor ? { cursor } : {}) }).catch(() => null);
+          const list = (r?.data?.list ?? []) as any[];
+          for (const f of list) {
+            const fp = readFunding(f, (s) => this.hub.bySymbol.get(s)?.coin);
+            if (fp) out.push(fp);
+          }
+          cursor = r?.data?.cursor ?? '';
+          if (!cursor || list.length < 100) break;
+        }
+      }),
+    );
+    return out.sort((a, b) => b.time - a.time);
+  }
+
   // ---- an algo's own orders, by client order id ----
 
   /** The client ids of algos' orders. */
@@ -1025,4 +1049,15 @@ export async function bitgetImport(
   } finally {
     bytes.fill(0);
   }
+}
+
+/** Bitget's funding records, by margin mode and way: in is taken, out paid. */
+const FUNDING_TYPES = ['CONTRACT_MAIN_SETTLE_FEE_USER_IN', 'CONTRACT_MAIN_SETTLE_FEE_USER_OUT', 'MARGIN_SETTLE_FEE_USER_IN', 'MARGIN_SETTLE_FEE_USER_OUT'];
+
+/** One funding record: the side from its type, as the amount's sign is not said; no rate is given. */
+export function readFunding(f: any, coinOf: (symbol: string) => string | undefined): FundingPay | null {
+  const coin = coinOf(f.symbol);
+  if (!coin || !/SETTLE_FEE/.test(f.type ?? '')) return null;
+  const amount = Math.abs(num(f.amount));
+  return { coin, time: num(f.ts), amount: /_OUT$/.test(f.type) ? -amount : amount, rate: NaN, size: num(f.positionAmount) };
 }

@@ -12,7 +12,7 @@
  */
 import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
-import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { LIGHTER_TAG } from '../counted';
 
@@ -754,6 +754,30 @@ export class LighterConn implements Conn {
     for (const o of (d.orders ?? []) as any[]) past.set(o.order_index, readOrder(o));
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
+
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    // Public, no token: a hundred a page, newest first, followed by its cursor (five pages at most).
+    const out: FundingPay[] = [];
+    let cursor = '';
+    for (let page = 0; page < 5; page++) {
+      const d = await this.hub.get(`/api/v1/positionFunding?account_index=${this.idx}&limit=100&start_timestamp=${since}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      for (const f of (d.position_fundings ?? []) as any[]) {
+        const fp = readFunding(f, (id) => this.hub.byId.get(id)?.coin);
+        if (fp) out.push(fp);
+      }
+      cursor = d.next_cursor ?? '';
+      if (!cursor || (d.position_fundings ?? []).length < 100) break;
+    }
+    return out.sort((a, b) => b.time - a.time);
+  }
+}
+
+/** Lighter gives seconds, and the change as the account saw it. */
+export function readFunding(f: any, coinOf: (market: number) => string | undefined): FundingPay | null {
+  const coin = coinOf(Number(f.market_id));
+  if (!coin) return null;
+  const size = num(f.position_size);
+  return { coin, time: num(f.timestamp) * 1000, amount: num(f.change), rate: num(f.rate), size: f.position_side === 'short' ? -size : size };
 }
 
 /** A Lighter key as kept: its hex, back to bytes. */

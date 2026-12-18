@@ -177,6 +177,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-unlock { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
 .om-who { color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .om-refresh { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--border); font-size: .6875rem; }
+.om-more { margin: 0; padding: 4px 6px; font-size: .6875rem; }
 
 /* Algorithms. */
 .om-kinds { flex-wrap: wrap; }

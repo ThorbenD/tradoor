@@ -6,7 +6,7 @@
  * costs one round trip and no new connection.
  */
 import { actions, API, assetsOf, isMarketCloid, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
-import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
@@ -267,6 +267,9 @@ const readOrder = (o: any): OpenOrder => ({
   tif: o.tif ?? null,
   time: o.timestamp,
 });
+
+/** Hyperliquid's `usdc` is what the account got: below zero, paid. */
+export const readFunding = (time: number, d: any): FundingPay => ({ coin: d.coin, time, amount: num(d.usdc), rate: num(d.fundingRate), size: num(d.szi) });
 
 const readFill = (f: any): Fill => ({ coin: f.coin, price: num(f.px), size: num(f.sz), buy: f.side === 'B', time: f.time, dir: f.dir, pnl: num(f.closedPnl), fee: num(f.fee), oid: f.oid, tid: f.tid, crossed: !!f.crossed, ...(f.cloid ? { cloid: String(f.cloid) } : {}) });
 
@@ -625,6 +628,26 @@ export class HlConn implements Conn {
   async history(): Promise<PastOrder[]> {
     const list = (await this.hub.request('info', { type: 'historicalOrders', user: this.ref.owner })) as { order: any; status: string; statusTimestamp: number }[];
     return list.filter((h) => h.status !== 'open').map((h) => ({ ...readOrder(h.order), status: h.status, statusTime: h.statusTimestamp }));
+  }
+
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    // A window gives its oldest 500: read back from now in windows small enough to come back whole, narrowed
+    // when one comes back full and widened when one comes back thin. An account holding many coins pays
+    // thousands a week, and the newest are the ones looked for. Twelve requests at most, 3,000 payments.
+    const out: FundingPay[] = [];
+    let end = Date.now(), span = 7 * 86_400_000;
+    for (let asked = 0; asked < 12 && end > since && out.length < 3000; asked++) {
+      const from = Math.max(since, end - span);
+      const list = ((await this.hub.request('info', { type: 'userFunding', user: this.ref.owner, startTime: from, endTime: end })) ?? []) as { time: number; delta: any }[];
+      if (list.length >= 500 && span > 3_600_000) {
+        span = Math.max(3_600_000, span / 4);
+        continue;
+      }
+      for (const h of list) if (h.delta?.type === 'funding') out.push(readFunding(h.time, h.delta));
+      end = from - 1;
+      if (list.length < 150) span *= 2;
+    }
+    return out.sort((a, b) => b.time - a.time);
   }
 }
 
