@@ -184,6 +184,26 @@ async function hlApprove(m: Extract<ToWorker, { t: 'approveAgent' }>): Promise<s
   }
 }
 
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+/** Why a pasted key does not trade for the address given, in the words that say what to fix. */
+async function whyNotAgent(
+  network: Network,
+  owner: string,
+  agent: string,
+  role: { role?: string; data?: { user?: string } },
+  roleOf: (net: Network, user: string) => Promise<{ role?: string; data?: { user?: string } }>,
+): Promise<string> {
+  if (role.role === 'agent' && role.data?.user) return `That key trades for ${short(role.data.user)}, not ${short(owner)}: paste that account's address, or a key made for this one`;
+  if (owner === agent) return "That address is the API wallet's own: paste your account's address (the wallet you sign in to Hyperliquid with)";
+  const ownerRole = await roleOf(network, owner).catch(() => ({}) as { role?: string; data?: { user?: string } });
+  if (ownerRole.role === 'agent') return "That address is an API wallet's: paste your account's address (the wallet you sign in to Hyperliquid with)";
+  const other: Network = network === 'testnet' ? 'mainnet' : 'testnet';
+  const there = await roleOf(other, agent).catch(() => ({}) as { role?: string });
+  if (there.role === 'agent') return `That key was made on Hyperliquid ${other}: make one on the ${network} API page (${network === 'testnet' ? 'app.hyperliquid-testnet.xyz/API' : 'app.hyperliquid.xyz/API'})`;
+  return `That key is not a trading key of ${short(owner)} on Hyperliquid ${network}: it may have expired, or not been approved yet (press Authorize on the API page)`;
+}
+
 async function hlImport(network: Network, owner: string, label: string, keyHex: string): Promise<string | null> {
   let key: Uint8Array;
   try {
@@ -196,9 +216,10 @@ async function hlImport(network: Network, owner: string, label: string, keyHex: 
     const address = (await signer()).address(key);
     if (!address) return 'That is not a private key';
     const agent = `0x${toHex(address)}`;
-    const res = await fetch(`${API[network].http}/info`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'userRole', user: agent }) });
-    const role = (await res.json()) as { role?: string; data?: { user?: string } };
-    if (role.role !== 'agent' || role.data?.user?.toLowerCase() !== owner) return `That key is not a trading key of ${owner.slice(0, 6)}…${owner.slice(-4)} on Hyperliquid ${network}`;
+    const roleOf = async (net: Network, user: string) =>
+      (await (await fetch(`${API[net].http}/info`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'userRole', user }) })).json()) as { role?: string; data?: { user?: string } };
+    const role = await roleOf(network, agent);
+    if (role.role !== 'agent' || role.data?.user?.toLowerCase() !== owner) return await whyNotAgent(network, owner, agent, role, roleOf);
     return await keep({ venue: 'hyperliquid', network, owner, label, mode: 'trade', agent, validUntil: 0 }, key);
   } finally {
     key.fill(0);
