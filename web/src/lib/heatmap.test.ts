@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
 
 Deno.test('rows are a round step near 0.04% of the price, never finer than a tick', () => {
   assertEquals(heatStep(60_000), 25);
@@ -99,8 +99,18 @@ Deno.test('existing heatmaps keep their combined settings and can use automatic 
 });
 
 Deno.test('a saved Book now view also draws the past heatmap', () => {
+  assertEquals(readHeat(undefined).show, 'heat');
+  assertEquals(readHeat('mode=split;show=both').show, 'both');
   assertEquals(readHeat('mode=split;show=profile').show, 'both');
   assertEquals(readHeat('mode=split;show=heat').show, 'heat');
+});
+
+Deno.test('typed heatmap bounds support raw and compact values with either decimal separator', () => {
+  for (const [text, value] of [
+    ['650000', 650_000], ['660.0K', 660_000], ['6,2 M', 6_200_000], ['4,1M', 4_100_000], ['1.234K', 1_234], ['1.25b', 1_250_000_000],
+    ['650.000', 650_000], ['1,234,567.50', 1_234_567.5], ['1.234.567,50', 1_234_567.5], ['1 234,50', 1_234.5], ['0,125', 0.125],
+    ['', 0], ['0', 0], ['-1M', null], ['1.2.3', null], ['1 2', null], ['NaN', null], ['10000000B', null],
+  ] as const) assertEquals(parseHeatBound(text), value, text);
 });
 
 Deno.test('a light chart takes colours whose faint end all but vanishes', () => {

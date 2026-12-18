@@ -9,7 +9,7 @@ import { pointerDrag } from '../lib/drag';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
+import { colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdBook, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -31,6 +31,8 @@ type LevelsMessage = Extract<HeatOut, { t: 'levels' }>;
 const levelsOf = new Map<string, (message: LevelsMessage) => void>();
 const layerName = { combined: 'Heatmap', spot: 'Spot', perp: 'Perpetuals' } as const;
 const DOLLAR_QUOTES = /^(USD[CT]?|FDUSD|BUSD)$/;
+const BOUND_LABEL = { min: 'Minimum', max: 'Maximum' } as const;
+type Bound = keyof typeof BOUND_LABEL;
 
 function heat(): Worker {
   if (worker) return worker;
@@ -212,11 +214,20 @@ export function Heatmap(own: HeatmapProps) {
   const anchor = () => {
     const b = props.box.closest('.chartcol')?.querySelector('.heat-btn')?.getBoundingClientRect();
     const r = props.box.getBoundingClientRect();
-    return b && b.width > 0 ? { left: b.left, top: b.bottom + 4 } : { left: r.left + r.width / 2 - 160, top: r.top + 60 };
+    return b && b.width > 0 ? { left: b.left, top: b.bottom + 4 } : { left: r.left + r.width / 2 - 190, top: r.top + 60 };
   };
-  const [tab, setTab] = createSignal<'general' | 'interaction' | 'aggregate'>('general');
+  const [tab, setTab] = createSignal<'general' | 'spot' | 'perp' | 'interaction' | 'aggregate'>('general');
+  const sourceTab = () => {
+    const kind = tab();
+    return settings().mode === 'split' && (kind === 'spot' || kind === 'perp') ? kind : undefined;
+  };
   const [ranges, setRanges] = createSignal<Partial<Record<HeatLayer, LevelsMessage>>>({});
-  useDismiss(open, () => setOpen(false));
+  let menu: HTMLDivElement | undefined;
+  useDismiss(open, (event) => {
+    // The popup is removed on pointerdown, before the browser would blur the field.
+    if (event.type === 'pointerdown') menu?.querySelector<HTMLInputElement>('.heat-num:focus')?.blur();
+    setOpen(false);
+  });
 
   onMount(() => {
     props.box.insertBefore(canvas, props.gl);
@@ -392,17 +403,14 @@ export function Heatmap(own: HeatmapProps) {
     const n = s.compact ? short(v) : Math.round(v).toLocaleString('en-US');
     return s.quote ? `$${n}` : n;
   };
-  const volumeUnit = (layer: HeatLayer) => {
+  const volumeUnit = (layer: HeatLayer, quote = settings().quote) => {
     const market = groups[layer]()[0];
     const product = products()?.find((p) => p.market === market);
-    if (product) return settings().quote ? product.quote : product.base;
+    if (product) return quote ? product.quote : product.base;
     const pair = /^[^:]+:(BTC|ETH|SOL)(USDT)$/.exec(market ?? '');
-    return pair?.[settings().quote ? 2 : 1] ?? (settings().quote ? tl('Quote currency') : tl('Coins'));
+    return pair?.[quote ? 2 : 1] ?? (quote ? tl('Quote currency') : tl('Coins'));
   };
-  const boundLabel = (layer: HeatLayer, bound: 'min' | 'max') => {
-    const amount = levels(layer)?.[bound] || heatScale(settings(), layer)[bound];
-    return amount > 0 ? short(amount) : '–';
-  };
+  const boundValue = (layer: HeatLayer, bound: Bound) => heatScale(settings(), layer)[bound] || levels(layer)?.[bound] || 0;
   const gradient = (name: string) => `linear-gradient(90deg, ${colormap(name, light()).filter((_, i) => i % 51 === 0).map(css).join(', ')})`;
   const ramp = (layer: HeatLayer) => gradient(heatScale(settings(), layer).colormap);
 
@@ -413,14 +421,14 @@ export function Heatmap(own: HeatmapProps) {
     const lo = Math.max(l.least, l.most / 1e4, 1e-9);
     return { lo: Math.min(lo, l.min || lo), hi: Math.max(l.most, l.max) };
   };
-  const adjust = (layer: HeatLayer, which: 'min' | 'max', value: number) => {
+  const adjust = (layer: HeatLayer, which: Bound, value: number) => {
     const l = levels(layer);
     if (!l) return;
     const other = which === 'min' ? l.max : l.min;
     const bounded = which === 'min' ? Math.min(value, other * 0.98) : Math.max(value, other * 1.02);
     changeScale(layer, { [which]: Number(bounded.toPrecision(3)) });
   };
-  const drag = (layer: HeatLayer, which: 'min' | 'max', e: PointerEvent) => {
+  const drag = (layer: HeatLayer, which: Bound, e: PointerEvent) => {
     const track = (e.currentTarget as HTMLElement).parentElement!;
     const sp = span(layer);
     if (!sp) return;
@@ -436,6 +444,69 @@ export function Heatmap(own: HeatmapProps) {
   const resetRange = (layer: HeatLayer) => {
     if (layer === 'combined') change({ min: 0, max: 0, gamma: HEAT_DEFAULTS.gamma });
     else changeScale(layer, { min: 0, max: 0 });
+  };
+
+  const BoundInput = (p: { layer: HeatLayer; which: Bound; inline?: boolean }) => {
+    const [editing, setEditing] = createSignal(false);
+    const amount = () => boundValue(p.layer, p.which);
+    const display = () => amount() > 0 ? short(amount()) : '';
+    const label = () => `${tl(layerName[p.layer])} · ${tl(BOUND_LABEL[p.which])} (${volumeUnit(p.layer)})`;
+    let initial = '';
+    let dirty = false;
+    const commit = (input: HTMLInputElement): boolean => {
+      if (!dirty) return true;
+      const value = parseHeatBound(input.value);
+      const other = heatScale(settings(), p.layer)[p.which === 'min' ? 'max' : 'min'];
+      if (value === null) input.setCustomValidity(tl('Enter a non-negative amount, for example 650K or 6.2M.'));
+      else if (value > 0 && other > 0 && (p.which === 'min' ? value >= other : value <= other)) {
+        input.setCustomValidity(tl('The minimum must be lower than the maximum.'));
+      } else {
+        changeScale(p.layer, { [p.which]: value });
+        return true;
+      }
+      return false;
+    };
+    return (
+      <input
+        class="heat-num"
+        classList={{ 'heatbar-bound': p.inline }}
+        type="text"
+        aria-label={label()}
+        aria-description={tl('Type an amount such as 650K or 6.2M. Clear the field for Auto.')}
+        placeholder={p.inline ? '–' : tl('Auto')}
+        value={editing() ? initial : display()}
+        spellcheck={false}
+        onFocus={(e) => {
+          dirty = false;
+          initial = amount() > 0 ? String(amount()) : '';
+          setEditing(true);
+          e.currentTarget.select();
+        }}
+        onInput={(e) => {
+          dirty = true;
+          e.currentTarget.setCustomValidity('');
+        }}
+        onBlur={(e) => {
+          const input = e.currentTarget;
+          if (editing()) commit(input);
+          input.setCustomValidity('');
+          setEditing(false);
+          input.value = display();
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          const input = e.currentTarget;
+          if (e.key === 'Enter' && !commit(input)) {
+            input.reportValidity();
+            return;
+          }
+          setEditing(false);
+          input.blur();
+        }}
+      />
+    );
   };
 
   const Slider = (p: { layer: HeatLayer }) => (
@@ -497,27 +568,11 @@ export function Heatmap(own: HeatmapProps) {
     </div>
   );
   const Bounds = (p: { layer: HeatLayer }) => (
-    <For each={[['min', 'Minimum', 'autoMin'], ['max', 'Maximum', 'autoMax']] as const}>
-      {([which, label, auto]) => (
+    <For each={['min', 'max'] as const}>
+      {(which) => (
         <label class="heat-row">
-          <span class="dim">{tl(label)}</span>
-          <input
-            class="heat-num"
-            type="number"
-            min="0"
-            max="1000000000000000"
-            step="any"
-            placeholder={levels(p.layer)?.[auto] ? unit(levels(p.layer)![auto]) : tl('auto')}
-            value={heatScale(settings(), p.layer)[which] || ''}
-            onChange={(e) => {
-              const input = e.currentTarget;
-              const value = Math.min(1e15, Math.max(0, input.valueAsNumber || 0));
-              const other = heatScale(settings(), p.layer)[which === 'min' ? 'max' : 'min'];
-              const valid = value === 0 || other === 0 || (which === 'min' ? value < other : value > other);
-              if (valid) changeScale(p.layer, { [which]: value });
-              else input.value = String(heatScale(settings(), p.layer)[which] || '');
-            }}
-          />
+          <span class="dim">{tl(BOUND_LABEL[which])}</span>
+          <BoundInput layer={p.layer} which={which} />
         </label>
       )}
     </For>
@@ -538,6 +593,27 @@ export function Heatmap(own: HeatmapProps) {
       tip="Wide records a larger span with coarser price rows. Any available server history is grouped into the same rows."
     />
   );
+  const Scale = (p: { layer: HeatLayer }) => {
+    const rowSize = () => (levels(p.layer)?.priceStep ?? 0) * (settings().resolution === 'sd' ? 4 : 1);
+    return (
+      <div class="heat-scale-settings">
+        <Swatches layer={p.layer} />
+        <div class="heat-row heat-scale">
+          <span class="dim">{tl('Intensity')}</span>
+          <Slider layer={p.layer} />
+          <button class="tb" classList={{ on: !heatScale(settings(), p.layer).min && !heatScale(settings(), p.layer).max }} onClick={() => resetRange(p.layer)}>{tl('Auto')}</button>
+        </div>
+        <div class="heat-bounds">
+          <Bounds layer={p.layer} />
+          <span class="dim heat-bounds-unit">{volumeUnit(p.layer)}</span>
+        </div>
+        <p class="dim">
+          {rowSize() > 0 ? tlf('Volume per price row ({0} {1})', formatPrice(rowSize(), Math.min(10, decimalsOf(rowSize()))), volumeUnit(p.layer, true)) : tl('Volume per price row.')}
+        </p>
+        <PriceRange layer={p.layer} />
+      </div>
+    );
+  };
   const onOff = [
     [true, 'On'],
     [false, 'Off'],
@@ -553,9 +629,9 @@ export function Heatmap(own: HeatmapProps) {
                 <div class="heatbar-scale" classList={{ 'heatbar-hidden': !visible(layer) }}>
                   {layer !== 'combined' && <Switch on={visible(layer)} label={tl(layerName[layer])} onChange={(on) => setSourceVisible(layer, on)} />}
                   <b>{tl(layerName[layer])}</b>
-                  <span class="dim">{boundLabel(layer, 'min')}</span>
+                  <BoundInput layer={layer} which="min" inline />
                   <Slider layer={layer} />
-                  <span class="dim">{boundLabel(layer, 'max')}</span>
+                  <BoundInput layer={layer} which="max" inline />
                   <span class="dim heatbar-unit">{volumeUnit(layer)}</span>
                   <button class="iconbtn" aria-label={`${tl(layerName[layer])} · ${tl('Reset intensity range')}`} data-tip="Reset intensity range" onClick={() => resetRange(layer)}>
                     <Icon name="reset" size={12} />
@@ -571,7 +647,7 @@ export function Heatmap(own: HeatmapProps) {
       </Show>
         <Show when={props.menu && anchor()}>
           {(at) => (
-          <div class="heatmenu" style={{ left: `${Math.max(8, Math.min(at().left, innerWidth - 328))}px`, top: `${at().top}px` }} onPointerDown={(e) => e.stopPropagation()}>
+          <div ref={menu} class="heatmenu" style={{ left: `${Math.max(8, Math.min(at().left, innerWidth - 388))}px`, top: `${at().top}px` }} onPointerDown={(e) => e.stopPropagation()}>
             <div class="heat-row heat-head">
               <b>{tl('Heatmap')}</b>
               <Switch on label={tl('Turn the heatmap off')} onChange={() => props.onClose()} />
@@ -580,10 +656,15 @@ export function Heatmap(own: HeatmapProps) {
               </button>
             </div>
             <div class="heat-row">
-              <Tabs
+              <Tabs<ReturnType<typeof tab>>
                 class="heat-tabs"
+                label={tl('Heatmap settings')}
                 items={[
                   { id: 'general', label: tl('General') },
+                  ...(settings().mode === 'split' ? [
+                    { id: 'spot', label: tl('Spot') },
+                    { id: 'perp', label: tl('Perps') },
+                  ] as const : []),
                   { id: 'interaction', label: tl('Interaction') },
                   { id: 'aggregate', label: `${tl('Aggregate')}${markets().length > 1 ? ` ${markets().length}` : ''}` },
                 ]}
@@ -603,38 +684,8 @@ export function Heatmap(own: HeatmapProps) {
                 <span>{tl('Show scales on chart')}</span>
                 <Switch on={settings().toolbar} label={tl('Show scales on chart')} onChange={(toolbar) => change({ toolbar })} />
               </div>
-              <Show when={settings().mode === 'split'} fallback={
-                <>
-                  <PriceRange layer="combined" />
-                  <div class="heat-row"><span class="dim">{tl('Colormap')}</span><Swatches layer="combined" /></div>
-                  <div class="heat-row"><span class="dim">{tl('Intensity')}</span><Slider layer="combined" /></div>
-                  <Bounds layer="combined" />
-                </>
-              }>
-                <For each={HEAT_KINDS}>
-                  {(kind) => (
-                    <section class="heat-source" aria-label={tl(layerName[kind])}>
-                      <div class="heat-row heat-head">
-                        <b>{tl(layerName[kind])}</b>
-                        <Switch on={visible(kind)} label={tl(layerName[kind])} onChange={(on) => setSourceVisible(kind, on)} />
-                      </div>
-                      <Swatches layer={kind} />
-                      <div class="heat-row heat-scale">
-                        <span class="dim">{tl('Intensity')}</span>
-                        <Slider layer={kind} />
-                        <button class="tb" classList={{ on: !settings().sources[kind].min && !settings().sources[kind].max }} onClick={() => resetRange(kind)}>{tl('Auto')}</button>
-                      </div>
-                      <div class="heat-bounds" data-tip="Volume per price row.">
-                        <Bounds layer={kind} />
-                        <span class="dim heat-bounds-unit">{volumeUnit(kind)}</span>
-                      </div>
-                      <PriceRange layer={kind} />
-                      <Show when={!groups[kind]().length}>
-                        <button class="tb heat-source-exchanges" onClick={() => setTab('aggregate')}>{tl('Select exchanges')}</button>
-                      </Show>
-                    </section>
-                  )}
-                </For>
+              <Show when={settings().mode === 'combined'}>
+                <Scale layer="combined" />
               </Show>
               <Choice label="Auto range" value={settings().sensitivity} options={[['high', 'More'], ['med', 'Some'], ['low', 'Walls']] as const} set={(sensitivity) => change({ sensitivity })} tip="How much lights up where the range is left to the book: used while Minimum or Maximum is empty" />
               <div class="heat-row">
@@ -647,37 +698,55 @@ export function Heatmap(own: HeatmapProps) {
                 <input type="range" min="0.1" max="1" step="0.05" value={settings().opacity} onInput={(e) => change({ opacity: Number(e.currentTarget.value) })} />
                 <span class="num">{Math.round(settings().opacity * 100)}%</span>
               </div>
-              <div class="heat-row heat-head">
+              <div class="heat-row heat-head" data-tip="Show the current order book and cumulative depth at the right edge.">
                 <span>{tl('Book now')}</span>
                 <Switch on={settings().show === 'both'} label={tl('Book now')} onChange={(on) => change({ show: on ? 'both' : 'heat' })} />
               </div>
+              <Choice label="Extend latest" value={settings().extend} options={[['off', 'Off'], ['viewport', 'Viewport'], ['bars', 'Fixed bars']] as const} set={(extend) => change({ extend })} tip="Extend the latest order-book sample to the right. Past levels come from recorded order-book history." />
+              <Show when={settings().extend === 'bars'}>
+                <div class="heat-row">
+                  <span class="dim">{tl('Extension bars')}</span>
+                  <input aria-label={tl('Extension bars')} class="heat-num" type="number" min="1" max="500" value={settings().extendBars} onChange={(e) => change({ extendBars: Math.min(500, Math.max(1, Math.round(Number(e.currentTarget.value) || 1))) })} />
+                </div>
+              </Show>
               <Choice
                 label="Book sides"
                 value={settings().mode === 'split' && settings().sides === 'apart' ? 'together' : settings().sides}
                 options={settings().mode === 'split' ? [['together', 'Together'], ['bids', 'Bids'], ['asks', 'Asks']] as const : [['together', 'Together'], ['apart', 'Apart'], ['bids', 'Bids'], ['asks', 'Asks']] as const}
                 set={(sides) => change({ sides })}
               />
-              <div class="heat-row" data-tip="The book now's bids and asks: the candles' colours, following the theme, unless chosen here">
-                <span class="dim">{tl('Book colours')}</span>
-                <label class="heat-colour" data-tip="Bids' colour">
-                  <input type="color" value={hex(sides()[0])} onInput={(e) => change({ bidColor: e.currentTarget.value })} />
-                  <span class="dim">{tl('Bids')}</span>
-                </label>
-                <label class="heat-colour" data-tip="Asks' colour">
-                  <input type="color" value={hex(sides()[1])} onInput={(e) => change({ askColor: e.currentTarget.value })} />
-                  <span class="dim">{tl('Asks')}</span>
-                </label>
-                <Show when={settings().askColor || settings().bidColor}>
-                  <button class="tb" data-tip="Back to the candles' colours" onClick={() => change({ askColor: '', bidColor: '' })}>
-                    {tl('Candles')}
-                  </button>
-                </Show>
-              </div>
-              <Show when={settings().mode === 'combined'}>
-                <button class="tb heat-reset" onClick={() => resetRange('combined')}>
-                  {tl('Reset intensity range')}
-                </button>
+              <Show when={settings().show === 'both' || (settings().mode === 'combined' && settings().sides === 'apart')}>
+                <div class="heat-row" data-tip="The book now's bids and asks: the candles' colours, following the theme, unless chosen here">
+                  <span class="dim">{tl('Book colours')}</span>
+                  <label class="heat-colour" data-tip="Bids' colour">
+                    <input type="color" value={hex(sides()[0])} onInput={(e) => change({ bidColor: e.currentTarget.value })} />
+                    <span class="dim">{tl('Bids')}</span>
+                  </label>
+                  <label class="heat-colour" data-tip="Asks' colour">
+                    <input type="color" value={hex(sides()[1])} onInput={(e) => change({ askColor: e.currentTarget.value })} />
+                    <span class="dim">{tl('Asks')}</span>
+                  </label>
+                  <Show when={settings().askColor || settings().bidColor}>
+                    <button class="tb" data-tip="Back to the candles' colours" onClick={() => change({ askColor: '', bidColor: '' })}>
+                      {tl('Candles')}
+                    </button>
+                  </Show>
+                </div>
               </Show>
+            </Show>
+            <Show when={sourceTab()} keyed>
+              {(kind) => (
+                <section class="heat-source" role="tabpanel" aria-label={tl(layerName[kind])}>
+                  <div class="heat-row heat-head">
+                    <b>{tl(layerName[kind])}</b>
+                    <Switch on={visible(kind)} label={tl(layerName[kind])} onChange={(on) => setSourceVisible(kind, on)} />
+                  </div>
+                  <Scale layer={kind} />
+                  <Show when={!groups[kind]().length}>
+                    <button class="tb heat-source-exchanges" onClick={() => setTab('aggregate')}>{tl('Select exchanges')}</button>
+                  </Show>
+                </section>
+              )}
             </Show>
             <Show when={tab() === 'interaction'}>
               <Choice label="Cell values" value={settings().cellValues} options={onOff} set={(cellValues) => change({ cellValues })} tip="Each cell's size written in it, where it is drawn big enough" />
@@ -685,13 +754,6 @@ export function Heatmap(own: HeatmapProps) {
               <Choice label="Quote values" value={settings().quote} options={onOff} set={(quote) => change({ quote })} tip="Sizes in the quote currency rather than the coin" />
               <Choice label="Zoom tooltip" value={settings().lens} options={onOff} set={(lens) => change({ lens })} tip="A magnifier on the cells under the pointer" />
               <Choice label="Lens grid" value={settings().lensGrid} options={[[3, '3×3'], [5, '5×5']] as const} set={(lensGrid) => change({ lensGrid })} />
-              <Choice label="Extend latest" value={settings().extend} options={[['off', 'Off'], ['viewport', 'Viewport'], ['bars', 'Fixed bars']] as const} set={(extend) => change({ extend })} tip="Extend the latest order-book sample to the right. Past levels come from recorded order-book history." />
-              <Show when={settings().extend === 'bars'}>
-                <div class="heat-row">
-                  <span class="dim">{tl('Extension bars')}</span>
-                  <input class="heat-num" type="number" min="1" max="500" value={settings().extendBars} onChange={(e) => change({ extendBars: Math.min(500, Math.max(1, Math.round(Number(e.currentTarget.value) || 1))) })} />
-                </div>
-              </Show>
             </Show>
             <Show when={tab() === 'aggregate'}>
               <p class="dim heat-note">{tl('Choose additional order books for this market. In split mode, books of the same type share a scale.')}</p>

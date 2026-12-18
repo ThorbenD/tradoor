@@ -63,6 +63,7 @@ export interface HeatLevels {
   autoMax: number;
   least: number;
   most: number;
+  priceStep: number;
 }
 
 export type HeatOut =
@@ -286,7 +287,9 @@ class Layer {
     const w = view[7]!;
     // Each bar in the heatmap's colour for its size: a wall stands out as it does on the heatmap.
     for (let i = 0; i < n * 7; i += 7) {
-      ctx.fillStyle = this.css[o[i + 6]!]!;
+      const shade = o[i + 6]!;
+      if (shade < 0) continue;
+      ctx.fillStyle = this.css[shade]!;
       ctx.fillRect(o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!);
     }
     // The depth summed out from the price: a curve through each cell's middle, from the right edge at the
@@ -362,7 +365,7 @@ class Layer {
   private levels(name: string): void {
     x!.chart_levels(this.id);
     const [min = 0, max = 0, autoMin = 0, autoMax = 0, least = 0, most = 0] = f64(x!.heat_out(), 6);
-    const levels = { min, max, autoMin, autoMax, least, most };
+    const levels = { min, max, autoMin, autoMax, least, most, priceStep: x!.tape_step(this.tape) };
     const key = JSON.stringify(levels);
     if (key === this.levelsKey) return;
     this.levelsKey = key;
@@ -517,7 +520,7 @@ function handle(m: HeatIn): void {
     const fine = tapeOf(m.market, SAMPLE_MS);
     const before = x!.tape_newest(fine);
     new Float32Array(x!.memory.buffer, x!.heat_input(), ROWS).set(m.sizes.subarray(0, ROWS));
-    // Into every width of it shown: a wider column takes the most at each price.
+    // Into every width of it shown: a wider column takes its latest sample.
     for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape.id, m.time, m.step, m.base, m.mid, m.bid);
     void keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
     if (m.reach) reaches.set(m.market, m.reach);
