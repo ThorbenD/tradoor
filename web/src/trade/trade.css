@@ -433,7 +433,19 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-sc-stop input[type=checkbox] { margin: 0; accent-color: var(--primary); }
 .om-sc-stop .om-wheel { flex: 1; min-width: 0; }
 .om-sc-stop .om-wheel > span { flex-basis: 34px; }
-.om-sc-place { height: 34px; }
+/* The size of the Buy and Sell buttons: in the tab's column, flex: 1 had shrunk it to its text. */
+.om-sc-place { flex: none; height: 32px; }
+/* Cancelling this coin's orders: each kind with its count, a click that asks, a second that sends. */
+.om-sc-cancel { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-sc-pos + .om-sc-cancel { border-top: 0; padding-top: 0; }
+.om-sc-cancel-cap { flex: 1; display: inline-flex; align-items: center; min-width: 0; color: var(--muted); font-size: .6875rem; }
+.om-sc-cancel-cap > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-sc-x { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .6875rem; white-space: nowrap; }
+.om-sc-x > span, .om-sc-x > b { text-box: trim-both cap alphabetic; }
+.om-sc-x > b { color: var(--muted); font-weight: 600; }
+.om-sc-x:hover:not(:disabled) { border-color: var(--bear); color: var(--bear); }
+.om-sc-x.armed { border-color: var(--bear); background: color-mix(in oklab, var(--bear) 16%, transparent); color: var(--bear); }
+.om-sc-x:disabled { opacity: .4; }
 .om-sc-pos .om-wheel > span { flex-basis: 30px; }
 
 /* The Scale tab, redrawn: labelled boxes, the ladder at a glance, three figures. */

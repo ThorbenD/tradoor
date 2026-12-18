@@ -24,7 +24,7 @@ import { setDraft, type DraftLine } from './chart-live';
 import { cancel, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
-import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OrderRequest } from './protocol';
+import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
 /**
@@ -411,8 +411,24 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     setNote(no ? { ok: false, text: no } : { ok: true, text: tlf('Stop at {0} for {1} {2}', price(round().px(at)), coins(Math.abs(p.size), dec()), props.coin) });
   };
 
-  const cancelOf = async (which: 'limits' | 'stops' | 'all') => {
-    const list = (state()?.orders ?? []).filter((o) => o.coin === props.coin && (which === 'all' || (which === 'stops' ? isExit(o) || o.trigger !== null : o.trigger === null && !o.reduceOnly)));
+  type Which = 'limits' | 'stops' | 'all';
+  const ofKind = (o: OpenOrder, which: Which) => which === 'all' || (which === 'stops' ? isExit(o) || o.trigger !== null : o.trigger === null && !o.reduceOnly);
+  const counts = createMemo(() => {
+    const os = (state()?.orders ?? []).filter((o) => o.coin === props.coin);
+    return { limits: os.filter((o) => ofKind(o, 'limits')).length, stops: os.filter((o) => ofKind(o, 'stops')).length, all: os.length };
+  });
+  // A cancel asks once: the first click says how many go, a second within three seconds sends it.
+  const [arming, setArming] = createSignal<Which | null>(null);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(armTimer));
+  const askCancel = (which: Which) => {
+    clearTimeout(armTimer);
+    if (arming() === which) return (setArming(null), void cancelOf(which));
+    setArming(which);
+    armTimer = setTimeout(() => setArming(null), 3000);
+  };
+  const cancelOf = async (which: Which) => {
+    const list = (state()?.orders ?? []).filter((o) => o.coin === props.coin && ofKind(o, which));
     if (!list.length) return setNote({ ok: false, text: tl('Nothing to cancel') });
     setBusy(true);
     const no = await cancel(a().id, list.map((o) => ({ coin: o.coin, oid: o.oid })));
@@ -595,17 +611,20 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         )}
       </Show>
       <Show when={hasOrders()}>
-        <div class="om-sc-pos">
-          <span class="dim">{tl('Cancel')}</span>
-          <button class="tb" disabled={off()} onClick={() => void cancelOf('limits')}>
-            {tl('limits')}
-          </button>
-          <button class="tb" disabled={off()} onClick={() => void cancelOf('stops')}>
-            {tl('stops')}
-          </button>
-          <button class="tb" disabled={off()} onClick={() => void cancelOf('all')}>
-            {tl('all')}
-          </button>
+        <div class="om-sc-cancel">
+          <span class="om-sc-cancel-cap">
+            <span>{tlf('Cancel {0} orders', props.coin)}</span>
+          </span>
+          <For each={[['limits', 'Limits'], ['stops', 'Stops'], ['all', 'All']] as const}>
+            {([w, label]) => (
+              <button class="om-sc-x" classList={{ armed: arming() === w }} disabled={off() || !counts()[w]} data-tip={tlf('Cancel this coin’s {0}: click, then click again to confirm', tl(label.toLowerCase()))} onClick={() => askCancel(w)}>
+                <span>{arming() === w ? tlf('Cancel {0}?', counts()[w]) : tl(label)}</span>
+                <Show when={arming() !== w}>
+                  <b>{counts()[w]}</b>
+                </Show>
+              </button>
+            )}
+          </For>
         </div>
       </Show>
     </div>
