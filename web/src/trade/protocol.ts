@@ -88,6 +88,7 @@ export interface Position {
   leverage: number;
   cross: boolean;
   margin: number;
+  /** Funding since the position opened: taken above zero, paid below. */
   funding: number;
 }
 

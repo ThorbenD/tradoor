@@ -504,7 +504,10 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-tpsl b { font-size: .59375rem; letter-spacing: .06em; }
 
 /* Positions: two lines a cell, the figure on top and what explains it under. */
-.om-positions td { padding-top: 5px; padding-bottom: 5px; vertical-align: top; }
+.om-positions td { padding-top: 5px; padding-bottom: 5px; vertical-align: middle; white-space: nowrap; }
+.om-coin .om-lev-x { margin-left: 6px; color: var(--side, var(--muted)); font-weight: 700; }
+.om-liqline { display: inline-flex; align-items: center; gap: 4px; }
+.om-liqline > span { text-box: trim-both cap alphabetic; }
 .om-sub { display: block; margin-top: 2px; color: var(--muted); font-size: .625rem; font-weight: 400; }
 .om-pnl b { font-size: .75rem; }
 /* The coin's line: every part on one centre, its words trimmed to their capitals. */
