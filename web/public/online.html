@@ -71,7 +71,7 @@
   .list .flag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); border-radius: 3px; background: color-mix(in oklab, var(--warn) 8%, transparent); font-size: 11px; line-height: 1; }
   .list .flag b, .list .flag span { text-box: trim-both cap alphabetic; }
   .list .flag b { color: var(--warn); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
-  .list .flag span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .flag span { min-width: 0; color: var(--muted); overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; }
   .list .acts { display: flex; gap: 6px; margin-left: auto; }
   .list .acts button { padding: 3px 9px; font-size: 11px; }
   .list .acts .danger { color: var(--bear); }
