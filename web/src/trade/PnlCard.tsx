@@ -88,7 +88,9 @@ function draw(c: HTMLCanvasElement, p: Shot, showMoney: boolean, showPrices: boo
   ctx.textAlign = 'right';
   // The exchange by its name and its own mark, the mark to the name's left. Test or real money is not said.
   ctx.fillText(VENUE_NAME[p.venue], W - 64, 92);
-  if (mark) drawMark(ctx, mark, W - 64 - ctx.measureText(VENUE_NAME[p.venue]).width - 44, 64, 34);
+  // The mark's middle on the name's capitals' middle, not on its line box.
+  const cap = ctx.measureText('H').actualBoundingBoxAscent;
+  if (mark) drawMark(ctx, mark, W - 64 - ctx.measureText(VENUE_NAME[p.venue]).width - 44, 92 - cap / 2 - 17, 34);
   ctx.textAlign = 'left';
   // The coin, the side, the leverage.
   ctx.fillStyle = text;

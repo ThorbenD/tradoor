@@ -669,9 +669,11 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
                 <td class="num">{price(r.t.exit)}</td>
                 <td class="num dim">{heldFor(r.t.closed - r.t.opened)}</td>
                 <td class="num dim">{usd(r.t.fee)}</td>
-                <td class="num om-pnlcell">
-                  <b classList={{ bull: r.t.pnl > 0, bear: r.t.pnl < 0 }}>{usd(r.t.pnl, true)}</b>
-                  <ShareTrade shot={() => tripShot(r.a, r.t)} />
+                <td class="num">
+                  <span class="om-pnlcell">
+                    <b classList={{ bull: r.t.pnl > 0, bear: r.t.pnl < 0 }}>{usd(r.t.pnl, true)}</b>
+                    <ShareTrade shot={() => tripShot(r.a, r.t)} />
+                  </span>
                 </td>
               </tr>
             )}
@@ -715,11 +717,13 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; li
                 <td class="num">{coins(r.item.size, dec(r.a, r.item.coin))}</td>
                 <td class="num">{usd(r.item.size * r.item.price)}</td>
                 <td class="num dim">{usd(r.item.fee)}</td>
-                <td class="num om-pnlcell">
-                  <span classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>{r.item.pnl ? usd(r.item.pnl, true) : '—'}</span>
-                  <Show when={r.item.pnl}>
-                    <ShareTrade shot={() => fillShot(r.a, r.item)} />
-                  </Show>
+                <td class="num">
+                  <span class="om-pnlcell">
+                    <span classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>{r.item.pnl ? usd(r.item.pnl, true) : '—'}</span>
+                    <Show when={r.item.pnl}>
+                      <ShareTrade shot={() => fillShot(r.a, r.item)} />
+                    </Show>
+                  </span>
                 </td>
               </tr>
             )}
