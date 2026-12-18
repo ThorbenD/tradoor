@@ -432,9 +432,9 @@ function shapesOf(
     const of: Record<string, string | number> = l.exit && p ? { exit: l.tp ? 'tp' : 'sl', entry: p.entry, size: p.size, margin: p.margin, long: p.size > 0 ? 1 : 0 } : {};
     // A TP or SL: a lighter tag like the position's, at the same end, its line from the tag's point.
     const tag = l.exit && (l.name === 'TP' || l.name === 'SL') ? { ...shape, style: { ...shape.style, labelRight: false, compact: true, faint: true, textColor: legible(l.tone, over(l.tone, 56, c.ground), WORDS) } } : null;
-    // A buy or sell resting: a tag of its colour at the line's right end, stacked clear of its neighbours and
+    // A buy or sell resting: a tag of its colour at the end Settings gives the position's, stacked clear of its neighbours and
     // bent to its line; a dense ladder's become one tag a side (`merge`), with a bracket over their lines.
-    const resting = !l.exit ? { ...shape, style: { ...shape.style, labelRight: false, compact: true, flip: true, textBg: l.tone, textColor: ink(l.tone), merge: `${l.name}${c.who}`, ...(hide ? {} : { qty: l.size, unit: coin, qtyDecimals: dec }) } } : null;
+    const resting = !l.exit ? { ...shape, style: { ...shape.style, labelRight: false, compact: true, textBg: l.tone, textColor: ink(l.tone), merge: `${l.name}${c.who}`, ...(hide ? {} : { qty: l.size, unit: coin, qtyDecimals: dec }) } } : null;
     out.push(handle(tag ?? resting ?? shape, { live: 'order', account: a.id, coin, oid: l.oids.join(','), name: l.name, at: l.at, ...of }));
   }
 

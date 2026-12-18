@@ -41,10 +41,13 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
   const show = () => showCoin(props.a, props.coin);
   return (
     <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
-      <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
-        {props.coin}
-      </button>
-      {props.children}
+      {/* One line, each part centred on it: the coin, then its side, leverage and owner. */}
+      <span class="om-coinline">
+        <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
+          <span>{props.coin}</span>
+        </button>
+        {props.children}
+      </span>
     </td>
   );
 }
@@ -326,8 +329,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest('button, input, a, select') && void showCoin(a(), p().coin)}>
       {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
-        <span class="om-side-pill">{tl(p().size > 0 ? 'Long' : 'Short')}</span>
-        <span class="dim">{p().leverage}×</span>
+        <span class="om-side-pill"><span>{tl(p().size > 0 ? 'Long' : 'Short')}</span></span>
+        <span class="dim om-lev-x">{p().leverage}×</span>
         {/* Whose it is, on every row: with several accounts a position says its own. */}
         <span class="om-owner" data-tip={`${EXCHANGES[a().venue]?.name ?? a().venue} · ${a().label}`}>
           <ExchangeLogo exchange={EXCHANGES[a().venue] ?? exchangeOfVenue(a().venue)} size={12} />
@@ -660,7 +663,7 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean }) {
                 <td class="num dim">{formatDateTime(r.t.closed)}</td>
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.t.coin} long={r.t.long}>
-                  <span class="om-side-pill">{tl(r.t.long ? 'Long' : 'Short')}</span>
+                  <span class="om-side-pill"><span>{tl(r.t.long ? 'Long' : 'Short')}</span></span>
                 </Coin>
                 <td class="num">
                   {coins(r.t.size, dec(r.a, r.t.coin))} <span class="dim">{r.t.coin}</span>
