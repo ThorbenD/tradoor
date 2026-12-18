@@ -523,14 +523,16 @@ function Overlays() {
             return (
               <SymbolSearch
                 initial={o.initial}
-                title={panel?.type === 'watchlist' ? tl('Add to watchlist') : tl('Symbol')}
+                title={o.title ?? (panel?.type === 'watchlist' ? tl('Add to watchlist') : tl('Symbol'))}
                 current={panel && panel.type !== 'watchlist' ? marketOf(panel) : undefined}
                 ratios={panel?.type !== 'watchlist' && !o.exchange}
                 exchange={o.exchange}
+                perp={o.perp}
                 timeframe={panel && panel.type !== 'watchlist' ? timeframeOf(panel) : undefined}
                 onClose={closeOverlay}
                 onSelect={(market) => {
                   closeOverlay();
+                  if (o.pick) return o.pick(market);
                   pickMarket(o.panelId, market, o.at);
                 }}
               />

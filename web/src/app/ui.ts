@@ -6,7 +6,7 @@ import type { Style } from '../lib/drawing-style';
 import { readJson, readPref, writePref } from '../lib/prefs';
 
 export type Overlay =
-  | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string }
+  | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string; /** Perpetuals only at first. */ perp?: boolean; title?: string; /** Where the pick goes in place of a panel: an order's leg. */ pick?(market: string): void }
   | { kind: 'indicators'; panelId: string }
   | { kind: 'tpoSettings'; panelId: string }
   | { kind: 'palette' }

@@ -86,11 +86,13 @@ export function SymbolSearch(props: {
   timeframe?: string;
   /** The exchange it opens filtered to. */
   exchange?: string;
+  /** Opens on perpetuals: what an order trades. */
+  perp?: boolean;
   onSelect(market: string): void;
   onClose(): void;
 }) {
   const [query, setQuery] = createSignal(props.initial);
-  const [kind, setKind] = createSignal<Kind>('all');
+  const [kind, setKind] = createSignal<Kind>(props.perp ? 'perp' : 'all');
   // A locked exchange is where every search opens, until All exchanges is picked.
   const [locked, setLocked] = createSignal(lockedExchange());
   const [exchange, setExchange] = createSignal<ExchangeId | null>(props.exchange && EXCHANGE_IDS.includes(props.exchange as ExchangeId) ? (props.exchange as ExchangeId) : locked());
