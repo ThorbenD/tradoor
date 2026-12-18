@@ -50,7 +50,7 @@
 //! chart_levels(id)                    out: min, max in use; worked-out min, max; the least and most held
 //! chart_heat_ops(id) -> n             n copies: source x (-1: the live column), y, w, h, then on the chart x, y, w, h
 //! chart_cell_ops(id, w, h) -> n       n cells at least w × h on screen: x, y, w, h, size, colour
-//! chart_profile_ops(id) -> n          n cells of the book now: x, y, w, h, side (1 ask), summed depth's x, colour
+//! chart_profile_ops(id) -> n          n cells of the book now: x, y, w, h, side (1 ask), summed depth's x, shade (-1 below range)
 //! chart_clip(id) -> 1                 out: the plot's right edge and its foot
 //! chart_hover(id, x, y, n) -> 1 or 0  out: n times, span, n prices, step, n×n sizes, n×n colours, mid;
 //!                                     apart, an ask's colour is 256 on, in the asks' colours
@@ -406,9 +406,21 @@ impl Chart {
 
     /// The range in use: what was asked for, else what was worked out.
     fn range(&self) -> (f64, f64) {
-        let lo = if self.min > 0.0 { self.min } else { self.auto.0 };
-        let hi = if self.max > 0.0 { self.max } else { self.auto.1 };
-        (lo, hi.max(lo * 1.0001))
+        let hi = if self.max > 0.0 {
+            self.max
+        } else if self.auto.1 <= self.min {
+            self.min * 1.5
+        } else {
+            self.auto.1
+        };
+        let lo = if self.min > 0.0 {
+            self.min
+        } else if self.max > 0.0 && self.auto.0 >= hi {
+            hi / 1.5
+        } else {
+            self.auto.0
+        };
+        (lo, if hi > lo { hi } else { lo * 1.0001 })
     }
 
     /// A cell's size in the unit shown: coins, or the quote at the cell's price.
@@ -689,7 +701,7 @@ impl Chart {
             let (y0, y1) = edges(g0);
             let len = (bar_px * s / most).max(1.0);
             let h = (y1 - y0 - if y1 - y0 > 3.0 { 1.0 } else { 0.0 }).max(1.0);
-            let shade = f64::from(shade(s, lo, hi, self.gamma).max(0));
+            let shade = f64::from(shade(s, lo, hi, self.gamma));
             out[n * 7..(n + 1) * 7].copy_from_slice(&[v.w - len, y0, len, h, f64::from(u8::from(lean > 0.0)), v.w - depth_px * depth[i] / deepest, shade]);
             n += 1;
         }
@@ -1192,6 +1204,34 @@ mod tests {
         assert_eq!(out[12 + 12], 10.0);
         assert_eq!(out[12 + 25 + 12], 255.0);
         assert_eq!(out[11], 25.0);
+    }
+
+    #[test]
+    fn an_automatic_bound_adapts_to_the_manual_one() {
+        let mut c = Chart::new(0);
+        c.set(0.0, 60.0, 1.0, false, 1, 1, Sides::Summed);
+        c.auto = (80.0, 120.0);
+        assert_eq!(c.range(), (40.0, 60.0));
+        c.set(59.999, 60.0, 1.0, false, 1, 1, Sides::Summed);
+        assert_eq!(c.range(), (59.999, 60.0));
+        c.set(200.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        assert_eq!(c.range(), (200.0, 300.0));
+    }
+
+    #[test]
+    fn the_live_profile_marks_bars_below_the_intensity_threshold() {
+        let mut t = Tape::new(SAMPLE_MS);
+        let mut sizes = [0.0; ROWS];
+        sizes[127] = 2.0;
+        sizes[128] = 8.0;
+        t.put(10_000, 25.0, 2272, 60_000.0, 0.0, &sizes);
+        let mut c = Chart::new(0);
+        c.set(4.0, 6.0, 1.0, false, 1, 1, Sides::Summed);
+        let tn = 10_000.0 * SAMPLE_MS;
+        c.set_view(View::new(0.0, 5.0, tn - SAMPLE_MS, tn, 60_250.0, 60_000.0, 59_750.0, 355.0, 1000.0, SAMPLE_MS, 0.0));
+        let mut out = [0.0; 14];
+        assert_eq!(c.profile_ops(&t, &mut out), 2);
+        assert_eq!((out[6], out[13]), (-1.0, 255.0));
     }
 
     #[test]

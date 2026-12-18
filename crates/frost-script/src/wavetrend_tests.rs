@@ -481,52 +481,65 @@ fn the_flip_price_of_a_cheap_coin_keeps_its_decimals() {
     assert_eq!(text.split_whitespace().nth(1).and_then(|p| p.split('.').nth(1)).map(str::len), Some(6), "{text}");
 }
 
-const SPOT: u32 = 0x26a6_9aff;
-const PERP: u32 = 0xab47_bcff;
-
-/// The fixture with spot and perpetual markets beside it, `spot` and `perp` percent of each bar's volume bought.
-fn with_markets(set: &[(&str, f64)], spot: Option<f64>, perp: f64) -> Output {
+/// Each market's total and taker-buy volume per bar, in base units.
+fn with_markets(set: &[(&str, f64)], spot: Option<(f64, f64)>, perp: (f64, f64)) -> Output {
     let made = fixture();
     let n = made.time.len();
-    let volume = vec![100.0; n];
-    let bought = |share: f64| vec![share; n];
-    let (spot_buy, perp_buy) = (spot.map(bought).unwrap_or_default(), bought(perp));
-    let market = |name: &'static str, buy: &'static [f64], v: &'static [f64], like: &'static [f64]| Other { market: name, open: like, high: like, low: like, close: like, volume: v, buy };
-    let keep = |v: Vec<f64>| -> &'static [f64] { v.leak() };
-    let like = keep(made.close.clone());
-    let spot_volume = keep(if spot.is_some() { volume.clone() } else { Vec::new() });
+    let (spot_volume, spot_buy) = spot.map(|(volume, buy)| (vec![volume; n], vec![buy; n])).unwrap_or_default();
+    let (perp_volume, perp_buy) = (vec![perp.0; n], vec![perp.1; n]);
+    fn market<'a>(name: &'static str, volume: &'a [f64], buy: &'a [f64], like: &'a [f64]) -> Other<'a> {
+        Other { market: name, open: like, high: like, low: like, close: like, volume, buy }
+    }
     let others = [
-        market("binance-spot", keep(spot_buy), spot_volume, if spot.is_some() { like } else { &[] }),
-        market("binance-perp", keep(perp_buy), keep(volume), like),
+        market("binance-spot", &spot_volume, &spot_buy, if spot.is_some() { &made.close } else { &[] }),
+        market("binance-perp", &perp_volume, &perp_buy, &made.close),
     ];
     let bars = Bars { others: &others, ..made.bars() };
     run_frames(SOURCE, &settings(set), &bars, &Frames { chart: "1h", now: f64::INFINITY, forming: true, series: &[] }, 1).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]
-fn the_strip_takes_the_stronger_buyers_colour_from_three_points() {
-    let on = [("showStrip", 1.0), ("showSpread", 1.0)];
-    let out = with_markets(&on, Some(60.0), 50.0);
-    assert!(values(&out, "Spot - Perp").iter().all(|v| (v - 10.0).abs() < 1e-9));
-    let strip = out.plots.iter().find(|p| p.title == "Strip").expect("a strip");
-    assert!(strip.values.iter().all(|v| *v == 110.0) && strip.colors.as_ref().expect("coloured").iter().all(|c| *c == SPOT), "{:?}", strip.colors.as_ref().map(|c| c[0]));
-    let perp = with_markets(&on, Some(45.0), 50.0);
-    let strip = perp.plots.iter().find(|p| p.title == "Strip").expect("a strip");
-    let colour = strip.colors.as_ref().expect("coloured")[0];
-    assert!(colour & 0xffff_ff00 == PERP & 0xffff_ff00 && colour & 0xff < 0xff, "perp's colour, half strength at 5 of 10: {colour:08x}");
-    let little = with_markets(&on, Some(52.0), 50.0);
-    assert!(values(&little, "Strip").iter().all(|v| v.is_nan()), "2 points are under 3");
+fn the_strip_line_compares_buy_shares_around_zero() {
+    let on = [("showStrip", 1.0), ("stripFrom", 0.0), ("stripFull", 1.0)];
+    for (perp_buy, expected, color) in [(120.0, 5.0, 0x26a6_9aff), (135.0, 0.0, 0x8a8a_8aff), (150.0, -5.0, 0xab47_bcff)] {
+        let out = with_markets(&on, Some((100.0, 45.0)), (300.0, perp_buy));
+        let strip = plot_of(&out, "Strip");
+        assert_eq!(strip.style, PlotStyle::Line);
+        assert!(strip.values.iter().all(|v| (v - expected).abs() < 1e-9));
+        assert!(strip.colors.as_ref().expect("coloured").iter().all(|&c| c == color));
+        assert_eq!(values(&out, "Mid")[0], 0.0);
+    }
 }
 
 #[test]
-fn switched_off_the_strip_asks_for_no_market() {
+fn the_neutral_band_keeps_small_buy_share_differences_visible() {
+    let on = [("showStrip", 1.0)];
+    let small = with_markets(&on, Some((100.0, 46.0)), (300.0, 135.0));
+    let strip = plot_of(&small, "Strip");
+    assert!(strip.values.iter().all(|v| (v - 1.0).abs() < 1e-9));
+    assert!(strip.colors.as_ref().unwrap().iter().all(|&c| c == 0x8a8a_8aff));
+    let bigger = with_markets(&on, Some((100.0, 50.0)), (300.0, 135.0));
+    let color = plot_of(&bigger, "Strip").colors.as_ref().unwrap()[0];
+    assert_eq!(color >> 8, 0x26a69a);
+    assert!((1..255).contains(&(color & 0xff)));
+}
+
+#[test]
+fn the_plain_buy_share_line_takes_precedence_over_the_highlighted_one() {
+    let out = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0)], Some((100.0, 45.0)), (300.0, 120.0));
+    assert!(values(&out, "Strip").iter().all(|v| v.is_nan()));
+    assert!(values(&out, "Spot - Perp").iter().all(|v| (v - 5.0).abs() < 1e-9));
+}
+
+#[test]
+fn switched_off_the_buy_share_lines_ask_for_no_market() {
     assert!(ran(&[], &[]).wanted.is_empty());
     assert_eq!(ran(&[("showStrip", 1.0)], &[]).wanted, ["binance-spot", "binance-perp"]);
 }
 
 #[test]
 fn a_coin_with_no_spot_market_draws_the_rest() {
-    let out = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0)], None, 50.0);
+    let out = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0)], None, (100.0, 50.0));
     assert!(values(&out, "Strip").iter().all(|v| v.is_nan()) && values(&out, "Spot - Perp").iter().all(|v| v.is_nan()));
     assert_eq!(dots(&out, &fixture()).len(), 7);
 }
@@ -1084,7 +1097,7 @@ fn strong_dots_the_45_lines_and_the_widths_take_their_own_settings() {
         assert_eq!(plot_of(&out, title).color, Some(0xff00_00ff), "{title}");
     }
     assert_ne!(plot_of(&out, "Long").color, Some(0xff00_00ff));
-    let wide = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0), ("stripWidth", 9.0), ("spreadWidth", 3.0)], Some(60.0), 50.0);
+    let wide = with_markets(&[("showStrip", 1.0), ("showSpread", 1.0), ("stripWidth", 9.0), ("spreadWidth", 3.0)], Some((100.0, 60.0)), (100.0, 50.0));
     assert_eq!((plot_of(&wide, "Strip").width, plot_of(&wide, "Spot - Perp").width), (9.0, 3.0));
 }
 
