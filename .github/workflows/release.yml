@@ -1,0 +1,55 @@
+name: GitHub Release
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Create a draft or publish the release
+        type: choice
+        options: [draft, publish]
+        default: draft
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check release version
+    if: github.event_name == 'workflow_dispatch' || vars.RELEASE_ON_PUSH != 'false'
+    runs-on: ubuntu-latest
+    outputs:
+      pending: ${{ steps.version.outputs.pending }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/github-release.sh check
+
+  test:
+    name: Verify release
+    needs: prepare
+    if: needs.prepare.outputs.pending == 'true'
+    uses: ./.github/workflows/test.yml
+
+  release:
+    name: Create GitHub release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
+        run: bash scripts/github-release.sh "$RELEASE_MODE"
