@@ -15,6 +15,7 @@ import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
 import { settle } from './settle';
+import { watchLeaving } from './algo-notice';
 import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
@@ -60,6 +61,7 @@ function post(m: ToWorker) {
 /** The worker, started the first time anything asks. */
 export function start(): Worker {
   if (worker) return worker;
+  watchLeaving(algos);
   worker = new Worker(new URL('./trade-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-trade' });
   // Keys bound to trading lines listen while the order system runs.
   if ((readJson('tradeBinds') as object | null) && Object.keys(readJson('tradeBinds') as object).length) void import('./hotkeys');
