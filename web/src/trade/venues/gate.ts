@@ -600,9 +600,10 @@ export class GateConn implements Conn {
       reduceOnly: !!(o.is_reduce_only ?? o.reduce_only) || !!(o.is_close ?? o.close),
       positionTpsl: false,
       tif: TIF_OUT[o.tif] ?? null,
-      time: (num(o.create_time_ms) || num(o.create_time) * 1000) | 0,
+      // Whole ms: `| 0` would cut them to 32 bits, a time in 1969.
+      time: Math.trunc(num(o.create_time_ms) || num(o.create_time) * 1000),
       status: o.status === 'finished' ? String(o.finish_as ?? 'finished') : String(o.status ?? ''),
-      statusTime: (num(o.finish_time_ms) || num(o.update_time) * 1000 || num(o.finish_time) * 1000 || num(o.create_time) * 1000) | 0,
+      statusTime: Math.trunc(num(o.finish_time_ms) || num(o.update_time) * 1000 || num(o.finish_time) * 1000 || num(o.create_time) * 1000),
     };
   }
 
@@ -687,7 +688,7 @@ export class GateConn implements Conn {
         price: num(f.price),
         size: Math.abs(size) * m.q,
         buy,
-        time: (num(f.create_time_ms) || num(f.create_time) * 1000) | 0,
+        time: Math.trunc(num(f.create_time_ms) || num(f.create_time) * 1000),
         dir: `${closing ? 'Close' : 'Open'} ${closing === buy ? 'Short' : 'Long'}`,
         pnl: 0,
         fee: Math.abs(num(f.fee)),
