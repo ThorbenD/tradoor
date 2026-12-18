@@ -263,7 +263,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-switch-menu button { justify-content: flex-start; gap: 10px; padding: 6px 10px 6px 28px; }
 .om-switch-menu button .grow { flex: 1; }
 .om-switch-menu > button { padding-left: 10px; }
-.om-start { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 16px; color: var(--muted); text-align: center; }
+.om-start { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 12px; color: var(--muted); text-align: center; }
 /* Settings' trading accounts. */
 .om-settings { display: flex; flex-direction: column; gap: 12px; }
 /* The trading settings' layout (trade/rows): groups of cards, a row's words at its left and its control at its right. */
@@ -314,6 +314,8 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-settings .om-add-acc { height: 30px; padding: 0 12px; border-radius: 4px; }
 /* By the exchange's name: the network the account goes on. Live is real money, in the losing colour; a test one, in the warning colour. */
 .om-nettag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px 0 8px; border: 1px solid; border-radius: 11px; font-size: .625rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+/* Its words cut to their capitals, so the flex box centres the letters themselves, not the font's line box. */
+.om-nettag > span { text-box: trim-both cap alphabetic; margin-right: -.1em; }
 .om-nettag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 25%, transparent); }
 .om-nettag.live { border-color: color-mix(in oklab, var(--bear) 45%, transparent); background: color-mix(in oklab, var(--bear) 12%, transparent); color: var(--bear); }
 .om-nettag.test { border-color: color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 12%, transparent); color: var(--warn); }

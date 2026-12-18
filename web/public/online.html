@@ -131,6 +131,12 @@
     #pr-preview { max-width: 120px; max-height: 120px; }
   }
   /* The order system: real money beside test money, then each exchange, then each day. */
+  .tc-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+  .tc-range button { padding: 3px 10px; font-size: 11px; }
+  .tc-range button.on { border-color: var(--bull); color: var(--bull); }
+  .tc-range label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .tc-range input[type=date] { font: inherit; font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--border); padding: 2px 6px; color-scheme: dark; }
+  .tc-span { color: var(--dim); font-size: 11px; margin-left: 6px; }
   .tc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .tc-side { padding: 12px 14px; border: 1px solid var(--border); background: var(--bg); }
   .tc-side.real { border-color: color-mix(in oklab, var(--bull) 30%, var(--border)); }
@@ -393,23 +399,29 @@
     <div class="tab" id="tab-trading" hidden>
     <div class="card">
       <h2>Order system <span id="tc-state"></span></h2>
+      <div class="tc-range" role="group" aria-label="Days counted, UTC">
+        <button type="button" data-days="1">Today</button><button type="button" data-days="7">7 d</button><button type="button" data-days="30" class="on">30 d</button><button type="button" data-days="0">All</button>
+        <label>from <input type="date" id="tc-from"></label>
+        <label>to <input type="date" id="tc-to"></label>
+        <span class="tc-span" id="tc-span"></span>
+      </div>
       <div class="tc-split">
         <div class="tc-side real">
           <h3><span class="tag real">Real money</span></h3>
           <div class="tc-stats">
             <div><span>Accounts</span><b id="tc-r-accounts">–</b><small id="tc-r-accounts-sub"></small></div>
-            <div><span>Fills, 30 days</span><b id="tc-r-fills">–</b><small id="tc-r-fills-sub"></small></div>
-            <div><span>Volume, 30 days</span><b id="tc-r-volume">–</b><small id="tc-r-volume-sub"></small></div>
-            <div><span>Fees paid</span><b id="tc-r-fees">–</b><small>since the start</small></div>
+            <div><span>Fills</span><b id="tc-r-fills">–</b><small id="tc-r-fills-sub"></small></div>
+            <div><span>Volume</span><b id="tc-r-volume">–</b><small id="tc-r-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-r-fees">–</b><small id="tc-r-fees-sub"></small></div>
           </div>
         </div>
         <div class="tc-side test">
           <h3><span class="tag test">Test money</span></h3>
           <div class="tc-stats">
             <div><span>Accounts</span><b id="tc-t-accounts">–</b><small id="tc-t-accounts-sub"></small></div>
-            <div><span>Fills, 30 days</span><b id="tc-t-fills">–</b><small id="tc-t-fills-sub"></small></div>
-            <div><span>Volume, 30 days</span><b id="tc-t-volume">–</b><small id="tc-t-volume-sub"></small></div>
-            <div><span>Fees paid</span><b id="tc-t-fees">–</b><small>since the start</small></div>
+            <div><span>Fills</span><b id="tc-t-fills">–</b><small id="tc-t-fills-sub"></small></div>
+            <div><span>Volume</span><b id="tc-t-volume">–</b><small id="tc-t-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-t-fees">–</b><small id="tc-t-fees-sub"></small></div>
           </div>
         </div>
       </div>
@@ -418,10 +430,10 @@
     <div class="card">
       <h2>By exchange</h2>
       <table class="days tc-table">
-        <thead><tr><th>exchange</th><th>accounts</th><th>active 30 d</th><th>fills 30 d</th><th>volume 30 d</th><th>fees</th><th>taker</th><th>first fill</th></tr></thead>
+        <thead><tr><th>exchange</th><th>accounts</th><th>active</th><th>fills</th><th>volume</th><th>fees</th><th>taker</th><th>first fill</th></tr></thead>
         <tbody id="tc-rows"><tr><td colspan="8" class="zero">–</td></tr></tbody>
       </table>
-      <p class="note">Active: placed an order through tradoor in the last 30 days. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
+      <p class="note">Active, fills, volume, fees and taker: in the days chosen above. Active: placed an order through tradoor in those days. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
     </div>
     <div class="card">
       <h2>Volume a day, UTC</h2>

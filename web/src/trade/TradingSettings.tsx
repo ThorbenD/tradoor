@@ -101,7 +101,7 @@ export default function TradingSettings() {
                   <div class="om-step-head">
                     <ExchangeLogo exchange={EXCHANGES[v()]} size={26} />
                     <h3>{VENUE_NAME[v()]}</h3>
-                    <Show when={net()}>{(n) => <span class={`om-nettag ${n().live ? 'live' : 'test'}`}>{n().name}</span>}</Show>
+                    <Show when={net()}>{(n) => <span class={`om-nettag ${n().live ? 'live' : 'test'}`}><span>{n().name}</span></span>}</Show>
                     <span class="spacer" />
                     <button class="tb" onClick={() => setAdding('pick')}>
                       {tl('Change')}

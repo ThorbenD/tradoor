@@ -79,6 +79,8 @@ export default function TradePanel(props: { panel: TradePanelState }) {
               <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV), true)}>
                 {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
               </button>
+              {/* While there is nothing to trade with, what each order type does, one after another. */}
+              <GuideCarousel />
             </div>
           }
         >
@@ -218,6 +220,7 @@ export function Unlock() {
 type Unit = 'usd' | 'coin';
 
 const OrderGuide = lazy(() => import('../trade/OrderGuide'));
+const GuideCarousel = lazy(() => import('../trade/OrderGuide').then((m) => ({ default: m.GuideCarousel })));
 
 /** A kind tab's corner "?", seen on hover: opens the guide at that kind without picking it. */
 const GuideCorner = (props: { kind: GuideKind; open: (k: GuideKind) => void }) => (

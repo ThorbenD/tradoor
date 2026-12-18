@@ -1,7 +1,7 @@
 /**
  * What each order kind on the ticket does, for someone who has never placed
  * one: a small drawn scene per kind that plays on a loop (SVG moved by the Web
- * Animations API, no video, no images), its three steps lit in time with it,
+ * Animations API, no video; the owl's sprite the one picture), its three steps lit in time with it,
  * and a line each on what it is good for and what to watch. Opened from the
  * corner "?" of a kind's tab; ← → switch kinds, space pauses.
  */
@@ -32,6 +32,19 @@ const move = (pts: [number, number, number][], ease = true): F[] => [[0, tr(pts[
 const scaleX = (t0: number, t1: number, from: number, to: number): F[] => [[0, { transform: `scaleX(${from})` }], [t0, { transform: `scaleX(${from})` }], [t1, { transform: `scaleX(${to})` }], [1, { transform: `scaleX(${to})` }]];
 const pop = (t: number): F[] => [[0, { transform: 'scale(0)' }], [t, { transform: 'scale(0)' }], [clamp(t + 0.03), { transform: 'scale(1.4)' }], [clamp(t + 0.06), { transform: 'scale(1)' }], [1, { transform: 'scale(1)' }]];
 
+/**
+ * tradoor's owl, centred on (x, y): one frame of public/owl-fly.svg (four side by side), its wings beating
+ * by a CSS step animation, so nothing runs in script while it flies.
+ */
+const Owl = (p: { x?: number; y?: number; s?: number }) => {
+  const [w, h] = [18 * (p.s ?? 1), 24 * (p.s ?? 1)];
+  return (
+    <svg class="og-owl" x={(p.x ?? 0) - w / 2} y={(p.y ?? 0) - h / 2} width={w} height={h} viewBox="0 0 690 910" overflow="hidden" aria-hidden="true">
+      <image class="og-owl-strip" href="/owl-fly.svg" width="2760" height="910" />
+    </svg>
+  );
+};
+
 /** A price line drawn from t0 to t1 at an even speed, with its dot at the tip; at(x) is when the tip passes x. */
 function line(pts: Pt[], t0: number, t1: number) {
   const cum = [0];
@@ -56,7 +69,10 @@ function line(pts: Pt[], t0: number, t1: number) {
   const Draw = (p: { at: At }) => (
     <g>
       <polyline class="og-price" points={pts.map((q) => q.join(',')).join(' ')} style={{ 'stroke-dasharray': `${len} ${len}` }} ref={p.at([[0, { strokeDashoffset: len }], [t0, { strokeDashoffset: len }], [t1, { strokeDashoffset: 0 }], [1, { strokeDashoffset: 0 }]])} />
-      <circle class="og-dot" r="3.5" ref={p.at(move(pts.map((q, i): [number, number, number] => [tOf(cum[i]!), q[0], q[1]]), false))} />
+      {/* At the tip, the owl in flight: it carries the price along. */}
+      <g ref={p.at(move(pts.map((q, i): [number, number, number] => [tOf(cum[i]!), q[0], q[1]]), false))}>
+        <Owl />
+      </g>
     </g>
   );
   return { at, cross, Draw };
@@ -75,15 +91,39 @@ const Fill = (p: { at: At; x: number; y: number; t: number; cls?: string }) => (
   </g>
 );
 
-/** Book rows: price, height, size; a bar per row, asks red, bids green. */
-function Book(p: { at: At; rows: { px: string; y: number; n: number; ask: boolean; take?: [number, number, number] }[]; x?: number }) {
+/*
+ * The guide's world: every price is a branch, the coin is eggs, the owl is you. Sellers' eggs sit red on the
+ * branches above, buyers' green below; an order that waits is a nest on its price, and a fill an egg in it.
+ */
+/** An egg standing on height y (its foot), at x; s scales it. */
+const Egg = (p: { x: number; y: number; cls: string; s?: number; ref?: (el: Element) => void }) => {
+  const s = p.s ?? 1;
+  return <ellipse class={`og-egg ${p.cls}`} cx={p.x} cy={p.y - 4.4 * s} rx={3.4 * s} ry={4.4 * s} ref={p.ref} />;
+};
+/** A branch from x0 to x1 on height y, a twig near its end. */
+const Branch = (p: { x0: number; x1: number; y: number }) => <path class="og-branch" d={`M${p.x0} ${p.y} Q${(p.x0 + p.x1) / 2} ${p.y + 2.5} ${p.x1} ${p.y} M${p.x1 - 12} ${p.y + 1} l5 -5`} />;
+/** A nest sitting on height y at x, with an egg dropped into it at t if given. */
+const Nest = (p: { at: At; x: number; y: number; t?: number; cls?: string }) => (
+  <g transform={`translate(${p.x} ${p.y})`}>
+    {p.t !== undefined && <ellipse class={`og-egg ${p.cls ?? 'bull'}`} cy="-6" rx="3.4" ry="4.4" ref={p.at(pop(p.t))} />}
+    <path class="og-nest" d="M-9 -5 Q0 5 9 -5 Z M-7 -3 L7 -3" />
+  </g>
+);
+/** Taken: up and away from its branch at t. */
+const gone = (t: number): F[] => [[0, { opacity: 1, transform: 'translate(0px,0px)' }], [clamp(t), { opacity: 1, transform: 'translate(0px,0px)' }], [clamp(t + 0.04), { opacity: 0, transform: 'translate(10px,-6px)' }], [1, { opacity: 0, transform: 'translate(10px,-6px)' }]];
+const EGG_GAP = 11;
+const eggX = (x: number, j: number) => x + 8 + j * EGG_GAP;
+
+/** The book as branches: a price, a branch, its eggs (one a coin); `take` lifts the first eggs away at those times. */
+function Book(p: { at: At; rows: { px: string; y: number; n: number; ask: boolean; take?: Record<number, number> }[]; x?: number }) {
   const x = p.x ?? 250;
   return (
     <For each={p.rows}>
       {(r) => (
         <>
           <T x={x - 8} y={r.y + 3.5} end cls="og-t num">{r.px}</T>
-          <rect class={`og-bar ${r.ask ? 'bear' : 'bull'}`} x={x} y={r.y - 6} width={r.n * 24} height="12" ref={r.take ? p.at(scaleX(r.take[0], r.take[1], 1, r.take[2])) : undefined} />
+          <Branch x0={x} x1={x + r.n * EGG_GAP + 16} y={r.y + 1} />
+          <For each={Array.from({ length: r.n }, (_, j) => j)}>{(j) => <Egg x={eggX(x, j)} y={r.y} cls={r.ask ? 'bear' : 'bull'} ref={(el) => r.take?.[j] !== undefined && p.at(gone(r.take[j]!))(el)} />}</For>
         </>
       )}
     </For>
@@ -95,12 +135,19 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
     <>
       <T x={250} y={14} cls="og-t bear">{tl('sellers')}</T>
       <T x={250} y={160} cls="og-t bull">{tl('buyers')}</T>
-      <Book at={at} rows={[{ px: '103', y: 28, n: 3, ask: true }, { px: '102', y: 46, n: 2, ask: true, take: [0.38, 0.46, 0.5] }, { px: '101', y: 64, n: 2, ask: true, take: [0.3, 0.38, 0] }, { px: '100', y: 100, n: 2, ask: false }, { px: '99', y: 118, n: 3, ask: false }, { px: '98', y: 136, n: 2, ask: false }]} />
-      <g ref={at(show(0.05, 0.5))}>
-        <g ref={at(move([[0.1, 0, 0], [0.3, 128, 0]]))}>
-          <rect class="og-chip bull" x="30" y="55" width="64" height="18" rx="2" />
-          <T x={62} y={67.5} mid cls="og-t on">{tl('BUY 3')}</T>
-        </g>
+      <Book at={at} rows={[{ px: '103', y: 28, n: 3, ask: true }, { px: '102', y: 46, n: 2, ask: true, take: { 1: 0.46 } }, { px: '101', y: 64, n: 2, ask: true, take: { 1: 0.28, 0: 0.31 } }, { px: '100', y: 100, n: 2, ask: false }, { px: '99', y: 118, n: 3, ask: false }, { px: '98', y: 136, n: 2, ask: false }]} />
+      {/* Your order: an empty nest that wants 3 eggs. */}
+      <T x={62} y={58} mid cls="og-t bull b" ref={at(show(0.04))}>{tl('BUY 3')}</T>
+      <For each={[0, 1, 2]}>{(i) => <Egg x={54 + i * 8} y={76} s={0.9} cls="bear" ref={at(show(0.6))} />}</For>
+      <g transform="translate(62 84) scale(2)">
+        <path class="og-nest big" d="M-9 -5 Q0 5 9 -5 Z M-7 -3 L7 -3" />
+      </g>
+      {/* The owl takes both eggs at 101, the cheapest, then one at 102, from the branches' ends, and lays them in the nest. */}
+      <g ref={at(move([[0.08, 0, 0], [0.24, 232, 16], [0.36, 232, 16], [0.43, 232, -2], [0.5, 232, -2], [0.6, 0, 0]]))}>
+        <Egg x={56} y={56} s={0.7} cls="bear" ref={at(show(0.29, 0.58))} />
+        <Egg x={62} y={57} s={0.7} cls="bear" ref={at(show(0.32, 0.58))} />
+        <Egg x={68} y={56} s={0.7} cls="bear" ref={at(show(0.47, 0.58))} />
+        <Owl x={62} y={42} s={1.1} />
       </g>
       <T x={30} y={100} cls="og-t num" ref={at(show(0.33))}>2 × 101</T>
       <T x={30} y={116} cls="og-t num" ref={at(show(0.42))}>1 × 102</T>
@@ -118,9 +165,11 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
           <T x={24} y={114} cls="og-t bull">{tl('your buy at 95')}</T>
         </g>
         <T x={24} y={48} cls="og-t num">{tl('now 100')}</T>
+        <g ref={at(show(0.06))}>
+          <Nest at={at} x={x} y={120} t={l.at(x)} />
+        </g>
         <l.Draw at={at} />
         <T x={120} y={140} ref={at(show(0.16, l.at(x) - 0.02))}>{tl('waiting on the book…')}</T>
-        <Fill at={at} x={x} y={120} t={l.at(x)} />
         <T x={x} y={140} mid cls="og-t bull b" ref={at(show(l.at(x) + 0.02))}>{tl('filled at 95')}</T>
       </>
     );
@@ -138,6 +187,10 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
         <l.Draw at={at} />
         <T x={30} y={140} ref={at(show(0.06, t - 0.02))}>{tl('z z z… sleeping, nothing on the book')}</T>
         <Fill at={at} x={x} y={120} t={t} cls="bear" />
+        {/* Triggered, the egg is let go at once: sold. */}
+        <g ref={at(move([[t, x, 112], [clamp(t + 0.1), x + 6, 156]]))}>
+          <ellipse class="og-egg bear" rx="3.4" ry="4.4" ref={at(show(t, t + 0.1))} />
+        </g>
         <T x={30} y={140} cls="og-t bear b" ref={at(show(t + 0.01))}>{tl('triggered → sold at market')}</T>
         <T x={30} y={156} ref={at(show(t + 0.12))}>{tl('it kept falling; you were already out')}</T>
       </>
@@ -152,37 +205,48 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
         <g ref={at(move([[0.08, 0, 0], ...step(70, -8), ...step(120, -16), ...step(170, -24), ...step(220, -32)]))}>
           <Hline y={118} cls="og-order bull" />
           <T x={338} y={130} end cls="og-t bull">{tl('your buy, following ↑')}</T>
+          <Nest at={at} x={285} y={118} t={tf} />
         </g>
         <l.Draw at={at} />
-        <Fill at={at} x={285} y={86} t={tf} />
         <T x={285} y={66} mid cls="og-t bull b" ref={at(show(tf + 0.02))}>{tl('filled, as a maker')}</T>
       </>
     );
   },
   twap: (at) => {
+    // The owl crosses at an even speed: its flight is the time. Every 2 minutes it lets one egg ($200) go onto the
+    // branch, so the eggs land evenly spaced, each at the price of its moment.
     const px = ['100.2', '99.8', '100.5', '100.1', '99.9'];
+    const [t0, t1, x0, x1] = [0.15, 0.8, 40, 336];
+    const xOf = (i: number) => x0 + ((x1 - x0) * (i + 0.5)) / px.length;
+    const tOf = (i: number) => t0 + ((t1 - t0) * (i + 0.5)) / px.length;
     return (
       <>
-        <T x={180} y={16} mid ref={at(show(0.02, 0.15))}>{tl('$1,000 to buy')}</T>
+        <T x={180} y={20} mid ref={at(show(0.02, 0.8))}>{tl('$1,000 to buy: 5 slices of $200, one every 2 min')}</T>
+        <Branch x0={x0} x1={x1} y={112} />
         <For each={px}>
-          {(p, i) => {
-            const t = 0.15 + i() * 0.13;
-            return (
-              <>
-                <g ref={at(move([[t, 0, 0], [t + 0.06, -40 + i() * 24, 76]]))}>
-                  <rect class="og-chip bull" x={80 + i() * 40} y="24" width="39" height="18" rx="2" />
-                  <T x={99.5 + i() * 40} y={36} mid cls="og-t on">$200</T>
-                </g>
-                <T x={59.5 + i() * 64} y={134} mid cls="og-t num" ref={at(show(t + 0.06))}>{p}</T>
-              </>
-            );
-          }}
+          {(p, i) => (
+            <>
+              <g ref={at(move([[tOf(i()), 0, 0], [tOf(i()) + 0.05, 0, 112 - 62]]))}>
+                <Egg x={xOf(i())} y={62} cls="bull" ref={at(show(tOf(i()) - 0.01))} />
+              </g>
+              {/* A slice's size, then the coin's price at its moment. */}
+              <g ref={at(show(tOf(i()) + 0.05))}>
+                <T x={xOf(i())} y={126} mid cls="og-t bull b num">$200</T>
+                <T x={xOf(i())} y={138} mid cls="og-t num">@ {p}</T>
+              </g>
+            </>
+          )}
         </For>
+        <g ref={at(show(t0 - 0.03, t1))}>
+          <g ref={at(move([[t0, 0, 0], [t1, x1 - x0, 0]], false))}>
+            <Owl x={x0} y={46} s={1.1} />
+          </g>
+        </g>
         <line class="og-axis" x1="40" x2="336" y1="148" y2="148" />
-        <rect class="og-progress" x="40" y="146.5" width="296" height="3" ref={at(scaleX(0.15, 0.82, 0, 1))} />
+        <rect class="og-progress" x="40" y="146.5" width="296" height="3" ref={at(scaleX(t0, t1, 0, 1))} />
         <T x={40} y={162}>{tl('0 min')}</T>
         <T x={336} y={162} end>{tl('10 min')}</T>
-        <T x={180} y={50} mid cls="og-t bull b" ref={at(show(0.82))}>{tl('your price ≈ 100.1, the average')}</T>
+        <T x={180} y={40} mid cls="og-t bull b" ref={at(show(0.82))}>{tl('your price ≈ 100.1, the average')}</T>
       </>
     );
   },
@@ -215,7 +279,9 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
           {(h) => (
             <>
               <Hline y={h.y} x0={60} x1={292} cls="og-filled" ref={at(show(h.t))} />
-              <Fill at={at} x={h.x} y={h.y} t={h.t} />
+              <g ref={at(show(0.06))}>
+                <Nest at={at} x={h.x} y={h.y} t={h.t} />
+              </g>
             </>
           )}
         </For>
@@ -238,23 +304,38 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
     );
   },
   swarm: (at) => {
-    const w = [12, 8, 14, 9, 11, 7, 13, 6];
-    let x = 32;
-    const starts = w.map((v) => ((x += v + 1), x - v - 1));
+    const w = Array.from({ length: 8 });
+    // Eight owlets in two lanes, five over 101 and three over 102, flying right together; each snatches the next
+    // egg as it passes it, so the front one takes the first egg. x0 is where it starts, t when it takes its egg.
+    const rows = [62, 82];
+    const [t0, t1, run] = [0.22, 0.46, 380];
+    const owlets = w.map((_, i) => {
+      const [row, j] = i < 5 ? [0, i] : [1, i - 5];
+      const x0 = 104 - j * 20;
+      return { row, j, x0, t: t0 + ((t1 - t0) * (eggX(268, j) - x0)) / run };
+    });
+    const took = (row: number) => Object.fromEntries(owlets.filter((o) => o.row === row).map((o) => [o.j, o.t - 0.01]));
     return (
       <>
-        <T x={268} y={24} cls="og-t bear">{tl('sellers')}</T>
-        <Book at={at} x={268} rows={[{ px: '101', y: 40, n: 2.5, ask: true, take: [0.38, 0.44, 0] }, { px: '102', y: 58, n: 2, ask: true, take: [0.42, 0.48, 0.4] }, { px: '103', y: 76, n: 1.5, ask: true }]} />
+        <T x={268} y={44} cls="og-t bear">{tl('sellers')}</T>
+        <Book at={at} x={268} rows={[{ px: '101', y: rows[0]!, n: 5, ask: true, take: took(0) }, { px: '102', y: rows[1]!, n: 4, ask: true, take: took(1) }, { px: '103', y: 102, n: 3, ask: true }]} />
         <g ref={at(show(0.04, 0.2))}>
           <rect class="og-chip bull" x="30" y="70" width="88" height="20" rx="2" />
           <T x={74} y={83.5} mid cls="og-t on">{tl('BUY 10')}</T>
         </g>
-        <For each={w}>
-          {(v, i) => (
-            <g ref={at(show(0.2, 0.5))}>
-              <rect class="og-chip bull" x={starts[i()]} y="72" width={v} height="16" ref={at(move([[0.24, 0, 0], [0.36 + (i() % 3) * 0.02, 200 - starts[i()]!, 34 + i() * 9 - 72]]))} />
-            </g>
-          )}
+        {/* The order breaks into eight owlets; they fly at once, each carrying off its own egg. */}
+        <For each={owlets}>
+          {(o) => {
+            const y = rows[o.row]! - 12;
+            return (
+              <g ref={at(show(0.19, t1 - 0.02))}>
+                <g ref={at(move([[t0, 0, 0], [t1, run, 0]], false))}>
+                  <Egg x={o.x0} y={y + 14} s={0.6} cls="bear" ref={at(show(o.t))} />
+                  <Owl x={o.x0} y={y} s={0.8} />
+                </g>
+              </g>
+            );
+          }}
         </For>
         <T x={30} y={130} cls="og-t bull b" ref={at(show(0.5))}>{tl('bought 10 in one moment')}</T>
         <T x={30} y={146} ref={at(show(0.55))}>{tl('as 8 small prints, not one big one')}</T>
@@ -262,28 +343,49 @@ const SCENES: Record<GuideKind, (at: At) => JSX.Element> = {
     );
   },
   basket: (at) => {
+    // Ten eggs of $100 in one nest; the owl carries each coin's share to its own branch: long green, short red.
     const parts = [
-      { w: 75, cls: 'bull', name: tl('BTC long'), usd: '$500 · 50%' },
-      { w: 45, cls: 'bull', name: tl('ETH long'), usd: '$300 · 30%' },
-      { w: 30, cls: 'bear', name: tl('SOL short'), usd: '$200 · 20%' },
+      { n: 5, cls: 'bull', name: tl('BTC long'), usd: '$500 · 50%', y: 46, t: 0.25 },
+      { n: 3, cls: 'bull', name: tl('ETH long'), usd: '$300 · 30%', y: 88, t: 0.36 },
+      { n: 2, cls: 'bear', name: tl('SOL short'), usd: '$200 · 20%', y: 130, t: 0.47 },
     ];
-    let x = 30;
-    const starts = parts.map((p) => ((x += p.w), x - p.w));
+    const [nx, ny, bx] = [72, 112, 170];
+    let k = 0;
+    const eggs = parts.flatMap((p) => Array.from({ length: p.n }, (_, j) => ({ p, j, k: k++ })));
+    // In the nest: two rows, the first five behind.
+    const home = (k: number): Pt => [nx - 17 + (k % 5) * 8.5 + (k < 5 ? 0 : 4), ny - 11 - (k < 5 ? 5 : 0)];
+    const ride = 0.07;
     return (
       <>
-        <T x={30} y={60} ref={at(show(0.02, 0.24))}>{tl('one size: $1,000')}</T>
+        <T x={nx} y={58} mid ref={at(show(0.02, 0.5))}>{tl('one size: $1,000')}</T>
         <For each={parts}>
-          {(p, i) => (
+          {(p) => (
             <>
-              <rect class={`og-chip ${p.cls}`} x={starts[i()]} y="68" width={p.w - 1} height="22" ref={at(move([[0.25, 0, 0], [0.4 + i() * 0.03, 150 - starts[i()]!, 28 + i() * 42 - 68]]))} />
-              <g ref={at(show(0.45 + i() * 0.03))}>
-                <T x={160 + p.w} y={42 + i() * 42} cls={`og-t ${p.cls} b`}>{p.name}</T>
-                <T x={160 + p.w} y={54 + i() * 42} cls="og-t num">{p.usd}</T>
+              <Branch x0={bx} x1={bx + 5 * EGG_GAP + 16} y={p.y + 1} />
+              <g ref={at(show(p.t + ride))}>
+                <T x={bx + 5 * EGG_GAP + 26} y={p.y - 6} cls={`og-t ${p.cls} b`}>{p.name}</T>
+                <T x={bx + 5 * EGG_GAP + 26} y={p.y + 6} cls="og-t num">{p.usd}</T>
               </g>
             </>
           )}
         </For>
-        <T x={30} y={156} cls="og-t bull b" ref={at(show(0.62))}>{tl('one click, three positions')}</T>
+        <For each={eggs}>
+          {(e) => {
+            const [hx, hy] = home(e.k);
+            return (
+              <g ref={at(move([[e.p.t, 0, 0], [e.p.t + ride, eggX(bx, e.j) - hx, e.p.y - hy]]))}>
+                <Egg x={hx} y={hy} s={0.85} cls={e.p.cls} />
+              </g>
+            );
+          }}
+        </For>
+        <g transform={`translate(${nx} ${ny}) scale(2.6)`}>
+          <path class="og-nest big" d="M-9 -5 Q0 5 9 -5 Z M-7 -3 L7 -3" />
+        </g>
+        <g ref={at(move([[0.2, 0, 0], ...parts.flatMap((p, i): [number, number, number][] => [[p.t + ride, bx + 5 * EGG_GAP + 4 - nx, p.y - 14 - 70], [i < 2 ? p.t + ride + 0.035 : 0.6, i < 2 ? 0 : bx + 5 * EGG_GAP + 4 - nx, i < 2 ? 0 : p.y - 14 - 70]])]))}>
+          <Owl x={nx} y={70} s={1.1} />
+        </g>
+        <T x={nx} y={156} mid cls="og-t bull b" ref={at(show(0.62))}>{tl('one click, three positions')}</T>
       </>
     );
   },
@@ -369,7 +471,7 @@ function Play(props: { kind: (typeof KINDS)[number]; paused: boolean; replay: nu
   onCleanup(() => anims.forEach((a) => a.cancel()));
   return (
     <>
-      <svg class="og-stage" viewBox="0 0 360 170" role="img" aria-label={tl(props.kind.what)}>
+      <svg class="og-stage" classList={{ 'og-still': props.paused }} viewBox="0 0 360 170" role="img" aria-label={tl(props.kind.what)}>
         {/* tradoor's mark behind every scene, faint and still, as a chart's watermark is. */}
         <g class="og-wm" aria-hidden="true">
           <image href="/mark.svg" x="96" y="63" width="56" height="44" />
@@ -389,6 +491,49 @@ function Play(props: { kind: (typeof KINDS)[number]; paused: boolean; replay: nu
         <dd>{tl(props.kind.watch)}</dd>
       </dl>
     </>
+  );
+}
+
+/**
+ * Every order type in turn, where a Trade panel has no account yet: a kind's scene and words, the next kind
+ * as soon as its scene has played once. Its tabs pick a kind (the turn starts again from it); a pointer over
+ * it holds the turn, and reduced motion keeps it still.
+ */
+export function GuideCarousel() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [index, setIndex] = createSignal(0);
+  const [held, setHeld] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const turn = () => {
+    clearTimeout(timer);
+    if (!still && !held()) timer = setTimeout(() => setIndex((i) => (i + 1) % KINDS.length), D);
+  };
+  createEffect(on([index, held], turn));
+  onCleanup(() => clearTimeout(timer));
+  return (
+    <div class="og-carousel" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
+      <div class="og-carousel-head">
+        <span class="caps">{tl('Order types, explained')}</span>
+        <span class="dim">{index() + 1} / {KINDS.length}</span>
+      </div>
+      <nav class="og-kinds" role="tablist">
+        <For each={KINDS}>
+          {(k, i) => (
+            <button role="tab" aria-selected={index() === i()} classList={{ on: index() === i() }} onClick={() => setIndex(i())}>
+              {k.id === 'stop' ? tlx('order', 'Stop') : tl(k.name)}
+            </button>
+          )}
+        </For>
+      </nav>
+      <div class="og-carousel-body">
+        <Show when={KINDS[index()]} keyed>
+          {(k) => <Play kind={k} paused={still} replay={0} />}
+        </Show>
+      </div>
+      <div class="og-carousel-dots" aria-hidden="true">
+        <For each={KINDS}>{(_, i) => <i classList={{ on: index() === i() }} />}</For>
+      </div>
+    </div>
   );
 }
 

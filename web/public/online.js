@@ -801,9 +801,28 @@
     s.append(el('span', '', NAMES[r.venue] ?? r.venue), tag(r));
     return [s];
   };
+  // The days counted: a preset (days back from today, 0 for all), or the two dates typed; UTC days, both ends counted.
+  let tcDays = 30;
+  const DAY = 86_400_000;
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const tcQuery = () => {
+    const today = Date.now() - (Date.now() % DAY);
+    if (tcDays > 0) return `?from=${today - (tcDays - 1) * DAY}&to=${today}`;
+    if (tcDays === 0) return `?from=0&to=${today}`;
+    const from = Date.parse($('tc-from').value);
+    const to = Date.parse($('tc-to').value);
+    return `?from=${Number.isFinite(from) ? from : 0}&to=${Number.isFinite(to) ? to : today}`;
+  };
+  const tcPick = (days) => {
+    tcDays = days;
+    for (const b of document.querySelectorAll('.tc-range [data-days]')) b.classList.toggle('on', Number(b.dataset.days) === days);
+    void trading();
+  };
+  for (const b of document.querySelectorAll('.tc-range [data-days]')) b.addEventListener('click', () => tcPick(Number(b.dataset.days)));
+  for (const id of ['tc-from', 'tc-to']) $(id).addEventListener('change', () => tcPick(-1));
   async function trading() {
     tradingRead = Date.now();
-    const res = await admin('/api/admin/trade-counts').catch(() => null);
+    const res = await admin(`/api/admin/trade-counts${tcQuery()}`).catch(() => null);
     const body = res?.ok ? await res.json().catch(() => null) : null;
     if (!body) {
       set('tc-state', res ? `● the server answered ${res.status}` : '● no answer', 'bad');
@@ -811,6 +830,17 @@
     }
     set('tc-state', '');
     const rows = body.exchanges ?? [];
+    // The dates shown are the range read: for All, from the first fill.
+    const first = Math.min(...rows.map((r) => r.since ?? Infinity));
+    const from = tcDays === 0 && Number.isFinite(first) ? first - (first % DAY) : body.from;
+    $('tc-from').value = ymd(from ?? Date.now());
+    $('tc-to').value = ymd(body.to ?? Date.now());
+    const span = Math.round(((body.to ?? 0) - (from ?? 0)) / DAY) + 1;
+    const inRange = tcDays === 1 ? 'today' : `in ${n(span)} ${span === 1 ? 'day' : 'days'}`;
+    set('tc-span', `${n(span)} ${span === 1 ? 'day' : 'days'}, UTC`);
+    // Today's part said only when the range reaches today.
+    const withToday = (body.to ?? 0) >= Date.now() - (Date.now() % DAY);
+    const plus = (text) => (withToday ? ` · ${text} today` : '');
     const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
     // Real money, then test money: the same four numbers each, one plain label each.
     for (const [key, list] of [['r', rows.filter(live)], ['t', rows.filter((r) => !live(r))]]) {
@@ -820,10 +850,10 @@
         if (sub !== undefined) set(`tc-${key}-${id}-sub`, sub);
       };
       const accounts = sum(list, 'accounts');
-      stat('accounts', accounts, n(accounts), `${n(sum(list, 'tradedMonth'))} active · ${n(sum(list, 'newMonth'))} new in 30 days`);
-      stat('fills', sum(list, 'fillsMonth'), n(sum(list, 'fillsMonth')), `${n(sum(list, 'fillsToday'))} today`);
-      stat('volume', sum(list, 'volumeMonth'), usd(sum(list, 'volumeMonth')), `${usd(sum(list, 'volumeToday'))} today`);
-      stat('fees', sum(list, 'fees'), usd(sum(list, 'fees')));
+      stat('accounts', accounts, n(accounts), `${n(sum(list, 'tradedMonth'))} active · ${n(sum(list, 'newMonth'))} new ${inRange}`);
+      stat('fills', sum(list, 'fillsMonth'), n(sum(list, 'fillsMonth')), tcDays === 1 ? 'today' : `${inRange}${plus(n(sum(list, 'fillsToday')))}`);
+      stat('volume', sum(list, 'volumeMonth'), usd(sum(list, 'volumeMonth')), tcDays === 1 ? 'today' : `${inRange}${plus(usd(sum(list, 'volumeToday')))}`);
+      stat('fees', sum(list, 'feesRange'), usd(sum(list, 'feesRange')), `${inRange} · ${usd(sum(list, 'fees'))} since the start`);
     }
     const users = Math.max(0, ...rows.map((r) => r.users ?? 0));
     set('tc-users', `${n(users)} tradoor ${users === 1 ? 'account has' : 'accounts have'} connected an exchange.`);
@@ -831,7 +861,7 @@
     const dim = (v, text) => [text ?? n(v), v ? '' : 'zero'];
     $('tc-rows').replaceChildren(
       ...(rows.length
-        ? rows.map((r) => tr([[place(r)], dim(r.accounts), dim(r.tradedMonth), dim(r.fillsMonth), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.fees, usd(r.fees)), [r.fills ? `${Math.round((100 * r.taker) / r.fills)}%` : '–', r.fills ? '' : 'zero'], [date(r.since), r.since ? 'sub' : 'zero']]))
+        ? rows.map((r) => tr([[place(r)], dim(r.accounts), dim(r.tradedMonth), dim(r.fillsMonth), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.feesRange, usd(r.feesRange)), [r.fillsMonth ? `${Math.round((100 * r.takerRange) / r.fillsMonth)}%` : '–', r.fillsMonth ? '' : 'zero'], [date(r.since), r.since ? 'sub' : 'zero']]))
         : [tr([['No accounts connected yet.', 'zero', 8]])]),
     );
     const label = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
@@ -842,7 +872,7 @@
       i.style.width = `${Math.round((100 * d.volume) / top)}%`;
       return [[i], 'tc-bar'];
     };
-    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d), 'left'], [n(d.fills)], [usd(d.volume)], bar(d)])) : [tr([['No fills in 30 days.', 'zero', 5]])]));
+    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d), 'left'], [n(d.fills)], [usd(d.volume)], bar(d)])) : [tr([['No fills in these days.', 'zero', 5]])]));
   }
 
   // ---- the sections, one shown at a time, kept in the address's #.

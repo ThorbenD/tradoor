@@ -4,7 +4,7 @@
 //! own account, never its address or key. A fill is a row once, however often
 //! it is sent.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -119,37 +119,55 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
     Ok(Json(json!({ "added": added })))
 }
 
-/// `GET /api/admin/trade-counts`: by exchange and network, the accounts and what
-/// tradoor's orders filled — ever, the last 30 days and today, UTC — and a row a day.
-pub async fn admin(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// The days asked for: `from` and `to`, each a UTC day's start in ms, both days counted.
+#[derive(Deserialize)]
+pub struct Range {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// The range as [start, end): whole UTC days, the last 30 when none is asked for, `to` never before `from`.
+fn span(q: &Range, now: i64) -> (i64, i64) {
+    let day = |ms: i64| ms - ms.rem_euclid(DAY_MS);
+    let today = day(now);
+    let end = q.to.map_or(today, day) + DAY_MS;
+    let start = q.from.map_or(today - (DAYS - 1) * DAY_MS, |f| day(f.max(0)));
+    (start.min(end - DAY_MS), end)
+}
+
+/// `GET /api/admin/trade-counts?from=&to=`: by exchange and network, the accounts and what
+/// tradoor's orders filled — ever, in the days asked for (the last 30 if none) and today,
+/// UTC — and a row a day of that range.
+pub async fn admin(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<Range>) -> Response {
     if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let now = now_ms();
     let today = now - now.rem_euclid(DAY_MS);
-    let month = today - (DAYS - 1) * DAY_MS;
+    let (month, end) = span(&q, now);
     let read = async {
         let client = state.pool.get().await?;
         let accounts = client
             .query(
-                "SELECT venue, network, count(*), count(*) FILTER (WHERE first_seen >= $1), count(*) FILTER (WHERE last_seen >= $1), count(DISTINCT owner)
+                "SELECT venue, network, count(*), count(*) FILTER (WHERE first_seen >= $1 AND first_seen < $2), count(*) FILTER (WHERE last_seen >= $1), count(DISTINCT owner)
                  FROM trade_account GROUP BY 1, 2",
-                &[&month],
+                &[&month, &end],
             )
             .await?;
         let fills = client
             .query(
-                "SELECT venue, network, count(*), count(*) FILTER (WHERE at >= $1), count(*) FILTER (WHERE at >= $2),
-                        coalesce(sum(notional), 0), coalesce(sum(notional) FILTER (WHERE at >= $1), 0), coalesce(sum(notional) FILTER (WHERE at >= $2), 0),
-                        coalesce(sum(fee), 0), count(DISTINCT account) FILTER (WHERE at >= $1), count(*) FILTER (WHERE taker), min(at)
+                "SELECT venue, network, count(*), count(*) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE at >= $2),
+                        coalesce(sum(notional), 0), coalesce(sum(notional) FILTER (WHERE at >= $1 AND at < $3), 0), coalesce(sum(notional) FILTER (WHERE at >= $2), 0),
+                        coalesce(sum(fee), 0), count(DISTINCT account) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE taker), min(at),
+                        coalesce(sum(fee) FILTER (WHERE at >= $1 AND at < $3), 0), count(*) FILTER (WHERE taker AND at >= $1 AND at < $3)
                  FROM trade_fill GROUP BY 1, 2",
-                &[&month, &today],
+                &[&month, &today, &end],
             )
             .await?;
         let days = client
             .query(
-                "SELECT at - at % $2 AS day, venue, network, count(*), sum(notional) FROM trade_fill WHERE at >= $1 GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3",
-                &[&month, &DAY_MS],
+                "SELECT at - at % $2 AS day, venue, network, count(*), sum(notional) FROM trade_fill WHERE at >= $1 AND at < $3 GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3",
+                &[&month, &DAY_MS, &end],
             )
             .await?;
         let mut rows: Vec<Value> = Vec::new();
@@ -170,6 +188,7 @@ pub async fn admin(State(state): State<AppState>, headers: HeaderMap) -> Respons
                     "volume": ff(5), "volumeMonth": ff(6), "volumeToday": ff(7),
                     "fees": ff(8), "tradedMonth": fi(9), "taker": fi(10),
                     "since": f.and_then(|r| r.get::<_, Option<i64>>(11)),
+                    "feesRange": ff(12), "takerRange": fi(13),
                 }));
             }
         }
@@ -177,7 +196,7 @@ pub async fn admin(State(state): State<AppState>, headers: HeaderMap) -> Respons
             .iter()
             .map(|r| json!({ "day": r.get::<_, i64>(0), "venue": r.get::<_, &str>(1), "network": r.get::<_, &str>(2), "fills": r.get::<_, i64>(3), "volume": r.get::<_, f64>(4) }))
             .collect();
-        anyhow::Ok(json!({ "now": now, "exchanges": rows, "days": days }))
+        anyhow::Ok(json!({ "now": now, "from": month, "to": end - DAY_MS, "exchanges": rows, "days": days }))
     };
     let body = read.await.unwrap_or(Value::Null);
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
@@ -189,6 +208,19 @@ mod tests {
 
     fn fill(tid: &str, at: i64, notional: f64) -> Fill {
         Fill { venue: "gate".into(), network: "mainnet".into(), account: "x".into(), tid: tid.into(), at, notional, fee: 0.1, taker: true }
+    }
+
+    #[test]
+    fn the_range_is_whole_utc_days_the_last_30_by_default() {
+        let now = 20_000 * DAY_MS + 3_600_000;
+        let none = Range { from: None, to: None };
+        assert_eq!(span(&none, now), (19_971 * DAY_MS, 20_001 * DAY_MS));
+        // Mid-day times are their day; `to` counts its whole day.
+        let one = Range { from: Some(19_990 * DAY_MS + 5), to: Some(19_995 * DAY_MS + 7) };
+        assert_eq!(span(&one, now), (19_990 * DAY_MS, 19_996 * DAY_MS));
+        // From the start; and a `to` before `from` is that one day.
+        assert_eq!(span(&Range { from: Some(0), to: None }, now), (0, 20_001 * DAY_MS));
+        assert_eq!(span(&Range { from: Some(19_995 * DAY_MS), to: Some(19_990 * DAY_MS) }, now), (19_990 * DAY_MS, 19_991 * DAY_MS));
     }
 
     #[test]
