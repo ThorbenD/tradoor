@@ -90,20 +90,30 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
   addEventListener('pointercancel', up);
 }
 
-/** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go. */
-export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void; share(x: number, y: number): Promise<number | null> }): void {
+/** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go.
+ *  `auto`: the line itself dragged, a take profit on the side the position gains and a stop on the side it
+ *  loses, for the whole position, nothing asked: the band says which as it goes. */
+export function dragExit(o: { side: 'tp' | 'sl' | 'auto'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void; share(x: number, y: number): Promise<number | null> }): void {
   const s = o.style;
   const mark = Number(s.mark);
-  o.show({ side: o.side, y: o.from, from: o.from, text: words(o.side, null, s) });
+  const auto = o.side === 'auto';
+  let side: 'tp' | 'sl' = o.side === 'sl' ? 'sl' : 'tp';
+  /** Which it is at a price: the one asked for, or by the side the price is of the mark. */
+  const sideAt = (p: number | null) => (auto && p ? (side = (s.long ? p > mark : p < mark) ? 'tp' : 'sl') : side);
+  o.show({ side, y: o.from, from: o.from, text: auto ? 'TP / SL' : words(side, null, s) });
   let scale: ((y: number) => number) | null = null;
   void scaleOf(o.priceAt).then((f) => (scale = f));
   let asked = 0;
   const move = (m: PointerEvent) => {
     const y = m.clientY - o.top;
-    if (scale) return o.show((g) => g && { ...g, y, text: words(o.side, scale!(y), s) });
+    if (scale) {
+      const p = scale(y);
+      const now = sideAt(p);
+      return o.show((g) => g && { ...g, y, side: now, text: words(now, p, s) });
+    }
     o.show((g) => g && { ...g, y });
     const n = ++asked;
-    void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: words(o.side, p, s) }));
+    void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, side: sideAt(p), text: words(sideAt(p), p, s) }));
   };
   const off = () => {
     removeEventListener('pointermove', move);
@@ -123,9 +133,10 @@ export function dragExit(o: { side: 'tp' | 'sl'; from: number; style: Style; top
     const y = u.clientY - o.top;
     const at = await o.priceAt(y);
     const gains = at ? (s.long ? at > mark : at < mark) : false;
-    const tp = o.side === 'tp';
+    const tp = auto ? gains : o.side === 'tp';
     // How much of the position it closes, picked where it was let go (the band stays till then); none, nothing sent.
-    const share = at && Math.abs(y - o.from) >= 4 && tp === gains ? await o.share(u.clientX, y) : null;
+    // The line itself dragged: all of it, at once.
+    const share = at && Math.abs(y - o.from) >= 4 && tp === gains ? (auto ? 1 : await o.share(u.clientX, y)) : null;
     o.show(null);
     o.done();
     if (!at || Math.abs(y - o.from) < 4) return;

@@ -795,12 +795,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       addEventListener('pointerdown', away, true);
       setSharePick({ x: x - left, y, side, pick: done });
     });
-  const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl', h: { id: number; y: number }) => {
+  const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl' | 'auto', h: { id: number; y: number }) => {
     e.preventDefault();
     e.stopPropagation();
     const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
-    if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null), share: askShare(side) }));
+    if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
   };
   const hoveredAlert = () => {
     const h = overAlert() ?? legend()?.alert ?? null;
@@ -2250,6 +2250,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               return;
             }
             const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
+            // A position's line held: dragged up or down, a take profit or a stop where it is let go (live-drag).
+            // The line itself stays: the chart neither drags it nor pans.
+            if (ls?.live === 'entry' && lh && e.button === 0) {
+              held = false;
+              return startExitDrag(e, 'auto', lh);
+            }
             // The engine drags only a line already picked, so an order's or a preview's is picked as it is
             // pressed (sent before the press itself) and let go again when the button is: no dot stays on it.
             if ((ls?.live === 'order' || ls?.live === 'draft') && lh) send({ t: 'selected', id: sid, value: (picked = lh.id) });
