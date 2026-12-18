@@ -21,6 +21,13 @@ const isAddress = (v: string) => /^0x[0-9a-fA-F]{40}$/.test(v.trim());
 /** A translated sentence with elements in it, written {0}, {1}… in the catalog. */
 const rich = (s: string, ...parts: JSX.Element[]) => tl(s).split(/(\{\d\})/).map((p) => (/^\{\d\}$/.test(p) ? parts[+p[1]!] : p));
 
+/** Wallet apps with a browser of their own, and the link that opens a page in it. */
+const WALLET_APPS: { name: string; link: (hostPath: string) => string }[] = [
+  { name: 'MetaMask', link: (p) => `https://metamask.app.link/dapp/${p}` },
+  { name: 'Coinbase Wallet', link: (p) => `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(`https://${p}`)}` },
+  { name: 'Trust Wallet', link: (p) => `https://link.trustwallet.com/open_url?coin_id=60&url=${encodeURIComponent(`https://${p}`)}` },
+];
+
 export function AccountsView(props: { onPick?: (id: string) => void }) {
   return (
     <div class="om-connect">
@@ -120,6 +127,8 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
   const [done, setDone] = createSignal('');
   /** The wallets found, once "Connect a wallet" asks; null before. */
   const [choices, setChoices] = createSignal<WalletChoice[] | null>(null);
+  /** A phone with no wallet in its browser: the wallet apps that open this page in theirs. */
+  const [noWallet, setNoWallet] = createSignal(false);
   const name = () => label().trim() || `${VENUE_NAME[venue()]} ${trade.accounts().filter((a) => a.venue === venue()).length + 1}`;
   const idx = () => (Number(accountIndex()) > 0 ? Number(accountIndex()) : undefined);
   const run = async (f: () => Promise<string | null>, ok: string) => {
@@ -176,7 +185,11 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
           onClick={async () => {
             setError('');
             const found = await walletChoices();
-            if (!found.length) return setError('No browser wallet found: install MetaMask, Phantom or Rabby, or paste a key below');
+            if (!found.length) {
+              // A phone's browser has no wallet: the wallet app's own browser does, opened here.
+              if (matchMedia('(pointer: coarse)').matches) return setNoWallet(true);
+              return setError('No browser wallet found: install MetaMask, Phantom or Rabby, or paste a key below');
+            }
             setChoices(found);
           }}
         >
@@ -188,6 +201,21 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
           </select>
         </Show>
       </div>
+      <Show when={noWallet()}>
+        <div class="om-wallets" role="list" aria-label={tl('Open in a wallet app')}>
+          <span class="dim">{tl("This browser has no wallet. Open tradoor in your wallet app's browser, then connect there:")}</span>
+          <For each={WALLET_APPS}>
+            {(w) => (
+              <a class="om-wallet" href={w.link(location.host + location.pathname)} rel="noopener">
+                <span>{w.name}</span>
+              </a>
+            )}
+          </For>
+          <button class="tb" onClick={() => setNoWallet(false)}>
+            <span>{tl('Cancel')}</span>
+          </button>
+        </div>
+      </Show>
       <Show when={choices()}>
         {(list) => (
           <div class="om-wallets" role="list" aria-label={tl('Wallets in this browser')}>

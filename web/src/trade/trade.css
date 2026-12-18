@@ -259,6 +259,8 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-wallets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--border); background: var(--surface-2); }
 .om-wallets > .dim { flex: 1 0 100%; }
 .om-wallet { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: .75rem; }
+a.om-wallet { text-decoration: none; }
+.om-wallet > span { text-box: trim-both cap alphabetic; }
 .om-wallet:hover:not(:disabled) { border-color: var(--primary); }
 .om-wallet img, .om-wallet-blank { width: 20px; height: 20px; border-radius: 4px; }
 .om-wallet-blank { background: var(--surface-3); }
