@@ -144,6 +144,8 @@ export interface AccountState {
   fills: Fill[];
   /** For the tickets' coins: the leverage set, and the most a buy or a sell can be, in coins. */
   assetData: Record<string, { leverage: number; cross: boolean; maxBuy: number; maxSell: number }>;
+  /** A long and a short of one coin held apart (Bitget's hedge mode); else one position a coin, each order netted into it. */
+  twoSided?: boolean;
   at: number;
 }
 

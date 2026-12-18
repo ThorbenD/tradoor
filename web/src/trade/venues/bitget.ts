@@ -564,7 +564,7 @@ export class BitgetConn implements Conn {
     if (snapshot) this.positions.clear();
     for (const p of list) {
       const key = `${p.symbol}:${p.posSide}`;
-      if (p.holdMode) this.hedge = p.holdMode === 'hedge_mode';
+      if (p.holdMode) this.state.twoSided = this.hedge = p.holdMode === 'hedge_mode';
       const m = this.hub.bySymbol.get(p.symbol);
       if (!m || p.positionStatus === 'ended' || !(num(p.size) > 0)) {
         this.positions.delete(key);

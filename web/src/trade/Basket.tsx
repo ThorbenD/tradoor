@@ -69,7 +69,13 @@ const mid = (a: AccountRef, coin: string) => {
   const b = bookOf(a, coin);
   return b && b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : 0;
 };
-const heldOf = (account: string, coin: string) => trade.states()[account]?.positions.find((p) => p.coin === coin)?.size ?? 0;
+/** Whether the account holds a long and a short of one coin apart: else an order nets into the position. */
+const twoSided = (account: string) => !!trade.states()[account]?.twoSided;
+/** The coin held, signed. On a two-sided account only the side asked for (`long`), as the other is a position of its own. */
+const heldOf = (account: string, coin: string, long?: boolean) => {
+  const all = (trade.states()[account]?.positions ?? []).filter((p) => p.coin === coin);
+  return (twoSided(account) && long !== undefined ? all.filter((p) => p.size > 0 === long) : all).reduce((s, p) => s + p.size, 0);
+};
 
 /** A leg as it would go: its price (the side of the book it takes), size, value and margin, and what stops it or is worth knowing. */
 interface Row {
@@ -120,10 +126,12 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       const dec = info?.szDecimals ?? 4;
       const sz = px > 0 && money > 0 && t > 0 ? roundDown((money * l.weight) / t / px, dec) : 0;
       const worth = sz * px;
-      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0 }, false);
-      const held = a ? heldOf(a.id, l.coin) : 0;
+      const held = a ? heldOf(a.id, l.coin, l.long) : 0;
       const side = tl(held > 0 ? 'long' : 'short');
-      const note = held === 0 ? null : held > 0 === l.long ? tlf('Adds to your {0} {1}', l.coin, side) : tlf('You hold a {0} {1}: this leg makes it smaller, and closing the basket gives it back', l.coin, side);
+      // One position a coin: a leg against one held would only make it smaller, no leg of its own.
+      const nets = held !== 0 && held > 0 !== l.long;
+      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0 }, false);
+      const note = held !== 0 && !nets ? tlf('Adds to your {0} {1}: closing the basket takes back only its part', l.coin, side) : null;
       return { leg: l, account: a, px, pxDec: info?.pxDecimals ?? 4, size: sz, dec, worth, margin: a ? worth / lev(a.id, l.coin) : 0, problem, note };
     });
     // Each account's legs against its margin free: refused on the exchange anyway, said here first.
@@ -224,12 +232,12 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       setBusy(false);
       return toast({ tone: 'info', title: tl('Basket opened'), body: tlf('{0} legs, {1}', done.length, usd(value())) });
     }
-    // A basket half open is no hedge: the legs that filled go back the other way, as they were. One that
+    // A basket half open is no hedge: the legs that filled are taken back, reduce-only (on a two-sided account a plain order the other way would open a position of its own). One that
     // cannot is kept as an open basket, to be closed from the list.
     const stuck: OpenLeg[] = [];
     await Promise.all(
       done.map(async (l) => {
-        const no = await order(l.account, { coin: l.coin, buy: !l.buy, size: l.size, kind: 'market' });
+        const no = await order(l.account, { coin: l.coin, buy: !l.buy, size: l.size, kind: 'market', reduceOnly: true });
         if (no) (stuck.push(l), failed.push(tlf('{0} not undone: {1}', l.coin, no)));
       }),
     );
@@ -246,7 +254,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     await Promise.all(
       b.legs.map(async (l) => {
         if (!trade.states()[l.account]) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', l.coin)));
-        const o = closeOrder(l, heldOf(l.account, l.coin));
+        const o = closeOrder(l, heldOf(l.account, l.coin, l.buy));
         if (!o) return;
         const no = await order(l.account, { coin: l.coin, buy: o.buy, size: o.size, kind: 'market', reduceOnly: o.reduceOnly });
         if (no) (left.push(l), errors.push(`${l.coin}: ${no}`));
@@ -423,14 +431,21 @@ export function Basket(props: { account: AccountRef; coin: string }) {
  * order, the order system's own slider sets the share, and the button sends it at the market.
  */
 export function Hedge(props: { account: AccountRef; position: Position }) {
-  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
-  const [coin, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
+  const long = () => props.position.size < 0;
+  // Only coins it really hedges with: one held on the other side would only be made smaller (one position a
+  // coin), so it is not offered. On a two-sided account the hedge is a position of its own, and every coin is.
+  const nets = (c: string) => {
+    const h = heldOf(props.account.id, c, long());
+    return h !== 0 && h > 0 !== long();
+  };
+  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin && !nets(c)).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
+  const [picked, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
+  const coin = () => (coins().includes(picked()) ? picked() : (coins()[0] ?? picked()));
   const [share, setShare] = createSignal(0.5);
   const [busy, setBusy] = createSignal(false);
-  const held = () => trade.states()[props.account.id]?.positions.find((p) => p.coin === coin())?.size ?? 0;
+  const held = () => heldOf(props.account.id, coin(), long());
   const plan = () => planHedge(props.position, share(), mid(props.account, coin()), held());
   const usdNow = () => Math.abs(props.position.value) * share();
-  const long = () => props.position.size < 0;
   const go = async () => {
     const p = plan();
     if (!p) return;
@@ -450,10 +465,8 @@ export function Hedge(props: { account: AccountRef; position: Position }) {
       <div class="om-hedge-slide">
         <Slider value={share()} set={(f) => setShare(f)} marks always tip="The hedge's size as a share of the position's value" />
       </div>
-      <Show when={plan()?.effect === 'reduces' || plan()?.effect === 'flips' || plan()?.effect === 'adds'}>
-        <p class="om-hedge-note">
-          {plan()?.effect === 'adds' ? tlf('You already hold a {0} {1}: this adds to it.', coin(), tl(long() ? 'long' : 'short')) : plan()?.effect === 'reduces' ? tlf('You hold a {0} {1}: this makes it smaller, it does not hedge.', coin(), tl(long() ? 'short' : 'long')) : tlf('You hold a {0} {1}: this closes it and opens the rest the other way.', coin(), tl(long() ? 'short' : 'long'))}
-        </p>
+      <Show when={plan()?.effect === 'adds'}>
+        <p class="om-hedge-note">{tlf('You already hold a {0} {1}: this adds to it.', coin(), tl(long() ? 'long' : 'short'))}</p>
       </Show>
       <button class={long() ? 'om-buy' : 'om-sell'} disabled={busy() || !plan()} onClick={() => void go()}>
         {plan() ? tlf('{0} {1} of {2} at market', tl(long() ? 'Long' : 'Short'), usd(usdNow()), coin()) : usdNow() < 10 ? tl('Under the $10 minimum') : tl('No price yet')}
