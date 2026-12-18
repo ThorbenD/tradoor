@@ -211,6 +211,18 @@ test("an algo's orders: placed each by its own text, moved and cancelled by the 
   assertEquals(await c.childMove(kid('t-gone', 1), null), 'That order is no longer open');
 });
 
+test("every order tradoor places on Gate's socket carries its channel id: an entry of each kind and an algo's", async () => {
+  const { c, sent } = conn();
+  const kid = (id: string, price: number, reduceOnly = false) => ({ id, coin: 'BTC', buy: true, size: 0.002, price, tif: 'Gtc' as const, reduceOnly });
+  await c.place(order({}));
+  await c.place(order({ tif: 'Alo' }));
+  await c.place(order({ buy: false, kind: 'market', price: undefined, reduceOnly: true }));
+  await c.childPlace([kid('t-a', 44_000), kid('t-b', 43_900, true)], 'Scale');
+  const placing = sent.filter((m) => m.channel === 'futures.order_place');
+  assertEquals(placing.length, 5);
+  for (const m of placing) assertEquals(m.payload.req_header, { 'X-Gate-Channel-Id': BROKER.gate });
+});
+
 test('watching only: nothing is sent', async () => {
   const { c, sent, rest } = conn();
   c.ref = { ...REF, mode: 'watch' };

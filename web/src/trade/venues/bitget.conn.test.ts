@@ -243,6 +243,19 @@ test("an algo's order reads back from what Bitget pushes: open, then filled at i
   assertEquals([s.open, s.filled, s.known, Math.round(s.avg * 100) / 100], [false, 0.01, true, 43_994]);
 });
 
+test("every order tradoor places on Bitget carries its broker code: an entry of each kind and an algo's, alone or in a batch", async () => {
+  const { c, sent } = conn();
+  const kid = (id: string, price: number, reduceOnly = false) => ({ id, coin: 'BTC', buy: true, size: 0.002, price, tif: 'Gtc' as const, reduceOnly });
+  await c.place(order({}));
+  await c.place(order({ tif: 'Alo', tp: 47_000, sl: 43_000 }));
+  await c.place(order({ kind: 'market', price: undefined, reduceOnly: true }));
+  await c.childPlace([kid('a', 44_000), kid('b', 43_900)], 'Scale');
+  await c.childPlace([kid('c', 44_000, true)], 'Close');
+  const placing = sent.filter((m) => m.topic === 'place-order' || m.topic === 'batch-place');
+  assertEquals(placing.length, 5);
+  for (const m of placing) assertEquals(m.apiCode, BROKER.bitget, m.topic);
+});
+
 test('watching only: nothing is sent', async () => {
   const { c, sent } = conn();
   c.ref = { ...REF, mode: 'watch' };
