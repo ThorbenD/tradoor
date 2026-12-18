@@ -1067,6 +1067,20 @@ table.venues tr.off td { color: var(--dim); }
 .mdesks .act { padding: 8px 10px; color: var(--muted); font-size: .75rem; }
 .mdesks .act.danger { color: var(--bear); }
 .mdesks .add { padding: 13px 16px; text-align: left; color: var(--primary); font-size: .8125rem; }
+/* A phone's charts, and under them, while trading, the sheet with the ticket and the positions. */
+.mshell { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.mshell > .panelbody { flex: 1; min-height: 0; }
+.mdock { display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.mdock-grip { display: flex; flex: 0 0 16px; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+.mdock-grip i { width: 36px; height: 4px; background: var(--border); }
+.mdock-tabs { display: flex; flex: 0 0 34px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
+.mdock-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: .75rem; font-weight: 600; }
+.mdock-tabs [role='tab'] > span:first-child, .mdock-n > span { text-box: trim-both cap alphabetic; }
+.mdock-tabs [role='tab'].on { color: var(--text); box-shadow: inset 0 -2px 0 var(--primary); }
+.mdock-tabs .grow { flex: 1; }
+.mdock-tabs .iconbtn { align-self: center; min-width: 34px; height: 32px; color: var(--muted); }
+.mdock-n { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; background: var(--surface-3); color: var(--text); font-size: .625rem; font-weight: 700; }
+.mdock > .panelbody { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 /* Two charts on a phone, one over the other. */
 .mstack { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mstack > .panelbody { flex: 1; min-height: 0; }

@@ -12,6 +12,12 @@ import { activeDesktop, doc, focusedPanelId, focusPanel, marketOf, setPanelLink,
 import { SYNCS } from '../components/LayoutPicker';
 import { mayAdd } from '../trade/present';
 
+/** The panels a phone docks under its chart, not over it. */
+type Dock = 'trade' | 'positions';
+const DOCKS: Dock[] = ['trade', 'positions'];
+/** Where the sheet settles: a peek (the ticket's price and its buttons), half, nearly all. */
+const SHARES = [0.34, 0.5, 0.86];
+
 /**
  * A phone shows one chart and nothing else. The panels a wide screen keeps
  * beside it wait behind the menu button in the chart's toolbar, and open over
@@ -120,8 +126,68 @@ export function MobileShell() {
   // closes itself rather than leaving the chart behind it unseen.
   createEffect(on(() => { const c = chart(); return c && marketOf(c); }, () => setSheet(null), { defer: true }));
 
+  /** The panel of a type, the one the layout has or a new one beside the chart. */
+  const panelOf = (type: PanelType): string => {
+    const held = Object.values(doc.panels).find((p) => p.type === type);
+    if (held) return held.id;
+    const from = chart();
+    const panel = newPanel(type, from ? { link: from.link, market: marketOf(from), timeframe: timeframeOf(from) } : undefined);
+    update((d) => addPanel(d, panel, from ? (tabsOf(d.root, from.id)?.id ?? null) : null, 'center'));
+    return panel.id;
+  };
+
+  // Trading on a phone: the chart stays on screen, the ticket and the positions in a sheet under it,
+  // so a tap on the chart still gives a price (a limit's, a stop's, the Scale tab's ends). Kept in this browser.
+  const [dock, setDockSignal] = createSignal<Dock | null>(DOCKS.includes(readPref('phoneDock') as Dock) ? (readPref('phoneDock') as Dock) : null);
+  const setDock = (d: Dock | null) => (setDockSignal(d), writePref('phoneDock', d ?? ''));
+  const docked = (): Panel | undefined => {
+    const d = dock();
+    return d ? Object.values(doc.panels).find((p) => p.type === d) : undefined;
+  };
+  // A layout without the panel (another desktop, one removed): the sheet closes rather than stand empty.
+  createEffect(() => dock() && Object.keys(doc.panels).length && !docked() && setDock(null));
+  /** The sheet's height, a share of the screen: dragged by its handle, let go at the nearest of three. */
+  const [share, setShare] = createSignal(Number(readPref('phoneDockShare')) || 0.5);
+  let shell!: HTMLDivElement;
+  const grip = (e: PointerEvent) => {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const h = shell.getBoundingClientRect();
+    const at = (y: number) => Math.min(0.9, Math.max(0.2, (h.bottom - y) / h.height));
+    const move = (ev: PointerEvent) => setShare(at(ev.clientY));
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      const near = SHARES.reduce((a, b) => (Math.abs(b - share()) < Math.abs(a - share()) ? b : a));
+      setShare(near);
+      writePref('phoneDockShare', String(near));
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up, { once: true });
+    el.addEventListener('pointercancel', up, { once: true });
+  };
+  // The order system loads with the sheet, not with the phone's page.
+  const [client, setClient] = createSignal<typeof import('../trade/client') | null>(null);
+  createEffect(() => docked() && !client() && void import('../trade/client').then((m) => setClient(() => m)));
+  const counts = (): { positions: number; orders: number } => {
+    let positions = 0, orders = 0;
+    const trade = client()?.trade;
+    if (!trade) return { positions, orders };
+    for (const a of trade.accounts()) {
+      const st = trade.states()[a.id];
+      positions += st?.positions.filter((p) => p.size !== 0).length ?? 0;
+      orders += st?.orders.length ?? 0;
+    }
+    return { positions, orders };
+  };
+
   const show = (type: PanelType) => {
     setMobileMenu(false);
+    if (DOCKS.includes(type as Dock)) {
+      panelOf(type);
+      setSheet(null);
+      setDock(type as Dock);
+      return;
+    }
     const held = Object.values(doc.panels).find((p) => p.type === type);
     if (held) {
       setSheet(held.id);
@@ -148,7 +214,8 @@ export function MobileShell() {
 
   return (
     <>
-      <Show when={pair().length === 2}>
+      <div class="mshell" ref={shell}>
+      <Show when={pair().length === 2 && !docked()}>
         <div class="mstack">
           <For each={pair()}>
             {(id, i) => (
@@ -159,11 +226,11 @@ export function MobileShell() {
           </For>
         </div>
       </Show>
-      <Show when={pair().length < 2}>
+      <Show when={pair().length < 2 || docked()}>
         {/* Keyed by id: a chart chosen from the menu is that chart, mounted afresh;
             the one left keeps its bars and lets go of its pictures (engine/worker). */}
         <Show
-          when={chart()?.id}
+          when={docked() && pair().length === 2 ? inUse() : chart()?.id}
           keyed
           fallback={
             <div class="mempty">
@@ -179,6 +246,45 @@ export function MobileShell() {
           )}
         </Show>
       </Show>
+
+      <Show when={docked()}>
+        {(panel) => (
+          <section class="mdock" style={{ height: `${Math.round(share() * 100)}%` }}>
+            <div class="mdock-grip" onPointerDown={grip} aria-label={tl('Drag to resize')}>
+              <i />
+            </div>
+            <header class="mdock-tabs" role="tablist">
+              <For each={DOCKS}>
+                {(d) => (
+                  <button role="tab" classList={{ on: dock() === d }} aria-selected={dock() === d} onClick={() => (panelOf(d), setDock(d))}>
+                    <span>{tl(d === 'trade' ? 'Trade' : 'Positions')}</span>
+                    <Show when={d === 'positions' && counts().positions + counts().orders > 0}>
+                      <span class="mdock-n">
+                        <span>{counts().positions}</span>
+                        <Show when={counts().orders}>
+                          <span class="dim">· {counts().orders}</span>
+                        </Show>
+                      </span>
+                    </Show>
+                  </button>
+                )}
+              </For>
+              <span class="grow" />
+              <button class="iconbtn" aria-label={tl('Close')} onClick={() => setDock(null)}>
+                <Icon name="close" size={15} />
+              </button>
+            </header>
+            <Show when={panel().id} keyed>
+              {(id) => (
+                <div class="panelbody">
+                  <PanelView panel={doc.panels[id]!} />
+                </div>
+              )}
+            </Show>
+          </section>
+        )}
+      </Show>
+      </div>
 
       <Show when={open()}>
         {(panel) => (

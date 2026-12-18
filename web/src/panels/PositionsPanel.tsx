@@ -240,7 +240,7 @@ const mark = (a: AccountRef, coin: string) => {
 function Who(props: { a: AccountRef; many: boolean }) {
   return (
     <Show when={props.many}>
-      <td class="om-who" data-tip={`${props.a.venue} · ${props.a.owner}`}>
+      <td class="om-who" data-l={tl('Account')} data-tip={`${props.a.venue} · ${props.a.owner}`}>
         {props.a.label}
       </td>
     </Show>
@@ -289,7 +289,7 @@ function Liq(props: { a: AccountRef; p: Position }) {
     return how + away + guard;
   };
   return (
-    <td class="num om-liq" data-tip={tip()}>
+    <td class="num om-liq" data-l={tl('Liq. price')} data-tip={tip()}>
       <span class="om-liqline">
         <Show when={guarded() && d() !== null}>
           <svg class="om-shield" classList={{ warn: d()! < protectPrefs().warn / 100, bad: d()! < protectPrefs().act / 100 }} viewBox="0 0 24 24" width="10" height="10" aria-hidden="true">
@@ -373,24 +373,29 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         </span>
       </Coin>
       {/* One line a cell, in the exchange's own order: size, value, entry, mark, PnL, liquidation, margin, funding. */}
-      <td class="num om-size" classList={{ bull: p().size > 0, bear: p().size < 0 }}>
+      <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
         {p().size < 0 ? '−' : ''}
         {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin}
       </td>
-      <td class="num">{usd(p().value)}</td>
-      <td class="num">{price(p().entry)}</td>
-      <td class="num" classList={{ bull: gaining() === true, bear: gaining() === false }}>
+      <td class="num" data-l={tl('Position value')}>{usd(p().value)}</td>
+      <td class="num" data-l={tl('Entry price')}>{price(p().entry)}</td>
+      <td class="num" data-l={tl('Mark price')} classList={{ bull: gaining() === true, bear: gaining() === false }}>
         {price(markNow())}
       </td>
       <td class="num om-pnl" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
-        <b>{usd(p().pnl, true)}</b> ({pct(p().roe)})
+        <span>
+          <b>{usd(p().pnl, true)}</b> ({pct(p().roe)})
+        </span>
       </td>
       <Liq a={a()} p={p()} />
-      <td class="num">
-        {usd(p().margin)} <span class="dim">({p().cross ? tl('Cross') : tl('Isolated')})</span>
+      <td class="num" data-l={tl('Margin')}>
+        <span>
+          {usd(p().margin)} <span class="dim">({p().cross ? tl('Cross') : tl('Isolated')})</span>
+        </span>
       </td>
-      <td class="num" classList={{ bull: p().funding > 0, bear: p().funding < 0 }}>
-        {usd(p().funding, true)}
+      {/* Under a cent, nothing yet: no sign. */}
+      <td class="num" data-l={tl('Funding')} classList={{ bull: p().funding >= 0.005, bear: p().funding <= -0.005 }}>
+        {usd(Math.abs(p().funding) < 0.005 ? 0 : p().funding, true)}
       </td>
       <td class="om-tpsl-cell">
         {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
@@ -468,15 +473,15 @@ function OrderCells(props: { a: AccountRef; o: OpenOrder }) {
   return (
     <>
       <Coin a={props.a} coin={o().coin} />
-      <td>
+      <td data-l={tl('Kind')}>
         {o().kind}
         {o().reduceOnly ? <span class="dim"> · {tl('reduce')}</span> : ''}
         {o().tif === 'Alo' ? <span class="dim"> · {tl('post')}</span> : ''}
       </td>
-      <td classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
-      <td class="num">{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>
-      <td class="num">{o().trigger ? `${/above/i.test(o().triggerCondition) ? '≥ ' : /below/i.test(o().triggerCondition) ? '≤ ' : ''}${price(o().trigger)}` : '—'}</td>
-      <td class="num">{coins(o().origSize || o().size, dec(props.a, o().coin))}</td>
+      <td data-l={tl('Side')} classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
+      <td class="num" data-l={tl('Price')}>{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>
+      <td class="num" data-l={tlx('order', 'Trigger')}>{o().trigger ? `${/above/i.test(o().triggerCondition) ? '≥ ' : /below/i.test(o().triggerCondition) ? '≤ ' : ''}${price(o().trigger)}` : '—'}</td>
+      <td class="num" data-l={tl('Size')}>{coins(o().origSize || o().size, dec(props.a, o().coin))}</td>
     </>
   );
 }
@@ -493,7 +498,7 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
   };
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No open orders.')}</p>}>
-      <table>
+      <table class="om-orders">
         <thead>
           <tr>
             <th class="num">{tl('Time')}</th>
@@ -520,10 +525,10 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
           <For each={props.list}>
             {(r) => (
               <tr>
-                <td class="num dim">{formatClock(r.item.time)}</td>
+                <td class="num dim om-time" data-l={tl('Time')}>{formatClock(r.item.time)}</td>
                 <Who a={r.a} many={props.many} />
                 <OrderCells a={r.a} o={r.item} />
-                <td class="num dim">{r.item.origSize > 0 ? pct((r.item.origSize - r.item.size) / r.item.origSize, false) : '—'}</td>
+                <td class="num dim" data-l={tl('Filled')}>{r.item.origSize > 0 ? pct((r.item.origSize - r.item.size) / r.item.origSize, false) : '—'}</td>
                 <td class="om-acts">
                   <Show when={r.a.mode === 'trade'}>
                     <button class="tb" data-tip="Cancel this order" onClick={() => void cancel(r.a.id, [{ coin: r.item.coin, oid: r.item.oid }]).then((no) => no && toast({ tone: 'warn', title: 'Not cancelled', body: no }, 10_000))}>

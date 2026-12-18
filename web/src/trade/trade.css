@@ -615,3 +615,29 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 @media (prefers-reduced-motion: reduce) { .algo-leave-dot { animation: none; } }
 /* Trading settings square like the rest of Settings: no rounded boxes, fields or buttons (dots and slider knobs stay round). */
 .om-settings :is(input, select, textarea, button:not(.switch), .om-seg, .om-card, .om-pass, .om-venue, .om-addbtn, .om-verify, .om-chip, .om-nettag, .om-switch-btn) { border-radius: 0 !important; }
+
+/* A phone: the ticket's kinds in one row that scrolls, Buy and Sell held at the bottom, fields at 16px
+   (smaller, and iPhone Safari zooms the page at every tap in one), positions and orders as cards. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .om-kinds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .om-kinds::-webkit-scrollbar { display: none; }
+  .om-kinds button { flex: 0 0 auto; padding: 11px 13px; font-size: .75rem; }
+  .om-ticket .om-sides { position: sticky; bottom: -8px; z-index: 2; margin: 0 -8px -8px; padding: 8px; border-top: 1px solid var(--border); background: var(--surface); }
+  .om-sides > button { min-height: 44px; font-size: .8125rem; }
+  :is(.om-ticket, .om-dlg) :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) { font-size: 16px; }
+
+  .om-positions, .om-orders { display: block; }
+  .om-positions thead, .om-orders thead { display: none; }
+  .om-positions tbody, .om-orders tbody { display: block; }
+  .om-positions tr, .om-orders tr { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .om-positions td, .om-orders td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0; border: 0; text-align: right; }
+  .om-positions td[data-l]::before, .om-orders td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .625rem; font-weight: 400; text-align: left; text-box: trim-both cap alphabetic; }
+  .om-positions td.om-coin, .om-orders td.om-coin { order: -2; justify-content: flex-start; padding-left: 8px; }
+  .om-positions td.om-pnl { order: -1; justify-content: flex-end; font-size: .75rem; }
+  .om-orders td.om-time { order: -1; justify-content: flex-end; }
+  .om-orders td.om-time::before { content: none; }
+  .om-positions td.om-tpsl-cell { grid-column: 1 / -1; justify-content: stretch; }
+  .om-positions td.om-tpsl-cell > .om-tpsl { width: 100%; }
+  .om-positions td.om-acts, .om-orders td.om-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .om-positions td.om-acts .tb, .om-orders td.om-acts .tb { min-height: 34px; padding: 0 14px; }
+}
