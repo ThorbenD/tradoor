@@ -140,7 +140,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
         <For each={TABS}>
           {(t) => (
             <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
-              {tl(t.label)}
+              <span>{tl(t.label)}</span>
               <Show when={t.id === 'positions' && positions().length > 0}>
                 <span class="om-n">{positions().length}</span>
               </Show>
