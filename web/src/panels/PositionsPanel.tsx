@@ -13,6 +13,7 @@ import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { cancel, closePrefs, liqOf, flatten, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
+import { waitingExits } from '../trade/waiting-exits';
 import { coins, pct, price, usd } from '../trade/format';
 import { isExit, VENUE_INFO, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
@@ -278,7 +279,12 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const p = () => props.p;
   const a = () => props.a;
   const trading = () => a().mode === 'trade';
-  const exitOrders = () => (trade.states()[a().id]?.orders ?? []).filter((o) => o.coin === p().coin && isExit(o));
+  // A ladder's stops waiting on their buys are not the position's yet (trade/waiting-exits): left out here.
+  const exitOrders = () => {
+    const all = trade.states()[a().id]?.orders ?? [];
+    const waiting = waitingExits(all, p().coin);
+    return all.filter((o) => o.coin === p().coin && isExit(o) && !waiting.has(String(o.oid)));
+  };
   /** A closing order for less than the position: one of several take profits or stops. */
   const partial = (o: OpenOrder) => !o.positionTpsl && o.size < Math.abs(p().size) * 0.999;
   const tpNow = () => exitOrders().find((o) => /take profit/i.test(o.kind) && !partial(o))?.trigger ?? null;
@@ -399,7 +405,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
           </Show>
         </button>
         <Show when={editing()}>
-          {(at) => <TpslDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} orders={trade.states()[a().id]?.orders ?? []} at={at()} onClose={() => setEditing(null)} />}
+          {(at) => <TpslDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} orders={exitOrders()} at={at()} onClose={() => setEditing(null)} />}
         </Show>
       </td>
       <td class="om-acts">
