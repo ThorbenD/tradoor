@@ -9,14 +9,16 @@ import { insert } from 'solid-js/web';
 import type { AlgoState } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 
-const NAMES: Record<string, string> = { chase: 'Chase', twap: 'TWAP', scale: 'Scale', swarm: 'Swarm' };
+const NAMES: Record<string, string> = { chase: 'Chase', twap: 'TWAP' };
 
 let watching = false;
 
 export function watchLeaving(algos: () => AlgoState[]): void {
   if (watching) return;
   watching = true;
-  const live = () => algos().filter((a) => a.status === 'running' || a.status === 'paused');
+  // Only those that keep sending or moving orders: a scale's or a swarm's orders, once placed, are the
+  // exchange's own and fill with tradoor closed.
+  const live = () => algos().filter((a) => (a.spec.kind === 'twap' || a.spec.kind === 'chase') && (a.status === 'running' || a.status === 'paused'));
   addEventListener('beforeunload', (e) => {
     if (!live().length) return;
     e.preventDefault();
