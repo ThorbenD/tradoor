@@ -67,6 +67,12 @@
 .om-lev input[type=range] { flex: 1; accent-color: var(--primary); }
 .om-shares { display: flex; align-items: center; gap: 2px; }
 .om-shares .tb { border: 1px solid var(--border); }
+/* A kept basket: its name, and a cross that forgets it, as one chip. */
+.om-kept { display: inline-flex; align-items: stretch; margin-right: 2px; }
+.om-kept .tb { display: inline-flex; align-items: center; height: 20px; }
+.om-kept .tb > span { text-box: trim-both cap alphabetic; }
+.om-kept .om-kept-x { padding: 0 5px; border-left: 0; color: var(--muted); }
+.om-kept .om-kept-x:hover { color: var(--bear); }
 /* A field with its slider (TWAP, Swarm), laid out as the Scale tab's: a small label over a box with its
    unit inside, the slider under it. Two side by side keep a gap, so their sliders do not run together. */
 .om-two:has(.om-field.slid) { gap: 10px 16px; align-items: start; }

@@ -7,7 +7,7 @@
  * Baskets are kept by name too. And hedging: a position covered by the other
  * side of another coin, as a share of its value.
  */
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import { setDraft } from './chart-live';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
@@ -15,7 +15,9 @@ import { coinOfMarket, follow, order, placeOf, trade, type Place } from './clien
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
-import type { AccountRef, Position } from './protocol';
+import { VENUE_INFO, type AccountRef, type Position } from './protocol';
+import { catalog } from '../lib/api';
+import { symbolOf } from '../lib/markets';
 import { guard } from './venues/common';
 import { basketPnl, closeOrder, roundDown, topWorth, type OpenLeg } from './basket-plan';
 import { planHedge } from './hedge';
@@ -28,6 +30,8 @@ interface Leg {
   long: boolean;
   /** Its share of the size, in per cent. */
   weight: number;
+  /** The market picked for it in symbol search (`hyperliquid-perp:BTCUSD`): its ticker on the button. */
+  market?: string;
 }
 
 interface Saved {
@@ -93,6 +97,15 @@ export function Basket(props: { account: AccountRef; coin: string }) {
   const [busy, setBusy] = createSignal(false);
   const set = (i: number, patch: Partial<Leg>) => setLegs(legs().map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const total = () => legs().reduce((s, l) => s + l.weight, 0);
+  // A leg's ticker as the exchange lists it (BTCUSD, BTCUSDT): the market picked, or the account's own for its coin.
+  const [listed] = createResource(() => catalog());
+  const tickerOf = (l: Leg) => {
+    if (l.market) return symbolOf(l.market);
+    const a = acct(l.account);
+    const known = a && trade.markets()[placeOf(a)];
+    const p = a && listed()?.products.find((x) => x.kind === 'perp' && x.venue === VENUE_INFO[a.venue].chart && coinOfMarket(x.market, known) === l.coin);
+    return p ? p.symbol : l.coin;
+  };
   /** A leg's leverage as set on its account, 1× until known: the margin it takes is its value over that. */
   const lev = (account: string, coin: string) => trade.states()[account]?.assetData[coin]?.leverage || 1;
 
@@ -183,7 +196,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       title: tl('Basket leg'),
       pick: (market) => {
         const coin = coinOfMarket(market, trade.markets()[placeOf(a)]);
-        if (coin) set(i, { coin });
+        if (coin) set(i, { coin, market });
         else toast({ tone: 'warn', title: tl('Not on this account'), body: tlf('{0} has no perpetual for it', a.label) });
       },
     });
@@ -252,6 +265,12 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       return a ? mid(a, l.coin) : 0;
     });
 
+  const forget = (n: string) => {
+    const list = saved().filter((b) => b.name !== n);
+    writePref(KEY, JSON.stringify(list));
+    setSaved(list);
+  };
+
   const save = () => {
     const n = name().trim();
     if (!n) return;
@@ -268,9 +287,14 @@ export function Basket(props: { account: AccountRef; coin: string }) {
           <span class="dim">{tl('Kept')}</span>
           <For each={saved()}>
             {(b) => (
-              <button class="tb" onClick={() => (setLegs(b.legs), setName(b.name))}>
-                {b.name}
-              </button>
+              <span class="om-kept">
+                <button class="tb" data-tip="Its legs and weights, back in the form" onClick={() => (setLegs(b.legs), setName(b.name))}>
+                  <span>{b.name}</span>
+                </button>
+                <button class="tb om-kept-x" aria-label={tlf('Forget {0}', b.name)} data-tip="Forget this kept basket" onClick={() => forget(b.name)}>
+                  <Icon name="close" size={9} />
+                </button>
+              </span>
             )}
           </For>
         </div>
@@ -284,13 +308,13 @@ export function Basket(props: { account: AccountRef; coin: string }) {
               <option value="short">{tl('Short')}</option>
             </select>
             <button class="om-leg-coin" data-tip="This leg's coin: symbol search on its account's exchange" onClick={() => pickCoin(i)}>
-              <span>{l().coin}</span>
+              <span>{tickerOf(l())}</span>
               <Icon name="chevron" size={10} />
             </button>
             <input class="om-input num" type="number" min="1" value={l().weight} onInput={(e) => set(i, { weight: Math.max(0, Number(e.currentTarget.value) || 0) })} />
             <span class="dim">%</span>
             <Show when={trading().length > 1}>
-              <select value={l().account} onChange={(e) => set(i, { account: e.currentTarget.value })} data-tip="The account this leg trades on">
+              <select value={l().account} onChange={(e) => set(i, { account: e.currentTarget.value, market: undefined })} data-tip="The account this leg trades on">
                 <For each={trading()}>{(a) => <option value={a.id}>{a.label}</option>}</For>
               </select>
             </Show>
