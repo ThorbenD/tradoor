@@ -158,7 +158,7 @@ export const HEAT_DEFAULTS: HeatSettings = {
   opacity: 1,
   resolution: 'hd',
   sensitivity: 'med',
-  show: 'both',
+  show: 'heat',
   sides: 'together',
   cellValues: true,
   compact: true,
@@ -183,14 +183,34 @@ const num = (v: string, lo: number, hi: number): number | null => {
   return v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? n : null;
 };
 
+/** A typed intensity bound. Clearing a bound returns it to automatic. */
+export function parseHeatBound(text: string): number | null {
+  const raw = text.trim();
+  if (!raw) return 0;
+  const match = /^([\d.,\s]+?)\s*([kmb])?$/i.exec(raw);
+  if (!match) return null;
+  const [, amount = '', suffix] = match;
+  const grouped = /^(\d{1,3})([.,\s])\d{3}(?:\2\d{3})*(?:([.,])\d+)?$/.exec(amount);
+  const decimal = grouped?.[3];
+  const sep = grouped?.[2];
+  let value = amount;
+  if (sep && sep !== decimal && (decimal || (!suffix && grouped[1] !== '0') || sep.trim() === '')) {
+    value = amount.split(sep).join('');
+  }
+  if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)) return null;
+  const exponent = { k: 3, m: 6, b: 9 }[suffix?.toLowerCase() ?? ''] ?? 0;
+  return num(`${value.replace(',', '.')}e${exponent}`, 0, 1e15);
+}
+
 export function readHeat(raw: string | undefined): HeatSettings {
   const s: HeatSettings = {
     ...HEAT_DEFAULTS,
     sources: { spot: { ...HEAT_DEFAULTS.sources.spot }, perp: { ...HEAT_DEFAULTS.sources.perp } },
   };
   if (raw === undefined) return s;
-  // Saved before there were separate scales.
+  // Old configurations may omit these settings.
   s.mode = 'combined';
+  s.show = 'both';
   const one = <T extends string>(v: string, of: readonly T[]): T | null => (of.includes(v as T) ? (v as T) : null);
   for (const part of raw.split(';')) {
     const [k = '', v = ''] = part.split('=');
