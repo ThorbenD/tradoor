@@ -21,7 +21,7 @@
  */
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { waitingExits } from './waiting-exits';
-import { fillOnChart, ladderPress, setLiveShapes, type ShownTrades } from '../app/ui';
+import { fillOnChart, ladderPress, mobile, setLiveShapes, type ShownTrades } from '../app/ui';
 import { catalog } from '../lib/api';
 import { isTestnetMarket } from '../lib/markets';
 import { CHART_THEME } from '../lib/theme';
@@ -38,6 +38,8 @@ const AHEAD = 30 * 60_000;
 /** Fills marked: the last ones, of the last day. */
 const FILLS = 40;
 const DAY = 86_400_000;
+/** The size of the lines' words on a phone (the chart's are its font less one; a tag's a size up from that). */
+const PHONE_TEXT = 7.5;
 
 /**
  * What a ticket would place, before it is sent: its entry, take profit and
@@ -82,7 +84,7 @@ export function moveDraft(key: string, field: string, price: number): void {
 }
 
 /** The theme's colours the lines are drawn from: a theme picked draws them again. */
-const THEMED = ['background', 'text', 'bull', 'bear', 'ui.primary', 'ui.bull', 'ui.bear', 'ui.bg'];
+const THEMED = ['fontPx', 'background', 'text', 'bull', 'bear', 'ui.primary', 'ui.bull', 'ui.bear', 'ui.bg'];
 
 let started = false;
 
@@ -145,7 +147,7 @@ export function startChartLive(): void {
     let lastShape = '';
     createEffect(() => {
       // Read here so the effect runs again on any of them.
-      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), ...THEMED.map((k) => doc.theme[k])];
+      const inputs = [index(), now(), trade.accounts(), trade.states(), trade.algos(), drafts(), chartPrefs(), mobile(), ...THEMED.map((k) => doc.theme[k])];
       void inputs;
       // A preview being set up, or a line that is new, gone or moved (an order placed, moved, filled or
       // cancelled, a position opened or closed), goes to the chart at once, drawn on its next frame as a
@@ -304,7 +306,10 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   // Left puts it at the line's right end, pointing left, at any width; every other line's name at the other end.
   const flip = bandSide === 'left';
   const at = (s: Shape): Shape => (s.kind !== 'horizontal' ? s : { ...s, style: { ...s.style, ...(part ? { part: bandSide === 'right' ? -part : part } : {}), ...(s.style.compact && flip ? { flip: true } : {}), ...(s.style.labelRight && flip ? { labelLeft: true } : {}) } });
-  for (const m of Object.keys(out)) out[m] = withIds(out[m]!.map(at));
+  // On a phone the words go down a size or so, and their boxes with them: a ladder's tags take a third of the chart less.
+  const small = mobile() ? Math.min(PHONE_TEXT, Number(doc.theme.fontPx ?? 11) - 1) : 0;
+  const fit = (s: Shape): Shape => (small && s.label && s.style.textSize === undefined ? { ...s, style: { ...s.style, textSize: small } } : s);
+  for (const m of Object.keys(out)) out[m] = withIds(out[m]!.map((s) => fit(at(s))));
   return out;
 }
 

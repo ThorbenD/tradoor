@@ -16,7 +16,7 @@
  * change, and checked before anything is sent. Profiles keep settings.
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from 'solid-js';
-import { pricePick, setPricePick } from '../app/ui';
+import { mobile, pricePick, setPricePick } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
@@ -304,12 +304,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
       const n = l.rungs.length;
       l.rungs.forEach((r, i) => {
         const end = n > 1 && (i === 0 || i === n - 1);
-        const label = n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || n <= 12 ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
+        // A phone names only a ladder's two ends: every order's tag stacked would cover its small chart.
+        const label = n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || (n <= 12 && !mobile()) ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
         // A chart click's order drags; so do a scaled side's two ends, and a priced side's first and last.
         const field = n === 1 ? `pick:${r.price}` : i === 0 ? `${l.buy ? 'buy' : 'sell'}:near` : i === n - 1 ? `${l.buy ? 'buy' : 'sell'}:far` : undefined;
         // A long ladder's middle orders keep their prices off the axis: stacked there they would push the
-        // average's and the stop's off the bottom of the scale.
-        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: n <= 7 || end });
+        // average's and the stop's off the bottom of the scale. A phone's axis is short: only the ends there.
+        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !mobile()) || end });
       });
       if (n > 1 && l.avg > 0) lines.push({ price: l.avg, label: `Avg ${side.toLowerCase()} · ${usd(l.usd)} · ${coins(l.size, dec())}`, tone: 'entry', box: true });
       if (l.stop) {
@@ -444,6 +445,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   const hint = createMemo(() => summary(mode() === 'chart' ? 'both' : (shown() ?? 'both')));
   const off = () => props.watching || props.locked || busy();
 
+  // A finger has no hover: its first tap on Buy, Sell or Both shows that side's orders, a second sends them.
+  let touch = false;
+  const tap = (side: Side | 'both') => {
+    if (touch && shown() !== side) return setShown(side);
+    void send(ladders(side), 'all');
+  };
+
   const [more, setMore] = createSignal(false);
   const setModeTo = (m: 'price' | 'chart') => (setMode(m), writePref('scalerMode', JSON.stringify(m)), arm(m === 'chart'));
   const placing = () => chartLadders().reduce((n, l) => n + l.rungs.length, 0);
@@ -467,6 +475,11 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         </div>
         <Show when={mode() === 'chart' && clicked()}>
           <button class="tb" data-pick="" data-tip="Clear the clicks" onClick={clearChart}>
+            ✕
+          </button>
+        </Show>
+        <Show when={mode() === 'price' && shown()}>
+          <button class="tb" data-pick="" data-tip="Hide the preview on the chart" onClick={() => setShown(null)}>
             ✕
           </button>
         </Show>
@@ -572,15 +585,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         when={mode() === 'chart'}
         fallback={
           <div class="om-sc-go">
-            <button class="om-buy" disabled={off()} onMouseEnter={() => setShown('buy')} onFocus={() => setShown('buy')} onClick={() => void send(ladders('buy'), 'all')}>
-              {tl('Buy')}
-            </button>
-            <button class="om-sell" disabled={off()} onMouseEnter={() => setShown('sell')} onFocus={() => setShown('sell')} onClick={() => void send(ladders('sell'), 'all')}>
-              {tl('Sell')}
-            </button>
-            <button class="om-both" disabled={off()} onMouseEnter={() => setShown('both')} onFocus={() => setShown('both')} data-tip="A buy ladder under the price and a sell ladder over it, at once" onClick={() => void send(ladders('both'), 'all')}>
-              {tl('Both')}
-            </button>
+            <For each={[['buy', 'om-buy', 'Buy'], ['sell', 'om-sell', 'Sell'], ['both', 'om-both', 'Both']] as const}>
+              {([side, cls, label]) => (
+                <button class={cls} disabled={off()} data-tip={side === 'both' ? 'A buy ladder under the price and a sell ladder over it, at once' : undefined} onPointerDown={(e) => (touch = e.pointerType !== 'mouse')} onMouseEnter={() => touch || setShown(side)} onFocus={() => touch || setShown(side)} onClick={() => tap(side)}>
+                  <span>{touch && shown() === side ? tl('Tap to send') : tl(label)}</span>
+                </button>
+              )}
+            </For>
           </div>
         }
       >

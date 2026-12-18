@@ -338,6 +338,8 @@ a.om-wallet { text-decoration: none; }
   .om-tabs::-webkit-scrollbar { display: none; }
   .om-tabs button, .om-tabs .om-testnet { flex: none; }
   .om-tabs button { padding: 9px 11px; }
+  /* The ticket scrolls down only: a finger dragging it never slides it sideways. */
+  .om-ticket { overflow-x: hidden; overscroll-behavior: contain; }
   /* A phone zooms into a field whose text is under 16px when it is tapped. */
   .om-settings .om-input { font-size: 1rem; }
 }
@@ -418,6 +420,8 @@ a.om-wallet { text-decoration: none; }
 .om-sc-sum.bad { border-color: var(--bear); }
 .om-sc-sum .warn { color: var(--warn); }
 .om-sc-go { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.om-sc-go button { display: inline-flex; align-items: center; justify-content: center; min-width: 0; }
+.om-sc-go button > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-both { height: 32px; font-weight: 700; font-size: .75rem; --fill: var(--surface-3); background: var(--fill); color: var(--text); border: 1px solid var(--border); }
 .om-both:hover:not(:disabled) { border-color: var(--primary); }
 .om-both:disabled { opacity: 0.4; }
@@ -452,7 +456,8 @@ a.om-wallet { text-decoration: none; }
 .om-sc-pos .om-wheel > span { flex-basis: 30px; }
 
 /* The Scale tab, redrawn: labelled boxes, the ladder at a glance, three figures. */
-.om-scaler .om-sc-grid { grid-template-columns: 1fr 1fr; gap: 7px 8px; }
+.om-scaler .om-sc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
+.om-scaler .om-sc-grid > * { min-width: 0; }
 .om-scaler .om-wheel { position: relative; flex-direction: column; align-items: stretch; gap: 3px; }
 .om-scaler .om-wheel > span { flex: none; font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
 .om-scaler .om-wheel .om-input { height: 27px; padding-right: 20px; font-size: .8125rem; }
