@@ -17,6 +17,8 @@ type Dock = 'trade' | 'positions';
 const DOCKS: Dock[] = ['trade', 'positions'];
 /** Where the sheet settles: a peek (the ticket's price and its buttons), half, nearly all. */
 const SHARES = [0.34, 0.5, 0.86];
+/** The most the sheet is dragged to. */
+const MAX_SHARE = 0.9;
 
 /**
  * A phone shows one chart and nothing else. The panels a wide screen keeps
@@ -149,15 +151,31 @@ export function MobileShell() {
   /** The sheet's height, a share of the screen: dragged by its handle, let go at the nearest of three. */
   const [share, setShare] = createSignal(Number(readPref('phoneDockShare')) || 0.5);
   let shell!: HTMLDivElement;
+  // While dragged the sheet only slides (a transform, no layout): the chart under it keeps its size and is
+  // resized once, where the sheet settles. Resized on every move, the chart was laid out and drawn again each time.
+  const [sliding, setSliding] = createSignal<{ share: number; chart: number; shell: number } | null>(null);
   const grip = (e: PointerEvent) => {
     const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture(e.pointerId);
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer already gone: the drag still follows it while it is over the handle.
+    }
     const h = shell.getBoundingClientRect();
-    const at = (y: number) => Math.min(0.9, Math.max(0.2, (h.bottom - y) / h.height));
-    const move = (ev: PointerEvent) => setShare(at(ev.clientY));
+    const chartH = (shell.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
+    const at = (y: number) => Math.min(MAX_SHARE, Math.max(0.2, (h.bottom - y) / h.height));
+    setSliding({ share: share(), chart: chartH, shell: h.height });
+    let frame = 0, y = e.clientY;
+    const move = (ev: PointerEvent) => {
+      y = ev.clientY;
+      frame ||= requestAnimationFrame(() => ((frame = 0), setSliding((s) => s && { ...s, share: at(y) })));
+    };
     const up = () => {
       el.removeEventListener('pointermove', move);
-      const near = SHARES.reduce((a, b) => (Math.abs(b - share()) < Math.abs(a - share()) ? b : a));
+      cancelAnimationFrame(frame);
+      const now = at(y);
+      const near = SHARES.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
+      setSliding(null);
       setShare(near);
       writePref('phoneDockShare', String(near));
     };
@@ -214,7 +232,7 @@ export function MobileShell() {
 
   return (
     <>
-      <div class="mshell" ref={shell}>
+      <div class="mshell" classList={{ sliding: !!sliding() }} ref={shell} style={sliding() ? { '--chart-h': `${sliding()!.chart}px` } : undefined}>
       <Show when={pair().length === 2 && !docked()}>
         <div class="mstack">
           <For each={pair()}>
@@ -249,7 +267,14 @@ export function MobileShell() {
 
       <Show when={docked()}>
         {(panel) => (
-          <section class="mdock" style={{ height: `${Math.round(share() * 100)}%` }}>
+          <section
+            class="mdock"
+            style={
+              sliding()
+                ? { height: `${MAX_SHARE * 100}%`, transform: `translateY(${Math.round((MAX_SHARE - sliding()!.share) * sliding()!.shell)}px)` }
+                : { height: `${Math.round(share() * 100)}%` }
+            }
+          >
             <div class="mdock-grip" onPointerDown={grip} aria-label={tl('Drag to resize')}>
               <i />
             </div>

@@ -1081,6 +1081,10 @@ table.venues tr.off td { color: var(--dim); }
 .mdock-tabs .iconbtn { align-self: center; min-width: 34px; height: 32px; color: var(--muted); }
 .mdock-n { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; background: var(--surface-3); color: var(--text); font-size: .625rem; font-weight: 700; }
 .mdock > .panelbody { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+/* Dragged: the chart held at its size, the sheet over it, slid by its transform alone. */
+.mshell.sliding { position: relative; overflow: hidden; }
+.mshell.sliding > .panelbody { flex: none; height: var(--chart-h); }
+.mshell.sliding > .mdock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; will-change: transform; box-shadow: 0 -6px 16px rgb(0 0 0 / .35); }
 /* Two charts on a phone, one over the other. */
 .mstack { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mstack > .panelbody { flex: 1; min-height: 0; }
