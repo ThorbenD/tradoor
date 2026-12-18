@@ -613,3 +613,5 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .algo-leave-text { line-height: 1.4; }
 @keyframes algo-leave-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .algo-leave-dot { animation: none; } }
+/* Trading settings square like the rest of Settings: no rounded boxes, fields or buttons (dots and slider knobs stay round). */
+.om-settings :is(input, select, textarea, button:not(.switch), .om-seg, .om-card, .om-pass, .om-venue, .om-addbtn, .om-verify, .om-chip, .om-nettag, .om-switch-btn) { border-radius: 0 !important; }
