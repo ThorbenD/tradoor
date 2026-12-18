@@ -511,6 +511,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-coinline { display: inline-flex; align-items: center; vertical-align: middle; }
 .om-coinline > .om-coinlink { display: inline-flex; align-items: center; }
 .om-coinline > .om-coinlink > span, .om-side-pill > span, .om-lev-x, .om-coinline .om-owner > span { text-box: trim-both cap alphabetic; }
+.om-noliq { color: var(--bull); font-weight: 700; }
 .om-side-pill { display: inline-flex; align-items: center; height: 16px; margin: 0 6px 0 8px; padding: 0 6px; border-radius: 3px; background: color-mix(in srgb, var(--side) 20%, transparent); color: var(--side); font-size: .6875rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .om-owner { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; max-width: 140px; color: var(--muted); font-weight: 400; font-size: .6875rem; white-space: nowrap; vertical-align: bottom; }
 .om-owner > span { min-width: 0; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
