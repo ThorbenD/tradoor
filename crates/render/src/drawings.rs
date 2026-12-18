@@ -588,6 +588,11 @@ pub struct DrawingStyle {
     pub flip: bool,
     /// With `compact`: a lighter tag, a TP's or SL's: a faint box of the line's colour, its words in that colour.
     pub faint: bool,
+    /// With `compact`: tags of one name (an account's buys) too crowded to stand apart become one tag,
+    /// `{merge} ×n · {qty} {unit}`, with a bracket over their lines (`merge_tags`).
+    pub merge: Option<String>,
+    pub qty: Option<f64>,
+    pub unit: Option<String>,
     /// A position's figures stay up; otherwise they show on hover or selection.
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
@@ -687,6 +692,9 @@ impl DrawingStyle {
             "compact" => self.compact = flag(),
             "flip" => self.flip = flag(),
             "faint" => self.faint = flag(),
+            "merge" => self.merge = Some(value.to_string()).filter(|v| !v.is_empty()),
+            "qty" => self.qty = num().filter(|v| *v > 0.0),
+            "unit" => self.unit = Some(value.to_string()).filter(|v| !v.is_empty()),
             "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
@@ -828,6 +836,13 @@ pub struct Placed<'a> {
     /// A position's or order's tag moved off its line, stacked clear of its neighbours (`stack_tags`):
     /// where its middle is; the line stays at its price and a bend joins the two.
     pub tag_y: Option<f32>,
+    /// Its tag's words in place of its label: a merged tag's (`merge_tags`).
+    pub tag_text: Option<String>,
+    /// Merged into another's tag: no tag of its own, its line from the bracket (`line_from`).
+    pub tag_hidden: bool,
+    pub line_from: Option<f32>,
+    /// A merged tag's bracket: the top and foot of the lines it stands for, and the bracket's x.
+    pub bracket: Option<(f32, f32, f32)>,
 }
 
 /// A volume profile's rows and levels, on screen.
@@ -1496,12 +1511,58 @@ pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
     if !(style.compact && d.shape.kind == DrawingKind::Horizontal) {
         return None;
     }
-    let text = d.shape.label.as_ref().filter(|t| !t.is_empty())?;
+    if d.tag_hidden {
+        return None;
+    }
+    let text = d.tag_text.as_ref().or(d.shape.label.as_ref()).filter(|t| !t.is_empty())?;
+    let (h, w) = tag_size(style, theme, text.chars().count());
+    let (left, right) = span(style.part, d.plot);
+    Some((h, if style.flip { right - 12.0 - w } else { left + 12.0 }, w))
+}
+
+/// A tag's height and width for words of `chars` characters.
+pub fn tag_size(style: &DrawingStyle, theme: &Theme, chars: usize) -> (f32, f32) {
     let font = style.text_size.unwrap_or(theme.font_px - 1.0) + 1.0;
     let pad = if style.faint { 5.0 } else { 7.0 };
-    let w = text.chars().count() as f32 * font * 0.6 + pad * 2.0;
-    let (left, right) = span(style.part, d.plot);
-    Some((font + if style.faint { 5.0 } else { 8.0 }, if style.flip { right - 12.0 - w } else { left + 12.0 }, w))
+    (font + if style.faint { 5.0 } else { 8.0 }, chars as f32 * font * 0.6 + pad * 2.0)
+}
+
+/// By group (pane, then where they stand), then by line.
+#[inline(never)]
+fn sort_tags(tags: &mut [[f32; 6]]) {
+    tradoor_core::sort::insertion_sort_by(tags, |a, b| a[1] < b[1] || (a[1] == b[1] && (a[2] < b[2] || (a[2] == b[2] && a[3] < b[3]))));
+}
+
+/// Tags of one name too crowded to stand apart, made one: within a group (`stack_tags`'s), sorted by line,
+/// a run of three or more neighbours of the same `key` (0: never merged) closer than a tag's height whose
+/// stack would reach more than three tags past their lines. The run's first tag stays, at its lines' middle;
+/// the others leave `tags`. Each run comes back as (its drawings, top line, foot line).
+#[inline(never)]
+pub fn merge_tags(tags: &mut Vec<[f32; 6]>, keys: &[u32], gap: f32) -> Vec<(Vec<usize>, f32, f32)> {
+    sort_tags(tags);
+    let key = |k: usize| keys.get(k).copied().unwrap_or(0);
+    let slot = tags.iter().fold(0.0, |m, x| if x[4] > m { x[4] } else { m }) + gap;
+    let mut runs = Vec::new();
+    let (mut keep, mut i) = (Vec::with_capacity(tags.len()), 0);
+    while i < tags.len() {
+        let k = key(tags[i][0] as usize);
+        let mut end = i + 1;
+        while k != 0 && end < tags.len() && tags[end][1] == tags[i][1] && tags[end][2] == tags[i][2] && key(tags[end][0] as usize) == k && tags[end][3] - tags[end - 1][3] < slot {
+            end += 1;
+        }
+        let (n, top, foot) = (end - i, tags[i][3], tags[end - 1][3]);
+        if n >= 3 && (n - 1) as f32 * slot > foot - top + 3.0 * slot {
+            let mut lead = tags[i];
+            lead[3] = (top + foot) / 2.0;
+            keep.push(lead);
+            runs.push((tags[i..end].iter().map(|x| x[0] as usize).collect(), top, foot));
+        } else {
+            keep.extend_from_slice(&tags[i..end]);
+        }
+        i = end;
+    }
+    *tags = keep;
+    runs
 }
 
 /// Tags one over another, as near their own lines as they can be. Each tag is `[drawing, group's top, group's
@@ -1510,7 +1571,7 @@ pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
 /// inside the pane where it is tall enough. They come back sorted, by group and then middle.
 #[inline(never)]
 pub fn stack_tags(tags: &mut [[f32; 6]], gap: f32) {
-    tradoor_core::sort::insertion_sort_by(tags, |a, b| a[1] < b[1] || (a[1] == b[1] && (a[2] < b[2] || (a[2] == b[2] && a[3] < b[3]))));
+    sort_tags(tags);
     let mut i = 0;
     while i < tags.len() {
         let mut end = i + 1;
@@ -1653,8 +1714,8 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             // A level over part of the plot: its line and words there only.
             let (left, right) = if kind == DrawingKind::Horizontal { span(style.part, plot) } else { (plot.x, plot.right()) };
             // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
-            let tip = tag_box(d, theme).map(|(h, x0, w)| {
-                let text = d.shape.label.clone().unwrap_or_default();
+            let tip = if d.tag_hidden { d.line_from } else { None }.or_else(|| tag_box(d, theme).map(|(h, x0, w)| {
+                let text = d.tag_text.clone().or_else(|| d.shape.label.clone()).unwrap_or_default();
                 // A size up from the chart's other words: the tag is read at a glance.
                 let font = font + 1.0;
                 let (bg, ink) = if style.faint { (color.faded(56), style.text_color.unwrap_or(color)) } else { (style.text_bg.unwrap_or(color), text_color) };
@@ -1682,6 +1743,14 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                     frame.triangle((x0 + w, top), (x0 + w + h / 2.0, ty), (x0 + w, top + h), bg);
                     x0 + w + h / 2.0
                 };
+                // A merged tag: a bend to its bracket's middle, the bracket over the lines it stands for.
+                if let Some((y0, y1, bx)) = d.bracket {
+                    let (run, dy) = (bx - point, (y0 + y1) / 2.0 - ty);
+                    let bend: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (point + run * t, ty + dy * t * t * (3.0 - 2.0 * t))).collect();
+                    frame.polyline(&bend, 1.0, color);
+                    frame.line(bx, y0, bx, y1, 1.0, color);
+                    return bx;
+                }
                 // Moved off its line: a bend from its point back to the line, which goes on from there at its price.
                 let dy = a.1 - ty;
                 if dy.abs() < 0.5 {
@@ -1692,7 +1761,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 let bend: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (point + run * t, ty + dy * t * t * (3.0 - 2.0 * t))).collect();
                 frame.polyline(&bend, 1.0, color);
                 point + run
-            });
+            }));
             if kind != DrawingKind::Vertical {
                 let (from, to) = match tip {
                     Some(x) if style.flip => (left, x),
@@ -2558,6 +2627,31 @@ mod tests {
         for k in 1..4 {
             assert!((at[k] - at[k - 1] - 22.0).abs() < 1e-3, "{at:?}");
         }
+    }
+
+    #[test]
+    fn a_dense_run_of_one_name_merges_into_one_tag() {
+        // Thirty buys 2 px apart, tags 20 px tall: one tag at their middle, the run handed back whole.
+        let mut t: Vec<[f32; 6]> = (0..30).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32 * 2.0, 20.0, 600.0]).collect();
+        let runs = merge_tags(&mut t, &[1; 30], 2.0);
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0][0], t[0][3]), (0.0, 129.0));
+        assert_eq!((runs[0].0.len(), runs[0].1, runs[0].2), (30, 100.0, 158.0));
+    }
+
+    #[test]
+    fn a_run_with_room_or_of_no_name_is_left_to_stack() {
+        // Seven buys 13 px apart stack (a column only a little taller than their lines); a TP has no name.
+        let mut t: Vec<[f32; 6]> = (0..7).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32 * 13.0, 20.0, 600.0]).collect();
+        assert!(merge_tags(&mut t, &[1; 7], 2.0).is_empty());
+        assert_eq!(t.len(), 7);
+        let mut t: Vec<[f32; 6]> = (0..30).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32, 20.0, 600.0]).collect();
+        assert!(merge_tags(&mut t, &[0; 30], 2.0).is_empty());
+        // Buys and sells crowded together merge each with its own.
+        let mut t: Vec<[f32; 6]> = (0..20).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32, 20.0, 600.0]).collect();
+        let keys: Vec<u32> = (0..20).map(|k| if k < 10 { 1 } else { 2 }).collect();
+        let runs = merge_tags(&mut t, &keys, 2.0);
+        assert_eq!((runs.len(), t.len()), (2, 2));
     }
 
     #[test]

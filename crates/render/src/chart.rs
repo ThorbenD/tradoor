@@ -3143,30 +3143,100 @@ impl Chart {
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
         let mut drawing_tags = Vec::new();
         // Trading lines' tags that would cover each other: stacked, each joined to its line by a bend.
-        // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds).
+        // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds). Tags of
+        // one name too crowded to stand apart (a dense ladder's orders) are first made one (`merge_tags`).
         let shapes = || self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true)));
         let mut tags: Vec<[f32; 6]> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        let mut keys: Vec<u32> = Vec::new();
+        // The shapes that may merge, by drawing: their names and sizes.
+        let mut named: Vec<Option<&DrawingShape>> = Vec::new();
         for (k, (d, draft)) in shapes().enumerate() {
+            let mut key = 0;
+            named.push(None);
             if d.kind == DrawingKind::Horizontal && d.style.compact {
                 if let Some(p) = self.place(d, draft) {
-                    if let (Some((h, x, _)), Some(&(_, y))) = (drawings::tag_box(&p, t), p.points.first()) {
-                        tags.push([k as f32, p.plot.y, x.round(), y, h, p.plot.bottom()]);
+                    if let (Some((h, x, w)), Some(&(_, y))) = (drawings::tag_box(&p, t), p.points.first()) {
+                        // A group is the tags standing from one place: a mirrored tag's right end.
+                        tags.push([k as f32, p.plot.y, if d.style.flip { x + w } else { x }.round(), y, h, p.plot.bottom()]);
+                        if let Some(m) = d.style.merge.as_deref() {
+                            let at = match names.iter().position(|n| *n == m) {
+                                Some(at) => at,
+                                None => {
+                                    names.push(m);
+                                    names.len() - 1
+                                }
+                            };
+                            key = at as u32 + 1;
+                        }
+                    }
+                    if key != 0 {
+                        named[k] = Some(d);
                     }
                 }
             }
+            keys.push(key);
         }
+        let runs = if names.is_empty() { Vec::new() } else { drawings::merge_tags(&mut tags, &keys, 2.0) };
         drawings::stack_tags(&mut tags, 2.0);
+        // A merged run: its first drawing's tag says them all, with a bracket over their lines; the others
+        // draw their lines from the bracket, the farthest keeping its price on the axis.
+        enum Merge {
+            Lead(String, (f32, f32, f32)),
+            Member(f32, bool),
+        }
+        let mut merges: Vec<Option<Merge>> = Vec::new();
+        for (members, top, foot) in runs {
+            let Some(&lead) = members.first() else { continue };
+            let (Some(Some(d)), Some(at)) = (named.get(lead), tags.iter().find(|x| x[0] == lead as f32)) else { continue };
+            let qty: f64 = members.iter().filter_map(|&k| named.get(k).copied().flatten().and_then(|x| x.style.qty)).sum();
+            // Their sizes summed where they were given (not while figures are hidden).
+            // Pushed, not format!: its machinery costs the wasm kilobytes.
+            let mut text = String::from(d.style.merge.as_deref().unwrap_or(""));
+            text.push_str(" \u{d7}");
+            text.push_str(&tradoor_core::format::fixed(members.len() as f64, 0));
+            if qty > 0.0 {
+                text.push_str(" \u{b7} ");
+                text.push_str(&tradoor_core::format::fixed(qty, d.style.qty_decimals.unwrap_or(4)));
+                text.push(' ');
+                text.push_str(d.style.unit.as_deref().unwrap_or(""));
+            }
+            let text = text.trim_end().to_string();
+            // Its box stands where the group does (`tags`): a mirrored tag's right end, else its left.
+            let (h, w) = drawings::tag_size(&d.style, t, text.chars().count());
+            let bx = if d.style.flip { at[2] - w - h / 2.0 - 10.0 } else { at[2] + w + h / 2.0 + 10.0 };
+            if merges.len() < keys.len() {
+                merges.resize_with(keys.len(), || None);
+            }
+            let last = *members.last().unwrap_or(&lead);
+            for &k in &members {
+                merges[k] = Some(if k == lead { Merge::Lead(text.clone(), (top, foot, bx)) } else { Merge::Member(bx, k == last) });
+            }
+        }
         for (k, (d, draft)) in shapes().enumerate() {
             let Some(mut placed) = self.place(d, draft) else { continue };
             // Only a trading line has a tag to look for: every other drawing skips the search.
             placed.tag_y = (d.style.compact && !tags.is_empty()).then(|| tags.iter().find(|x| x[0] == k as f32)).flatten().map(|x| x[3]).filter(|&y| placed.points.first().is_some_and(|p| (p.1 - y).abs() >= 0.5));
+            let mut on_axis = true;
+            match merges.get(k) {
+                Some(Some(Merge::Lead(text, bracket))) => {
+                    placed.tag_text = Some(text.clone());
+                    placed.bracket = Some(*bracket);
+                }
+                Some(Some(Merge::Member(from, last))) => {
+                    placed.tag_hidden = true;
+                    placed.line_from = Some(*from);
+                    on_axis = *last;
+                }
+                _ => {}
+            }
             placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
             drawing_tags.extend(drawings::profile_tags(&placed, t));
             // A trading line's price, on the axis.
             let s = &placed.shape.style;
-            if placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
+            if on_axis && placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
                 drawing_tags.extend(placed.shape.points.first().map(|p| (p.price, s.color.unwrap_or(t.drawing))));
             }
         }
@@ -3817,7 +3887,7 @@ impl Chart {
             _ => None,
         };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile, billions: index == 0 && self.billions, tag_y: None })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile, billions: index == 0 && self.billions, tag_y: None, tag_text: None, tag_hidden: false, line_from: None, bracket: None })
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
