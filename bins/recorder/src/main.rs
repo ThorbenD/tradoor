@@ -24,6 +24,10 @@ struct Args {
     interval: u64,
     #[arg(long, env = "BINANCE_SPOT_REST", default_value = binance::SPOT_REST)]
     binance_spot_rest: String,
+    /// tradoor's market list, where exchanges' own names for markets are read
+    /// (Deribit's BTC-PERPETUAL): the server's /api/catalog.
+    #[arg(long, env = "TRADOOR_CATALOG_URL")]
+    catalog: Option<String>,
     /// Run one pass and exit.
     #[arg(long)]
     once: bool,
@@ -37,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let mut db = Db::connect(&args.database_url).await.context("connecting to Postgres")?;
     db.migrate().await?;
-    let ingest = Ingest::new(DataDir::new(&args.data_dir), Config { binance_spot_rest: args.binance_spot_rest.clone(), ..Config::default() })?;
+    let ingest = Ingest::new(DataDir::new(&args.data_dir), Config { binance_spot_rest: args.binance_spot_rest.clone(), catalog: args.catalog.clone(), ..Config::default() })?;
 
     // Docker stops the container with SIGTERM and kills it ten seconds later, so
     // stop at once, mid-pass too: files are written under a temporary name and

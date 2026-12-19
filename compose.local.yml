@@ -11,7 +11,12 @@
 name: tradoor-local
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      # tradoor's broker codes: the same in every build.
+      VITE_BITGET_API_CODE: b59zu
+      VITE_GATE_CHANNEL_ID: tradoortradoor
   image: tradoor-local:latest
   restart: unless-stopped
   depends_on:
@@ -32,6 +37,7 @@ x-app: &app
     TRADOOR_DISCORD_CLIENT_SECRET: ${TRADOOR_DISCORD_CLIENT_SECRET:-}
     TRADOOR_DISCORD_GUILD_ID: ${TRADOOR_DISCORD_GUILD_ID:-}
     TRADOOR_FOOTPRINT_HISTORY: ${TRADOOR_FOOTPRINT_HISTORY:-}
+    TRADOOR_CATALOG_URL: http://server:8080/api/catalog
   volumes:
     - data:/data
 

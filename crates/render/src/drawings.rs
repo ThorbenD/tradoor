@@ -2,7 +2,7 @@
 
 use tradoor_core::num::Within;
 use tradoor_core::format::fixed;
-use tradoor_core::format::{format_compact, format_price};
+use tradoor_core::format::{format_billions, format_compact, format_price};
 use tradoor_core::studies::Group;
 use tradoor_core::ChartTimeframe;
 
@@ -547,6 +547,8 @@ pub struct DrawingStyle {
     pub price_labels: bool,
     /// A level's name at its right end, before its price, not at its left: the trading lines'.
     pub label_right: bool,
+    /// With `label_right`: the name at the line's left end instead, by the order system's position tag.
+    pub label_left: bool,
     pub stats: bool,
     /// A trendline's angle on screen, from a level line at its first end.
     pub angle: bool,
@@ -557,6 +559,10 @@ pub struct DrawingStyle {
     pub axis: Option<u8>,
     /// An arrow mark drawn at its bar rather than its price: under the low pointing up, over the high pointing down.
     pub at_bar: bool,
+    /// An arrow mark drawn as its label in a box of its colour (a fill's B or S, or its price) instead of an arrow.
+    pub badge: bool,
+    /// A fill's mark at its bar (`at_bar`) as a solid triangle pointing at it, no stem.
+    pub tri: bool,
     // Positions.
     pub profit_fill: Option<Color>,
     pub stop_fill: Option<Color>,
@@ -575,6 +581,18 @@ pub struct DrawingStyle {
     /// each a price and a percent of the entry's size.
     pub legs: Vec<(u8, f64, f64)>,
     pub compact: bool,
+    /// A level drawn over part of the plot only: its share of the width, from the left, or from the
+    /// right where below zero (the order system's lines, as Settings › Trading › Chart has them). 0: all.
+    pub part: f32,
+    /// A position's tag (`compact`) at the line's right end, pointed left: mirrored.
+    pub flip: bool,
+    /// With `compact`: a lighter tag, a TP's or SL's: a faint box of the line's colour, its words in that colour.
+    pub faint: bool,
+    /// With `compact`: tags of one name (an account's buys) too crowded to stand apart become one tag,
+    /// `{merge} ×n · {qty} {unit}`, with a bracket over their lines (`merge_tags`).
+    pub merge: Option<String>,
+    pub qty: Option<f64>,
+    pub unit: Option<String>,
     /// A position's figures stay up; otherwise they show on hover or selection.
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
@@ -624,6 +642,7 @@ impl DrawingStyle {
             "middle" => self.middle = flag(),
             "priceLabels" => self.price_labels = flag(),
             "labelRight" => self.label_right = flag(),
+            "labelLeft" => self.label_left = flag(),
             "stats" => self.stats = flag(),
             "angle" => self.angle = flag(),
             "levels" => self.levels = Some(Level::parse_list(value)),
@@ -643,6 +662,8 @@ impl DrawingStyle {
             "logLevels" => self.fib.log = flag(),
             "axis" => self.axis = value.bytes().next(),
             "atBar" => self.at_bar = flag(),
+            "tri" => self.tri = flag(),
+            "badge" => self.badge = flag(),
             "profitFill" => self.profit_fill = color(),
             "stopFill" => self.stop_fill = color(),
             "profitLine" => self.profit_line = color(),
@@ -669,6 +690,12 @@ impl DrawingStyle {
                     .collect()
             }
             "compact" => self.compact = flag(),
+            "flip" => self.flip = flag(),
+            "faint" => self.faint = flag(),
+            "merge" => self.merge = Some(value.to_string()).filter(|v| !v.is_empty()),
+            "qty" => self.qty = num().filter(|v| *v > 0.0),
+            "unit" => self.unit = Some(value.to_string()).filter(|v| !v.is_empty()),
+            "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
             "source" => self.source = num().map_or(0, |v| v.within(0.0, 7.0) as u8),
@@ -788,6 +815,8 @@ pub struct Placed<'a> {
     pub scale: PriceScale,
     /// The instrument's price decimals: one tick is `10^-precision`.
     pub precision: usize,
+    /// Prices counted in billions: labelled `1.75T`, `761.80B`.
+    pub billions: bool,
     /// The last close, for a position's open P&L.
     pub last: Option<f64>,
     /// The plot of the pane it stands in.
@@ -804,6 +833,16 @@ pub struct Placed<'a> {
     pub bands: Vec<[f32; 6]>,
     /// A volume profile, worked out.
     pub profile: Option<Profile>,
+    /// A position's or order's tag moved off its line, stacked clear of its neighbours (`stack_tags`):
+    /// where its middle is; the line stays at its price and a bend joins the two.
+    pub tag_y: Option<f32>,
+    /// Its tag's words in place of its label: a merged tag's (`merge_tags`).
+    pub tag_text: Option<String>,
+    /// Merged into another's tag: no tag of its own, its line from the bracket (`line_from`).
+    pub tag_hidden: bool,
+    pub line_from: Option<f32>,
+    /// A merged tag's bracket: the top and foot of the lines it stands for, and the bracket's x.
+    pub bracket: Option<(f32, f32, f32)>,
 }
 
 /// A volume profile's rows and levels, on screen.
@@ -1466,6 +1505,117 @@ fn qty_text(qty: f64, decimals: Option<usize>) -> String {
     }
 }
 
+/// A trading line's tag (`compact`, on a level): its height, its box's left edge and its width, or None for no tag.
+pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
+    let style = &d.shape.style;
+    if !(style.compact && d.shape.kind == DrawingKind::Horizontal) {
+        return None;
+    }
+    if d.tag_hidden {
+        return None;
+    }
+    let text = d.tag_text.as_ref().or(d.shape.label.as_ref()).filter(|t| !t.is_empty())?;
+    let (h, w) = tag_size(style, theme, text.chars().count());
+    let (left, right) = span(style.part, d.plot);
+    Some((h, if style.flip { right - 12.0 - w } else { left + 12.0 }, w))
+}
+
+/// A tag's height and width for words of `chars` characters.
+pub fn tag_size(style: &DrawingStyle, theme: &Theme, chars: usize) -> (f32, f32) {
+    let font = style.text_size.unwrap_or(theme.font_px - 1.0) + 1.0;
+    let pad = if style.faint { 5.0 } else { 7.0 };
+    (font + if style.faint { 5.0 } else { 8.0 }, chars as f32 * font * 0.6 + pad * 2.0)
+}
+
+/// By group (pane, then where they stand), then by line.
+#[inline(never)]
+fn sort_tags(tags: &mut [[f32; 6]]) {
+    tradoor_core::sort::insertion_sort_by(tags, |a, b| a[1] < b[1] || (a[1] == b[1] && (a[2] < b[2] || (a[2] == b[2] && a[3] < b[3]))));
+}
+
+/// Tags of one name too crowded to stand apart, made one: within a group (`stack_tags`'s), sorted by line,
+/// a run of three or more neighbours of the same `key` (0: never merged) closer than a tag's height whose
+/// stack would reach more than three tags past their lines. The run's first tag stays, at its lines' middle;
+/// the others leave `tags`. Each run comes back as (its drawings, top line, foot line).
+#[inline(never)]
+pub fn merge_tags(tags: &mut Vec<[f32; 6]>, keys: &[u32], gap: f32) -> Vec<(Vec<usize>, f32, f32)> {
+    sort_tags(tags);
+    let key = |k: usize| keys.get(k).copied().unwrap_or(0);
+    let slot = tags.iter().fold(0.0, |m, x| if x[4] > m { x[4] } else { m }) + gap;
+    let mut runs = Vec::new();
+    let (mut keep, mut i) = (Vec::with_capacity(tags.len()), 0);
+    while i < tags.len() {
+        let k = key(tags[i][0] as usize);
+        let mut end = i + 1;
+        while k != 0 && end < tags.len() && tags[end][1] == tags[i][1] && tags[end][2] == tags[i][2] && key(tags[end][0] as usize) == k && tags[end][3] - tags[end - 1][3] < slot {
+            end += 1;
+        }
+        let (n, top, foot) = (end - i, tags[i][3], tags[end - 1][3]);
+        if n >= 3 && (n - 1) as f32 * slot > foot - top + 3.0 * slot {
+            let mut lead = tags[i];
+            lead[3] = (top + foot) / 2.0;
+            keep.push(lead);
+            runs.push((tags[i..end].iter().map(|x| x[0] as usize).collect(), top, foot));
+        } else {
+            keep.extend_from_slice(&tags[i..end]);
+        }
+        i = end;
+    }
+    *tags = keep;
+    runs
+}
+
+/// Tags one over another, as near their own lines as they can be. Each tag is `[drawing, group's top, group's
+/// left, middle, height, group's foot]`: a group is the tags of one pane starting at one place. Its tags get a
+/// middle with a `gap` between neighbours, a run that would overlap kept centred on the lines it stands for,
+/// inside the pane where it is tall enough. They come back sorted, by group and then middle.
+#[inline(never)]
+pub fn stack_tags(tags: &mut [[f32; 6]], gap: f32) {
+    sort_tags(tags);
+    let mut i = 0;
+    while i < tags.len() {
+        let mut end = i + 1;
+        while end < tags.len() && tags[end][1] == tags[i][1] && tags[end][2] == tags[i][2] {
+            end += 1;
+        }
+        stack_group(&mut tags[i..end], gap);
+        i = end;
+    }
+}
+
+fn stack_group(t: &mut [[f32; 6]], gap: f32) {
+    // One slot a tag, the tallest's: a run of n is centred on its lines' mean, (n − 1) slots from its first to its last.
+    let slot = t.iter().fold(0.0, |m, x| if x[4] > m { x[4] } else { m }) + gap;
+    let half = |n: usize| (n - 1) as f32 * slot / 2.0;
+    // Runs of tags touching each other, (first, count, sum of their lines): each merged with the one above while they overlap.
+    let mut runs: Vec<(usize, usize, f32)> = Vec::new();
+    for k in 0..t.len() {
+        runs.push((k, 1, t[k][3]));
+        while runs.len() > 1 {
+            let (_, b_n, b_sum) = runs[runs.len() - 1];
+            let (first, a_n, a_sum) = runs[runs.len() - 2];
+            if a_sum / a_n as f32 + half(a_n) + slot <= b_sum / b_n as f32 - half(b_n) {
+                break;
+            }
+            runs.pop();
+            let last = runs.len() - 1;
+            runs[last] = (first, a_n + b_n, a_sum + b_sum);
+        }
+    }
+    let (top, bottom) = (t[0][1] + slot / 2.0, t[0][5] - slot / 2.0);
+    for (first, n, sum) in runs {
+        let mut y = sum / n as f32 - half(n);
+        // A stack kept in its pane where the pane is tall enough; a tag alone stays by its line.
+        if n > 1 && half(n) * 2.0 <= bottom - top {
+            y = y.within(top, bottom - half(n) * 2.0);
+        }
+        for x in &mut t[first..first + n] {
+            x[3] = y;
+            y += slot;
+        }
+    }
+}
+
 pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
     let Some(&a) = d.points.first() else { return };
     let style = &d.shape.style;
@@ -1478,7 +1628,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
     let text_color = style.text_color.unwrap_or(color);
     let fill = if style.fill_on.unwrap_or(true) { Some(style.fill.unwrap_or(base.with_alpha(26))) } else { None };
     let prices: Vec<f64> = d.shape.points.iter().map(|p| p.price).collect();
-    let digits = Some(d.precision);
+    let fp = |v: f64| if d.billions { format_billions(v, 0.0) } else { format_price(v, Some(d.precision)) };
     let label = |frame: &mut Frame, x: f32, y: f32, text: String, align: Align, baseline: Baseline| {
         frame.text(x, y, text, text_color, align, baseline, font, style.text_bg, Some(plot));
     };
@@ -1509,9 +1659,31 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 // A fill's arrow at its bar: slim, a fine stem under a small head, out of the candles' way.
                 DrawingKind::MarkUp | DrawingKind::MarkDown if style.at_bar => {
                     let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
-                    let s = if kind == DrawingKind::MarkUp { 1.0 } else { -1.0 };
-                    frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
-                    stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
+                    let up = kind == DrawingKind::MarkUp;
+                    match (&d.shape.label, style.badge) {
+                        // A badge: its words in a box of its colour, a little softer, pointing at its bar: under the low for a buy, over the high for a sell.
+                        (Some(text), true) => {
+                            // A shield: a box, then a point the box's width toward the bar; its words in the box.
+                            let (s, h) = (if up { 1.0 } else { -1.0 }, font + 4.0);
+                            let w = text.chars().count() as f32 * font * 0.62 + 8.0;
+                            let (edge, top) = (y + 5.0 * s, if up { y + 5.0 } else { y - 5.0 - h });
+                            frame.rect(x - w / 2.0, top, w, h, c);
+                            frame.triangle((x - w / 2.0, edge), (x + w / 2.0, edge), (x, y), c);
+                            frame.text(x, top + h / 2.0, text.clone(), style.text_color.unwrap_or(c.contrast_text()), Align::Center, Baseline::Middle, font, None, Some(plot));
+                            if let Some(t) = frame.texts.last_mut() {
+                                t.bold = true;
+                            }
+                        }
+                        _ if style.tri => {
+                            let s = if up { 1.0 } else { -1.0 };
+                            frame.triangle((x, y + 2.0 * s), (x - 6.5, y + 12.0 * s), (x + 6.5, y + 12.0 * s), c);
+                        }
+                        _ => {
+                            let s = if up { 1.0 } else { -1.0 };
+                            frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
+                            stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
+                        }
+                    }
                 }
                 DrawingKind::MarkUp | DrawingKind::MarkDown => {
                     let c = style.color.unwrap_or(if kind == DrawingKind::MarkUp { theme.study_up } else { theme.study_down });
@@ -1530,38 +1702,97 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 }
                 _ => {
                     frame.triangle((x - 5.0, y - 9.0), (x + 5.0, y - 9.0), (x, y - 2.0), color);
-                    frame.text(x, y - 9.0, format_price(prices[0], digits), color.contrast_text(), Align::Center, Baseline::Bottom, font, Some(color), Some(plot));
+                    frame.text(x, y - 9.0, fp(prices[0]), color.contrast_text(), Align::Center, Baseline::Bottom, font, Some(color), Some(plot));
                 }
             }
-            if let (Some(text), false) = (&d.shape.label, kind == DrawingKind::PriceLabel) {
+            if let (Some(text), false) = (&d.shape.label, kind == DrawingKind::PriceLabel || style.at_bar) {
                 label(frame, x + 12.0, y - 16.0, text.clone(), Align::Left, Baseline::Middle);
             }
         }
         // A level, a time, or both through one point.
         (DrawingKind::Horizontal | DrawingKind::Cross | DrawingKind::Vertical, _, _) => {
+            // A level over part of the plot: its line and words there only.
+            let (left, right) = if kind == DrawingKind::Horizontal { span(style.part, plot) } else { (plot.x, plot.right()) };
+            // A position's line (compact) starts at its box: a tag centred on the line, pointed at its right end.
+            let tip = if d.tag_hidden { d.line_from } else { None }.or_else(|| tag_box(d, theme).map(|(h, x0, w)| {
+                let text = d.tag_text.clone().or_else(|| d.shape.label.clone()).unwrap_or_default();
+                // A size up from the chart's other words: the tag is read at a glance.
+                let font = font + 1.0;
+                let (bg, ink) = if style.faint { (color.faded(56), style.text_color.unwrap_or(color)) } else { (style.text_bg.unwrap_or(color), text_color) };
+                // Its middle: on the line, or stacked clear of the tags beside it (`tag_y`).
+                let ty = d.tag_y.unwrap_or(a.1);
+                let top = ty - h / 2.0;
+                if style.faint {
+                    // Over the chart's own colour first: what is under it (a ribbon, candles) does not show through.
+                    frame.rect(x0, top, w, h, theme.background);
+                    let under = if style.flip { (x0, top, x0 - h / 2.0) } else { (x0 + w, top, x0 + w + h / 2.0) };
+                    frame.triangle((under.0, under.1), (under.2, ty), (under.0, under.1 + h), theme.background);
+                }
+                frame.rect(x0, top, w, h, bg);
+                // Centred in its box: the font drawn may be narrower than the 0.6 a character the box allows.
+                // A canvas's middle is its em box's, which sets capitals and figures about 0.09 of the size
+                // high (measured at 10 to 13 px): set that much lower, they sit in the box's middle.
+                frame.text(x0 + w / 2.0, ty + font * 0.09, text, ink, Align::Center, Baseline::Middle, font, None, Some(plot));
+                if let Some(t) = frame.texts.last_mut() {
+                    t.bold = true;
+                }
+                let point = if style.flip {
+                    frame.triangle((x0, top), (x0 - h / 2.0, ty), (x0, top + h), bg);
+                    x0 - h / 2.0
+                } else {
+                    frame.triangle((x0 + w, top), (x0 + w + h / 2.0, ty), (x0 + w, top + h), bg);
+                    x0 + w + h / 2.0
+                };
+                // A merged tag: a bend to its bracket's middle, the bracket over the lines it stands for.
+                if let Some((y0, y1, bx)) = d.bracket {
+                    let (run, dy) = (bx - point, (y0 + y1) / 2.0 - ty);
+                    let bend: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (point + run * t, ty + dy * t * t * (3.0 - 2.0 * t))).collect();
+                    frame.polyline(&bend, 1.0, color);
+                    frame.line(bx, y0, bx, y1, 1.0, color);
+                    return bx;
+                }
+                // Moved off its line: a bend from its point back to the line, which goes on from there at its price.
+                let dy = a.1 - ty;
+                if dy.abs() < 0.5 {
+                    return point;
+                }
+                let run = (dy.abs() * 1.2).within(14.0, 36.0) * if style.flip { -1.0 } else { 1.0 };
+                // Smoothstep: flat where it leaves the tag and where it meets the line.
+                let bend: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (point + run * t, ty + dy * t * t * (3.0 - 2.0 * t))).collect();
+                frame.polyline(&bend, 1.0, color);
+                point + run
+            }));
             if kind != DrawingKind::Vertical {
-                stroke(frame, (plot.x, a.1), (plot.right(), a.1), width, color, dash);
+                let (from, to) = match tip {
+                    Some(x) if style.flip => (left, x),
+                    Some(x) => (x, right),
+                    None => (left, right),
+                };
+                stroke(frame, (from, a.1), (to, a.1), width, color, dash);
             }
             if kind != DrawingKind::Horizontal {
                 stroke(frame, (a.0, plot.y), (a.0, plot.bottom()), width, color, dash);
             }
             if style.label_right && kind == DrawingKind::Horizontal {
-                // Name and price as one, at the right end, by the price axis.
-                let text = match (&d.shape.label, style.price_labels) {
-                    (Some(t), true) if !t.is_empty() => format!("{t}  {}", format_price(prices[0], digits)),
-                    (Some(t), false) => t.clone(),
-                    (_, true) => format_price(prices[0], digits),
-                    _ => String::new(),
-                };
-                if !text.is_empty() {
-                    label(frame, plot.right() - 6.0, a.1 - 3.0, text, Align::Right, Baseline::Bottom);
+                // A trading line's name at its right end, by the price axis; its price is a tag on the axis.
+                if let Some(text) = d.shape.label.as_ref().filter(|t| !t.is_empty()) {
+                    if style.label_left {
+                        label(frame, left + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom);
+                    } else {
+                        label(frame, right - 6.0, a.1 - 3.0, text.clone(), Align::Right, Baseline::Bottom);
+                    }
                 }
             } else {
                 if let Some(text) = &d.shape.label {
-                    label(frame, plot.x + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom);
+                    // A position's label (compact) sits in a box of its own.
+                    match (style.compact, kind == DrawingKind::Horizontal) {
+                        (true, true) => {}
+                        _ => label(frame, left + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom),
+                    }
                 }
-                if style.price_labels {
-                    frame.text(plot.right() - 4.0, a.1 - 2.0, format_price(prices[0], digits), text_color, Align::Right, Baseline::Bottom, font, None, Some(plot));
+                // A compact level (a position's) has its price as a tag on the axis instead.
+                if style.price_labels && !style.compact {
+                    frame.text(right - 4.0, a.1 - 2.0, fp(prices[0]), text_color, Align::Right, Baseline::Bottom, font, None, Some(plot));
                 }
             }
         }
@@ -1571,7 +1802,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 label(frame, a.0 + 6.0, a.1 - 3.0, text.clone(), Align::Left, Baseline::Bottom);
             }
             if style.price_labels {
-                frame.text(a.0 + 6.0, a.1 + 2.0, format_price(prices[0], digits), text_color, Align::Left, Baseline::Top, font, None, Some(plot));
+                frame.text(a.0 + 6.0, a.1 + 2.0, fp(prices[0]), text_color, Align::Left, Baseline::Top, font, None, Some(plot));
             }
         }
         (DrawingKind::Circle, _, _) => {
@@ -1657,7 +1888,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                     }
                 }
                 if fib.prices {
-                    let p = format_price(*price, digits);
+                    let p = fp(*price);
                     if text.is_empty() {
                         text = p;
                     } else {
@@ -1730,9 +1961,9 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             let ticks = ((to - from) / 10f64.powi(-(d.precision as i32))).round();
             let bar_text = format!("{bars} bar{}", if bars == 1 { "" } else { "s" });
             let text = match (time, price) {
-                (false, _) => format!("{sign}{} ({sign}{}%) {sign}{}", format_price(to - from, digits), fixed(pct(from, to), 2), fixed(ticks, 0)),
+                (false, _) => format!("{sign}{} ({sign}{}%) {sign}{}", fp(to - from), fixed(pct(from, to), 2), fixed(ticks, 0)),
                 (_, false) => bar_text,
-                _ => format!("{sign}{} ({sign}{}%) {sign}{}, {bar_text}", format_price(to - from, digits), fixed(pct(from, to), 2), fixed(ticks, 0)),
+                _ => format!("{sign}{} ({sign}{}%) {sign}{}, {bar_text}", fp(to - from), fixed(pct(from, to), 2), fixed(ticks, 0)),
             };
             let y = if up { a.1.min(b.1) - 6.0 } else { a.1.max(b.1) + 6.0 };
             frame.text(mid_x, y, text, tone.contrast_text(), Align::Center, if up { Baseline::Bottom } else { Baseline::Top }, font, Some(tone), Some(plot));
@@ -1777,7 +2008,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             stroke(frame, a, b, width.min(1.5), color, dash);
             frame.circle(a.0, a.1, 2.5, color);
             if kind == DrawingKind::PriceNote {
-                frame.text(b.0, b.1, format_price(prices[0], digits), color.contrast_text(), Align::Center, Baseline::Middle, font, Some(color), Some(plot));
+                frame.text(b.0, b.1, fp(prices[0]), color.contrast_text(), Align::Center, Baseline::Middle, font, Some(color), Some(plot));
             } else if let Some(text) = &d.shape.label {
                 // A line of the note each, stacked down from where the box was put.
                 let size = style.text_size.unwrap_or(font);
@@ -1912,7 +2143,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             if style.price_labels {
                 for (i, pt) in [a, b].iter().enumerate() {
                     let above = pt.1 <= [a, b][1 - i].1;
-                    frame.text(pt.0, pt.1 + if above { -6.0 } else { 6.0 }, format_price(prices[i], digits), color.contrast_text(), Align::Center, if above { Baseline::Bottom } else { Baseline::Top }, font, Some(color), Some(plot));
+                    frame.text(pt.0, pt.1 + if above { -6.0 } else { 6.0 }, fp(prices[i]), color.contrast_text(), Align::Center, if above { Baseline::Bottom } else { Baseline::Top }, font, Some(color), Some(plot));
                 }
             }
             if let Some(text) = &d.shape.label {
@@ -1922,7 +2153,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 let (from, to) = (prices[0], prices[1]);
                 let sign = if to >= from { "+" } else { "" };
                 let bars = d.bars.abs();
-                let text = format!("{sign}{} ({sign}{}%), {bars} bar{}", format_price(to - from, digits), fixed(pct(from, to), 2), if bars == 1 { "" } else { "s" });
+                let text = format!("{sign}{} ({sign}{}%), {bars} bar{}", fp(to - from), fixed(pct(from, to), 2), if bars == 1 { "" } else { "s" });
                 let right = if b.0 >= a.0 { b } else { a };
                 frame.text(right.0 + 8.0, right.1, text, text_color, Align::Left, Baseline::Middle, font, Some(theme.background.with_alpha(210)), Some(plot));
             }
@@ -1930,7 +2161,9 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
         _ => {}
     }
 
-    if d.selected {
+    // The order system's lines (named at the right, or a tag at the left) are picked only while held: no handle
+    // dot; the page draws their grip in the middle (trade/LiveGrip).
+    if d.selected && !d.shape.style.label_right && !(d.shape.style.compact && d.shape.kind == DrawingKind::Horizontal) {
         for (i, p) in handles(d).into_iter().enumerate() {
             if square_handle(d.shape.kind, i) {
                 frame.rect(p.0 - 4.5, p.1 - 4.5, 9.0, 9.0, theme.drawing_selected);
@@ -2028,7 +2261,7 @@ fn paint_position(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, 
     let lot = style.lot.unwrap_or(1.0);
     let qty = position_coins(style, entry, stop) / lot;
     let rr = if risk_per > 0.0 { reward_per / risk_per } else { 0.0 };
-    let digits = Some(d.precision);
+    let fp = |v: f64| if d.billions { format_billions(v, 0.0) } else { format_price(v, Some(d.precision)) };
     let cx = left + w / 2.0;
     let text = style.text_color;
     let tag = |frame: &mut Frame, y: f32, s: String, bg: Color, baseline: Baseline| {
@@ -2038,9 +2271,9 @@ fn paint_position(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, 
         let move_pct = pct(entry, price).abs();
         let ticks = ((price - entry).abs() / tick).round();
         if style.compact {
-            format!("{} ({}%) {}", format_price(price, digits), fixed(move_pct, 2), significant(amount))
+            format!("{} ({}%) {}", fp(price), fixed(move_pct, 2), significant(amount))
         } else {
-            format!("{name}: {} ({}%) {}, Amount: {}", format_price(price, digits), fixed(move_pct, 2), fixed(ticks, 0), significant(amount))
+            format!("{name}: {} ({}%) {}, Amount: {}", fp(price), fixed(move_pct, 2), fixed(ticks, 0), significant(amount))
         }
     };
     let target_above = target_y <= entry_y;
@@ -2099,6 +2332,16 @@ fn run_to(entry: f64, end: f64, qty: f64, legs: &[(u8, f64, f64)], dir: f64) -> 
 
 /// How far the pointer is from a drawing, in pixels — zero inside a filled
 /// shape that is picked by its body.
+/// A level's left and right ends on the plot: all of it, or its share from the left (`part` above zero) or the right.
+fn span(part: f32, plot: Rect) -> (f32, f32) {
+    let w = plot.w * part.abs();
+    match part {
+        p if p > 0.0 && p < 1.0 => (plot.x, plot.x + w),
+        p if p < 0.0 && p > -1.0 => (plot.right() - w, plot.right()),
+        _ => (plot.x, plot.right()),
+    }
+}
+
 pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
     let style = &d.shape.style;
     let kind = d.shape.kind;
@@ -2216,6 +2459,11 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             let tag = if kind == DrawingKind::Marker { f32::INFINITY } else { ((cursor.0 - b.0).hypot(cursor.1 - b.1) - 16.0).max(0.0) };
             distance_to_segment(cursor, a, b).min(tag)
         }
+        // A level over part of the plot is not there to pick up beside it.
+        DrawingKind::Horizontal if style.part != 0.0 => {
+            let (left, right) = span(style.part, plot);
+            if cursor.0 < left || cursor.0 > right { f32::INFINITY } else { (cursor.1 - d.points[0].1).abs() }
+        }
         DrawingKind::Vertical => (cursor.0 - d.points[0].0).abs(),
         DrawingKind::Cross => (cursor.0 - d.points[0].0).abs().min((cursor.1 - d.points[0].1).abs()),
         DrawingKind::Circle => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - CIRCLE_PX).max(0.0),
@@ -2226,6 +2474,26 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scripts_drawing_kinds_are_the_charts() {
+        use tradoor_core::studies::DRAWING_KINDS;
+        assert_eq!(DRAWING_KINDS.len(), DrawingKind::ALL.len());
+        for (name, points) in DRAWING_KINDS {
+            let kind = DrawingKind::parse(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(usize::from(points), if kind.open_ended() { 0 } else { kind.arity() }, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_level_over_part_of_the_plot() {
+        let plot = Rect { x: 10.0, y: 0.0, w: 400.0, h: 300.0 };
+        assert_eq!(span(0.0, plot), (10.0, 410.0));
+        assert_eq!(span(0.5, plot), (10.0, 210.0));
+        assert_eq!(span(-0.25, plot), (310.0, 410.0));
+        assert_eq!(DrawingStyle::from_pairs([("part", "-0.5")]).part, -0.5);
+        assert_eq!(DrawingStyle::from_pairs([("part", "3")]).part, 1.0);
+    }
 
     #[test]
     fn a_positions_legs_change_what_its_target_and_stop_come_to() {
@@ -2315,5 +2583,82 @@ mod tests {
         assert_eq!(DrawingStyle::default().levels_for(DrawingKind::Fib).len(), 24);
         assert_eq!(trim_level(0.618), "0.618");
         assert_eq!(trim_level(1.0), "1");
+    }
+
+    /// Tags of one group at these middles and heights, stacked: their new middles, in their lines' order.
+    fn stacked(tags: &[(f32, f32)]) -> Vec<f32> {
+        let mut t: Vec<[f32; 6]> = tags.iter().enumerate().map(|(k, &(y, h))| [k as f32, 0.0, 10.0, y, h, 300.0]).collect();
+        stack_tags(&mut t, 2.0);
+        t.iter().map(|x| x[3]).collect()
+    }
+
+    #[test]
+    fn tags_apart_stay_on_their_lines() {
+        assert_eq!(stacked(&[(100.0, 20.0), (200.0, 20.0)]), vec![100.0, 200.0]);
+    }
+
+    #[test]
+    fn tags_that_would_cover_each_other_stack_centred_on_their_lines() {
+        // Seven lines 13 px apart (a scale's orders), tags 20 px tall: a column 22 px a tag, centred where they are.
+        let tags: Vec<(f32, f32)> = (0..7).map(|k| (100.0 + k as f32 * 13.0, 20.0)).collect();
+        let at = stacked(&tags);
+        for k in 1..7 {
+            assert!((at[k] - at[k - 1] - 22.0).abs() < 1e-3, "{at:?}");
+        }
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!((mean(&at) - mean(&tags.iter().map(|t| t.0).collect::<Vec<_>>())).abs() < 1e-3);
+    }
+
+    #[test]
+    fn stacked_tags_keep_their_lines_order_and_stay_in_the_pane() {
+        // Given out of order, and crowded at the pane's top: sorted, and the first kept inside.
+        let mut t = vec![[0.0, 0.0, 10.0, 12.0, 20.0, 300.0], [1.0, 0.0, 10.0, 2.0, 20.0, 300.0], [2.0, 0.0, 10.0, 8.0, 20.0, 300.0]];
+        stack_tags(&mut t, 2.0);
+        assert_eq!(t.iter().map(|x| x[0]).collect::<Vec<_>>(), vec![1.0, 2.0, 0.0]);
+        assert!((t[0][3] - 11.0).abs() < 1e-3, "{t:?}");
+        // A tag alone, crowding nothing, is left where its line is, even past the edge.
+        assert_eq!(stacked(&[(-5.0, 20.0)]), vec![-5.0]);
+    }
+
+    #[test]
+    fn a_run_that_reaches_another_merges_with_it() {
+        // Two pairs: once each pair spreads, the pairs touch, and all four stack as one.
+        let at = stacked(&[(100.0, 20.0), (105.0, 20.0), (140.0, 20.0), (145.0, 20.0)]);
+        for k in 1..4 {
+            assert!((at[k] - at[k - 1] - 22.0).abs() < 1e-3, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_dense_run_of_one_name_merges_into_one_tag() {
+        // Thirty buys 2 px apart, tags 20 px tall: one tag at their middle, the run handed back whole.
+        let mut t: Vec<[f32; 6]> = (0..30).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32 * 2.0, 20.0, 600.0]).collect();
+        let runs = merge_tags(&mut t, &[1; 30], 2.0);
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0][0], t[0][3]), (0.0, 129.0));
+        assert_eq!((runs[0].0.len(), runs[0].1, runs[0].2), (30, 100.0, 158.0));
+    }
+
+    #[test]
+    fn a_run_with_room_or_of_no_name_is_left_to_stack() {
+        // Seven buys 13 px apart stack (a column only a little taller than their lines); a TP has no name.
+        let mut t: Vec<[f32; 6]> = (0..7).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32 * 13.0, 20.0, 600.0]).collect();
+        assert!(merge_tags(&mut t, &[1; 7], 2.0).is_empty());
+        assert_eq!(t.len(), 7);
+        let mut t: Vec<[f32; 6]> = (0..30).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32, 20.0, 600.0]).collect();
+        assert!(merge_tags(&mut t, &[0; 30], 2.0).is_empty());
+        // Buys and sells crowded together merge each with its own.
+        let mut t: Vec<[f32; 6]> = (0..20).map(|k| [k as f32, 0.0, 10.0, 100.0 + k as f32, 20.0, 600.0]).collect();
+        let keys: Vec<u32> = (0..20).map(|k| if k < 10 { 1 } else { 2 }).collect();
+        let runs = merge_tags(&mut t, &keys, 2.0);
+        assert_eq!((runs.len(), t.len()), (2, 2));
+    }
+
+    #[test]
+    fn groups_stack_apart() {
+        // Same height, but one tag at the other side (another left): neither moves.
+        let mut t = vec![[0.0, 0.0, 10.0, 100.0, 20.0, 300.0], [1.0, 0.0, 500.0, 104.0, 20.0, 300.0]];
+        stack_tags(&mut t, 2.0);
+        assert_eq!((t[0][3], t[1][3]), (100.0, 104.0));
     }
 }

@@ -22,9 +22,10 @@ HOW TO ANSWER
 
 HOW A SCRIPT RUNS
 
-- As in Pine: once for every bar, oldest first, top to bottom. Only closed
-  bars: barstate.isconfirmed is always true, and the newest closed bar is the
-  last (islast).
+- As in Pine: once for every bar, oldest first, top to bottom. On a chart the
+  bar still forming is the last (islast) and runs again as prices move, each
+  run from the first bar; alerts and the tester see closed bars only. There is
+  no barstate.isconfirmed: take it as true.
 - Values are numbers (true is 1, false 0, na is no value, a colour is a number
   too), texts in double quotes, and lists. A name keeps one kind: a number, a
   text or a list.
@@ -70,8 +71,12 @@ day week month year     counters that change as a new UTC day, week (from
                         a week's first bar. year is also the year's number.
 hour minute dayofweek dayofmonth monthofyear     UTC; dayofweek 1 is Sunday,
                         2 Monday (as Pine; monday is the constant 2)
-isfirst islast          the first bar, the newest closed bar
+isfirst islast          the first bar, the newest (on a chart, the forming one)
 lastbar                 Pine's last_bar_index
+rightedge               the plot's right edge as a shape's x (no Pine twin):
+                        rightedge - 40 is 40 bar widths in from the price axis,
+                        held there as the chart zooms. For profiles and columns
+                        pinned to the axis: box(rightedge - w, top, rightedge, bottom)
 interval                a bar's length in ms
 tick decimals           the market's price step, and how many decimals a price has
 
@@ -159,6 +164,10 @@ highestbars(x, n) lowestbars(x, n) (0 or less, as Pine)
 highest(n) lowest(n) highestbars(n) lowestbars(n)  read high and low, as Pine's
 pivothigh(left, right) pivotlow(left, right)  or with a value first
 crossover(a, b) crossunder(a, b) cross(a, b)  barssince(c)  valuewhen(c, x)
+poc, vah, val = profile(length, rows)  the last length bars' volume profile
+  (rows 1 to 500, value area 70%); profile(length, rows) alone is the POC.
+  Worked out natively: use it instead of building a profile in loops, which
+  runs out of time; poc[n] reads the profile as it stood n bars ago.
 changed(x)  cum(x)  cum(x, c) (since the bar c was last true)
 delta() (the bar's market buys less market sells, in coins; delta() * close is
 its net taker flow in dollars)  cvd() cvd(c) (their sum, from 0 again where c)
@@ -169,7 +178,24 @@ open high low close volume delta cvd ("bybit-perp"): the chart's coin there;
 ("okx-spot:ETH") that coin; ("coinbase-spot:BTCUSD") that market. Pine's
 request.security of another symbol on the chart's timeframe becomes this.
 
-OTHER TIMEFRAMES (the chart's market; 8 timeframes at most)
+HIGHER TIMEFRAMES (the chart's symbol or another; 8 at most)
+
+open high low close volume ("4h") ("1D") ("1W") ("1M") ("240" = minutes), UTC:
+that timeframe's candle so far, built from the chart's bars; ("1D", n) the one
+n back, closed. request.security(syminfo.tickerid, "D", high) becomes
+high("1D"); with high[1] and lookahead_on, high("1D", 1). Only these five
+values: anything else on a higher timeframe (an ema of daily closes) is
+written by hand from them with state and changed(day), or as a function of
+the script's with timeframe(…) below. high("1D")[1] is
+its value one chart bar ago, not the day before: use high("1D", 1).
+Another market's: its name, @ and the timeframe: close("bybit-perp@1h"),
+high("okx-spot:ETH@4h", 1), close("binance-spot:ETH@USDT@1D"); its candles
+built from its bars on the chart's timeframe, as the chart's are. A timeframe
+no longer than the chart's is that market's own bars. On a seconds chart
+another market has bars only on Binance spot. request.security("BYBIT:BTCUSDT.P",
+"60", close) becomes close("bybit-perp@1h").
+
+OTHER TIMEFRAMES, WHOLE FUNCTIONS (the chart's market; 8 timeframes at most)
 
 x = timeframe("4h", f(len))     a, b = timeframe("1d", g(), forming=true)
 Runs a function of this script on that timeframe's candles: inside it close,
@@ -182,6 +208,9 @@ only, sees its own names and the settings, draws nothing, reads no other
 market and no further timeframe, and returns numbers. barat(t) places a
 returned time on the chart. timeframe("", f()) is switched off: na, and
 nothing loaded.
+For only open, high, low, close or volume of a timeframe, or of another market's
+timeframe, see HIGHER TIMEFRAMES above.
+
 
 MATHS (anywhere)
 
@@ -262,6 +291,53 @@ set_x1 set_y1 set_x2 set_y2 (id, v)   set_xy1 set_xy2 (id, x, y)
 set_x set_y (id, v) for a label       set_xy(id, x, y)
 set_text(id, text) set_color(id, c) set_textcolor(id, c) set_width(id, w)
 get_x1 get_y1 get_x2 get_y2(id)  get_text(id)
+
+DRAWING TOOLS (the chart's own, anywhere; a script's cannot be selected or saved)
+
+d = drawing(kind, x1, y1, x2, y2, ..., text, color, width, style, options)
+- kind first, a text written out; then its points, as many as the kind takes:
+  1: horizontal vertical cross ray text circle markup markdown pricelabel flag
+     pin signpost comment avwap avprofile
+  2: trendline rect fib measure disk ellipse regression marker pricenote
+     callout fibtime fibcircles fibfan gannbox gannfan vprofile cyclic
+     timecycles sine
+  3: long short channel triangle rotrect arc curve flat disjoint pitchfork
+     schiff mschiff fibext barspattern
+  4: dcurve abcd tripattern elliott3 elliottwxy   5: xabcd cypher
+  6: elliott5 elliotttri elliottwxyxz   7: headshoulders threedrives
+  2 to 10: path brush
+- text, color, width, style (solid dashed dotted): left out, the tool's own.
+- options: "key=value;key=value", the tool's own settings; a flag is 1 or 0,
+  a colour #ff9800 or #ff980033. Every tool: color width dash fill fillOn.
+  trendline: extendLeft extendRight leftArrow rightArrow middle (a dot)
+    angle priceLabels stats; its text above its middle.
+  horizontal/cross/vertical: priceLabels labelRight; text at the left edge.
+  rect: middle=1 (dashed middle line) extendLeft extendRight; its text top
+    left. One drawing("rect", ..., text="Zone", options="middle=1") rather
+    than a box, a line and a label.
+  text: its words, "\n" a new line; textColor textSize textBg.
+  callout pricenote: textColor textSize textBg. signpost comment: textColor
+    textBg. markup markdown: atBar=1 (under the low, over the high).
+  fib fibext: levels="0,1|0.618,1,#ff9800|1,1" (value,on,color,dash)
+    levelLabels=0 showPrices=0 showLevels=0 levelsAs=percent reverse=1
+    logLevels=1 labelH/textH=left|center|right labelV/textV=top|middle|bottom
+    trendOn trendWidth trendDash; its text shows (textOn=0 hides it).
+  channel: levels as a fib's, fillOn=0. measure: axis=p price only, axis=t
+    time only.
+  long short: points entry, stop, target; sizeBy=risk (account risk
+    riskUnit=%|cash) or sizeBy=margin (margin leverage); lot qtyDecimals
+    compact alwaysStats profitFill stopFill profitLine stopLine;
+    legs="t,64000,50|a,60500,25" (t take profit, c cut loss, a add; price;
+    percent of the entry's size).
+  avwap: source 0 hlc3 1 open 2 high 3 low 4 close 5 hl2 6 ohlc4 7 hlcc4;
+    bands as levels (3 at most), bandMode=pct for percents.
+  vprofile avprofile: rows rowsBy=ticks volume=total|delta valueArea (%)
+    profileOn=0 profileWidth (%) placement=right values valuesColor upColor
+    downColor vaUpColor vaDownColor boxColor scaleLabels; poc vah val devPoc
+    devVa each "on,color,width,dash": poc=1,#ff0000,2,solid.
+- its id takes set_text set_color set_width delete; to move one, delete and
+  draw it again. 50 at most.
+- Pine has no twin: convert line.new/box.new to line/box, not to drawing.
 - Named arguments as Pine's: line(a, b, c, d, color=red, width=2, style=dashed).
 - An id is a number: keep it in a state or a list. delete(na) does nothing.
 - The oldest goes past 500 lines, 500 labels or 200 boxes (max_lines_count).
@@ -293,6 +369,7 @@ str.tostring(x) / (x, "#.##") / (x, format.mintick)   str(x) / str(round(x, 2)) 
 bar_index, last_bar_index          bar, lastbar
 barstate.isfirst / islast          isfirst / islast
 timeframe.change("D"/"W"/"M"/"12M")   changed(day/week/month/year)
+timeframe.change("240")            changed(floor(hour / 4)) (hours that divide a day)
 ta.change(time("W")) != 0          changed(week)
 dayofweek == dayofweek.monday      dayofweek == monday
 timestamp(y, m, d, h, min)         date(y, m, d, h, min)
@@ -318,8 +395,10 @@ table.cell(t, c, r, text, text_color=x, bgcolor=y)   cell(c, r, text, x, y)
 
 NOT AVAILABLE: SAY SO, DO NOT FAKE IT
 
-request.security of another symbol on another timeframe; request.security of
-another timeframe in a strategy (the tester does not run it); strategy.* beyond the orders above
+request.security of anything but open, high, low, close and volume on another timeframe,
+unless it is a function of this script's (see HIGHER TIMEFRAMES and OTHER TIMEFRAMES,
+WHOLE FUNCTIONS), and delta or cvd on one; timeframe(…) in a strategy (the tester does not
+run it); strategy.* beyond the orders above
 (pyramiding, several named entries at once, partial exits, strategy.equity and
 the trade lists); alert.freq_* (an alert is told once a closed bar);
 timenow and the clock (use the newest bar's time instead); polyline.*;

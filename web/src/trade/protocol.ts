@@ -3,16 +3,56 @@
  * trading keys, one socket per exchange and network, and every account as the
  * exchange reports it; the page asks for orders and draws what it reports.
  *
- * Accounts are as many as one likes, on Hyperliquid or Lighter, each with its
- * own key, or none when it is only watched. They are named by an id of
- * tradoor's own, never by their key.
+ * Accounts are as many as one likes, on any venue below, each with its own
+ * key, or none when it is only watched. They are named by an id of tradoor's
+ * own, never by their key.
  */
-export type Venue = 'hyperliquid' | 'lighter';
+export type Venue = 'hyperliquid' | 'lighter' | 'bitget' | 'gate' | 'paper';
 export type Network = 'mainnet' | 'testnet';
 export type Mode = 'trade' | 'watch';
 export type Tif = 'Gtc' | 'Alo' | 'Ioc';
 
-export const VENUE_NAME: Record<Venue, string> = { hyperliquid: 'Hyperliquid', lighter: 'Lighter' };
+/**
+ * What the page knows of each venue: its name, the chart market it trades,
+ * the networks open to it, what its test network is called, and how an
+ * account is added (a wallet that signs, or an API key pasted). A venue added
+ * to tradoor is a line here and a module in `venues/`.
+ */
+export interface VenueInfo {
+  name: string;
+  /** The charts' venue whose markets it trades: `bitget-perp`. */
+  chart: string;
+  networks: readonly Network[];
+  /** Its test network in words: Testnet, Demo. */
+  test: string;
+  /** `none`: no account to add, tradoor's own (training). */
+  connect: 'wallet' | 'apiKey' | 'none';
+  /** An API key that comes with a passphrase of the account's choosing (Bitget's). */
+  passphrase?: boolean;
+  /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
+  fee: { maker: number; taker: number };
+}
+
+export const VENUE_INFO: Record<Venue, VenueInfo> = {
+  hyperliquid: { name: 'Hyperliquid', chart: 'hyperliquid-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0.00015, taker: 0.00045 } },
+  // Lighter's standard accounts pay none.
+  lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
+  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
+  gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
+  // Training: paper trading on Binance's prices, the account kept by tradoor's server (venues/paper.ts).
+  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 } },
+};
+
+/** The exchanges an account can be added for: training's is there for every signed-in browser on its own. */
+export const ADDABLE = (Object.keys(VENUE_INFO) as Venue[]).filter((v) => VENUE_INFO[v].connect !== 'none');
+
+export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
+
+/** Training's one account, kept by tradoor's server for a signed-in browser: its id in the order system. */
+export const PAPER_ID = 'paper';
+export const VENUE_NAME = Object.fromEntries(VENUE_LIST.map((v) => [v, VENUE_INFO[v].name])) as Record<Venue, string>;
+/** A network in words for a venue: Testnet, Demo, or nothing for the real one. */
+export const netName = (venue: Venue, network: Network): string => (network === 'testnet' ? VENUE_INFO[venue].test : '');
 
 /** An account as tradoor keeps it: everything but its key. */
 export interface AccountRef {
@@ -24,7 +64,7 @@ export interface AccountRef {
   /** What the person calls it. */
   label: string;
   mode: Mode;
-  /** Hyperliquid: the trading key's address. Lighter: the API key's public key. */
+  /** Hyperliquid: the trading key's address. Lighter: the API key's public key. Bitget: the API key (not its secret). */
   agent: string | null;
   /** Lighter: the account's index, and the index the API key sits at. */
   accountIndex?: number;
@@ -57,6 +97,7 @@ export interface Position {
   leverage: number;
   cross: boolean;
   margin: number;
+  /** Funding since the position opened: taken above zero, paid below. */
   funding: number;
 }
 
@@ -77,6 +118,17 @@ export interface OpenOrder {
   positionTpsl: boolean;
   tif: string | null;
   time: number;
+}
+
+/** One funding payment on a position: taken above zero, paid below. */
+export interface FundingPay {
+  coin: string;
+  time: number;
+  amount: number;
+  /** The rate it was charged at, a share per period; NaN where the exchange gives none. */
+  rate: number;
+  /** The position it was charged on, signed where the exchange says which side (0 where it does not). */
+  size: number;
 }
 
 /** An order no longer open: filled, cancelled, rejected, triggered. */
@@ -113,6 +165,8 @@ export interface AccountState {
   fills: Fill[];
   /** For the tickets' coins: the leverage set, and the most a buy or a sell can be, in coins. */
   assetData: Record<string, { leverage: number; cross: boolean; maxBuy: number; maxSell: number }>;
+  /** A long and a short of one coin held apart (Bitget's hedge mode); else one position a coin, each order netted into it. */
+  twoSided?: boolean;
   at: number;
 }
 
@@ -269,17 +323,25 @@ export interface AlgoState {
   lotsDone: number;
   lotsTotal: number;
   detail: string;
+  /** A TWAP's last slice and its next, while one is to come: the page counts down between them. */
+  sliceAt?: number;
+  nextAt?: number;
 }
 
 /** What a venue's book says now, by coin. */
 export type Books = Record<string, { bid: number; ask: number }>;
 
 export type ToWorker =
-  | { t: 'start'; signers: { hyperliquid: string; lighter: string; lighterGlue: string } }
+  /** `auth`: the headers tradoor's server knows this browser by, for the order system's relay. */
+  | { t: 'start'; signers: { hyperliquid: string; lighter: string }; auth: Record<string, string> }
+  /** The training account on or off: on for a browser signed in, where training or the order system is open. */
+  | { t: 'paper'; on: boolean; auth: Record<string, string> }
   | { t: 'addWatch'; id: number; venue: Venue; network: Network; owner: string; label: string; accountIndex?: number }
   | { t: 'newAgent'; id: number; network: Network; owner: string; validUntil: number }
   | { t: 'approveAgent'; id: number; network: Network; owner: string; label: string; agent: string; action: unknown; nonce: number; signature: { r: string; s: string; v: number } }
   | { t: 'importKey'; id: number; venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }
+  /** An exchange's own API key, its secret and passphrase: kept once the exchange takes a login signed with it. */
+  | { t: 'apiKey'; id: number; venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }
   | { t: 'lighterKey'; id: number; network: Network; owner: string; accountIndex: number; apiKeyIndex: number }
   | { t: 'lighterRegister'; id: number; network: Network; owner: string; label: string; accountIndex: number; apiKeyIndex: number; l1Sig: string }
   | { t: 'rename'; account: string; label: string }
@@ -291,16 +353,21 @@ export type ToWorker =
   | { t: 'cancel'; id: number; account: string; orders: { coin: string; oid: number }[] }
   | { t: 'move'; id: number; account: string; order: OpenOrder; price: number }
   | { t: 'leverage'; id: number; account: string; coin: string; leverage: number; cross: boolean }
-  | { t: 'exits'; id: number; account: string; coin: string; tp: number | null; sl: number | null }
+  | { t: 'exits'; id: number; account: string; coin: string; tp: number | null; sl: number | null; share?: number }
+  | { t: 'margin'; id: number; account: string; coin: string; usd: number }
   | { t: 'flatten'; id: number; account: string | null; coin: string | null; guards: Guards }
   | { t: 'history'; id: number; account: string }
+  | { t: 'funding'; id: number; account: string; since: number }
   | { t: 'algo'; id: number; spec: AlgoSpec; guards: Guards }
   | { t: 'algoStop'; algo: string };
 
 export type FromWorker =
   | { t: 'accounts'; accounts: AccountRef[] }
-  | { t: 'state'; account: string; state: AccountState }
+  /** `sameFills`: its fills are those sent last (left out, empty here): the page keeps its own. */
+  | { t: 'state'; account: string; state: AccountState; sameFills?: boolean }
   | { t: 'link'; venue: Venue; network: Network; link: Link }
+  /** How long the exchange's socket took to answer a ping, ms. */
+  | { t: 'rtt'; venue: Venue; network: Network; ms: number }
   | { t: 'books'; venue: Venue; network: Network; books: Books }
   | { t: 'depth'; venue: Venue; network: Network; coin: string; bids: [number, number][]; asks: [number, number][] }
   | { t: 'markets'; venue: Venue; network: Network; markets: MarketInfo[] }

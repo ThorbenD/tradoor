@@ -17,6 +17,7 @@ import { ChartPanel } from '../panels/ChartPanel';
 import { activate, addPanel, bareChart, LINK_COLORS, movePanel, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, setSizes, tabsOf, type DropZone, type LayoutNode, type Panel, type PanelType, type SplitNode, type TabsNode } from './model';
 import { doc, focusedPanelId, focusPanel, marketOf, maximized, setMaximized, setPanelLink, targetChart, timeframeOf, update } from './store';
 import { tl, tlf } from '../lib/i18n';
+import { mayAdd, tradingOpen } from '../trade/present';
 
 // A phone's shell: only a phone needs it, so the wide screen's first download does not carry it.
 const MobileShell = lazy(() => import('./MobileShell').then((m) => ({ default: m.MobileShell })));
@@ -256,7 +257,7 @@ function TabsView(props: { node: TabsNode }) {
           </button>
           <Show when={adding()}>
             <div class="menu" style={{ right: '0', top: '21px' }} onPointerDown={(e) => e.stopPropagation()}>
-              <For each={PANEL_TYPES}>
+              <For each={PANEL_TYPES.filter(mayAdd)}>
                 {(type) => (
                   <button onClick={() => addHere(type, 'center')}>
                     {tl(PANEL_TITLE[type])}
@@ -388,6 +389,11 @@ export function PanelView(props: { panel: Panel }) {
       return <EconPanel panel={p} />;
     case 'trade':
     case 'positions':
-      return <Trading panel={p} />;
+      // Open to the admin's account only for now; a layout that has one keeps it, and shows this meanwhile.
+      return (
+        <Show when={tradingOpen()} fallback={<div class="empty">{tl('Trading is not open yet.')}</div>}>
+          <Trading panel={p} />
+        </Show>
+      );
   }
 }

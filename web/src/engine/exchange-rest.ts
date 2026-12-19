@@ -67,9 +67,9 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
  * The newer exchanges': a bar under the thousand Gate takes, as a range may touch
  * one more than it spans, and every one of them can do that. Bitfinex comes
  * through the relay, where few pages count, and Coinbase serves three hundred;
- * Bitget and Bitunix two hundred.
+ * Bitunix two hundred. Bitget's loader gathers its own 200-bar pages behind one.
  */
-export const pageLimit = ({ venue }: MarketRef): number => PAGE_LIMIT[venue] ?? (venue === 'coinbase-spot' ? 299 : venue.startsWith('bitfinex') ? 10000 : /^bit(get|unix)/.test(venue) ? 200 : 999);
+export const pageLimit = ({ venue }: MarketRef): number => PAGE_LIMIT[venue] ?? (venue === 'coinbase-spot' ? 299 : venue.startsWith('bitfinex') ? 10000 : venue.startsWith('bitunix') ? 200 : 999);
 
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -98,12 +98,14 @@ const ANSWER_MS = 7_000;
 const WHOLE_MS = 30_000;
 
 /**
- * The least time between two requests to a host that counts them tightly:
- * Bitget allows twenty candle requests a second, and a chart's history asked
- * a dozen pages at once, round after round — half of them answered 429, each
- * then waited out a second or more.
+ * The least time between two requests to a host that counts them tightly: a
+ * chart's history asks a dozen pages at once, and a refusal holds the chart
+ * back seconds. Bitget says twenty candle requests a second but refuses above
+ * about seven (2026-12-10); OKX twenty in two seconds; BingX says "try again
+ * later" to eight asked together (2026-12-11). Under each, with the history
+ * fill's share beside.
  */
-const SPACING_MS: Record<string, number> = { 'api.bitget.com': 70 };
+const SPACING_MS: Record<string, number> = { 'api.bitget.com': 200, 'www.okx.com': 150, 'open-api.bingx.com': 150 };
 const nextAt = new Map<string, number>();
 
 export async function fetchExchange(url: string): Promise<Response> {
@@ -122,9 +124,13 @@ export async function fetchExchange(url: string): Promise<Response> {
     try {
       const res = await fetch(url, { signal: abort.signal });
       clearTimeout(timer);
-      // 418 and 429 are this address banned or counted out, not the market
-      // having nothing: the server asks instead, as for a network that refuses.
-      if (res.status !== 418 && res.status !== 429) {
+      // 418 is this address banned, and a 429 from Binance one about to be:
+      // the server asks instead, as for a network that refuses. Elsewhere a
+      // 429 is only "slower", from a network that reaches the exchange: the
+      // caller waits and asks again here (getJson). Sent to the server, every
+      // call to that exchange went the slower way for five minutes, through
+      // the server's own smaller share (Bitget and OKX, 2026-12-11).
+      if (res.status !== 418 && !(res.status === 429 && isBinance(host))) {
         // Begun: the body has what is left of the whole answer's time.
         setTimeout(() => abort.abort(), WHOLE_MS - (Date.now() - started));
         reached(host);

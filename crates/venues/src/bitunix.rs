@@ -109,3 +109,29 @@ mod tests {
         assert!(parse_perps(r#"{"code":500,"msg":"busy"}"#, None).is_err());
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 200;
+
+/// The bars of `symbol` opening in `[from, to]`: asked with an end, Bitunix
+/// leaves out the bar at it, so the end is a millisecond past.
+pub fn klines_url(symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    Some(format!("https://fapi.bitunix.com/api/v1/futures/market/kline?symbol={symbol}&interval={}&limit={MAX_CANDLES}&startTime={from}&endTime={}", interval.as_str(), to + 1))
+}
+
+/// `{code, msg, data: [{time, open, high, low, close, baseVol, quoteVol}]}`, newest first.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v["code"].as_i64() != Some(0) {
+        return Err(refused(v["msg"].as_str().unwrap_or("Bitunix refused the candle request")));
+    }
+    read_rows(v["data"].as_array(), "bitunix candles", |k| bar(int(&k["time"])?, &k["open"], &k["high"], &k["low"], &k["close"], coins(&k["baseVol"])))
+}

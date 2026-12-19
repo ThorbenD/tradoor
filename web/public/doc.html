@@ -96,6 +96,7 @@
       <li><a href="#colours">Colours</a></li>
       <li><a href="#drawing">Plots, marks and shading</a></li>
       <li><a href="#shapes">Lines, labels and boxes</a></li>
+      <li><a href="#drawings">Drawing tools</a></li>
       <li><a href="#table">The table</a></li>
       <li><a href="#strategies">Strategies and backtests</a></li>
       <li><a href="#alerts">Alerts</a></li>
@@ -134,7 +135,8 @@ mark(crossover(close, average), "Up", below, green)</code></pre>
     <h2 id="runs">How a script runs</h2>
     <p>The script is worked out once for every bar on the chart, from the oldest to the newest, top to bottom. On each bar, <code>close</code> is that bar's close, a variable holds what it was set to on that bar, and <code>plot</code> puts that bar's point on the line.</p>
     <ul>
-      <li>It runs over the chart's <b>closed bars</b>, as the built-in indicators do, and again as each new bar closes. The bar still forming is not part of it: the newest closed bar is the last, and <code>islast</code> is true on it.</li>
+      <li>On a chart it runs over the closed bars and the bar still forming, again a few times a second as prices move. The forming bar is the last, and <code>islast</code> is true on it: what the script draws there can change, or go, until the bar closes. Each run starts again from the first bar, so a <code>state</code> keeps nothing from an earlier run.</li>
+      <li>An alert and the strategy tester see <b>closed bars</b> only: there the newest closed bar is the last.</li>
       <li>It runs in your browser, in tradoor's own engine for Frost Script. Nothing of it runs on the server.</li>
     </ul>
 
@@ -157,7 +159,8 @@ mark(crossover(close, average), "Up", below, green)</code></pre>
       <tr><td><code>hl2 hlc3 ohlc4</code></td><td>(high + low) / 2, (high + low + close) / 3, (open + high + low + close) / 4</td></tr>
       <tr><td><code>tr</code></td><td>True range: the larger of high − low and how far either reaches from the close before. On the first bar, high − low.</td></tr>
       <tr><td><code>bar</code></td><td>Its place: 0 for the first bar the chart holds, then 1, 2, … <code>lastbar</code> is the newest's.</td></tr>
-      <tr><td><code>isfirst islast</code></td><td>True on the first bar, and on the newest closed one.</td></tr>
+      <tr><td><code>rightedge</code></td><td>The plot's right edge, as a shape's x: <code>rightedge - 40</code> is forty bar widths in from it, wherever the chart is zoomed or moved. See <a href="#shapes">shapes</a>.</td></tr>
+      <tr><td><code>isfirst islast</code></td><td>True on the first bar, and on the newest: on a chart, the one still forming.</td></tr>
       <tr><td><code>time</code></td><td>When it opened, in milliseconds since 1970, UTC. <code>interval</code> is a bar's length, in milliseconds.</td></tr>
       <tr><td><code>day week month year</code></td><td>Which UTC day, week (from Monday), month and year it is in, as a number that changes when a new one begins: <code>changed(week)</code> is true on a week's first bar. <code>year</code> is also the year itself.</td></tr>
       <tr><td><code>hour minute dayofweek dayofmonth monthofyear</code></td><td>Its time, UTC. <code>dayofweek</code> is 1 on a Sunday, 2 on a Monday, as Pine counts; the words <code>sunday</code> to <code>saturday</code> stand for those numbers.</td></tr>
@@ -329,11 +332,13 @@ if islast {
       <tr><td><code>stoch(x, high, low, length)</code>, <code>correlation(a, b, length)</code></td><td>Stochastic, 0 to 100; correlation, −1 to 1.</td></tr>
       <tr><td><code>rising falling</code> (x, n)</td><td>True where <code>x</code> is above (below) each of its <i>n</i> values before.</td></tr>
       <tr><td><code>pivothigh pivotlow</code> (left, right)</td><td>The high (low) <i>right</i> bars back, where it is higher (lower) than the <i>left</i> bars before it and the <i>right</i> bars after; <code>na</code> elsewhere. Known <i>right</i> bars late, as in Pine. A value may come first: <code>pivothigh(close, 5, 5)</code>.</td></tr>
+      <tr><td><code>profile(length, rows)</code></td><td>The volume profile of the last <i>length</i> bars, each bar's volume spread over the <i>rows</i> (1 to 500) of their range, as the chart's own profiles do. <code>poc, vah, val = profile(100, 24)</code> gives the point of control and the value area (70%) high and low; <code>profile(100, 24)</code> alone the point of control. Worked out by tradoor, not by the script's loops, so it stays quick on every bar: <code>poc[5]</code> is the node behind a pivot 5 bars back. <code>na</code> until <i>length</i> bars have passed.</td></tr>
       <tr><td><code>crossover crossunder cross</code> (a, b)</td><td>True on the bar <code>a</code> goes from at or below <code>b</code> to above it, the other way, or either.</td></tr>
       <tr><td><code>barssince(c)</code>, <code>valuewhen(c, x)</code></td><td>Bars since <code>c</code> was last true (0 on that bar), and <code>x</code> as it was then.</td></tr>
       <tr><td><code>changed(x)</code>, <code>cum(x)</code>, <code>cum(x, c)</code></td><td>True on a bar where <code>x</code> is not what it was a bar ago; the sum of every <code>x</code> so far; and the sum since the bar <code>c</code> was last true, <code>na</code> until <code>x</code> has had a value, as <code>cum(delta("bybit-perp") * close("bybit-perp"), changed(day))</code>.</td></tr>
       <tr><td><code>delta()</code>, <code>cvd()</code>, <code>cvd(c)</code></td><td>What market buyers took less what market sellers did in the bar, and the sum of it so far: cumulative volume delta, started again from 0 on each bar <code>c</code> is true, as <code>cvd(changed(week))</code>. Exact where the exchange reports its buyers, as Binance does; elsewhere, and on the forming bar until it closes, estimated from where the bar closed in its range. <code>delta() * close</code> is the bar's net taker flow in dollars, what the Flow panel counts a minute at a time.</td></tr>
       <tr><td><code>cvd(m)</code>, <code>cvd(m, c)</code>, <code>delta(m)</code>, <code>open high low close volume</code> (m)</td><td>Another market's, on this chart's bars: <code>m</code> names it as a text. <code>"bybit-perp"</code> is the chart's coin there; <code>"okx-spot:ETH"</code> that coin, in the chart's quote where it is listed, else USDT, USD or USDC; <code>"coinbase-spot:BTCUSD"</code> that market. Loaded the first time the script reads it, then live; <code>na</code> on a bar it has none, and everywhere if that exchange does not list it. Up to 32 markets a script. <code>delta("binance-perp") * close("binance-perp")</code> is its delta in dollars.</td></tr>
+      <tr><td><code>open high low close volume</code> (tf), (tf, n)</td><td>A higher timeframe of this chart, its candles built from the chart's own bars: <code>tf</code> is <code>"15m"</code>, <code>"4h"</code>, <code>"1D"</code>, <code>"1W"</code> (from Monday), <code>"1M"</code>, or minutes as <code>"240"</code>, all UTC. <code>high("1D")</code> is the day's high so far, which moves with the forming bar; <code>high("1D", 1)</code> the day before's, closed, and <code>n</code> more goes further back. Nothing is read ahead of a bar, so what a script drew on a closed bar stays. It reaches back as far as the chart's bars do, <code>na</code> before; up to 8 timeframes a script, in alerts and the strategy tester too. <code>high("1D")[1]</code> is its value a chart bar ago, not the day before: that is <code>high("1D", 1)</code>. A new 4-hour candle starts where <code>changed(floor(hour / 4))</code>. Another market's timeframe is its name, <code>@</code> and the timeframe: <code>close("bybit-perp@1h")</code>, <code>high("okx-spot:ETH@4h", 1)</code>, <code>close("binance-spot:ETH@USDT@1D")</code>, its candles built the same way from its bars on this chart's timeframe; a timeframe no longer than the chart's is its own bars. On a seconds chart, another market has bars only on Binance spot.</td></tr>
     </table>
     <p>An average that meets <code>na</code> starts over after it, as the built-in indicators do.</p>
 
@@ -422,7 +427,59 @@ if not isna(ph) {
       <tr><td><code>set_text set_color set_textcolor set_width</code></td><td>Changes it.</td></tr>
       <tr><td><code>get_x1 get_y1 get_x2 get_y2</code> (id), <code>get_text(id)</code></td><td>Reads it back.</td></tr>
     </table>
-    <p>Up to 500 lines, 500 labels and 200 boxes: past these, the oldest goes as a new one is drawn.</p>
+    <p>Up to 500 lines, 500 labels and 200 boxes: past these, the oldest goes as a new one is drawn. A shape reaches 500 bars past the bars at most; one placed further is moved back to there whole, as wide as it was.</p>
+    <p><b>From the right edge.</b> <code>rightedge</code> is the plot's right edge as an x: <code>rightedge - 40</code> is forty bar widths in from it. The chart works it out as it draws, so a shape placed from it stays against the price axis as the chart is zoomed or moved. One end can be on a bar and the other on the edge: <code>line(bar, close, rightedge, close)</code> runs from the bar to the axis.</p>
+<pre><code>// A profile whose rows grow left from the price axis.
+if islast {
+  box(rightedge - 40, high, rightedge, low, color = alpha(blue, 0.3), border = na)
+}</code></pre>
+
+    <h2 id="drawings">Drawing tools</h2>
+<pre><code>lo = lowest(low, 100)
+hi = highest(high, 100)
+if islast {
+  drawing("fib", bar - 100, lo, bar, hi, options = "showPrices=1")
+  drawing("vprofile", bar - 100, hi, bar, lo, options = "rows=40;placement=right")
+  drawing("rect", bar - 30, hi, bar, lo, text = "Range", color = orange, options = "middle=1;fillOn=1;fill=#ff980022")
+  drawing("text", bar + 3, close, text = "Last " + str(close, decimals))
+}</code></pre>
+    <p>Every tool on the drawing rail can be drawn by a script, with the same look and settings as one drawn by hand: <code>drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)</code>. Its kind comes first, written out in quotes; then its points, an <b>x</b> (a bar's place, or <code>rightedge - n</code>) and a <b>y</b> (a price) each, as many as the kind takes. A script's drawings cannot be selected, moved or saved: they are drawn again each time it runs.</p>
+    <table>
+      <tr><th>Points</th><th>Kinds</th></tr>
+      <tr><td>1</td><td><code>horizontal vertical cross ray text circle markup markdown pricelabel flag pin signpost comment avwap avprofile</code></td></tr>
+      <tr><td>2</td><td><code>trendline rect fib measure disk ellipse regression marker pricenote callout fibtime fibcircles fibfan gannbox gannfan vprofile cyclic timecycles sine</code></td></tr>
+      <tr><td>3</td><td><code>long short channel triangle rotrect arc curve flat disjoint pitchfork schiff mschiff fibext barspattern</code></td></tr>
+      <tr><td>4</td><td><code>dcurve abcd tripattern elliott3 elliottwxy</code></td></tr>
+      <tr><td>5</td><td><code>xabcd cypher</code></td></tr>
+      <tr><td>6</td><td><code>elliott5 elliotttri elliottwxyxz</code></td></tr>
+      <tr><td>7</td><td><code>headshoulders threedrives</code></td></tr>
+      <tr><td>2 to 10</td><td><code>path brush</code></td></tr>
+    </table>
+    <p><code>text</code> is its words (a text, callout, note or comment's; a line's label). <code>color</code>, <code>width</code> and <code>style</code> (<code>solid dashed dotted</code>) are as a line's; left out, the tool's own. <code>options</code> sets anything else the tool's settings have, as <code>key=value</code> pairs joined by <code>;</code>:</p>
+    <table>
+      <tr><th>Tool</th><th>Its <code>text</code></th><th>Its options</th></tr>
+      <tr><td>Every tool</td><td></td><td><code>color width dash</code> (<code>solid dashed dotted</code>) <code>fill</code> a colour, <code>fillOn=1</code> to fill it where the tool fills</td></tr>
+      <tr><td><code>trendline</code></td><td>above its middle</td><td><code>extendLeft=1 extendRight=1 leftArrow=1 rightArrow=1</code>; <code>middle=1</code> a dot at its middle; <code>angle=1</code> its angle; <code>priceLabels=1</code> each end's price; <code>stats=1</code> the change, percent and bars</td></tr>
+      <tr><td><code>horizontal cross vertical</code></td><td>at the plot's left edge, at its price; a horizontal's at the right with <code>labelRight=1</code></td><td><code>priceLabels=1</code> its price, by the price axis; <code>labelRight=1</code></td></tr>
+      <tr><td><code>ray</code></td><td>by its point</td><td><code>priceLabels=1</code> its price</td></tr>
+      <tr><td><code>rect</code></td><td>at the top left</td><td><code>middle=1</code> a dashed line through the middle; <code>extendLeft=1 extendRight=1</code></td></tr>
+      <tr><td><code>text</code></td><td>its words; <code>\n</code> starts a new line</td><td><code>textColor textSize</code> (6 to 40) <code>textBg</code> a colour behind it</td></tr>
+      <tr><td><code>callout pricenote</code></td><td>at the second point</td><td><code>textColor textSize textBg</code></td></tr>
+      <tr><td><code>signpost comment</code></td><td>in its bubble</td><td><code>textColor textBg</code></td></tr>
+      <tr><td><code>markup markdown flag pin</code></td><td>beside it</td><td><code>atBar=1</code>: an arrow under the bar's low, or over its high</td></tr>
+      <tr><td><code>pricelabel</code></td><td>none: it shows its price</td><td></td></tr>
+      <tr><td><code>circle</code></td><td>on it</td><td></td></tr>
+      <tr><td><code>fib fibext</code></td><td>in the middle of its levels; <code>textH textV</code> place it, <code>textOn=0</code> hides it</td><td><code>levels</code> (<code>value,on,color,dash</code> joined by <code>|</code>: <code>levels=0,1|0.618,1,#ff9800|1,1</code>) <code>levelLabels=0 showPrices=0 showLevels=0</code> to hide its labels, prices or ratios; <code>levelsAs=percent reverse=1 logLevels=1</code>; <code>labelH labelV textH</code> (<code>left center right</code>) <code>textV</code> (<code>top middle bottom</code>); <code>trendOn=1 trendWidth trendDash</code> the line between its points</td></tr>
+      <tr><td><code>channel</code></td><td>along it</td><td><code>levels</code> as a fib's (0 and 1 its lines, 0.5 its middle) <code>fillOn=0</code></td></tr>
+      <tr><td><code>regression flat disjoint pitchfork schiff mschiff fibfan gannbox gannfan</code></td><td>along it</td><td><code>fillOn=0</code> to leave it unfilled</td></tr>
+      <tr><td><code>disk ellipse triangle rotrect arc curve dcurve</code></td><td>in its middle</td><td><code>fillOn=0</code> to leave it open</td></tr>
+      <tr><td><code>measure</code></td><td></td><td><code>axis=p</code> its price change alone, <code>axis=t</code> its time alone; left out, both</td></tr>
+      <tr><td><code>long short</code></td><td></td><td>Points: entry, stop, target, each an x and a price. <code>sizeBy=risk</code> (<code>account risk riskUnit=%</code> or <code>riskUnit=cash</code>) or <code>sizeBy=margin</code> (<code>margin leverage</code>); <code>lot qtyDecimals</code>; <code>compact=1 alwaysStats=1</code>; <code>profitFill stopFill profitLine stopLine</code> colours; <code>legs</code> partial exits and adds as <code>kind,price,percent</code> joined by <code>|</code>, the kind <code>t</code> take profit, <code>c</code> cut loss or <code>a</code> add, the percent of the entry's size: <code>legs=t,64000,50|a,60500,25</code></td></tr>
+      <tr><td><code>avwap</code></td><td></td><td><code>source</code> 0 (H+L+C)/3, 1 open, 2 high, 3 low, 4 close, 5 (H+L)/2, 6 (O+H+L+C)/4, 7 (H+L+C+C)/4; <code>bands</code> as <code>levels</code>, three at most, standard deviations or with <code>bandMode=pct</code> percents</td></tr>
+      <tr><td><code>vprofile avprofile</code></td><td></td><td><code>rows</code> (or ticks a row with <code>rowsBy=ticks</code>) <code>volume=total</code> or <code>volume=delta</code> (left out, up and down) <code>valueArea</code> (a percent) <code>profileOn=0</code> to hide its bars <code>profileWidth</code> (a percent) <code>placement=right values=1 valuesColor upColor downColor vaUpColor vaDownColor boxColor scaleLabels=1</code>; lines <code>poc vah val devPoc devVa</code> each as <code>on,color,width,dash</code>: <code>poc=1,#ff0000,2,solid</code></td></tr>
+    </table>
+    <p>A flag is <code>1</code> or <code>0</code>; a colour as in a script, <code>#ff9800</code> or with its opacity <code>#ff980033</code>. A key the tool does not have, or a value it cannot read, is passed over.</p>
+    <p>A drawing's id takes <code>set_text set_color set_width</code> and <code>delete</code>; to move one, delete it and draw it again. Up to 50 drawings: past that, the oldest goes. Profiles and VWAPs read the bars each time the chart is drawn, so keep them few.</p>
 
     <h2 id="table">The table</h2>
 <pre><code>table("top right")
@@ -519,6 +576,15 @@ if islast {
   tag = label(bar, dayHigh, "Range " + str(dayHigh - dayLow, decimals), color = alpha(gray, 0.6), place = above, size = small)
 }</code></pre>
 
+    <h3>Each day's candle against the day before</h3>
+<pre><code>up = high("1D") > high("1D", 1)
+down = low("1D") &lt; low("1D", 1)
+// 1 inside, 2 up, -2 down, 3 outside: live as the day goes on
+kind = isna(high("1D", 1)) ? na : (up and down ? 3 : (up ? 2 : (down ? -2 : 1)))
+plot(high("1D", 1), "Yesterday's high", green, 1, steps)
+plot(low("1D", 1), "Yesterday's low", red, 1, steps)
+mark(changed(kind) and kind == 3, "3", above, orange)</code></pre>
+
     <h2 id="from-pine">From Pine Script, with an AI</h2>
     <p>An indicator or a strategy written in Pine Script v6 can be turned into Frost Script by an AI chat — Claude, ChatGPT, Gemini or another. The instructions below teach it the whole language and how each part of Pine Script maps onto it: its arrays, functions, lines, labels, boxes, tables and a strategy's orders included.</p>
     <ol>
@@ -535,7 +601,7 @@ if islast {
       <summary>Read the instructions</summary>
       <pre id="ai-text">Loading…</pre>
     </details>
-    <div class="note">A strategy's entries, exits, stops and targets become its orders, <code>alert()</code> and <code>alertcondition()</code> become <code>alert</code>, and <code>request.security</code> of another symbol on the chart's timeframe reads that market. What Frost Script has no word for stays behind: other timeframes, a strategy's pyramiding and partial exits, the clock (<code>timenow</code>), polylines, matrices and maps. The AI is told to say what it left out.</div>
+    <div class="note">A strategy's entries, exits, stops and targets become its orders, <code>alert()</code> and <code>alertcondition()</code> become <code>alert</code>, and <code>request.security</code> of another symbol on the chart's timeframe reads that market, and of a higher timeframe its candles, the chart's symbol or another's. What Frost Script has no word for stays behind: a strategy's pyramiding and partial exits, the clock (<code>timenow</code>), polylines, matrices and maps. The AI is told to say what it left out.</div>
 
     <h2 id="mistakes">Mistakes and messages</h2>
     <p>A script is checked as it is typed. A mistake says its line and column and what is wrong, and the line's number turns red. Some you will meet:</p>

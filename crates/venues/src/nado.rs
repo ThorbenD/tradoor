@@ -192,3 +192,48 @@ mod tests {
         assert_eq!(hits, [Hit { venue: "nado-perp", symbol: "BTC".into(), time: 1796757731852, price: 47000.0, qty: 0.5, long: false }]);
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 500;
+/// Where candles are asked: the first archive (the second has none).
+pub const CANDLES: &str = "https://api.prod.nado.xyz/archive/v1";
+
+/// The request body for product `id`'s bars up to `to`, newest first. The
+/// archive answers only a client that takes gzip.
+pub fn candles_body(id: &str, interval: tradoor_core::Interval, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    let id: u64 = id.parse().ok()?;
+    Some(format!(r#"{{"candlesticks":{{"product_id":{id},"granularity":{},"max_time":{},"limit":{MAX_CANDLES}}}}}"#, interval.ms()? / 1000, to.div_euclid(1000)))
+}
+
+/// An `_x18` integer as decimal text: the number times 10^18.
+fn x18_text(v: &Value) -> Option<String> {
+    let s = v.as_str()?.trim();
+    let (negative, digits) = s.strip_prefix('-').map_or((false, s), |d| (true, d));
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let padded = format!("{digits:0>19}");
+    let (whole, frac) = padded.split_at(padded.len() - 18);
+    let whole = whole.trim_start_matches('0');
+    let text = format!("{}{}.{frac}", if negative { "-" } else { "" }, if whole.is_empty() { "0" } else { whole });
+    crate::kline::rounded(&text)
+}
+
+/// `{candlesticks: [{timestamp s, open_x18, high_x18, low_x18, close_x18, volume}]}`, volume x18 coins.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{int, read_rows, refused, OwnedKline};
+    let v: Value = serde_json::from_str(body)?;
+    let Some(rows) = v["candlesticks"].as_array() else {
+        return Err(refused(v["error"].as_str().unwrap_or("Nado refused the candle request")));
+    };
+    read_rows(Some(rows), "nado candles", |k| {
+        Some(OwnedKline { open_time: int(&k["timestamp"])? * 1000, open: x18_text(&k["open_x18"])?, high: x18_text(&k["high_x18"])?, low: x18_text(&k["low_x18"])?, close: x18_text(&k["close_x18"])?, volume: x18_text(&k["volume"])?, quote_volume: None, taker_buy_volume: None, trades: None })
+    })
+}

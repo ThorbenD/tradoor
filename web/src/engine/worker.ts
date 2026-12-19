@@ -12,7 +12,7 @@ import { demoHit } from '../lib/demo';
 import { same } from '../lib/same';
 import { errorText } from '../lib/error-text';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
-import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
+import { inBillions, parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
 import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, readKept, sameCols, sliceCols, type CandleSeries, type Cols } from './history';
 import type { RatioSeries } from './ratio';
 import type { TradeSeries } from './seconds';
@@ -209,9 +209,9 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
       : Math.min(intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
 
 // The candles this browser keeps, read by a file of its own the first time a chart pages back.
-readKept(async (key, before, want) => {
+readKept(async (key, before, want, cols) => {
   await import(/* @vite-ignore */ keptUrl);
-  return (self as unknown as { tradoorKept: typeof import('./kept').read }).tradoorKept(key, before, want, (b) => decode_partition(b) as unknown as Cols);
+  return (self as unknown as { tradoorKept: typeof import('./kept').read }).tradoorKept(key, before, want, (b) => decode_partition(b) as unknown as Cols, cols);
 });
 
 /** A chart's candles: one market's series, or one market priced in another. */
@@ -820,7 +820,8 @@ class Slot {
     for (const off of this.liquidationOff.splice(0)) off();
     this.liquidationMarkets = markets;
     this.engine.clear_liquidations();
-    if (!symbol) return;
+    // A testnet chart has no liquidation feed; the mainnet's would be another market's.
+    if (!symbol || symbol.endsWith('_TESTNET')) return;
     const ticker = serverTicker(symbol);
     // The server's feed carries every exchange it follows; without it, the chart's own sockets.
     let direct = false;
@@ -914,8 +915,8 @@ class Slot {
     this.series = null;
   }
 
-  async load(market: string, timeframe: string, bars = CHART_BARS): Promise<void> {
-    if (market === this.market && timeframe === this.timeframe && bars === this.bars && !this.status.error) return;
+  async load(market: string, timeframe: string, bars = CHART_BARS, force = false): Promise<void> {
+    if (!force && market === this.market && timeframe === this.timeframe && bars === this.bars && !this.status.error) return;
     this.detach();
     const gen = this.gen;
     this.reached = 0;
@@ -1045,6 +1046,7 @@ class Slot {
     // A ratio has no exchange's tick to keep to: its decimals come from its own
     // moves. Any other market's are read off its prices (-1).
     this.engine.set_price_decimals(series.source === 'ratio' ? (series as RatioSeries).decimals() : -1);
+    this.engine.set_price_billions(inBillions(this.market));
     this.extra = this.extra.filter((b) => b.time > last);
     const closed = this.extra.length > 0 ? concatCols([folded, barCols(this.extra)]) : folded;
     // The exchange vouching for a bar the stream already closed changes no bar:
@@ -1882,6 +1884,10 @@ function handle(msg: ToWorker): void {
       schedule();
       break;
     }
+    case 'evict':
+      // Development only: the chart let go as the graphics budget lets one go, shown or not.
+      if (import.meta.env.DEV) evict(slot);
+      break;
     case 'loseGpu':
       // Development only: the GPU context taken as iOS takes it, and given back after `ms` (never when negative).
       if (import.meta.env.DEV) {
@@ -1904,7 +1910,7 @@ function handle(msg: ToWorker): void {
       // A load that throws says so on the chart: unheard, the chart kept the
       // last market under the new one's name — and a market already noted as
       // the one held, without an error, is not loaded again when asked.
-      slot.load(msg.market, msg.timeframe, msg.bars).catch((e: unknown) => slot.loadFailed(e));
+      slot.load(msg.market, msg.timeframe, msg.bars, msg.force).catch((e: unknown) => slot.loadFailed(e));
       break;
     case 'studies':
       slot.setStudies(msg.value);

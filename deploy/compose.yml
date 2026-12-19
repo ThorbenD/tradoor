@@ -30,12 +30,14 @@ x-app: &app
     TRADOOR_DISCORD_CLIENT_SECRET: ${TRADOOR_DISCORD_CLIENT_SECRET:-}
     TRADOOR_DISCORD_GUILD_ID: ${TRADOOR_DISCORD_GUILD_ID:-}
     TRADOOR_SITE_URL: ${TRADOOR_SITE_URL:-}
+    # Where the recorder and backfill read exchanges' own names for markets.
+    TRADOOR_CATALOG_URL: http://server:8080/api/catalog
     # The key to the owner's status page, /online.html: 32 characters or more.
     TRADOOR_ADMIN_KEY: ${TRADOOR_ADMIN_KEY:-}
     # Footprint history read from Binance's archive, market@first-day: about half
     # a gigabyte downloaded a month of it, a file at a time, and some 2 MB a month
     # kept. Set it empty in .env to read none.
-    TRADOOR_FOOTPRINT_HISTORY: ${TRADOOR_FOOTPRINT_HISTORY-binance-perp:BTCUSDT@2026-01-01}
+    TRADOOR_FOOTPRINT_HISTORY: ${TRADOOR_FOOTPRINT_HISTORY-binance-perp:BTCUSDT@2026-01-01,binance-perp:XAUUSDT@2025-12-11}
   volumes:
     - data:/data
 
@@ -69,12 +71,18 @@ services:
   # Copies the web app out of the image into ./web, where nginx serves it, and
   # exits. Assets from the last week stay, so a tab opened before a deploy can
   # still load the files it names; a file at the top that the build no longer
-  # makes (ga.js) goes.
+  # makes (ga.js) goes. It runs as the image's tradoor user (uid 10001), which
+  # owns ./web on the host (chown -R 10001 web), with no network, no
+  # capabilities and a read-only system: it can write ./web and nothing else.
+  # Any failed step exits non-zero, so `docker compose logs web` shows it.
   web:
     image: ${TRADOOR_IMAGE:-tradoor:latest}
-    user: "0:0"
     restart: "no"
-    command: ["sh", "-c", "mkdir -p /out/assets && find /out/assets -type f -mtime +7 -delete && cp -r /app/web/. /out/ && for f in /out/*; do [ -f \"$$f\" ] && [ ! -e \"/app/web/$${f##*/}\" ] && rm -f \"$$f\"; done; true"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["sh", "-eu", "-c", "mkdir -p /out/assets; find /out/assets -type f -mtime +7 -delete; cp -r /app/web/. /out/; for f in /out/*; do if [ -f \"$$f\" ] && [ ! -e \"/app/web/$${f##*/}\" ]; then rm -f \"$$f\"; fi; done"]
     volumes:
       - ./web:/out
 

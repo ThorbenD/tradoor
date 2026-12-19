@@ -17,7 +17,7 @@ Deno.test('offsets are minutes east of UTC, daylight saving included', () => {
 Deno.test('times are written in the zone chosen', () => {
   assertEquals(formatClock(at, 'Asia/Jakarta'), '17:19:05');
   assertEquals(formatClock(at, 'UTC'), '10:19:05');
-  assertEquals(formatDateTime(at, 'Asia/Kolkata'), '2026-09-16 15:49 UTC+5:30');
+  assertEquals(formatDateTime(at, 'Asia/Kolkata'), '2026-09-16 15:49:05 UTC+5:30');
   assertEquals([offsetLabel(0), offsetLabel(420), offsetLabel(-210)], ['UTC', 'UTC+7', 'UTC-3:30']);
 });
 

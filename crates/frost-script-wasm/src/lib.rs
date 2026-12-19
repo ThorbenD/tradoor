@@ -21,6 +21,8 @@
 //! line    4278190335  10  0  0                   colour, width in tenths, style, extend   + x1 y1 x2 y2
 //! label   4278190335  0  0  1  0  HH␟+2%         colour, text colour, place, size, plain, text  + x y
 //! box     4278190335  4278190335  10             fill, border, width in tenths   + x1 y1 x2 y2
+//! drawing fib  2  4278190335  20  0  Top  levels=…  one of the chart's drawing tools: kind, points, colour,
+//!                                                 width in tenths, style, text, settings   + x y a point
 //! table   0     2                                 down, across
 //! cell    0     1     4278190335  0  Avg rise     column, row, colour, background, text
 //! title   CVD · Spot                              its name in the legend
@@ -43,6 +45,7 @@
 use std::cell::RefCell;
 
 use tradoor_frost_script::{backtest, describe, run_frames, Bars, FrameBars, Frames, Other, Session, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
+use tradoor_core::studies::DRAWING_KINDS;
 
 #[derive(Default)]
 struct Out {
@@ -206,6 +209,10 @@ fn drawing(out: &Output, n: usize) -> (String, Vec<f64>) {
     for b in &out.boxes {
         row(&mut t, if b.on_price { "price-box" } else { "box" }, &[&b.fill, &b.border, &tenths(b.width)]);
         values.extend([b.x1, b.y1, b.x2, b.y2]);
+    }
+    for d in &out.drawings {
+        row(&mut t, "drawing", &[&DRAWING_KINDS[usize::from(d.kind)].0, &d.points.len(), &d.color, &tenths(d.width), &d.style, &multiline(&d.text), &clean(&d.options)]);
+        values.extend(d.points.iter().flat_map(|(x, y)| [*x, *y]));
     }
     if let Some(table) = &out.table {
         row(&mut t, if table.on_price { "price-table" } else { "table" }, &[&table.down, &table.across]);

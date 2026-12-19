@@ -15,6 +15,8 @@ export interface SlotHandlers {
   replay(value: ReplayState): void;
   /** The chart's closed bars, while its strategy tester watches them. */
   bars?(value: ChartBars): void;
+  /** Its engine slot was let go while the panel was on screen: the panel builds a new one. */
+  lost?(): void;
 }
 
 
@@ -63,11 +65,15 @@ function dispatch(msg: FromWorker): void {
       return;
     }
     case 'evicted': {
-      // Let go for room while off screen: the panel builds a new chart when shown.
+      // Let go for room while off screen: the panel builds a new chart when shown. Shown again
+      // already (its "visible" crossed the worker's eviction on the way, on a desktop switch),
+      // it would keep a canvas nothing draws on any more, black until a reload: it builds now.
       const panel = panelOf.get(msg.id);
+      const shown = slots.get(msg.id);
       slots.delete(msg.id);
       panelOf.delete(msg.id);
       if (panel && charts.get(panel)?.id === msg.id) charts.delete(panel);
+      shown?.lost?.();
       return;
     }
     case 'price': {
@@ -109,7 +115,7 @@ export function send(msg: ToWorker, transfer: Transferable[] = []): void {
   engine().postMessage(msg, transfer);
 }
 
-// Development only: `__tradoorSend({ t: 'loseGpu', id: 'chart-0', ms: 1500 })` in the console.
+// Development only: `__tradoorSend({ t: 'loseGpu', id: 'chart-0', ms: 1500 })` in the console, or `{ t: 'evict', id: 'chart-0' }`.
 if (import.meta.env.DEV) (globalThis as { __tradoorSend?: typeof send }).__tradoorSend = send;
 
 export function call<K extends CallName>(name: K, args: Calls[K]['args']): Promise<Calls[K]['result']> {

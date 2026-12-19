@@ -507,6 +507,30 @@ impl StudyFill {
     }
 }
 
+/// A shape's place counted from the plot's right edge, not from the bars: a
+/// script's `rightedge`, this far past any bar, is that edge, `rightedge - 40`
+/// forty bar widths in from it. The chart works it out as it paints, so it
+/// holds as the chart is zoomed or moved.
+pub const RIGHT_EDGE: f64 = 1_000_000_000.0;
+/// Places above this are counted from the right edge.
+pub const FROM_EDGE: f64 = RIGHT_EDGE / 2.0;
+
+/// The chart's drawing tools a Frost Script can draw with `drawing(kind, …)`:
+/// each kind's name, as the chart's own drawings are kept, and the points it
+/// takes (0: a path's, two to `MAX_DRAWING_POINTS`). The chart's
+/// `DrawingKind` is held to it by a test.
+pub const DRAWING_KINDS: [(&str, u8); 62] = [
+    ("path", 0), ("brush", 0), ("trendline", 2), ("horizontal", 1), ("vertical", 1), ("cross", 1), ("ray", 1), ("rect", 2), ("fib", 2), ("text", 1),
+    ("measure", 2), ("long", 3), ("short", 3), ("channel", 3), ("circle", 1), ("disk", 2), ("ellipse", 2), ("triangle", 3), ("rotrect", 3), ("arc", 3),
+    ("curve", 3), ("dcurve", 4), ("regression", 2), ("flat", 3), ("disjoint", 3), ("pitchfork", 3), ("schiff", 3), ("mschiff", 3), ("marker", 2), ("markup", 1),
+    ("markdown", 1), ("pricelabel", 1), ("pricenote", 2), ("callout", 2), ("flag", 1), ("pin", 1), ("fibext", 3), ("fibtime", 2), ("fibcircles", 2), ("fibfan", 2),
+    ("gannbox", 2), ("gannfan", 2), ("signpost", 1), ("comment", 1), ("avwap", 1), ("vprofile", 2), ("avprofile", 1), ("barspattern", 3), ("xabcd", 5), ("cypher", 5),
+    ("headshoulders", 7), ("abcd", 4), ("tripattern", 4), ("threedrives", 7), ("elliott5", 6), ("elliott3", 4), ("elliotttri", 6), ("elliottwxy", 4), ("elliottwxyxz", 6), ("cyclic", 2),
+    ("timecycles", 2), ("sine", 2),
+];
+/// The most points a script's path or brush takes.
+pub const MAX_DRAWING_POINTS: usize = 10;
+
 /// What a Frost Script draws besides its lines: shapes it places and moves, the
 /// background behind its bars, its candles' colours, and a table. Places are
 /// bar indices of the chart's closed bars (past the newest is ahead of it),
@@ -520,6 +544,8 @@ pub struct FormulaArt {
     pub lines: Vec<ArtLine>,
     pub labels: Vec<ArtLabel>,
     pub boxes: Vec<ArtBox>,
+    /// The chart's own drawing tools, drawn by the script: `drawing(kind, …)`.
+    pub drawings: Vec<ArtDrawing>,
     /// Down (top, middle, bottom) and across (left, centre, right).
     pub table: Option<(u8, u8)>,
     /// The table on the candles, from a script with a pane of its own.
@@ -586,6 +612,24 @@ pub struct ArtBox {
     pub width: f32,
     /// On the candles, from a script with a place of its own.
     pub on_price: bool,
+}
+
+/// One of the chart's drawing tools, drawn by a script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtDrawing {
+    /// Its kind, as the chart names it: `fib`.
+    pub kind: String,
+    /// Its points: a bar's place (or from the right edge) and a price each.
+    pub points: Vec<(f64, f64)>,
+    pub text: String,
+    /// More of its settings, as the chart keeps a drawing's: `key=value` pairs joined by `;`.
+    pub options: String,
+    /// 0: the tool's own.
+    pub color: u32,
+    /// 0: the tool's own.
+    pub width: f32,
+    /// 0 solid, 1 dashed, 2 dotted.
+    pub style: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]

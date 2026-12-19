@@ -7,14 +7,16 @@
  */
 import { createSignal } from 'solid-js';
 import { parseMarket } from '../lib/markets';
+import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import lighterUrl from '../wasm/lighter/lighter.wasm?url';
-import lighterGlueUrl from '../wasm/lighter/wasm_exec.js?url';
 import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
-import { DEFAULT_GUARDS, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
+import { settle } from './settle';
+import { watchLeaving } from './algo-notice';
+import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 const COUNT_KEY = 'tradeAccounts';
@@ -31,6 +33,8 @@ const [books, setBooks] = createSignal<Partial<Record<Place, Books>>>({});
 const [markets, setMarkets] = createSignal<Partial<Record<Place, Map<string, MarketInfo>>>>({});
 /** Why an exchange's markets have not come, by place, while it will not start. */
 const [down, setDown] = createSignal<Partial<Record<Place, string>>>({});
+/** The last ping to each exchange's socket, ms. */
+const [rtts, setRtts] = createSignal<Partial<Record<Place, number>>>({});
 const [activity, setActivity] = createSignal<Activity[]>([]);
 const [vault, setVault] = createSignal<VaultState>({ kind: 'device', locked: false, autoLock: 0 });
 const [guards, setGuardsSignal] = createSignal<Guards>(readGuards());
@@ -54,33 +58,51 @@ function post(m: ToWorker) {
   start().postMessage(m);
 }
 
+/** Training's account on, once the browser has signed in (Training's own sign-in), or off. */
+export function setPaper(on: boolean): void {
+  post({ t: 'paper', on, auth: authHeaders() });
+}
+
 /** The worker, started the first time anything asks. */
 export function start(): Worker {
   if (worker) return worker;
+  watchLeaving(algos);
   worker = new Worker(new URL('./trade-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-trade' });
   // Keys bound to trading lines listen while the order system runs.
   if ((readJson('tradeBinds') as object | null) && Object.keys(readJson('tradeBinds') as object).length) void import('./hotkeys');
   // Its orders, positions and algorithms on the charts of their own exchange and coin.
   void import('./chart-live').then((m) => m.startChartLive());
+  void import('./protect').then((m) => m.startProtect());
   // Their trades in the journal, for a browser signed in with Telegram.
   void import('./journal-sync').then((m) => m.startJournalSync());
+  // Its use counted for the owner's status page: accounts and tradoor's own fills.
+  void import('./trade-counts').then((m) => m.startTradeCounts());
   const abs = (u: string) => new URL(u, location.href).href;
-  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl), lighterGlue: abs(lighterGlueUrl) } } satisfies ToWorker);
+  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, auth: authHeaders() } satisfies ToWorker);
+  // Training's account, for a browser signed in: tradoor's server keeps it.
+  if (session()) worker.postMessage({ t: 'paper', on: true, auth: authHeaders() } satisfies ToWorker);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const m = e.data;
     switch (m.t) {
       case 'accounts':
         setAccounts(m.accounts);
         setReady(true);
-        writePref(COUNT_KEY, String(m.accounts.length));
-        setTradeOn(m.accounts.length > 0);
+        // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
+        writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
+        setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
         sendFollow();
         return;
       case 'state':
-        setStates((s) => ({ ...s, [m.account]: m.state }));
+        setStates((s) => {
+          const next = settle(s[m.account], m.state, m.sameFills);
+          return next === s[m.account] ? s : { ...s, [m.account]: next };
+        });
         return;
       case 'link':
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));
+        return;
+      case 'rtt':
+        setRtts((r) => ({ ...r, [`${m.venue}:${m.network}`]: m.ms }));
         return;
       case 'books':
         setBooks((b) => ({ ...b, [`${m.venue}:${m.network}`]: { ...m.books } }));
@@ -142,9 +164,12 @@ function ask<T = unknown>(make: (id: number) => ToWorker): Promise<{ error: stri
 }
 const err = async (p: Promise<{ error: string | null }>) => (await p).error;
 
-/** The networks one may trade on: testnet alone until the order system has been tried in full. */
+/** The networks one may trade on, for the wallet venues: testnet alone until the order system has been tried in full. Each venue's own are in `VENUE_INFO`. */
 export const NETWORKS: readonly Network[] = ['testnet'];
-const allowed = (n: Network) => NETWORKS.includes(n);
+
+/** Settings asked to open on adding an account (a Trade panel's account menu), not on the list. */
+export const [addAccountAsked, askAddAccount] = createSignal(false);
+const allowed = (n: Network, venue?: Venue) => (venue ? VENUE_INFO[venue].networks : NETWORKS).includes(n);
 const TESTNET_ONLY = 'Testnet only for now';
 
 /** How long a Hyperliquid trading key is approved for, in days. */
@@ -186,6 +211,10 @@ export async function connectLighter(network: Network, label: string, apiKeyInde
   }
 }
 
+/** An exchange's own API key, pasted with its secret and passphrase (Bitget). */
+export const connectApiKey = (o: { venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }) =>
+  allowed(o.network, o.venue) ? err(ask((id) => ({ t: 'apiKey', id, ...o }))) : Promise.resolve(`${VENUE_INFO[o.venue].name}: not open on this network yet`);
+
 export const importKey = (o: { venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }) =>
   allowed(o.network) ? err(ask((id) => ({ t: 'importKey', id, ...o, owner: o.owner.trim().toLowerCase() }))) : Promise.resolve(TESTNET_ONLY);
 
@@ -213,13 +242,16 @@ export const order = (account: string, req: Omit<OrderRequest, 'guards'>) => err
 export const cancel = (account: string, orders: { coin: string; oid: number }[]) => err(ask((id) => ({ t: 'cancel', id, account, orders })));
 export const move = (account: string, o: OpenOrder, price: number) => err(ask((id) => ({ t: 'move', id, account, order: o, price })));
 export const leverage = (account: string, coin: string, lev: number, cross: boolean) => err(ask((id) => ({ t: 'leverage', id, account, coin, leverage: lev, cross })));
-export const exits = (account: string, coin: string, tp: number | null, sl: number | null) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl })));
+export const exits = (account: string, coin: string, tp: number | null, sl: number | null, share = 1) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl, share })));
+export const addMargin = (account: string, coin: string, usd: number) => err(ask((id) => ({ t: 'margin', id, account, coin, usd })));
 /** One account's coin, one account, or with `account` null the kill switch: every account. */
 export const flatten = (account: string | null, coin: string | null) => err(ask((id) => ({ t: 'flatten', id, account, coin, guards: guards() })));
 /** Starts an algorithm; the reason it may not, or null. */
 export const runAlgo = (spec: AlgoSpec) => err(ask((id) => ({ t: 'algo', id, spec, guards: guards() })));
 export const stopAlgo = (algo: string) => post({ t: 'algoStop', algo });
 export const history = async (account: string): Promise<PastOrder[]> => (await ask<PastOrder[]>((id) => ({ t: 'history', id, account }))).data ?? [];
+/** Funding paid and taken since a time, newest first, as the account's exchange keeps it. */
+export const fundingHistory = async (account: string, since: number): Promise<FundingPay[]> => (await ask<FundingPay[]>((id) => ({ t: 'funding', id, account, since }))).data ?? [];
 
 // ---- following ----------------------------------------------------------------
 
@@ -273,16 +305,27 @@ export function coinOfMarket(market: string, known: Map<string, MarketInfo> | un
   return k && known.has(k) ? k : null;
 }
 
-export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths };
+export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths, rtts };
 
 // How a position closes from the positions list: the parts offered (as percentages of it) and
 // whether a close asks first. Kept in this browser.
+const JOURNAL_KEY = 'journalSync';
+const [journaling, setJournaling] = createSignal(readJson(JOURNAL_KEY) !== false);
+/** The trading accounts' trades written to the journal as they fill: on unless turned off. */
+export const journalSync = journaling;
+export function setJournalSync(on: boolean): void {
+  setJournaling(on);
+  writePref(JOURNAL_KEY, JSON.stringify(on));
+}
+
 const CLOSE_KEY = 'closePrefs';
 export const DEFAULT_PARTS = [10, 25, 50, 75, 100];
 
 interface ClosePrefs {
   confirm: boolean;
   parts: number[];
+  /** The circuit breaker in the top bar. */
+  breaker: boolean;
 }
 
 /** Whole percentages from 1 to 100, each once, smallest first; the defaults if none are left. */
@@ -294,7 +337,7 @@ export function cleanParts(list: unknown): number[] {
 
 const readClose = (): ClosePrefs => {
   const j = readJson(CLOSE_KEY) as Partial<ClosePrefs> | null;
-  return { confirm: j?.confirm !== false, parts: cleanParts(j?.parts) };
+  return { confirm: j?.confirm !== false, parts: cleanParts(j?.parts), breaker: j?.breaker !== false };
 };
 
 const [closing, setClosing] = createSignal<ClosePrefs>(readClose());
@@ -308,14 +351,52 @@ export function setClosePrefs(p: Partial<ClosePrefs>): void {
   writePref(CLOSE_KEY, JSON.stringify(next));
 }
 
+// How the order system draws on the chart: kept in app/ui, so the chart's menu can switch fills off
+// without loading the order system.
+export { chartPrefs, setChartPrefs, type ChartPrefs, type FillMarks } from '../app/ui';
+
+// Liquidation protection (trade/protect): on by default. Distances and the part closed in percent.
+const PROTECT_KEY = 'protect';
+export interface ProtectPrefs {
+  on: boolean;
+  /** The guard stop's distance before liquidation. */
+  buffer: number;
+  warn: number;
+  act: number;
+  action: 'reduce' | 'margin' | 'close' | 'none';
+  /** USD a margin step adds to an isolated position, from what is free. */
+  addUsd: number;
+  /** The share of the position a reduce closes, and how many times at most while it stays near. */
+  part: number;
+  times: number;
+}
+export const DEFAULT_PROTECT: ProtectPrefs = { on: false, buffer: 1, warn: 5, act: 2, action: 'reduce', part: 25, times: 3, addUsd: 50 };
+const [protecting, setProtecting] = createSignal<ProtectPrefs>({ ...DEFAULT_PROTECT, ...((readJson(PROTECT_KEY) as Partial<ProtectPrefs> | null) ?? {}) });
+export const protectPrefs = protecting;
+export function setProtectPrefs(p: Partial<ProtectPrefs>): void {
+  const next = { ...protecting(), ...p };
+  setProtecting(next);
+  writePref(PROTECT_KEY, JSON.stringify(next));
+}
+
 /**
- * A position's liquidation price: the exchange's or, where it gives none, worked out from the
- * leverage — the margin gone but the maintenance part, half the initial margin at the coin's
- * most leverage. Null where neither can say.
+ * A position's liquidation price: the exchange's or, where it gives none, worked out. Isolated, from the
+ * leverage: the margin gone but the maintenance part, half the initial margin at the coin's most leverage.
+ * Cross, from the whole account: where this coin's move takes the account's value down to the maintenance
+ * its cross positions need, the others held where they are; none where that is at or past zero (a long
+ * the account covers all the way down). Null where neither can say.
  */
 export function liqOf(a: AccountRef, p: Position): number | null {
   if (p.liquidation) return p.liquidation;
-  const most = markets()[placeOf(a)]?.get(p.coin)?.maxLeverage ?? 0;
-  if (!(p.leverage > 0 && most > 0)) return null;
-  return p.entry * (p.size > 0 ? 1 - 1 / p.leverage + 0.5 / most : 1 + 1 / p.leverage - 0.5 / most);
+  const most = (coin: string) => markets()[placeOf(a)]?.get(coin)?.maxLeverage ?? 0;
+  if (p.cross) {
+    const st = trade.states()[a.id];
+    if (!st || !(st.value > 0) || !p.size) return null;
+    const keep = st.positions.filter((x) => x.cross && x.size !== 0).reduce((n, x) => n + (most(x.coin) > 0 ? Math.abs(x.value) * 0.5 / most(x.coin) : 0), 0);
+    const now = p.entry + p.pnl / p.size;
+    const at = now - (st.value - keep) / p.size;
+    return at > 0 && Number.isFinite(at) ? at : null;
+  }
+  if (!(p.leverage > 0 && most(p.coin) > 0)) return null;
+  return p.entry * (p.size > 0 ? 1 - 1 / p.leverage + 0.5 / most(p.coin) : 1 + 1 / p.leverage - 0.5 / most(p.coin));
 }

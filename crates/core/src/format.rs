@@ -151,6 +151,23 @@ pub fn format_price(v: f64, digits: Option<usize>) -> String {
     grouped
 }
 
+/// A price counted in billions, as the market-cap indices are: `1.75T`,
+/// `761.80B`. `step`, the gap between two axis labels or 0, gives trillions
+/// the decimals that keep the labels apart.
+pub fn format_billions(v: f64, step: f64) -> String {
+    if !v.is_finite() {
+        return "—".to_string();
+    }
+    let (mut out, unit) = if v.abs() >= 1000.0 {
+        let close = step > 0.0 && step < 10.0;
+        (fixed(v / 1000.0, if close && step < 1.0 { 4 } else if close { 3 } else { 2 }), 'T')
+    } else {
+        (fixed(v, 2), 'B')
+    };
+    out.push(unit);
+    out
+}
+
 /// A band a short figure is written in: the least size it holds and the unit it
 /// counts in, as powers of ten, its decimals, and the unit's letter or 0. Four
 /// bytes, as the engine's wasm is weighed.
@@ -310,6 +327,15 @@ mod tests {
         assert_eq!(format_price(0.2612345678901234, None), "0.26123457");
         assert_eq!(format_price(f64::NAN, None), "—");
         assert_eq!(format_price(-1234567.5, Some(1)), "-1,234,567.5");
+    }
+
+    #[test]
+    fn billions_read_as_trillions_and_billions() {
+        assert_eq!(format_billions(1746.9, 0.0), "1.75T");
+        assert_eq!(format_billions(761.8, 0.0), "761.80B");
+        assert_eq!(format_billions(-37.2, 0.0), "-37.20B");
+        assert_eq!(format_billions(1745.0, 5.0), "1.745T", "labels five billion apart stay apart");
+        assert_eq!(format_billions(f64::NAN, 0.0), "—");
     }
 
     #[test]

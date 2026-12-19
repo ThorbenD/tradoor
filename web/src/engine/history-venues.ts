@@ -6,14 +6,13 @@
 import type { MarketRef } from '../lib/markets';
 import type { Rows } from '../venues/kit';
 import * as okx from '../venues/okx/candles';
-import * as bitget from '../venues/bitget/candles';
 import * as hyperliquid from '../venues/hyperliquid/candles';
 import * as kraken from '../venues/kraken/candles';
 import * as lighter from '../venues/lighter/candles';
 import { intervalMs, type Range, type Row } from './exchange-rest';
 
-/** Each exchange's candle pages, from its module (venues/). */
-const ROWS: Record<string, Rows> = { okx: okx.rows, bitget: bitget.rows, hyperliquid: hyperliquid.rows, kraken: kraken.rows, lighter: lighter.rows };
+/** Each exchange's candle pages, from its module (venues/). Bitget's, which gather pages of two kinds, are in the newer exchanges' file. */
+const ROWS: Record<string, Rows> = { okx: okx.rows, hyperliquid: hyperliquid.rows, kraken: kraken.rows, lighter: lighter.rows };
 
 /** `[time, open, high, low, close, volume]` rows in the range, oldest first. */
 export async function venueRows(ref: MarketRef, native: string, interval: string, range: Range, limit: number, getJson: (url: string) => Promise<unknown>): Promise<Row[]> {

@@ -1,0 +1,1075 @@
+/**
+ * Bitget in the trade worker: USDT perpetuals on its unified trading account
+ * (UTA, API v3), on the real exchange or its demo. One hub a network: the
+ * markets (read over public REST, which browsers may call), one public socket
+ * for best bids and asks and the books a DOM draws. Each account has a
+ * private socket of its own, logged in with an HMAC of its API secret:
+ * orders, cancels and changes go over it, and its balance, positions,
+ * orders, fills and TP / SL come back on it.
+ *
+ * WebSocket first: an order goes over the account's socket when it is logged
+ * in, or is within 100 ms; otherwise over REST. Bitget refuses signed REST
+ * calls from a browser (no CORS on its private routes), so REST goes through
+ * tradoor's server (`/api/trade/bitget`), signed here: the server carries the
+ * request and never sees the secret. REST also does what the socket cannot —
+ * leverage, a position's TP / SL, the orders open before this page, history —
+ * and stands in for the socket's streams while it will not log in.
+ *
+ * Every order carries tradoor's broker code: `apiCode` on the socket (see
+ * `../broker.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
+ */
+import { BROKER } from '../broker';
+import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { carry, hmac256b64, queryOf } from './rest';
+import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+
+export const BITGET: Record<Network, { ws: string; app: string }> = {
+  mainnet: { ws: 'wss://ws.bitget.com/v3/ws', app: 'https://www.bitget.com' },
+  testnet: { ws: 'wss://wspap.bitget.com/v3/ws', app: 'https://www.bitget.com' },
+};
+const REST = 'https://api.bitget.com';
+const CATEGORY = 'USDT-FUTURES';
+const WS_CATEGORY = 'usdt-futures';
+
+/** Bitget does not document how its REST API takes a stop (a trigger order), so tradoor sends none. */
+const NO_STOPS = 'Stop orders on Bitget are not in tradoor yet: place the entry with its TP / SL, or set the stop from the position';
+/** How long an order waits for the account's socket before it goes over REST. */
+const SOCKET_WAIT_MS = 100;
+
+interface Market extends MarketInfo {
+  symbol: string;
+  tick: number;
+  step: number;
+  minQty: number;
+}
+
+/** An account's key as kept: the API key, its secret and passphrase, one JSON. */
+interface Creds {
+  k: string;
+  s: string;
+  p: string;
+}
+
+const enc = new TextEncoder();
+
+/** Bitget's signature: HMAC-SHA256 in base64. */
+export const sign = hmac256b64;
+
+/** The docs give the login's time in ms and show it in seconds: the one that worked, kept. */
+let loginUnit: 'ms' | 's' = 'ms';
+
+/** A private socket, logged in: resolves once Bitget says so, rejects with its words. */
+function login(url: string, c: Creds): Promise<WebSocket> {
+  const attempt = (unit: 'ms' | 's') =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(url);
+      const timer = setTimeout(() => (ws.close(), reject(new Error('Bitget did not answer the login'))), 10_000);
+      ws.onopen = async () => {
+        const ts = String(unit === 'ms' ? Date.now() : Math.floor(Date.now() / 1000));
+        ws.send(JSON.stringify({ op: 'login', args: [{ apiKey: c.k, passphrase: c.p, timestamp: ts, sign: await sign(c.s, `${ts}GET/user/verify`) }] }));
+      };
+      ws.onmessage = (e) => {
+        const m = parse(e.data);
+        if (m?.event === 'login' && String(m.code) === '0') {
+          clearTimeout(timer);
+          loginUnit = unit;
+          ws.onmessage = null;
+          resolve(ws);
+        } else if (m?.event === 'error') {
+          clearTimeout(timer);
+          ws.close();
+          reject(Object.assign(new Error(loginWords(m)), { code: String(m.code) }));
+        }
+      };
+      ws.onerror = () => (clearTimeout(timer), reject(new Error('Bitget could not be reached')));
+    });
+  return attempt(loginUnit).catch((e: Error & { code?: string }) => {
+    // A key Bitget does not know is not a matter of the clock: only another refusal tries the other unit.
+    if (e.code === undefined || e.code === '30011') throw e;
+    return attempt(loginUnit === 'ms' ? 's' : 'ms');
+  });
+}
+
+const parse = (d: unknown): any => {
+  if (typeof d !== 'string' || d === 'pong') return null;
+  try {
+    return JSON.parse(d);
+  } catch {
+    return null;
+  }
+};
+
+const loginWords = (m: any) => (String(m.code) === '30011' ? 'Bitget does not know this API key (a demo key works on Demo only, a real one on the real exchange)' : String(m.code) === '30012' || /passphrase/i.test(m.msg) ? 'Wrong passphrase for this API key' : String(m.code) === '30013' || /sign/i.test(m.msg) ? 'Wrong secret for this API key' : `Bitget refused the login: ${m.msg ?? m.code}`);
+
+/** Bitget's refusals in words, where its own are terse. */
+const WORDS: Record<string, string> = {
+  '12001': 'Not enough balance for it',
+  '40762': 'Larger than the balance allows',
+  '45110': "Under Bitget's smallest order for this market",
+  '43027': "Under Bitget's smallest order for this market",
+  '40774': 'The account is in hedge mode and the order is not, or the other way round: switch it on Bitget',
+  '40014': "The API key lacks a permission this needs: on Bitget's API page give it UTA management read-write",
+  '25232': 'Reduce only, and there is no position for it to reduce',
+  '25212': 'That order id is in use',
+  '22046': "Past Bitget's lowest price for now",
+  '22047': "Past Bitget's highest price for now",
+  '40815': 'A buy above the best bid is refused here',
+  '40816': 'A sell under the best ask is refused here',
+  '45118': 'Too many open orders on this market',
+  '25204': 'Bitget has no such order',
+  '30004': 'Not logged in yet: try again',
+  '40037': 'Bitget does not know this API key',
+  '40006': 'Bitget does not know this API key',
+};
+const refusal = (code: unknown, msg: unknown) => WORDS[String(code)] ?? (msg ? `${msg} (${code})` : `Refused (${code})`);
+
+/**
+ * A signed request to Bitget's private REST API, carried by tradoor's server.
+ * Signed as Bitget asks: time, method, path, the query (sorted, unencoded) and
+ * the body, an HMAC-SHA256 of them with the secret, in base64.
+ */
+async function relay(env: Env, network: Network, c: Creds, method: 'GET' | 'POST', path: string, params: Record<string, string | number | undefined>): Promise<{ error: string | null; data: any }> {
+  const ts = String(Date.now());
+  const { query, body, text } = prehash(ts, method, path, params);
+  const signature = await sign(c.s, text);
+  const r = await carry(env, 'bitget', network === 'testnet', { method, path, query, body, headers: { 'ACCESS-KEY': c.k, 'ACCESS-SIGN': signature, 'ACCESS-TIMESTAMP': ts, 'ACCESS-PASSPHRASE': c.p } });
+  if (r.refused) return { error: r.refused, data: null };
+  if (String(r.json.code) !== '00000') return { error: refusal(r.json.code, r.json.msg), data: r.json.data ?? null };
+  return { error: null, data: r.json.data };
+}
+
+/** What a REST request signs: the query (sorted, unencoded) for a GET, the JSON body for a POST; empty values left out. */
+export function prehash(ts: string, method: 'GET' | 'POST', path: string, params: Record<string, string | number | undefined>): { query: string; body: string; text: string } {
+  const kept = Object.fromEntries(Object.entries(params).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])));
+  const query = method === 'GET' ? queryOf(params) : '';
+  const body = method === 'POST' ? JSON.stringify(kept) : '';
+  return { query, body, text: `${ts}${method}${path}${query ? `?${query}` : ''}${body}` };
+}
+
+/** A socket's order, as REST takes it: the same fields, but reduce-only in lower case and TP / SL in camel case. */
+export const restOrder = ({ reduceOnly, takeprofit, stoploss, ...o }: Record<string, string>): Record<string, string> => ({ category: CATEGORY, ...o, ...(reduceOnly ? { reduceOnly: 'yes' } : {}), ...(takeprofit ? { takeProfit: takeprofit } : {}), ...(stoploss ? { stopLoss: stoploss } : {}) });
+const REST_OF: Record<string, string> = { 'place-order': '/api/v3/trade/place-order', 'batch-place': '/api/v3/trade/place-order', 'cancel-order': '/api/v3/trade/cancel-order', 'batch-cancel': '/api/v3/trade/cancel-order', 'modify-order': '/api/v3/trade/modify-order' };
+
+/** A position as REST lists it, in the socket's names. */
+const restPosition = (p: any) => ({ ...p, size: p.size ?? p.total, liqPrice: p.liqPrice ?? p.liquidationPrice, marginSize: p.marginSize ?? p.positionBalance, totalFundingFee: p.totalFundingFee ?? p.totalFunding });
+
+export class BitgetHub implements Hub {
+  markets = new Map<string, MarketInfo>();
+  byCoin = new Map<string, Market>();
+  bySymbol = new Map<string, Market>();
+  books: Record<string, { bid: number; ask: number }> = {};
+  link: Link = 'closed';
+  private ws: WebSocket | null = null;
+  private retry = 0;
+  private ping = 0;
+  private pingAt = 0;
+  private conns = new Map<string, BitgetConn>();
+  private followed = new Set<string>();
+  private ladders = new Set<string>();
+  private sides = new Map<string, { bids: Map<number, number>; asks: Map<number, number> }>();
+  private depthOut = new Map<string, () => void>();
+  private closed = false;
+  private sayBooks = throttle(80, () => this.env.say({ t: 'books', venue: 'bitget', network: this.network, books: this.books }));
+
+  constructor(
+    readonly network: Network,
+    readonly env: Env,
+  ) {}
+
+  get api() {
+    return BITGET[this.network];
+  }
+
+  /** Public REST: plain GETs, which Bitget lets a browser make. */
+  async get(path: string): Promise<any> {
+    const res = await fetch(`${REST}${path}`);
+    const body = await res.json().catch(() => ({ code: res.status, msg: `Bitget answered ${res.status}` }));
+    if (body.code !== '00000') throw new Error(body.msg ?? `Bitget answered ${body.code}`);
+    return body.data;
+  }
+
+  async start() {
+    // The demo trades the real exchange's symbols, so one list does for both.
+    const list = (await this.get(`/api/v3/market/instruments?category=${CATEGORY}`)) as any[];
+    for (const i of list) {
+      if (i.status !== 'online' || i.quoteCoin !== 'USDT' || i.type !== 'perpetual') continue;
+      const coin = String(i.symbol).replace(/USDT$/, '');
+      const pxDecimals = num(i.pricePrecision);
+      const m: Market = {
+        coin,
+        symbol: i.symbol,
+        szDecimals: num(i.quantityPrecision),
+        pxDecimals,
+        maxLeverage: num(i.maxLeverage) || 1,
+        minUsd: num(i.minOrderAmount) || 5,
+        tick: num(i.priceMultiplier) || 10 ** -pxDecimals,
+        step: num(i.quantityMultiplier) || 10 ** -num(i.quantityPrecision),
+        minQty: num(i.minOrderQty),
+      };
+      this.byCoin.set(coin, m);
+      this.bySymbol.set(m.symbol, m);
+      this.markets.set(coin, m);
+    }
+    this.env.say({ t: 'markets', venue: 'bitget', network: this.network, markets: [...this.byCoin.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
+    this.connect();
+  }
+
+  add(conn: Conn) {
+    const c = conn as unknown as BitgetConn;
+    this.conns.set(c.ref.id, c);
+    c.subscribe();
+  }
+
+  remove(id: string) {
+    this.conns.get(id)?.unsubscribe();
+    this.conns.delete(id);
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.ping);
+    this.ws?.close();
+    this.ws = null;
+    for (const c of this.conns.values()) c.unsubscribe();
+  }
+
+  private open = () => this.ws?.readyState === WebSocket.OPEN;
+
+  private setLink(l: Link) {
+    if (this.link === l) return;
+    this.link = l;
+    this.env.say({ t: 'link', venue: 'bitget', network: this.network, link: l });
+  }
+
+  private send(msg: object) {
+    if (this.open()) this.ws!.send(JSON.stringify(msg));
+  }
+
+  private topics = (coins: Iterable<string>, topic: string) => [...coins].flatMap((c) => (this.byCoin.has(c) ? [{ instType: WS_CATEGORY, topic, symbol: this.byCoin.get(c)!.symbol }] : []));
+
+  /** Subscribes or not, fifty to a message: Bitget counts messages, fifty in five seconds. */
+  private ask(op: 'subscribe' | 'unsubscribe', args: object[]) {
+    for (let i = 0; i < args.length; i += 50) this.send({ op, args: args.slice(i, i + 50) });
+  }
+
+  private connect() {
+    if (this.closed) return;
+    this.setLink('connecting');
+    const sock = new WebSocket(`${this.api.ws}/public`);
+    this.ws = sock;
+    sock.onopen = () => {
+      if (this.ws !== sock) return;
+      this.retry = 0;
+      this.setLink('open');
+      this.ask('subscribe', [...this.topics(this.followed, 'ticker'), ...this.topics(this.ladders, 'books50')]);
+      clearInterval(this.ping);
+      // A ping every five seconds keeps the socket (Bitget drops it after two minutes without) and times the line.
+      const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('ping'));
+      ping();
+      this.ping = setInterval(ping, 5_000) as unknown as number;
+    };
+    sock.onmessage = (e) => {
+      if (this.ws !== sock) return;
+      if (e.data === 'pong') {
+        if (this.pingAt) this.env.say({ t: 'rtt', venue: 'bitget', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+        this.pingAt = 0;
+        return;
+      }
+      this.onMessage(parse(e.data));
+    };
+    sock.onclose = () => {
+      if (this.ws !== sock) return;
+      this.ws = null;
+      this.setLink('closed');
+      setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
+    };
+  }
+
+  private onMessage(m: any) {
+    if (!m?.arg || !Array.isArray(m.data)) return;
+    const market = this.bySymbol.get(m.arg.symbol);
+    if (!market) return;
+    if (m.arg.topic === 'ticker') {
+      const t = m.data[0];
+      if (!t) return;
+      this.books[market.coin] = { bid: num(t.bid1Price), ask: num(t.ask1Price) };
+      for (const c of this.conns.values()) c.priced();
+      this.sayBooks();
+    } else if (m.arg.topic === 'books50') this.readBook(market.coin, m.data[0], m.action === 'snapshot');
+  }
+
+  /** The book as a snapshot, then changes: a size of 0 takes a level away. */
+  private readBook(coin: string, ob: any, snapshot: boolean) {
+    if (!ob) return;
+    let s = this.sides.get(coin);
+    if (!s || snapshot) this.sides.set(coin, (s = { bids: new Map(), asks: new Map() }));
+    for (const [key, side] of [['b', s.bids], ['a', s.asks]] as const)
+      for (const [p, q] of (ob[key] ?? []) as [string, string][]) {
+        if (num(q) > 0) side.set(num(p), num(q));
+        else side.delete(num(p));
+      }
+    let say = this.depthOut.get(coin);
+    if (!say) {
+      say = throttle(100, () => {
+        const cur = this.sides.get(coin);
+        if (!cur) return;
+        const bids = [...cur.bids].sort((x, y) => y[0] - x[0]).slice(0, 30);
+        const asks = [...cur.asks].sort((x, y) => x[0] - y[0]).slice(0, 30);
+        this.env.say({ t: 'depth', venue: 'bitget', network: this.network, coin, bids, asks });
+      });
+      this.depthOut.set(coin, say);
+    }
+    say();
+  }
+
+  private follows = new Follows((c, t, l) => this.apply(c, t, l));
+  follow(coins: string[], tickets: { account: string; coin: string }[], ladders: string[] = []) {
+    this.follows.panels(coins, tickets, ladders);
+  }
+  want(owner: string, coins: string[]) {
+    this.follows.want(owner, coins);
+  }
+
+  private apply(coins: string[], tickets: { account: string; coin: string }[], ladders: string[]) {
+    const nextLadders = new Set(ladders.filter((c) => this.byCoin.has(c)));
+    this.ask('unsubscribe', this.topics([...this.ladders].filter((c) => !nextLadders.has(c)), 'books50'));
+    for (const c of this.ladders) if (!nextLadders.has(c)) this.sides.delete(c);
+    this.ask('subscribe', this.topics([...nextLadders].filter((c) => !this.ladders.has(c)), 'books50'));
+    this.ladders = nextLadders;
+    const next = new Set([...coins, ...tickets.map((t) => t.coin)].filter((c) => this.byCoin.has(c)));
+    this.ask('unsubscribe', this.topics([...this.followed].filter((c) => !next.has(c)), 'ticker'));
+    this.ask('subscribe', this.topics([...next].filter((c) => !this.followed.has(c)), 'ticker'));
+    this.followed = next;
+  }
+
+  async candles(coin: string, tf: string, count: number): Promise<Candle[]> {
+    const m = this.byCoin.get(coin);
+    if (!m || !TF_MS[tf]) return [];
+    const interval = tf.replace(/h$/, 'H').replace(/d$/, 'D');
+    const rows = (await this.get(`/api/v3/market/candles?category=${CATEGORY}&symbol=${m.symbol}&interval=${interval}&limit=${Math.min(count, 1000)}`)) as string[][];
+    return rows.map((r) => ({ t: num(r[0]), o: num(r[1]), h: num(r[2]), l: num(r[3]), c: num(r[4]), usd: num(r[6]) })).sort((a, b) => a.t - b.t);
+  }
+
+  /** The best bid and ask now: the stream's, or asked for when the coin is not followed. */
+  async best(coin: string): Promise<{ bid: number; ask: number }> {
+    const b = this.books[coin];
+    if (b && b.bid > 0 && b.ask > 0) return b;
+    const m = this.byCoin.get(coin);
+    if (!m) throw new Error(`${coin} is not traded on Bitget`);
+    const t = ((await this.get(`/api/v3/market/tickers?category=${CATEGORY}&symbol=${m.symbol}`)) as any[])[0];
+    const fresh = { bid: num(t?.bid1Price), ask: num(t?.ask1Price) };
+    if (!(fresh.bid > 0 && fresh.ask > 0)) throw new Error(`No price for ${coin}`);
+    return fresh;
+  }
+}
+
+/** A client order id of tradoor's own: Bitget takes up to 32 of [0-9A-Za-z_:#-+]. */
+const clientOid = () => `td${Date.now().toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
+
+const TIF_IN: Record<string, string> = { Gtc: 'gtc', Alo: 'post_only', Ioc: 'ioc' };
+const TIF_OUT: Record<string, string> = { gtc: 'Gtc', post_only: 'Alo', ioc: 'Ioc', fok: 'Ioc' };
+const yes = (v: unknown) => String(v).toLowerCase() === 'yes';
+
+export class BitgetConn implements Conn {
+  state = emptyState();
+  private ws: WebSocket | null = null;
+  private stopped = true;
+  private retry = 0;
+  private timer = 0;
+  private ping = 0;
+  /** Requests on the socket waiting for their answer, by id. */
+  private waiting = new Map<string, (m: any) => void>();
+  private seq = 0;
+  /** Waiting for the socket to be logged in. */
+  private ready: Promise<void> = new Promise(() => {});
+  private readyNow: () => void = () => {};
+  /** Bitget's order ids are 19 digits, past what a number holds: each gets a small one of tradoor's. */
+  private ids = new Map<string, number>();
+  private orderIds = new Map<number, string>();
+  private positions = new Map<string, Position & { posSide: string }>();
+  /** Standing in for the socket's streams while it will not log in. */
+  private poller = 0;
+  private open = new Map<string, OpenOrder>();
+  private exitsOpen = new Map<string, OpenOrder>();
+  /** Orders seen leaving the open list this session, newest first (at most 100). */
+  private closed: PastOrder[] = [];
+  private hedge = false;
+  private available = 0;
+  private changed = throttle(50, () => {
+    this.state.at = Date.now();
+    this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
+  });
+
+  constructor(
+    public ref: AccountRef,
+    private hub: BitgetHub,
+  ) {
+    this.renew();
+  }
+
+  private renew() {
+    this.ready = new Promise((r) => (this.readyNow = r));
+  }
+
+  private idOf(orderId: string): number {
+    let n = this.ids.get(orderId);
+    if (n === undefined) {
+      n = this.ids.size + 1;
+      this.ids.set(orderId, n);
+      this.orderIds.set(n, orderId);
+    }
+    return n;
+  }
+
+  /** The key for one use: read, parsed, and its bytes wiped. */
+  private async creds(): Promise<Creds> {
+    let raw: Uint8Array | null;
+    try {
+      raw = await this.hub.env.secret(this.ref.id);
+    } catch {
+      throw new Error('The keys are locked: unlock them to trade');
+    }
+    if (!raw) throw new Error('This account has no API key');
+    try {
+      return JSON.parse(new TextDecoder().decode(raw)) as Creds;
+    } finally {
+      raw.fill(0);
+    }
+  }
+
+  subscribe() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    void this.connect();
+  }
+
+  unsubscribe() {
+    this.stopped = true;
+    clearInterval(this.poller);
+    this.poller = 0;
+    clearTimeout(this.timer);
+    clearInterval(this.ping);
+    this.ws?.close();
+    this.ws = null;
+  }
+
+  private async connect() {
+    if (this.stopped) return;
+    let sock: WebSocket;
+    try {
+      sock = await login(`${this.hub.api.ws}/private`, await this.creds());
+    } catch (e) {
+      // Locked keys or a refusal: tried again, slower each time, until the keys open or the key is fixed.
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!/locked/.test(msg) && this.retry === 0) this.hub.env.say({ t: 'error', message: `${this.ref.label}: ${msg}` });
+      if (!/locked/.test(msg)) this.pollSoon();
+      this.timer = setTimeout(() => void this.connect(), [5000, 15_000, 30_000, 60_000][Math.min(this.retry++, 3)]) as unknown as number;
+      return;
+    }
+    if (this.stopped) return sock.close();
+    this.ws = sock;
+    this.retry = 0;
+    clearInterval(this.poller);
+    this.poller = 0;
+    // What the socket does not push on subscribing: the orders and TP / SL already open, the latest fills.
+    void this.snapshot(false);
+    sock.send(JSON.stringify({ op: 'subscribe', args: ['account', 'position', 'order', 'fill'].map((topic) => ({ instType: 'UTA', topic })).concat([{ instType: 'UTA', topic: 'strategy-order', symbol: 'default' } as never]) }));
+    clearInterval(this.ping);
+    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send('ping'), 25_000) as unknown as number;
+    sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
+    sock.onclose = () => {
+      if (this.ws !== sock) return;
+      this.ws = null;
+      clearInterval(this.ping);
+      this.renew();
+      for (const w of this.waiting.values()) w({ event: 'error', code: 'closed', msg: 'The line to Bitget closed: check the order before sending it again' });
+      this.waiting.clear();
+      this.timer = setTimeout(() => void this.connect(), 1000) as unknown as number;
+    };
+    this.readyNow();
+  }
+
+  /** The account read over REST: its orders, TP / SL and fills; with `all`, its positions and balance too (the socket being down). */
+  private async snapshot(all: boolean) {
+    if (this.ref.mode !== 'trade') return;
+    const get = (path: string, q: Record<string, string>) => this.rest('GET', path, q).catch(() => ({ error: 'locked', data: null }));
+    const [orders, exits, fills, positions, assets, settings] = await Promise.all([
+      get('/api/v3/trade/unfilled-orders', { category: CATEGORY, limit: '100' }),
+      get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY }),
+      get('/api/v3/trade/fills', { category: CATEGORY, limit: '100' }),
+      all ? get('/api/v3/position/current-position', { category: CATEGORY }) : Promise.resolve(null),
+      all ? get('/api/v3/account/assets', {}) : Promise.resolve(null),
+      all ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
+    ]);
+    // The account's position mode, so an order is right with no position open to tell it.
+    const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
+    if (typeof mode === 'string') this.state.twoSided = this.hedge = /hedge/i.test(mode);
+    if (!orders.error) this.readOrders(orders.data?.list ?? [], true);
+    if (!exits.error) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
+    if (!fills.error) this.readFills(fills.data?.list ?? []);
+    if (positions && !positions.error) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), true);
+    if (assets && !assets.error && assets.data) this.readAccount({ ...assets.data, totalEquity: assets.data.accountEquity, coin: assets.data.assets }, true);
+  }
+
+  /** The socket will not log in: the account read over REST every 3 s until it does. */
+  private pollSoon() {
+    if (this.poller || this.stopped) return;
+    void this.snapshot(true);
+    this.poller = setInterval(() => (this.ws ? (clearInterval(this.poller), (this.poller = 0)) : void this.snapshot(true)), 3000) as unknown as number;
+  }
+
+  private async rest(method: 'GET' | 'POST', path: string, params: Record<string, string | number | undefined>) {
+    return relay(this.hub.env, this.hub.network, await this.creds(), method, path, params);
+  }
+
+  /** A REST request noted in the activity: sent, then how it went. */
+  private async rested(what: string, path: string, params: Record<string, string | number | undefined>): Promise<{ error: string | null; data: any }> {
+    if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no API key', data: null };
+    const note = this.hub.env.activity(this.ref.id, what);
+    note('sent', '');
+    let r: { error: string | null; data: any };
+    try {
+      r = await this.rest('POST', path, params);
+    } catch (e) {
+      r = { error: e instanceof Error ? e.message : String(e), data: null };
+    }
+    note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
+    return r;
+  }
+
+  private onMessage(m: any) {
+    if (!m) return;
+    if (m.id !== undefined && this.waiting.has(String(m.id))) {
+      const w = this.waiting.get(String(m.id))!;
+      this.waiting.delete(String(m.id));
+      return w(m);
+    }
+    const topic = m.arg?.topic;
+    if (!topic || !Array.isArray(m.data)) return;
+    if (topic === 'account') this.readAccount(m.data[0], m.action === 'snapshot');
+    else if (topic === 'position') this.readPositions(m.data, m.action === 'snapshot');
+    else if (topic === 'order') this.readOrders(m.data);
+    else if (topic === 'fill') this.readFills(m.data);
+    else if (topic === 'strategy-order') this.readExits(m.data);
+  }
+
+  private readAccount(a: any, snapshot: boolean) {
+    if (!a) return;
+    const has = (k: string) => snapshot || a[k] !== undefined;
+    if (has('totalEquity')) this.state.value = num(a.totalEquity);
+    if (has('imr')) this.state.marginUsed = num(a.imr);
+    const usdt = (a.coin as any[] | undefined)?.find((c) => c.coin === 'USDT');
+    if (usdt || snapshot) this.available = num(usdt?.available);
+    this.state.withdrawable = this.available;
+    this.sizes();
+    this.changed();
+  }
+
+  private readPositions(list: any[], snapshot: boolean) {
+    if (snapshot) this.positions.clear();
+    for (const p of list) {
+      const key = `${p.symbol}:${p.posSide}`;
+      if (p.holdMode) this.state.twoSided = this.hedge = p.holdMode === 'hedge_mode';
+      const m = this.hub.bySymbol.get(p.symbol);
+      if (!m || p.positionStatus === 'ended' || !(num(p.size) > 0)) {
+        this.positions.delete(key);
+        continue;
+      }
+      const size = num(p.size) * (p.posSide === 'short' ? -1 : 1);
+      const margin = num(p.marginSize);
+      const mark = num(p.markPrice) || num(p.avgPrice);
+      this.positions.set(key, {
+        coin: m.coin,
+        size,
+        entry: num(p.avgPrice),
+        value: Math.abs(size) * mark,
+        pnl: num(p.unrealisedPnl),
+        roe: margin > 0 ? num(p.unrealisedPnl) / margin : 0,
+        liquidation: num(p.liqPrice) > 0 ? num(p.liqPrice) : null,
+        leverage: num(p.leverage),
+        cross: p.marginMode !== 'isolated',
+        margin,
+        funding: num(p.totalFundingFee),
+        posSide: p.posSide,
+      });
+      const prev = this.state.assetData[m.coin];
+      this.state.assetData[m.coin] = { leverage: num(p.leverage) || (prev?.leverage ?? 0), cross: p.marginMode !== 'isolated', maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
+    }
+    this.state.positions = [...this.positions.values()].map(({ posSide: _, ...p }) => p);
+    this.state.notional = this.state.positions.reduce((s, p) => s + p.value, 0);
+    this.sizes();
+    this.changed();
+  }
+
+  private readOrder(o: any): PastOrder | null {
+    const m = this.hub.bySymbol.get(o.symbol);
+    if (!m) return null;
+    const qty = num(o.qty);
+    return {
+      coin: m.coin,
+      oid: this.idOf(String(o.orderId)),
+      cloid: o.clientOid ? String(o.clientOid) : null,
+      buy: o.side === 'buy',
+      price: num(o.price) || num(o.avgPrice),
+      size: Math.max(0, qty - num(o.cumExecQty)),
+      origSize: qty,
+      kind: o.orderType === 'market' ? 'Market' : 'Limit',
+      trigger: null,
+      triggerCondition: '',
+      reduceOnly: yes(o.reduceOnly) || o.tradeSide === 'close',
+      positionTpsl: false,
+      tif: TIF_OUT[o.timeInForce] ?? null,
+      time: num(o.createdTime),
+      status: o.orderStatus ?? '',
+      statusTime: num(o.updatedTime) || num(o.createdTime),
+    };
+  }
+
+  private readOrders(list: any[], snapshot = false) {
+    if (snapshot) this.open.clear();
+    for (const o of list) {
+      const r = this.readOrder(o);
+      if (!r) continue;
+      const id = String(o.orderId);
+      if (o.orderStatus === 'new' || o.orderStatus === 'live' || o.orderStatus === 'partially_filled') {
+        const { status: _s, statusTime: _t, ...open } = r;
+        this.open.set(id, open);
+        continue;
+      }
+      this.open.delete(id);
+      this.closed = [r, ...this.closed.filter((c) => c.oid !== r.oid)].slice(0, 100);
+      // Bitget undoing an order it took is said aloud, but not an algo's (a chase re-places its own).
+      if (o.orderStatus === 'cancelled' && o.cancelReason && o.cancelReason !== 'normal_cancel' && !this.kids.has(r.cloid ?? ''))
+        this.hub.env.activity(this.ref.id, `${r.buy ? 'Buy' : 'Sell'} ${r.origSize} ${r.coin}${r.price ? ` @ ${r.price}` : ''}`)('refused', `Bitget cancelled it: ${String(o.cancelReason).replace(/_/g, ' ')}`, true);
+    }
+    this.listOrders();
+  }
+
+  /**
+   * TP / SL set on a position (here, on Bitget, or by an entry's preset). One
+   * Bitget order may hold both: each is a row of its own here, and cancelling
+   * either cancels that order.
+   */
+  private readExits(list: any[], snapshot = false) {
+    if (snapshot) this.exitsOpen.clear();
+    for (const o of list) {
+      const m = this.hub.bySymbol.get(o.symbol);
+      const id = String(o.orderId);
+      for (const leg of ['tp', 'sl']) this.exitsOpen.delete(`${id}:${leg}`);
+      if (!m || (o.status !== undefined && o.status !== 'pending' && o.status !== 'live')) continue;
+      const legs = o.triggerType === 'takeProfit' ? ['tp'] : o.triggerType === 'stopLoss' ? ['sl'] : [...(num(o.takeProfit) > 0 ? ['tp'] : []), ...(num(o.stopLoss) > 0 ? ['sl'] : []), ...(num(o.triggerPrice) > 0 && !(num(o.takeProfit) > 0) && !(num(o.stopLoss) > 0) ? ['sl'] : [])];
+      const pos = this.positions.get(`${o.symbol}:${o.posSide}`) ?? [...this.positions.values()].find((p) => p.coin === m.coin);
+      for (const leg of legs) {
+        const tp = leg === 'tp';
+        const trigger = num(tp ? o.takeProfit : o.stopLoss) || num(o.triggerPrice);
+        const key = `${id}:${leg}`;
+        const oid = this.idOf(key);
+        this.orderIds.set(oid, key);
+        const qty = num(o.qty) || Math.abs(pos?.size ?? 0);
+        this.exitsOpen.set(key, {
+          coin: m.coin,
+          oid,
+          cloid: o.clientOid ? String(o.clientOid) : null,
+          buy: o.side ? o.side === 'buy' : pos ? pos.size < 0 : o.posSide === 'short',
+          price: num(tp ? o.tpLimitPrice : o.slLimitPrice),
+          size: qty,
+          origSize: qty,
+          kind: tp ? 'Take Profit Market' : 'Stop Market',
+          trigger: trigger || null,
+          triggerCondition: trigger ? `at ${trigger}` : '',
+          reduceOnly: true,
+          // The whole position's, unless it is a part of it.
+          positionTpsl: o.tpslMode ? o.tpslMode !== 'partial' : !(num(o.qty) > 0 && pos && num(o.qty) < Math.abs(pos.size) * 0.999),
+          tif: null,
+          time: num(o.createdTime),
+        });
+      }
+    }
+    this.listOrders();
+  }
+
+  private listOrders() {
+    this.state.orders = [...this.open.values(), ...this.exitsOpen.values()];
+    this.changed();
+  }
+
+  private readFills(list: any[]) {
+    const known = new Set(this.state.fills.map((f) => f.tid));
+    const fresh: Fill[] = [];
+    for (const f of list) {
+      const m = this.hub.bySymbol.get(f.symbol);
+      const tid = this.idOf(`x${f.execId}`);
+      if (!m || known.has(tid)) continue;
+      const fee = ((f.feeDetail ?? []) as any[]).reduce((s, d) => s + Math.abs(num(d.fee)), 0);
+      fresh.push({
+        coin: m.coin,
+        price: num(f.execPrice),
+        size: num(f.execQty),
+        buy: f.side === 'buy',
+        time: num(f.execTime) || num(f.createdTime) || num(f.updatedTime),
+        dir: `${f.tradeSide === 'close' ? 'Close' : 'Open'} ${(f.holdSide ?? ((f.tradeSide === 'close') === (f.side === 'buy') ? 'short' : 'long')) === 'short' ? 'Short' : 'Long'}`,
+        pnl: num(f.execPnl),
+        fee,
+        oid: this.idOf(String(f.orderId)),
+        tid,
+        crossed: f.tradeScope === 'taker',
+        ...(f.clientOid ? { cloid: String(f.clientOid) } : {}),
+      });
+    }
+    if (!fresh.length) return;
+    this.state.fills = [...fresh, ...this.state.fills].sort((a, b) => b.time - a.time).slice(0, 2000);
+    this.changed();
+  }
+
+  /** A new price: the most a buy or sell can be moves with it. */
+  priced() {
+    if (this.sizes()) this.changed();
+  }
+
+  /** The most a buy or a sell can be, in coins, for each priced market: what is free times the leverage. */
+  private sizes(): boolean {
+    let any = false;
+    for (const [coin, b] of Object.entries(this.hub.books)) {
+      const mid = b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : b.bid || b.ask;
+      const m = this.hub.byCoin.get(coin);
+      if (!(mid > 0) || !m) continue;
+      const prev = this.state.assetData[coin];
+      const lev = prev?.leverage || Math.min(10, m.maxLeverage);
+      const max = (this.available * lev) / mid;
+      if (prev && Math.abs(prev.maxBuy - max) < max * 1e-4) continue;
+      this.state.assetData[coin] = { leverage: lev, cross: prev?.cross ?? true, maxBuy: max, maxSell: max };
+      any = true;
+    }
+    return any;
+  }
+
+  // ---- requests over the private socket ----
+
+  /** One request: its answer, or Bitget's refusal in words. A request is never sent twice. */
+  private async request(topic: string, args: object[], broker: boolean): Promise<{ error: string | null; data: any }> {
+    if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no API key', data: null };
+    if (this.stopped) this.subscribe();
+    // The socket if it is logged in, or is within 100 ms; else REST, through tradoor's server. Never both: a request sent on the socket is not sent again.
+    const up = await Promise.race([this.ready.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), SOCKET_WAIT_MS))]);
+    if (!up || !this.ws || this.ws.readyState !== WebSocket.OPEN) return this.overRest(topic, args as Record<string, string>[]);
+    const id = String(++this.seq);
+    const reply = new Promise<any>((resolve) => {
+      this.waiting.set(id, resolve);
+      setTimeout(() => this.waiting.delete(id) && resolve({ event: 'error', code: 'timeout', msg: 'Bitget did not answer in 10 s: check the order before sending it again' }), 10_000);
+    });
+    this.ws!.send(JSON.stringify({ op: 'trade', id, category: WS_CATEGORY, topic, args, ...(broker ? { apiCode: BROKER.bitget } : {}) }));
+    const m = await reply;
+    if (m.event === 'error' || String(m.code) !== '0') return { error: refusal(m.code, m.msg), data: m.args };
+    // A batch answers per order: the first refusal is the batch's.
+    const bad = (m.args as any[] | undefined)?.find((a) => a.code !== undefined && String(a.code) !== '0' && String(a.code) !== '00000');
+    return { error: bad ? refusal(bad.code, bad.msg) : null, data: m.args };
+  }
+
+  /** A socket's request over REST, one order at a time (Bitget's REST batches are not documented): the first refusal is the lot's. */
+  private async overRest(topic: string, args: Record<string, string>[]): Promise<{ error: string | null; data: any }> {
+    const path = REST_OF[topic];
+    if (!path) return { error: `No REST route for ${topic}`, data: null };
+    let first: string | null = null;
+    const data: unknown[] = [];
+    for (const a of args) {
+      let r: { error: string | null; data: any };
+      try {
+        r = await this.rest('POST', path, topic.includes('place') ? restOrder(a) : { category: CATEGORY, ...a });
+      } catch (e) {
+        r = { error: e instanceof Error ? e.message : String(e), data: null };
+      }
+      first ??= r.error;
+      data.push(r.data);
+    }
+    return { error: first, data };
+  }
+
+  /** A request noted in the activity: sent, then how it went. */
+  private async run(what: string, topic: string, args: object[], broker: boolean, quiet = false): Promise<string | null> {
+    const note = quiet ? () => {} : this.hub.env.activity(this.ref.id, what);
+    note('sent', '');
+    const r = await this.request(topic, args, broker);
+    note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
+    return r.error;
+  }
+
+  private qty = (m: Market, size: number) => fixed(Math.floor(size / m.step + 1e-9) * m.step, m.szDecimals);
+  private px = (m: Market, price: number) => fixed(Math.round(price / m.tick) * m.tick, m.pxDecimals);
+
+  /** The side of a position an order takes: in hedge mode said by `posSide`, else by reduce-only. */
+  private sideOf(buy: boolean, reduce: boolean): Record<string, string> {
+    if (this.hedge) return { side: buy ? 'buy' : 'sell', posSide: reduce ? (buy ? 'short' : 'long') : buy ? 'long' : 'short' };
+    return { side: buy ? 'buy' : 'sell', ...(reduce ? { reduceOnly: 'YES' } : {}) };
+  }
+
+  async place(req: OrderRequest): Promise<string | null> {
+    const m = this.hub.byCoin.get(req.coin);
+    if (!m) return `${req.coin} is not traded on Bitget`;
+    if (req.kind === 'stop' || req.kind === 'stopLimit') return NO_STOPS;
+    const g = req.guards;
+    const book = await this.hub.best(req.coin).catch(() => this.hub.books[req.coin]);
+    const size = num(this.qty(m, req.size));
+    if (!(size > 0) || (size < m.minQty && !req.reduceOnly)) return `Below ${m.coin}'s smallest size on Bitget, ${m.minQty}`;
+    const ref = req.kind === 'market' ? (req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0)) : (req.price ?? 0);
+    const no = guard(m, book, req.buy, size, ref, g, !!req.reduceOnly);
+    if (no) return no;
+    const order: Record<string, string> = { symbol: m.symbol, qty: this.qty(m, req.size), orderType: req.kind, clientOid: clientOid(), ...this.sideOf(req.buy, !!req.reduceOnly) };
+    if (req.kind === 'limit') Object.assign(order, { price: this.px(m, req.price ?? 0), timeInForce: TIF_IN[req.tif ?? 'Gtc'] ?? 'gtc' });
+    else order.slippageTolerance = String(Math.min(0.05, Math.max(0.01, Math.round(g.slippage * 100) / 100)));
+    if (req.tp) order.takeprofit = this.px(m, req.tp);
+    if (req.sl) order.stoploss = this.px(m, req.sl);
+    const what = `${req.buy ? 'Buy' : 'Sell'} ${size} ${req.coin} ${req.kind === 'market' ? 'at market' : `@ ${req.price}`}${req.tp ? `, TP ${req.tp}` : ''}${req.sl ? `, SL ${req.sl}` : ''}`;
+    const sent = await this.run(what, 'place-order', [order], true);
+    if (sent !== WORDS['40774']) return sent;
+    // Refused for the position mode, so nothing was placed: the account is in the other mode, and the order goes once more in it.
+    this.state.twoSided = this.hedge = !this.hedge;
+    delete order.posSide;
+    delete order.reduceOnly;
+    Object.assign(order, this.sideOf(req.buy, !!req.reduceOnly), { clientOid: clientOid() });
+    return this.run(what, 'place-order', [order], true);
+  }
+
+  async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
+    const ids = orders.flatMap((o) => (this.orderIds.has(o.oid) && !this.isExit(o.oid) ? [this.orderIds.get(o.oid)!] : []));
+    // A TP / SL is a strategy order of Bitget's: REST only. Both legs of one order go with it.
+    const exits = [...new Set(orders.flatMap((o) => (this.isExit(o.oid) ? [this.orderIds.get(o.oid)!.split(':')[0]!] : [])))];
+    let first: string | null = null;
+    for (const orderId of exits) first ??= (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId })).error;
+    if (ids.length) first ??= await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${ids.length} orders`);
+    if (exits.length) void this.snapshot(false);
+    return first;
+  }
+
+  private isExit = (oid: number) => this.exitsOpen.has(this.orderIds.get(oid) ?? '');
+
+  /** Cancels twenty to a batch, as many batches as it takes. */
+  private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false): Promise<string | null> {
+    if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet);
+    let first: string | null = null;
+    for (let i = 0; i < list.length; i += 20) first ??= await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet);
+    return first;
+  }
+
+  async move(o: OpenOrder, price: number): Promise<string | null> {
+    const m = this.hub.byCoin.get(o.coin);
+    const orderId = this.orderIds.get(o.oid);
+    if (!m || !orderId) return `No such ${o.coin} order`;
+    if (this.isExit(o.oid)) {
+      const [id, leg] = orderId.split(':');
+      const r = await this.rested(`Move ${o.coin} ${leg === 'tp' ? 'TP' : 'SL'} to ${price}`, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: id, qty: this.qty(m, o.size), [leg === 'tp' ? 'takeProfit' : 'stopLoss']: this.px(m, price) });
+      void this.snapshot(false);
+      return r.error;
+    }
+    return this.run(`Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`, 'modify-order', [{ orderId, symbol: m.symbol, price: this.px(m, price), autoCancel: 'no' }], false);
+  }
+
+  async leverage(coin: string, lev: number, cross: boolean): Promise<string | null> {
+    const m = this.hub.byCoin.get(coin);
+    if (!m) return `${coin} is not traded on Bitget`;
+    const l = Math.min(Math.max(1, Math.round(lev)), m.maxLeverage);
+    const pos = [...this.positions.values()].find((p) => p.coin === coin);
+    // Isolated margin is set per side: the position's, or a long's when there is none.
+    const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, '/api/v3/account/set-leverage', { category: CATEGORY, symbol: m.symbol, leverage: String(l), marginMode: cross ? 'crossed' : 'isolated', posSide: cross ? undefined : (pos?.posSide ?? 'long') });
+    if (!r.error) {
+      const prev = this.state.assetData[coin];
+      this.state.assetData[coin] = { leverage: l, cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
+      this.sizes();
+      this.changed();
+    }
+    return r.error;
+  }
+
+  /**
+   * The position's TP or SL (or both): for all of it, changing the one there or
+   * placing one; or, with a `share`, a part of it beside the others.
+   */
+  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
+    const m = this.hub.byCoin.get(coin);
+    const p = [...this.positions.values()].find((x) => x.coin === coin && x.size !== 0);
+    if (!m || !p) return `No ${coin} position`;
+    const base = { category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', tpTriggerBy: 'mark', slTriggerBy: 'mark', tpOrderType: 'market', slOrderType: 'market' };
+    const words = `${coin} ${tp !== null ? `TP ${tp}` : ''}${tp !== null && sl !== null ? ', ' : ''}${sl !== null ? `SL ${sl}` : ''}`;
+    let r: { error: string | null; data: any };
+    if (share < 1) {
+      const at = tp ?? sl;
+      if (at === null) return null;
+      const isTp = tp !== null;
+      const taken = this.state.orders.filter((o) => o.coin === coin && o.trigger !== null && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const size = partialSize(p.size, share, taken, (x) => num(this.qty(m, x)));
+      if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
+      r = await this.rested(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, '/api/v3/trade/place-strategy-order', { ...base, type: 'tpsl', tpslMode: 'partial', qty: this.qty(m, size), clientOid: clientOid(), ...(isTp ? { takeProfit: this.px(m, at) } : { stopLoss: this.px(m, at) }) });
+    } else {
+      // The whole position's: the order already there changed, so the other leg it holds stays.
+      const there = [...this.exitsOpen.entries()].find(([, o]) => o.coin === coin && o.positionTpsl);
+      const prices = { ...(tp !== null ? { takeProfit: this.px(m, tp) } : {}), ...(sl !== null ? { stopLoss: this.px(m, sl) } : {}) };
+      r = there
+        ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
+        : await this.rested(words, '/api/v3/trade/place-strategy-order', { ...base, type: 'tpsl', tpslMode: 'full', clientOid: clientOid(), ...prices });
+    }
+    void this.snapshot(false);
+    return r.error;
+  }
+
+  async flatten(coin: string | null, g: Guards): Promise<string | null> {
+    const errors: string[] = [];
+    for (const p of this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin))) {
+      const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
+      if (no) errors.push(`${p.coin}: ${no}`);
+    }
+    // The kill switch also takes every order off; one coin closed keeps its entries.
+    const orders = [...this.open.entries()].filter(([, o]) => (coin === null ? true : o.coin === coin && o.reduceOnly)).map(([orderId]) => ({ orderId }));
+    if (orders.length) {
+      const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`);
+      if (no) errors.push(no);
+    }
+    // TP / SL: Bitget's own, cancelled over REST.
+    const exits = [...new Set([...this.exitsOpen.entries()].filter(([, o]) => coin === null || o.coin === coin).map(([k]) => k.split(':')[0]!))];
+    for (const orderId of exits) {
+      const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId });
+      if (r.error) errors.push(r.error);
+    }
+    if (exits.length) void this.snapshot(false);
+    return errors.length ? errors.join('; ') : null;
+  }
+
+  async history(): Promise<PastOrder[]> {
+    const past = new Map<number, PastOrder>(this.closed.map((o) => [o.oid, o]));
+    const r = await this.rest('GET', '/api/v3/trade/history-orders', { category: CATEGORY, limit: '100' }).catch(() => null);
+    for (const o of (r?.data?.list ?? []) as any[]) {
+      const x = this.readOrder(o);
+      if (x) past.set(x.oid, x);
+    }
+    return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
+  }
+
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    if (this.ref.mode !== 'trade') return [];
+    // Bitget keeps 90 days and asks for 30 at most: the last 30. Each kind of funding record on its own (cross,
+    // isolated; in, out), a hundred a page.
+    const from = Math.max(since, Date.now() - 30 * 86_400_000);
+    const out: FundingPay[] = [];
+    await Promise.all(
+      FUNDING_TYPES.map(async (type) => {
+        let cursor = '';
+        for (let page = 0; page < 3; page++) {
+          const r = await this.rest('GET', '/api/v3/account/financial-records', { category: CATEGORY, type, startTime: String(from), limit: '100', ...(cursor ? { cursor } : {}) }).catch(() => null);
+          const list = (r?.data?.list ?? []) as any[];
+          for (const f of list) {
+            const fp = readFunding(f, (s) => this.hub.bySymbol.get(s)?.coin);
+            if (fp) out.push(fp);
+          }
+          cursor = r?.data?.cursor ?? '';
+          if (!cursor || list.length < 100) break;
+        }
+      }),
+    );
+    return out.sort((a, b) => b.time - a.time);
+  }
+
+  // ---- an algo's own orders, by client order id ----
+
+  /** The client ids of algos' orders. */
+  private kids = new Set<string>();
+
+  tick(coin: string): number {
+    return this.hub.byCoin.get(coin)?.tick ?? 0;
+  }
+
+  childId(): string {
+    return clientOid();
+  }
+
+  private childOrder(c: Child): Record<string, string> {
+    const m = this.hub.byCoin.get(c.coin)!;
+    return { symbol: m.symbol, qty: this.qty(m, c.size), orderType: 'limit', price: this.px(m, c.price), timeInForce: TIF_IN[c.tif] ?? 'gtc', clientOid: c.id, ...this.sideOf(c.buy, c.reduceOnly) };
+  }
+
+  async childPlace(children: Child[], what: string | null): Promise<string | null> {
+    if (children.some((c) => !this.hub.byCoin.has(c.coin))) return 'Not traded on Bitget';
+    for (const c of children) this.kids.add(c.id);
+    const orders = children.map((c) => this.childOrder(c));
+    // A batch takes no reduce-only (nor, so, a hedge-mode close): those go one by one.
+    if (orders.length === 1 || orders.some((o) => o.reduceOnly || (this.hedge && o.posSide !== (o.side === 'buy' ? 'long' : 'short')))) {
+      let first: string | null = null;
+      for (const o of orders) first ??= await this.run(what ?? '', 'place-order', [o], true, what === null);
+      return first;
+    }
+    let first: string | null = null;
+    for (let i = 0; i < orders.length; i += 20) first ??= await this.run(what ?? '', 'batch-place', orders.slice(i, i + 20), true, what === null);
+    return first;
+  }
+
+  async childMove(c: Child, what: string | null): Promise<string | null> {
+    const m = this.hub.byCoin.get(c.coin);
+    if (!m) return 'Not traded on Bitget';
+    return this.run(what ?? '', 'modify-order', [{ clientOid: c.id, symbol: m.symbol, price: this.px(m, c.price), qty: this.qty(m, c.size), autoCancel: 'no' }], false, what === null);
+  }
+
+  async childCancel(children: Child[], what: string | null): Promise<string | null> {
+    if (!children.length) return null;
+    return this.cancelIds(children.map((c) => ({ clientOid: c.id })), what ?? '', what === null);
+  }
+
+  childState(c: Child): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
+    const open = this.state.orders.find((o) => o.cloid === c.id);
+    const fills = this.state.fills.filter((f) => f.cloid === c.id);
+    const filled = fills.reduce((s, f) => s + f.size, 0);
+    const avg = filled > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / filled : 0;
+    if (open) return { open: true, remaining: open.size, filled: Math.max(filled, open.origSize - open.size), avg, known: true };
+    return { open: false, remaining: 0, filled, avg, known: fills.length > 0 || this.closed.some((o) => o.cloid === c.id) };
+  }
+}
+
+/** A number as Bitget takes it: a plain decimal string, never an exponent. */
+export const fixed = (v: number, decimals: number) => v.toFixed(Math.max(0, Math.min(12, decimals)));
+
+/**
+ * A key made on Bitget's API page, pasted: kept once Bitget takes a login
+ * signed with it and shows its unified account. `keep` is the worker's.
+ */
+export async function bitgetImport(
+  network: Network,
+  label: string,
+  apiKey: string,
+  secret: string,
+  passphrase: string,
+  keep: (ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array) => Promise<string | null>,
+): Promise<string | null> {
+  const c: Creds = { k: apiKey.trim(), s: secret.trim(), p: passphrase };
+  if (!c.k || !c.s || !c.p) return 'The API key, its secret and its passphrase are all needed';
+  let ws: WebSocket;
+  try {
+    ws = await login(`${BITGET[network].ws}/private`, c);
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  // A key of a classic account logs in but has no unified account to show.
+  const uta = await new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => resolve('Bitget showed no unified account for this key: switch the account to UTA on Bitget'), 8000);
+    ws.onmessage = (e) => {
+      const m = parse(e.data);
+      if (m?.arg?.topic === 'account' && Array.isArray(m.data)) (clearTimeout(timer), resolve(null));
+      else if (m?.event === 'error') (clearTimeout(timer), resolve(`Bitget refused the account's stream: ${m.msg ?? m.code} — is the account on UTA?`));
+    };
+    ws.send(JSON.stringify({ op: 'subscribe', args: [{ instType: 'UTA', topic: 'account' }] }));
+  });
+  ws.close();
+  if (uta) return uta;
+  const bytes = enc.encode(JSON.stringify(c));
+  try {
+    return await keep({ venue: 'bitget', network, owner: c.k, label, mode: 'trade', agent: c.k, validUntil: 0 }, bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/** Bitget's funding records, by margin mode and way: in is taken, out paid. */
+const FUNDING_TYPES = ['CONTRACT_MAIN_SETTLE_FEE_USER_IN', 'CONTRACT_MAIN_SETTLE_FEE_USER_OUT', 'MARGIN_SETTLE_FEE_USER_IN', 'MARGIN_SETTLE_FEE_USER_OUT'];
+
+/** One funding record: the side from its type, as the amount's sign is not said; no rate is given. */
+export function readFunding(f: any, coinOf: (symbol: string) => string | undefined): FundingPay | null {
+  const coin = coinOf(f.symbol);
+  if (!coin || !/SETTLE_FEE/.test(f.type ?? '')) return null;
+  const amount = Math.abs(num(f.amount));
+  return { coin, time: num(f.ts), amount: /_OUT$/.test(f.type) ? -amount : amount, rate: NaN, size: num(f.positionAmount) };
+}

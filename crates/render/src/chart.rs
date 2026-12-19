@@ -4,12 +4,12 @@
 use tradoor_core::num::Within;
 use tradoor_core::chart::{engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
-use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
+use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::{shares, value_area, value_area_by_rows};
 use tradoor_core::indicators::session_volume::{session_profiles, sessions, standing, SessionProfile, Standing};
 use tradoor_core::indicators::bar_delta;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price};
+use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price, FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::time::DAY;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
@@ -639,6 +639,8 @@ pub struct Chart {
     extent: Option<(f64, f64)>,
     precision: usize,
     precision_override: Option<usize>,
+    /// Prices counted in billions, written `1.75T` and `761.80B`: the market-cap indices.
+    billions: bool,
     engine: EngineSeries,
     ribbon: Vec<RibbonRun>,
     study_specs: Vec<StudySpec>,
@@ -759,6 +761,7 @@ impl Chart {
             extent: None,
             precision: 2,
             precision_override: None,
+            billions: false,
             engine: engine_series_with(&[], Styles::default().lengths()),
             ribbon: Vec::new(),
             study_specs: Vec::new(),
@@ -1130,7 +1133,7 @@ impl Chart {
     /// over the forming bar too, one value more a series. Values for other bars
     /// than these — the window moved since — are let go.
     pub fn set_formula(&mut self, id: &str, label: &str, meta: &str, values: &[f64], live: bool) {
-        use tradoor_core::studies::{ArtBox, ArtCell, ArtLabel, ArtLine, FormulaArt, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
+        use tradoor_core::studies::{ArtBox, ArtCell, ArtDrawing, ArtLabel, ArtLine, FormulaArt, MAX_DRAWING_POINTS, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
         let n = self.candles.len() + usize::from(live);
         let place = self.formulas.iter().position(|s| s.id == id).unwrap_or(self.formulas.len());
         let mut study = ComputedStudy {
@@ -1292,6 +1295,12 @@ impl Chart {
                 [head @ ("box" | "price-box"), fill, border, width] => {
                     let Some(&[x1, y1, x2, y2]) = take(4) else { return };
                     art.boxes.push(ArtBox { x1, y1, x2, y2, fill: int(fill), border: int(border), width: int(width) as f32 / 10.0, on_price: *head == "price-box" });
+                }
+                ["drawing", kind, count, color, width, style, words, options] => {
+                    let count = (int(count) as usize).min(MAX_DRAWING_POINTS);
+                    let Some(xy) = take(count * 2) else { return };
+                    let points = xy.chunks(2).map(|p| (p[0], p[1])).collect();
+                    art.drawings.push(ArtDrawing { kind: (*kind).to_string(), points, text: text(words), options: (*options).to_string(), color: int(color), width: int(width) as f32 / 10.0, style: small(style) });
                 }
                 [head @ ("table" | "price-table"), down, across] => {
                     art.table = Some((small(down), small(across)));
@@ -1757,6 +1766,17 @@ impl Chart {
         self.precision_override.unwrap_or(self.precision)
     }
 
+    pub fn set_price_billions(&mut self, billions: bool) {
+        self.billions = billions;
+        self.extent = None;
+        self.touch();
+    }
+
+    /// A price of the instrument's as its axis writes it, `step` apart from the next label or 0.
+    fn price_text(&self, v: f64, step: f64) -> String {
+        if self.billions { format_billions(v, step) } else { format_price(v, Some(self.precision())) }
+    }
+
     fn weight(&self, group: Group) -> f64 {
         self.pane_state.get(&group).map_or(PaneState::default_for(group).weight, |s| s.weight)
     }
@@ -2190,10 +2210,9 @@ impl Chart {
             self.pane_state.entry(*g);
         }
 
-        let p = self.precision();
         // The highest and lowest of every bar held, for the axis's width: found when the bars change, not each frame.
         let (hi, lo) = *self.extent.get_or_insert_with(|| self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low))));
-        let widest = [format_price(hi, Some(p)), format_price(lo, Some(p)), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
+        let widest = [self.price_text(hi, 0.0), self.price_text(lo, 0.0), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
         self.axis_width = (widest as f32 * self.char_width + 18.0).max(MIN_AXIS_WIDTH).min(self.width * 0.45);
         let plot_w = (self.width - self.axis_width).max(10.0);
         let avail = self.time_axis_top();
@@ -2689,13 +2708,38 @@ impl Chart {
         }
     }
 
+    /// A script's drawing as the chart's own drawings are: its points' bar places (or places from
+    /// the right edge, worked out now) at their times, its settings read as a drawing's are.
+    fn script_drawing(&self, d: &tradoor_core::studies::ArtDrawing, pane: &PaneView) -> Option<DrawingShape> {
+        let kind = DrawingKind::parse(&d.kind)?;
+        let mut points = Vec::with_capacity(d.points.len());
+        for &(x, price) in &d.points {
+            let logical = if x > FROM_EDGE { self.time.logical(self.time.width - (RIGHT_EDGE - x) * self.time.bar_spacing) } else { x };
+            points.push(Anchor { time: crate::geometry::logical_to_time(&self.times, logical)?, price });
+        }
+        let mut style = DrawingStyle::from_pairs(d.options.split(';').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())));
+        if d.color != 0 {
+            style.color = Some(Color::rgba(d.color));
+        }
+        if d.width > 0.0 {
+            style.width = Some(d.width);
+        }
+        if d.style != 0 {
+            style.dash = [Dash::Solid, Dash::Dashed, Dash::Dotted][usize::from(d.style.min(2))];
+        }
+        style.pane = self.panes.first().is_some_and(|p| p.group != pane.group).then_some(pane.group);
+        let label = (!d.text.is_empty()).then(|| d.text.clone());
+        Some(DrawingShape { label, style, ..DrawingShape::new(None, kind, points) })
+    }
+
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
     /// `on_price` picks the boxes, lines and labels for the candles (`true`, and nothing else with them) or
     /// those for its own pane (`false`); `None` draws all of it.
     fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt, on_price: Option<bool>) {
         let here = |mine: bool| on_price.is_none_or(|p| p == mine);
         let t = &self.theme;
-        let x = |l: f64| self.time.x(l) as f32;
+        // A place counted from the right edge (`rightedge`) is worked out here, so it holds as the chart is zoomed.
+        let x = |l: f64| if l > FROM_EDGE { (self.time.width - (RIGHT_EDGE - l) * self.time.bar_spacing) as f32 } else { self.time.x(l) as f32 };
         let y = |p: f64| pane.scale.y(p) as f32;
         let newest = self.candles.len() as f64 - 1.0;
         for b in art.boxes.iter().filter(|b| here(b.on_price)) {
@@ -2729,6 +2773,14 @@ impl Chart {
                 1 => f.dashed_line(a.0, a.1, b.0, b.1, l.width, color, 6.0, 4.0),
                 2 => f.dashed_line(a.0, a.1, b.0, b.1, l.width, color, l.width.max(1.5), 3.0),
                 _ => f.line(a.0, a.1, b.0, b.1, l.width, color),
+            }
+        }
+        // The chart's own tools sit where the script's pane does, not on the candles' pass.
+        for d in art.drawings.iter().filter(|_| here(false)) {
+            if let Some(shape) = self.script_drawing(d, pane) {
+                if let Some(placed) = self.place(&shape, false) {
+                    drawings::paint(f, &placed, placed.plot, t);
+                }
             }
         }
         for l in art.labels.iter().filter(|l| here(l.on_price)) {
@@ -3250,11 +3302,103 @@ impl Chart {
         // The drawing under the pointer, for what shows only on hover.
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
         let mut drawing_tags = Vec::new();
-        for mut placed in self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true))).filter_map(|(d, draft)| self.place(d, draft)) {
+        // Trading lines' tags that would cover each other: stacked, each joined to its line by a bend.
+        // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds). Tags of
+        // one name too crowded to stand apart (a dense ladder's orders) are first made one (`merge_tags`).
+        let shapes = || self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true)));
+        let mut tags: Vec<[f32; 6]> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        let mut keys: Vec<u32> = Vec::new();
+        // The shapes that may merge, by drawing: their names and sizes.
+        let mut named: Vec<Option<&DrawingShape>> = Vec::new();
+        for (k, (d, draft)) in shapes().enumerate() {
+            let mut key = 0;
+            named.push(None);
+            if d.kind == DrawingKind::Horizontal && d.style.compact {
+                if let Some(p) = self.place(d, draft) {
+                    if let (Some((h, x, w)), Some(&(_, y))) = (drawings::tag_box(&p, t), p.points.first()) {
+                        // A group is the tags standing from one place: a mirrored tag's right end.
+                        tags.push([k as f32, p.plot.y, if d.style.flip { x + w } else { x }.round(), y, h, p.plot.bottom()]);
+                        if let Some(m) = d.style.merge.as_deref() {
+                            let at = match names.iter().position(|n| *n == m) {
+                                Some(at) => at,
+                                None => {
+                                    names.push(m);
+                                    names.len() - 1
+                                }
+                            };
+                            key = at as u32 + 1;
+                        }
+                    }
+                    if key != 0 {
+                        named[k] = Some(d);
+                    }
+                }
+            }
+            keys.push(key);
+        }
+        let runs = if names.is_empty() { Vec::new() } else { drawings::merge_tags(&mut tags, &keys, 2.0) };
+        drawings::stack_tags(&mut tags, 2.0);
+        // A merged run: its first drawing's tag says them all, with a bracket over their lines; the others
+        // draw their lines from the bracket, the farthest keeping its price on the axis.
+        enum Merge {
+            Lead(String, (f32, f32, f32)),
+            Member(f32, bool),
+        }
+        let mut merges: Vec<Option<Merge>> = Vec::new();
+        for (members, top, foot) in runs {
+            let Some(&lead) = members.first() else { continue };
+            let (Some(Some(d)), Some(at)) = (named.get(lead), tags.iter().find(|x| x[0] == lead as f32)) else { continue };
+            let qty: f64 = members.iter().filter_map(|&k| named.get(k).copied().flatten().and_then(|x| x.style.qty)).sum();
+            // Their sizes summed where they were given (not while figures are hidden).
+            // Pushed, not format!: its machinery costs the wasm kilobytes.
+            let mut text = String::from(d.style.merge.as_deref().unwrap_or(""));
+            text.push_str(" \u{d7}");
+            text.push_str(&tradoor_core::format::fixed(members.len() as f64, 0));
+            if qty > 0.0 {
+                text.push_str(" \u{b7} ");
+                text.push_str(&tradoor_core::format::fixed(qty, d.style.qty_decimals.unwrap_or(4)));
+                text.push(' ');
+                text.push_str(d.style.unit.as_deref().unwrap_or(""));
+            }
+            let text = text.trim_end().to_string();
+            // Its box stands where the group does (`tags`): a mirrored tag's right end, else its left.
+            let (h, w) = drawings::tag_size(&d.style, t, text.chars().count());
+            let bx = if d.style.flip { at[2] - w - h / 2.0 - 10.0 } else { at[2] + w + h / 2.0 + 10.0 };
+            if merges.len() < keys.len() {
+                merges.resize_with(keys.len(), || None);
+            }
+            let last = *members.last().unwrap_or(&lead);
+            for &k in &members {
+                merges[k] = Some(if k == lead { Merge::Lead(text.clone(), (top, foot, bx)) } else { Merge::Member(bx, k == last) });
+            }
+        }
+        for (k, (d, draft)) in shapes().enumerate() {
+            let Some(mut placed) = self.place(d, draft) else { continue };
+            // Only a trading line has a tag to look for: every other drawing skips the search.
+            placed.tag_y = (d.style.compact && !tags.is_empty()).then(|| tags.iter().find(|x| x[0] == k as f32)).flatten().map(|x| x[3]).filter(|&y| placed.points.first().is_some_and(|p| (p.1 - y).abs() >= 0.5));
+            let mut on_axis = true;
+            match merges.get(k) {
+                Some(Some(Merge::Lead(text, bracket))) => {
+                    placed.tag_text = Some(text.clone());
+                    placed.bracket = Some(*bracket);
+                }
+                Some(Some(Merge::Member(from, last))) => {
+                    placed.tag_hidden = true;
+                    placed.line_from = Some(*from);
+                    on_axis = *last;
+                }
+                _ => {}
+            }
             placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
             drawing_tags.extend(drawings::profile_tags(&placed, t));
+            // A trading line's price, on the axis.
+            let s = &placed.shape.style;
+            if on_axis && placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
+                drawing_tags.extend(placed.shape.points.first().map(|p| (p.price, s.color.unwrap_or(t.drawing))));
+            }
         }
         f.clip(Some(price.plot));
 
@@ -3298,7 +3442,8 @@ impl Chart {
         if let Some(slot) = hover_slot {
             let x = f.snap(self.time.x(slot as f64) as f32);
             f.dashed_line(x, 0.0, x, avail, 1.0, t.crosshair, 4.0, 4.0);
-            if let Some((_, cy)) = hover.filter(|(_, cy)| self.pane_at(*cy).is_some()) {
+            // An order preview on the chart (`chart/hcross`) stands in for the level line.
+            if let Some((_, cy)) = hover.filter(|(_, cy)| self.pane_at(*cy).is_some() && self.styles.of("chart", "hcross").number.is_none()) {
                 f.dashed_line(0.0, cy, plot_w, cy, 1.0, t.crosshair, 4.0, 4.0);
             }
         }
@@ -3327,21 +3472,21 @@ impl Chart {
         }
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
-        badges.push(Badge { pane: 0, y: last_y, text: format_price(last.close, Some(p)), bg: last_color, fg: last_color.contrast_text(), mark: None });
+        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None });
         if !self.replay {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None });
         }
         for tag in &tpo_tags {
-            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: format_price(tag.price, Some(p)), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None });
         }
         for (level, color) in drawing_tags {
             let bg = color.with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: format_price(level, Some(p)), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None });
         }
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: format_price(a.price, Some(p)), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None });
         }
         let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
         // A study's "scale" style off keeps all its values off the axis.
@@ -3389,7 +3534,8 @@ impl Chart {
                 Group::Pct | Group::Stoch => 2,
                 _ => ticks::step_decimals(&ticks).max(2),
             };
-            let label = |v: f64| if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
+            let step = if ticks.len() > 1 { (ticks[1] - ticks[0]).abs() } else { 0.0 };
+            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -4053,9 +4199,14 @@ impl Chart {
         let precision = if index == 0 { self.precision() } else { 2 };
         // A fill's arrow at its bar: a little under the low, or over the high, whatever its price.
         if shape.style.at_bar && matches!(shape.kind, DrawingKind::MarkUp | DrawingKind::MarkDown) {
-            let bar = shape.points.first().and_then(|a| self.drawing_logical(shape, a.time)).and_then(|l| self.bar(l.round().max(0.0) as usize));
+            let at = |d: &DrawingShape| d.points.first().and_then(|a| self.drawing_logical(d, a.time)).map(f64::round);
+            let logical = at(shape);
+            let bar = logical.and_then(|l| self.bar(l.max(0.0) as usize));
             if let (Some(b), Some(p)) = (bar, points.first_mut()) {
-                p.1 = if shape.kind == DrawingKind::MarkUp { pane.scale.y(b.low) as f32 + 4.0 } else { pane.scale.y(b.high) as f32 - 4.0 };
+                // Several on one bar stand in a column, each a mark's height further out than those before it.
+                let stack = self.drawings.iter().take_while(|d| !std::ptr::eq(*d, shape)).filter(|d| d.kind == shape.kind && d.style.at_bar && at(d) == logical).count();
+                let out = 4.0 + stack as f32 * if shape.style.badge { 22.0 } else { 17.0 };
+                p.1 = if shape.kind == DrawingKind::MarkUp { pane.scale.y(b.low) as f32 + out } else { pane.scale.y(b.high) as f32 - out };
             }
         }
         let fit = if shape.kind == DrawingKind::Regression && shape.points.len() >= 2 { self.regression(shape, &pane.scale) } else { None };
@@ -4070,7 +4221,7 @@ impl Chart {
             _ => None,
         };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile, billions: index == 0 && self.billions, tag_y: None, tag_text: None, tag_hidden: false, line_from: None, bracket: None })
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
@@ -4246,8 +4397,7 @@ impl Chart {
         let hovered = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < pane.plot.w && *y >= 0.0 && *y < self.time_axis_top()).and_then(|(x, _)| self.time.nearest_bar(f64::from(x)));
         let index = hovered.unwrap_or(n - 1);
         let Some(b) = self.bar(index) else { return Legend::default() };
-        let p = self.precision();
-        let fp = |v: f64| format_price(v, Some(p));
+        let fp = |v: f64| self.price_text(v, 0.0);
         let diff = b.close - b.open;
         let pct = if b.open == 0.0 { 0.0 } else { diff / b.open * 100.0 };
         let sign = if diff > 0.0 { "+" } else { "" };
@@ -4301,7 +4451,7 @@ impl Chart {
     /// price, two for the rest, and `5.327M` for open interest.
     fn format_value(&self, group: Group, v: f64) -> String {
         match group {
-            Group::Price => format_price(v, Some(self.precision())),
+            Group::Price => self.price_text(v, 0.0),
             Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.
@@ -4310,7 +4460,12 @@ impl Chart {
                 let a = v.abs();
                 format_price(v, Some(if a >= 100.0 { 2 } else if a >= 1.0 { 3 } else if a >= 0.01 { 4 } else { 6 }))
             }
-            _ => format_price(v, Some(2)),
+            // Two decimals, or three figures under one: a MACD on a two-cent coin is 0.0000312, not 0.00.
+            _ => {
+                let a = v.abs();
+                let d = if a >= 1.0 || a == 0.0 || !a.is_finite() { 2 } else { ((-a.log10()).floor() as usize + 3).clamp(2, 8) };
+                format_price(v, Some(d))
+            }
         }
     }
 
@@ -5260,8 +5415,14 @@ impl Chart {
         // Never narrower than a few price steps — past that the axis runs out of
         // float precision and every candle becomes a full-height stripe — and
         // never wider than a thousand times the prices on it.
-        let decimals = if group == Group::Price { self.precision() } else { 2 };
-        let unit = 10f64.powi(-(decimals as i32));
+        // An indicator's step is its own size: a MACD on a two-cent coin moves in millionths.
+        let unit = if group == Group::Price {
+            10f64.powi(-(self.precision() as i32))
+        } else {
+            let (i0, i1) = self.visible_indices(0.0);
+            let (lo, hi) = self.pane_extent(group, i0, i1);
+            (hi.abs().max(lo.abs()).max(hi - lo) * 1e-4).max(1e-12)
+        };
         self.set_manual(pane, |scale| {
             let (lo, hi) = scale.range;
             let mid = scale.untransform((lo + hi) / 2.0).abs();
@@ -6108,7 +6269,9 @@ mod tests {
     fn tpo_style_draws_each_session_as_a_profile_in_place_of_candles() {
         let mut c = chart();
         let t = Theme::default();
-        let candle = t.bull.with_alpha(t.candle_alpha);
+        // Wicks in a colour nothing else uses: solid candles share the bull colour with the profiles' own marks.
+        c.set_styles("price/wickUp=#123456,,;price/wickDown=#123456,,");
+        let candle = Color::hex(0x123456).with_alpha(t.candle_alpha);
         assert!(painted(c.render(1_800_000_000_000), candle) > 0, "candles first");
 
         c.set_tpo("1d");
@@ -6448,6 +6611,28 @@ mod tests {
     }
 
     #[test]
+    fn a_two_cent_coins_macd_zooms_and_reads_in_its_own_size() {
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        let tiny = candles(500).into_iter().map(|k| Candle { open: k.open / 4000.0, high: k.high / 4000.0, low: k.low / 4000.0, close: k.close / 4000.0, ..k }).collect();
+        c.set_candles(tiny);
+        c.set_studies("macd");
+        c.render(1_800_000_000_000);
+        let pane = c.panes.iter().position(|p| p.group == Group::Macd).expect("a MACD pane");
+        let (lo, hi) = c.panes[pane].scale.range;
+        assert!(hi - lo < 0.01, "fitted to the MACD, span {}", hi - lo);
+        let x = c.plot_width() + 10.0;
+        let y = c.panes[pane].plot.y + c.panes[pane].plot.h / 2.0;
+        assert!(c.wheel(x, y, 0.0, 240.0));
+        c.render(1_800_000_000_000);
+        let (a, b) = c.panes[pane].scale.range;
+        assert!(b - a < (hi - lo) * 2.0, "one notch out, not a jump to a 0.04 floor: {} to {}", hi - lo, b - a);
+        let values = c.legend().values;
+        let (_, v) = values.iter().find(|(id, _)| id == "macd:12:26:9:macd").expect("a MACD value");
+        assert!(v != "0.00" && v != "-0.00" && v != "—", "a value with figures, got {v}");
+    }
+
+    #[test]
     fn price_zoom_stops_before_the_axis_loses_precision() {
         let mut c = chart();
         let axis_x = c.plot_width() + 10.0;
@@ -6644,6 +6829,29 @@ mod tests {
         assert_eq!(distinct(study.fills.iter().map(|f| f.key).collect()), 16);
         let mark = |text: &str| study.markers.iter().find(|m| m.text == text).map(|m| m.plot);
         assert_eq!((mark("Mark 0"), mark("Mark 1"), mark("Mark 15")), (Some("m0"), Some("m1"), Some("m15")));
+    }
+
+    #[test]
+    fn a_formula_draws_the_charts_own_drawing_tools() {
+        let mut c = chart();
+        let n = c.candles().len() as f64;
+        let (fib, text, vprofile) = ("fib", "text", "vprofile");
+        // A fib between two bars, a text from the right edge, a volume profile over the last bars.
+        let meta = format!(
+            "pane\t0\ndrawing\t{fib}\t2\t0\t0\t1\t\tlevels=0,1|0.5,1|1,1;showLevels=1\ndrawing\t{text}\t1\t0\t0\t0\tHello edge\t\ndrawing\t{vprofile}\t2\t0\t0\t0\t\trows=12\n"
+        );
+        let values = [n - 40.0, 90.0, n - 10.0, 110.0, RIGHT_EDGE - 5.0, 100.0, n - 30.0, 120.0, n - 1.0, 80.0];
+        c.set_formula("fx-draw:1", "Drawn", &meta, &values, false);
+        let art = c.formulas.iter().find(|s| s.id == "fx-draw:1").and_then(|s| s.art.as_ref()).expect("its drawings");
+        assert_eq!(art.drawings.len(), 3);
+        assert_eq!((art.drawings[0].points.len(), art.drawings[0].style, art.drawings[0].options.as_str()), (2, 1, "levels=0,1|0.5,1|1,1;showLevels=1"));
+        let shape = c.script_drawing(&art.drawings[0], &c.panes[0]).expect("a fib");
+        assert_eq!((shape.kind, shape.style.dash, shape.style.levels.as_ref().map(Vec::len)), (DrawingKind::Fib, Dash::Dashed, Some(3)));
+        c.render(1_800_000_000_000);
+        let width = c.time.width as f32;
+        let frame = c.render(1_800_000_000_000);
+        let hello = frame.texts.iter().find(|t| t.text == "Hello edge").expect("the text drawn");
+        assert!(hello.x > width - 200.0, "from the right edge: {} of {width}", hello.x);
     }
 
     #[test]
@@ -7101,7 +7309,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trading_line_is_named_and_priced_at_its_right_end() {
+    fn a_trading_line_is_named_at_its_right_end_and_priced_on_the_axis() {
         let mut c = chart();
         let price = c.panes[0].scale.price(180.0);
         let mut line = DrawingShape::new(Some(-2_000_000), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price }]);
@@ -7110,7 +7318,9 @@ mod tests {
         c.set_drawings(vec![line]);
         let frame = c.render(1_800_000_000_000).clone();
         let t = frame.texts.iter().find(|t| t.text.starts_with("Long 0.01")).expect("the line's label");
-        assert!(t.align == Align::Right && t.text.ends_with(&format_price(price, Some(c.precision()))), "named and priced as one, at the right: {:?}", t.text);
+        let priced = format_price(price, Some(c.precision()));
+        assert!(t.align == Align::Right && !t.text.contains(&priced), "named at the right, without its price: {:?}", t.text);
+        assert!(frame.texts.iter().any(|x| x.text == priced && x.x > c.panes[0].plot.right()), "its price a tag on the axis");
     }
 
     #[test]
@@ -7640,6 +7850,19 @@ mod tests {
     }
 
     #[test]
+    fn a_price_in_billions_reads_as_trillions_on_the_axis_and_the_last_price() {
+        let mut c = chart();
+        // TOTAL's own size: 1,500 to 1,950 billion.
+        c.set_candles(candles(500).into_iter().map(|k| Candle { open: k.open * 15.0, high: k.high * 15.0, low: k.low * 15.0, close: k.close * 15.0, ..k }).collect());
+        assert!(!c.render(1_800_000_000_000).texts.iter().any(|t| t.text.ends_with('T')), "no unit until it is asked for");
+        c.set_price_billions(true);
+        let last = c.candles().last().unwrap().close;
+        let texts = &c.render(1_800_000_000_000).texts;
+        assert!(texts.iter().any(|t| t.text == format_billions(last, 0.0)), "the last price as {}", format_billions(last, 0.0));
+        assert!(texts.iter().filter(|t| t.text.ends_with('T')).count() > 3, "the axis in trillions");
+    }
+
+    #[test]
     fn marks_are_caught_where_they_are_drawn_and_a_tag_reads_its_price() {
         let mut c = chart();
         let up = c.anchor_at(200.0, 300.0).unwrap();
@@ -7741,6 +7964,22 @@ mod tests {
         let placed = c.place(&c.drawings[0], false).unwrap();
         let bar = c.bar(c.drawing_logical(&c.drawings[0], at.time).unwrap().round() as usize).unwrap();
         assert!((placed.points[0].1 - (c.panes[0].scale.y(bar.low) as f32 + 4.0)).abs() < 0.5, "under the low: {:?}", placed.points[0]);
+    }
+
+    #[test]
+    fn fills_on_one_bar_stand_in_a_column() {
+        let mut c = chart();
+        let at = c.anchor_at(300.0, 100.0).unwrap();
+        let mark = |badge: &str| {
+            let mut s = DrawingShape::new(Some(-5), DrawingKind::MarkDown, vec![at]);
+            s.style = DrawingStyle::from_pairs([("atBar", "1"), ("badge", badge)]);
+            s
+        };
+        c.set_drawings(vec![mark("1"), mark("1"), mark("1")]);
+        let y = |c: &Chart, i: usize| c.place(&c.drawings[i], false).unwrap().points[0].1;
+        assert!(((y(&c, 0) - y(&c, 1)) - 22.0).abs() < 0.5 && ((y(&c, 1) - y(&c, 2)) - 22.0).abs() < 0.5, "each badge a badge's height further over the high");
+        c.set_drawings(vec![mark("0"), mark("0")]);
+        assert!(((y(&c, 0) - y(&c, 1)) - 17.0).abs() < 0.5, "each arrow an arrow's height further");
     }
 
     #[test]

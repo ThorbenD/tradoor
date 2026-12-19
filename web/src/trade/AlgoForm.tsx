@@ -10,6 +10,7 @@ import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
 import type { AlgoSpec, AlgoState, BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
+import { Slider } from './Slider';
 
 export type AlgoKind = 'chase' | 'twap' | 'scale' | 'swarm';
 export const ALGO_KINDS: { id: AlgoKind; label: string; tip: string }[] = [
@@ -23,13 +24,47 @@ type ChaseMode = 'join' | 'aggressive' | 'back' | 'maintain' | 'trail';
 
 const num = (s: string, d = 0) => (Number.isFinite(Number(s)) && s.trim() !== '' ? Number(s) : d);
 
-function Field(props: { label: string; tip?: string; value: string; set: (v: string) => void; unit?: string; placeholder?: string }) {
+/** A slider's range: whole steps of `step` from `min` to `max`, on a log scale for a wide one (minutes). */
+type Slide = { min: number; max: number; step: number; log?: boolean };
+
+function Field(props: { label: string; tip?: string; value: string; set: (v: string) => void; unit?: string; placeholder?: string; slide?: Slide }) {
+  const value = () => num(props.value);
+  const fit = (v: number, r: Slide) => Math.min(r.max, Math.max(r.min, Math.round(v / r.step) * r.step));
+  const toPos = (v: number, r: Slide) => Math.min(1, Math.max(0, r.log ? Math.log(Math.max(v, r.min) / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min)));
+  const fromPos = (f: number, r: Slide) => fit(r.log ? r.min * (r.max / r.min) ** f : r.min + (r.max - r.min) * f, r);
+  const say = (v: number) => String(Number(v.toFixed(6)));
   return (
-    <label class="om-field" data-tip={props.tip}>
+    <label class="om-field" classList={{ slid: !!props.slide }} data-tip={props.tip}>
       <span>{tl(props.label)}</span>
-      <input class="om-input num" inputmode="decimal" placeholder={tl(props.placeholder)} value={props.value} onInput={(e) => props.set(e.currentTarget.value)} />
-      <Show when={props.unit}>
-        <span class="dim">{tl(props.unit)}</span>
+      <Show
+        when={props.slide}
+        fallback={
+          <>
+            <input class="om-input num" inputmode="decimal" placeholder={tl(props.placeholder)} value={props.value} onInput={(e) => props.set(e.currentTarget.value)} />
+            <Show when={props.unit}>
+              <span class="dim">{tl(props.unit)}</span>
+            </Show>
+          </>
+        }
+      >
+        {/* With a slider: a labelled box as the Scale tab's, its unit inside it, the slider under it. */}
+        <span class="om-in">
+          <input class="om-input num" inputmode="decimal" placeholder={tl(props.placeholder)} value={props.value} onInput={(e) => props.set(e.currentTarget.value)} />
+          <Show when={props.unit}>
+            <i>{tl(props.unit)}</i>
+          </Show>
+        </span>
+      </Show>
+      <Show when={props.slide}>
+        {(r) => (
+          <Slider
+            value={toPos(value(), r())}
+            set={(f) => props.set(say(fromPos(f, r())))}
+            text={`${props.value || '0'}${props.unit === '%' ? '%' : props.unit ? ` ${tl(props.unit)}` : ''}`}
+            step={(dir, big) => props.set(say(fit(value() + dir * r().step * (big ? 10 : 1), r())))}
+            tip={props.tip ? `${tl(props.tip)} · ${tl('drag, or the mouse wheel')}` : tl('drag, or the mouse wheel')}
+          />
+        )}
       </Show>
     </label>
   );
@@ -174,12 +209,12 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
       </Show>
       <Show when={props.kind === 'twap'}>
         <div class="om-two">
-          <Field label="Over" value={minutes()} set={setMinutes} unit="min" />
-          <Field label="Slices" value={lots()} set={setLots} />
+          <Field label="Over" value={minutes()} set={setMinutes} unit="min" slide={{ min: 1, max: 240, step: 1, log: true }} />
+          <Field label="Slices" value={lots()} set={setLots} slide={{ min: 2, max: 100, step: 1 }} />
         </div>
         <div class="om-two">
-          <Field label="Jitter" tip="Each slice's time moved by up to this much of the interval, so it is not seen" value={jitter()} set={setJitter} unit="%" />
-          <Field label="Uneven" tip="Each slice's size moved by up to this much, so it is not seen" value={irregular()} set={setIrregular} unit="%" />
+          <Field label="Jitter" tip="Each slice's time moved by up to this much of the interval, so it is not seen" value={jitter()} set={setJitter} unit="%" slide={{ min: 0, max: 50, step: 1 }} />
+          <Field label="Uneven" tip="Each slice's size moved by up to this much, so it is not seen" value={irregular()} set={setIrregular} unit="%" slide={{ min: 0, max: 50, step: 1 }} />
         </div>
         <label class="om-field">
           <span>{tl('Slices')}</span>
@@ -252,8 +287,8 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
       </Show>
       <Show when={props.kind === 'swarm'}>
         <div class="om-two">
-          <Field label="Slices" value={swarmLots()} set={setSwarmLots} />
-          <Field label="Uneven" tip="Each slice's size moved by up to this much" value={swarmIrregular()} set={setSwarmIrregular} unit="%" />
+          <Field label="Slices" value={swarmLots()} set={setSwarmLots} slide={{ min: 2, max: 100, step: 1 }} />
+          <Field label="Uneven" tip="Each slice's size moved by up to this much" value={swarmIrregular()} set={setSwarmIrregular} unit="%" slide={{ min: 0, max: 50, step: 1 }} />
         </div>
       </Show>
       <div class="om-sides">
@@ -284,30 +319,94 @@ export function AlgoList(props: { account?: string; coin?: string; szDecimals?: 
   );
 }
 
+/** `m:ss`, or `h:mm:ss` past an hour. */
+const clock = (ms: number): string => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const mm = String(Math.floor(s / 60) % 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+};
+
+/**
+ * A running (or ended) algorithm, as a small card: what and which way, how much is filled and at what
+ * average, and for a TWAP its slices, the time to the next (a ring emptying, the seconds beside it) and to
+ * its end. Its own words only where they say more than the card: waiting, paused, why it ended.
+ */
 export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
   const a = () => props.a;
   const live = () => a().status === 'running' || a().status === 'paused';
   const share = () => (a().spec.size > 0 ? Math.min(1, a().filled / a().spec.size) : 0);
+  const twap = () => (a().spec.kind === 'twap' ? (a().spec as Extract<AlgoSpec, { kind: 'twap' }>) : null);
+  const [now, setNow] = createSignal(Date.now());
+  const timer = setInterval(() => setNow(Date.now()), 500);
+  onCleanup(() => clearInterval(timer));
+  const ends = () => (twap() ? a().started + twap()!.minutes * 60_000 : 0);
+  // A TWAP's routine words (its slice and the next) are on the card already.
+  const said = () => (a().status !== 'running' ? `${tl(a().status)}: ${a().detail}` : twap() && /^(Slice \d|\d+ slices over)/.test(a().detail) ? '' : a().detail);
   return (
     <div class="om-algo" classList={{ live: live() }}>
-      <span classList={{ bull: a().spec.buy, bear: !a().spec.buy }}>
-        {tl(KIND_NAME[a().spec.kind])} {tl(a().spec.buy ? 'buy' : 'sell')}
-      </span>
-      <span class="num">
-        {coins(a().filled, props.szDecimals)} / {coins(a().spec.size, props.szDecimals)} {a().spec.coin}
-      </span>
-      <Show when={a().avg > 0}>
-        <span class="num dim">@ {price(a().avg)}</span>
-      </Show>
-      <span class="om-bar">
-        <span style={{ width: `${share() * 100}%` }} />
-      </span>
-      <span class="dim om-algo-detail">{a().status === 'running' ? a().detail : `${a().status}: ${a().detail}`}</span>
-      <Show when={live()}>
-        <button class="tb" onClick={() => stopAlgo(a().id)}>
-          {tl('Stop')}
-        </button>
+      <div class="om-algo-head">
+        <b classList={{ bull: a().spec.buy, bear: !a().spec.buy }}>
+          {tl(KIND_NAME[a().spec.kind])} {tl(a().spec.buy ? 'buy' : 'sell')}
+        </b>
+        <span class="dim">{a().spec.coin}</span>
+        <span class="spacer" />
+        <Show when={live()}>
+          <button class="tb" data-tip="Stop it: what is filled stays, nothing more is sent" onClick={() => stopAlgo(a().id)}>
+            {tl('Stop')}
+          </button>
+        </Show>
+      </div>
+      <div class="om-algo-progress">
+        <span class="om-bar">
+          <span style={{ width: `${share() * 100}%` }} />
+        </span>
+        <span class="num">{Math.round(share() * 100)}%</span>
+      </div>
+      <dl class="om-algo-facts num">
+        <dt>{tl('Filled')}</dt>
+        <dd>
+          {coins(a().filled, props.szDecimals)} / {coins(a().spec.size, props.szDecimals)} {a().spec.coin}
+        </dd>
+        <dt>{tl('Avg price')}</dt>
+        <dd>{a().avg > 0 ? price(a().avg) : '—'}</dd>
+        <Show when={twap()}>
+          <dt>{tl('Slices')}</dt>
+          <dd>{tlf('{0} of {1} sent', a().lotsDone, a().lotsTotal)}</dd>
+          <Show when={a().status === 'running' && a().nextAt && a().sliceAt ? { from: a().sliceAt!, to: a().nextAt! } : null} keyed>
+            {(t) => (
+              <>
+                <dt>{tl('Next slice')}</dt>
+                <dd class="om-next">
+                  <SliceRing from={t.from} to={t.to} />
+                  {clock(t.to - now())}
+                </dd>
+              </>
+            )}
+          </Show>
+          <Show when={live() && ends() > now()}>
+            <dt>{tl('Ends in')}</dt>
+            <dd>{clock(ends() - now())}</dd>
+          </Show>
+        </Show>
+      </dl>
+      <Show when={said()}>
+        <p class="dim om-algo-detail">{said()}</p>
       </Show>
     </div>
+  );
+}
+
+/**
+ * The time to a TWAP's next slice: a ring that empties from its last slice to its next, as the sponsor
+ * card's close button counts down. Made again with each slice.
+ */
+function SliceRing(props: { from: number; to: number }) {
+  const span = Math.max(1, props.to - props.from);
+  return (
+    <svg class="om-slice-ring" viewBox="0 0 22 22" aria-hidden="true">
+      <circle class="track" cx="11" cy="11" r="8.5" />
+      <circle class="run" cx="11" cy="11" r="8.5" style={{ 'animation-duration': `${span}ms`, 'animation-delay': `${-Math.min(span, Date.now() - props.from)}ms` }} />
+    </svg>
   );
 }

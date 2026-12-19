@@ -121,3 +121,30 @@ mod tests {
         assert_eq!(out, [Print { symbol: "BTCUSDT-PERPETUAL", price: 47571.3, qty: 2.0, buy: false, at: now }]);
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 1000;
+
+/// The bars of `symbol` (`BTCUSDT`, `BTCUSDT-PERPETUAL`) opening in `[from, to]`.
+pub fn klines_url(symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    Some(format!("https://api-glb.hashkey.com/quote/v1/klines?symbol={symbol}&interval={}&limit={MAX_CANDLES}&startTime={from}&endTime={to}", interval.as_str()))
+}
+
+/// `[[time, open, high, low, close, size, _, turnover, ..]]`. A perpetual's size
+/// is contracts, so its coins are the turnover over the close.
+pub fn parse_klines(venue: Venue, body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, coins_of, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if !v.is_array() {
+        return Err(refused(v["msg"].as_str().unwrap_or("HashKey refused the candle request")));
+    }
+    let perp = venue == Venue::HashkeyPerp;
+    read_rows(v.as_array(), "hashkey candles", |k| bar(int(&k[0])?, &k[1], &k[2], &k[3], &k[4], if perp { coins_of(&k[7], &k[4]) } else { coins(&k[5]) }))
+}

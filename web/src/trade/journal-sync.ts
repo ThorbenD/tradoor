@@ -9,7 +9,7 @@
 import { createEffect, createRoot } from 'solid-js';
 import { catalog, json } from '../lib/api';
 import { session } from '../lib/owner';
-import { trade } from './client';
+import { journalSync, trade } from './client';
 import type { AccountRef } from './protocol';
 import { type Trip, tripsOf } from './trips';
 
@@ -24,21 +24,22 @@ export function startJournalSync(): void {
     let pending: ReturnType<typeof setTimeout> | undefined;
     createEffect(() => {
       // Read here so the effect runs again when any of them changes.
-      void [trade.accounts(), trade.states()];
+      void [trade.accounts(), trade.states(), journalSync()];
       clearTimeout(pending);
       pending = setTimeout(() => void push(), 5_000);
     });
   });
 
   async function push(): Promise<void> {
-    if (!session()) return;
+    if (!session() || !journalSync()) return;
     const products = await markets;
     const marketOf = (a: AccountRef, coin: string) => {
       const list = products.filter((p) => p.venue === `${a.venue}-perp`);
       const plain = coin.replace(/^k(?=[A-Z])/, '');
       return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
     };
-    for (const a of trade.accounts()) {
+    // Training's trades are its own statistics, never the journal's.
+    for (const a of trade.accounts().filter((x) => x.venue !== 'paper')) {
       const s = trade.states()[a.id];
       if (!s) continue;
       const coins = new Set([...s.fills.map((f) => f.coin), ...s.positions.filter((p) => p.size !== 0).map((p) => p.coin)]);

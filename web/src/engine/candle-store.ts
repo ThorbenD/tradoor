@@ -12,6 +12,9 @@
  * nothing breaks. The history fill (fill-worker) writes it; charts read it.
  */
 
+/** Where the page's settings are kept for the chart worker, which cannot read them (history-settings): not a market. */
+export const SETTINGS = '~settings';
+
 /** What is kept of one market at one length. */
 export interface Held {
   key: string;
@@ -84,7 +87,7 @@ export async function allHeld(): Promise<Held[]> {
   const db = await open();
   if (!db) return [];
   try {
-    return (await done(db.transaction('held').objectStore('held').getAll())) as Held[];
+    return ((await done(db.transaction('held').objectStore('held').getAll())) as Held[]).filter((h) => h.key !== SETTINGS);
   } catch {
     return [];
   }

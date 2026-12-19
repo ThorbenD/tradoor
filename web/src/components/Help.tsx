@@ -239,6 +239,14 @@ export function Help(props: { onClose(): void }) {
             <h3>{tl('Disclaimer')}</h3>
             <p>{tl('tradoor terminal is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, a broker or an exchange, and it never holds your money. Nothing it shows — charts, indicators, signals, alerts, backtests or shared scripts — is advice to buy or sell.')}</p>
             <p>{tl('Market data comes from the exchanges and can be late, incomplete or wrong. Trading, above all with leverage, can lose all you put in. Every trade is your own decision and your own risk: tradoor terminal and its authors are not liable for any loss.')}</p>
+            <h3>{tl('Data')}</h3>
+            <p>
+              {tl('Hyperliquid minute bars from before December 2026:')}{' '}
+              <a href="https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir" target="_blank" rel="noopener">
+                Hydromancer Reservoir
+              </a>
+              , CC BY 4.0.
+            </p>
           </section>
         </Show>
       </div>

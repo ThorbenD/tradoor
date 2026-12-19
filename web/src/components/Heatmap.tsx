@@ -6,6 +6,7 @@
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { pointerDrag } from '../lib/drag';
+import { watchPixels } from '../lib/pixel-size';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
@@ -235,11 +236,7 @@ export function Heatmap(own: HeatmapProps) {
     const channel = new MessageChannel();
     post({ t: 'chart', id, canvas: offscreen, port: channel.port2 }, [offscreen, channel.port2]);
     send({ t: 'heat', id, port: channel.port1, bg: `${hex(props.background)}00` }, [channel.port1]);
-    const observer = new ResizeObserver(() => {
-      const r = props.box.getBoundingClientRect();
-      setSize({ width: r.width, height: r.height, dpr: devicePixelRatio });
-    });
-    observer.observe(props.box);
+    const unwatch = watchPixels(canvas, setSize);
     levelsOf.set(id, (message) => setRanges((v) => ({ ...v, [message.layer]: message })));
 
     // The magnifier: asked of the worker once a frame at most, as the pointer moves.
@@ -281,7 +278,7 @@ export function Heatmap(own: HeatmapProps) {
     props.box.addEventListener('pointermove', move, { passive: true });
     props.box.addEventListener('pointerleave', leave);
     onCleanup(() => {
-      observer.disconnect();
+      unwatch();
       cancelAnimationFrame(frame);
       props.box.removeEventListener('pointermove', move);
       props.box.removeEventListener('pointerleave', leave);

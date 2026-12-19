@@ -18,7 +18,7 @@ import type { DomTrade } from '../panels/DomTrade';
 import type { Order, Position } from '../training/model';
 import { cancel, coinOfMarket, exits, flatten, follow, move, order, placeOf, resume, trade } from './client';
 import { coins, price, usd } from './format';
-import { isExit, type Venue } from './protocol';
+import { isExit, VENUE_INFO, VENUE_LIST, type Venue } from './protocol';
 import { tl } from '../lib/i18n';
 import './trade.css';
 
@@ -28,7 +28,7 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
   resume();
   const venue = (): Venue | null => {
     const v = parseMarket(market())?.venue;
-    return v === 'hyperliquid-perp' ? 'hyperliquid' : v === 'lighter-perp' ? 'lighter' : null;
+    return VENUE_LIST.find((x) => VENUE_INFO[x].chart === v) ?? null;
   };
   // The account it was opened for, on its own exchange; else the first that trades there.
   const account = createMemo(() => trade.accounts().find((a) => a.mode === 'trade' && a.venue === venue() && (bound ? a.id === bound.account : true)));
@@ -51,8 +51,8 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
   const state = () => trade.states()[id()];
   const trading = () => !!account() && !!coin();
   // Its rows are the account's own network's prices: mainnet's book, or testnet's where the DOM draws it.
-  // A testnet order at a row of mainnet's book would be at the wrong price.
-  const clicks = () => trading() && (account()!.network === 'mainnet' || (!!bound?.testnet && account()!.network === 'testnet'));
+  // A testnet order at a row of mainnet's book would be at the wrong price. Training trades at mainnet's prices.
+  const clicks = () => trading() && (account()!.network === 'mainnet' || account()!.venue === 'paper' || (!!bound?.testnet && account()!.network === 'testnet'));
   const dec = () => (account() && coin() ? (trade.markets()[placeOf(account()!)]?.get(coin()!)?.szDecimals ?? 4) : 4);
   const liveOrders = () => (state()?.orders ?? []).filter((o) => o.coin === coin() && o.trigger === null);
   const pos = () => state()?.positions.find((p) => p.coin === coin() && p.size !== 0);

@@ -5,6 +5,7 @@
 import { Brand } from '../components/Brand';
 import { drawFavs, FavBar, favsOnChart } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { onOldBlack } from '../lib/old-black';
 import { lazy } from '../lib/lazy';
 import type { Command } from '../components/CommandPalette';
 import { lastPrice, onEngineFailure, send } from '../engine/client';
@@ -54,8 +55,10 @@ import {
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf, tlx } from '../lib/i18n';
+import { mayAdd, tradingOpen } from '../trade/present';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
+const TradeTop = lazy(() => import('../trade/TradeTop'));
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
 const Help = lazy(() => import('../components/Help').then((m) => ({ default: m.Help })));
 const CommandPalette = lazy(() => import('../components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
@@ -120,7 +123,7 @@ function commands(): Command[] {
     ['right', 'split right'],
     ['bottom', 'split down'],
   ];
-  for (const type of PANEL_TYPES) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
+  for (const type of PANEL_TYPES.filter(mayAdd)) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
   if (focus) {
     list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
     for (const color of LINK_COLORS) list.push({ group: 'Link', label: tlf('Link this panel to {0}', tlx('color', color)), run: () => setPanelLink(focus.id, color) });
@@ -311,6 +314,18 @@ function applyTheme(): void {
   // The marks travel from here so the worker does not carry their artwork, and come a moment after the page.
   void loadMarks().then(({ MARK_ORDER, MARKS, markSpec }) => send({ t: 'marks', list: MARK_ORDER.map((id, index) => ({ index, box: MARKS[id].box, spec: markSpec(MARKS[id]) })) }));
   for (const t of CHART_THEME) createEffect(() => send({ t: 'theme', key: t.name, value: doc.theme[t.name] ?? t.value }));
+  // A workspace stored on a theme since lifted off pure black (Cobalt Night, Bybit) moves once, every
+  // desktop on it; the palettes are fetched only then, and nothing is saved where nothing moved.
+  createEffect(() => {
+    if (!onOldBlack(doc.theme) && !doc.desktops.some((d) => onOldBlack(d.theme))) return;
+    void import('../lib/black-moves').then(({ fromOldBlack }) => {
+      const moves = (t: Record<string, string> | undefined) => !!t && fromOldBlack(t) !== t;
+      if (moves(doc.theme) || doc.desktops.some((d) => moves(d.theme))) update((d) => {
+        d.theme = fromOldBlack(d.theme);
+        for (const k of d.desktops) if (k.theme) k.theme = fromOldBlack(k.theme);
+      });
+    });
+  });
   // A study's up and down: the page's where either candle colour is lost on the chart (white on white), else the candles'.
   createEffect(() => {
     const chart = (name: string) => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)!.value;
@@ -488,6 +503,7 @@ function StatusBar() {
           <span class="msgr-new" data-tip="A new message from tradoor's developer" />
         </Show>
       </button>
+      <a class="tg" href="https://t.me/tradoorterminal" target="_blank" rel="noopener" data-tip="tradoor announcements on Telegram" aria-label={tl('tradoor on Telegram')} />
       <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="tradoor on Discord — come and talk" aria-label={tl('tradoor on Discord')} />
       <a class="gh" href="https://github.com/ThorbenD/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />
       <Show when={messengerOpen()}>
@@ -507,14 +523,16 @@ function Overlays() {
             return (
               <SymbolSearch
                 initial={o.initial}
-                title={panel?.type === 'watchlist' ? tl('Add to watchlist') : tl('Symbol')}
+                title={o.title ?? (panel?.type === 'watchlist' ? tl('Add to watchlist') : tl('Symbol'))}
                 current={panel && panel.type !== 'watchlist' ? marketOf(panel) : undefined}
                 ratios={panel?.type !== 'watchlist' && !o.exchange}
                 exchange={o.exchange}
+                perp={o.perp}
                 timeframe={panel && panel.type !== 'watchlist' ? timeframeOf(panel) : undefined}
                 onClose={closeOverlay}
                 onSelect={(market) => {
                   closeOverlay();
+                  if (o.pick) return o.pick(market);
                   pickMarket(o.panelId, market, o.at);
                 }}
               />
@@ -656,6 +674,9 @@ export function App() {
             <LayoutPicker onClose={() => setTopMenu(null)} />
           </Show>
         </span>
+        <Show when={tradingOpen() && Object.values(doc.panels).some((p) => p.type === 'trade')}>
+          <TradeTop />
+        </Show>
         <Health />
         <Show when={pageOnlyAlerts()}>
           {(n) => (

@@ -5,10 +5,10 @@
  * the coins in use, and the orders themselves, posted over it so an order
  * costs one round trip and no new connection.
  */
-import { actions, API, assetsOf, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
-import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { actions, API, assetsOf, isMarketCloid, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
+import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
-import { emptyState, Follows, guard, num, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export class HlHub implements Hub {
   markets = new Map<string, MarketInfo>();
@@ -18,6 +18,8 @@ export class HlHub implements Hub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private ping = 0;
+  /** When the last ping went, to time its answer. */
+  private pingAt = 0;
   private postId = 0;
   private posts = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>();
   private conns = new Map<string, HlConn>();
@@ -88,8 +90,10 @@ export class HlHub implements Hub {
       for (const c of this.conns.values()) c.subscribe();
       this.resubscribeTickets();
       clearInterval(this.ping);
-      // The exchange closes a socket quiet for a minute.
-      this.ping = setInterval(() => this.open() && sock.send('{"method":"ping"}'), 30_000) as unknown as number;
+      // The exchange closes a socket quiet for a minute; a ping every few seconds also times the line to it.
+      const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('{"method":"ping"}'));
+      ping();
+      this.ping = setInterval(ping, 5_000) as unknown as number;
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
@@ -126,6 +130,10 @@ export class HlHub implements Hub {
   private onMessage(m: { channel: string; data: any }) {
     const d = m.data;
     switch (m.channel) {
+      case 'pong':
+        if (this.pingAt) this.env.say({ t: 'rtt', venue: 'hyperliquid', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+        this.pingAt = 0;
+        return;
       case 'post': {
         const p = this.posts.get(d.id);
         if (!p) return;
@@ -250,7 +258,8 @@ const readOrder = (o: any): OpenOrder => ({
   price: num(o.limitPx),
   size: num(o.sz),
   origSize: num(o.origSz),
-  kind: o.orderType ?? 'Limit',
+  // Hyperliquid names a market order Limit (an IOC past the book): tradoor's own, by their id, and the site's own (FrontendMarket), are Market.
+  kind: (o.orderType === 'Limit' || !o.orderType) && (isMarketCloid(o.cloid) || /market/i.test(o.tif ?? '')) ? 'Market' : (o.orderType ?? 'Limit'),
   trigger: o.isTrigger ? num(o.triggerPx) : null,
   triggerCondition: o.triggerCondition ?? '',
   reduceOnly: !!o.reduceOnly,
@@ -259,7 +268,10 @@ const readOrder = (o: any): OpenOrder => ({
   time: o.timestamp,
 });
 
-const readFill = (f: any): Fill => ({ coin: f.coin, price: num(f.px), size: num(f.sz), buy: f.side === 'B', time: f.time, dir: f.dir, pnl: num(f.closedPnl), fee: num(f.fee), oid: f.oid, tid: f.tid, crossed: !!f.crossed });
+/** Hyperliquid's `usdc` is what the account got: below zero, paid. */
+export const readFunding = (time: number, d: any): FundingPay => ({ coin: d.coin, time, amount: num(d.usdc), rate: num(d.fundingRate), size: num(d.szi) });
+
+const readFill = (f: any): Fill => ({ coin: f.coin, price: num(f.px), size: num(f.sz), buy: f.side === 'B', time: f.time, dir: f.dir, pnl: num(f.closedPnl), fee: num(f.fee), oid: f.oid, tid: f.tid, crossed: !!f.crossed, ...(f.cloid ? { cloid: String(f.cloid) } : {}) });
 
 export class HlConn implements Conn {
   state = emptyState();
@@ -331,7 +343,8 @@ export class HlConn implements Conn {
       leverage: num(p.leverage?.value),
       cross: p.leverage?.type !== 'isolated',
       margin: num(p.marginUsed),
-      funding: num(p.cumFunding?.sinceOpen),
+      // Hyperliquid counts what the position paid: tradoor what it took (+) or paid (−), as every exchange's.
+      funding: -num(p.cumFunding?.sinceOpen),
     }));
     // Unified: the spot USDC and what the positions are up or down. (The perp side's value is margin
     // the spot balance already holds: added to it, the account read ~$1 high on a $20 position.)
@@ -488,7 +501,7 @@ export class HlConn implements Conn {
     let ref: number;
     if (req.kind === 'market') {
       ref = await this.hub.marketPrice(req.coin, req.buy, g.slippage);
-      wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: 'Ioc', cloid: newCloid() });
+      wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: 'Ioc', cloid: newCloid(true) });
     } else if (req.kind === 'limit') {
       ref = req.price ?? 0;
       wire = orderWire({ asset, buy: req.buy, price: ref, size: req.size, reduceOnly: req.reduceOnly, tif: req.tif ?? 'Gtc', cloid: newCloid() });
@@ -545,13 +558,33 @@ export class HlConn implements Conn {
   }
 
   /** The position's own take profit and stop, replacing those it had. */
-  async exits(coin: string, tp: number | null, sl: number | null): Promise<string | null> {
+  async margin(coin: string, usd: number): Promise<string | null> {
+    const asset = this.asset(coin);
+    const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
+    if (!asset) return `${coin} is not traded on Hyperliquid`;
+    if (!p) return `No ${coin} position`;
+    if (p.cross) return `${coin} is on cross margin: it already uses the whole account`;
+    return this.send(actions.margin(asset.asset, usd), `Margin ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)} ${coin}`);
+  }
+
+  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const asset = this.asset(coin);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
     if (!asset || !p) return `No ${coin} position`;
     const buy = p.size < 0;
+    if (share < 1) {
+      // A part of the position: an order of its own beside the others, reduce-only, so it never turns the position.
+      const at = tp ?? sl;
+      if (at === null) return null;
+      const kind = tp !== null ? 'tp' : 'sl';
+      const taken = this.state.orders.filter((o) => o.coin === coin && isExit(o) && isPartial(o, p.size) && (kind === 'tp') === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const size = partialSize(p.size, share, taken, (x) => roundSize(x, asset.szDecimals));
+      if (!(size > 0)) return kind === 'tp' ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
+      return this.send(actions.order([orderWire({ asset, buy, price: triggerLimit(buy, at), size, reduceOnly: true, trigger: { price: at, market: true, tpsl: kind } })], 'na'), `${coin} ${kind.toUpperCase()} ${Math.round(share * 100)}% at ${at}`);
+    }
     const size = Math.abs(p.size);
-    const old = this.state.orders.filter((o) => o.coin === coin && isExit(o) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
+    // The whole position's: it replaces the whole one there; the partial ones stay.
+    const old = this.state.orders.filter((o) => o.coin === coin && isExit(o) && !isPartial(o, p.size) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
     if (old.length) {
       const no = await this.send(actions.cancel(old.map((o) => ({ asset: asset.asset, oid: o.oid }))), `Cancel ${coin}'s exits`);
       if (no) return no;
@@ -582,7 +615,7 @@ export class HlConn implements Conn {
       if (!asset) continue;
       const buy = p.size < 0;
       const px = await this.hub.marketPrice(p.coin, buy, Math.max(g.slippage, 0.02));
-      wires.push(orderWire({ asset, buy, price: px, size: Math.abs(p.size), reduceOnly: true, tif: 'Ioc', cloid: newCloid() }));
+      wires.push(orderWire({ asset, buy, price: px, size: Math.abs(p.size), reduceOnly: true, tif: 'Ioc', cloid: newCloid(true) }));
     }
     if (wires.length) {
       const no = await this.send(actions.order(wires), coin ? `Close ${coin} at market` : `Close ${wires.length} position${wires.length > 1 ? 's' : ''} at market`);
@@ -595,6 +628,26 @@ export class HlConn implements Conn {
   async history(): Promise<PastOrder[]> {
     const list = (await this.hub.request('info', { type: 'historicalOrders', user: this.ref.owner })) as { order: any; status: string; statusTimestamp: number }[];
     return list.filter((h) => h.status !== 'open').map((h) => ({ ...readOrder(h.order), status: h.status, statusTime: h.statusTimestamp }));
+  }
+
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    // A window gives its oldest 500: read back from now in windows small enough to come back whole, narrowed
+    // when one comes back full and widened when one comes back thin. An account holding many coins pays
+    // thousands a week, and the newest are the ones looked for. Twelve requests at most, 3,000 payments.
+    const out: FundingPay[] = [];
+    let end = Date.now(), span = 7 * 86_400_000;
+    for (let asked = 0; asked < 12 && end > since && out.length < 3000; asked++) {
+      const from = Math.max(since, end - span);
+      const list = ((await this.hub.request('info', { type: 'userFunding', user: this.ref.owner, startTime: from, endTime: end })) ?? []) as { time: number; delta: any }[];
+      if (list.length >= 500 && span > 3_600_000) {
+        span = Math.max(3_600_000, span / 4);
+        continue;
+      }
+      for (const h of list) if (h.delta?.type === 'funding') out.push(readFunding(h.time, h.delta));
+      end = from - 1;
+      if (list.length < 150) span *= 2;
+    }
+    return out.sort((a, b) => b.time - a.time);
   }
 }
 
