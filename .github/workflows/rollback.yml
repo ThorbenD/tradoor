@@ -1,6 +1,7 @@
 # Puts the server back on an already published release: the commit its tag points
-# to, with the image the deploy job built for that commit. Run by hand from the
-# Actions tab; the next push to main ships forward again.
+# to, with the image the deploy job built for that commit. The server then stays
+# there: the production hold keeps pushes to main from deploying over it until
+# Actions > Resume lifts it. Run by hand from the Actions tab.
 name: Roll back
 
 on:
@@ -19,14 +20,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  rollback:
-    name: Switch the server to the release
+  prepare:
+    name: Find the release and hold the server
     runs-on: ubuntu-latest
-    environment: production
     permissions:
-      contents: read
-      packages: read
+      contents: write
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      previous: ${{ steps.hold.outputs.previous }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Find the release commit
         id: release
         env:
@@ -46,44 +50,56 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
           echo "$tag is $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
-      # The server rewrites its .env before it pulls, so a missing image would leave
-      # it pointing at nothing. Look for it first.
-      - name: Check the image exists
+      # Held before the switch, so a push to main cannot deploy in between. The state
+      # before is kept for the restore job.
+      - name: Hold the server at the release
+        id: hold
         env:
-          GHCR_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.release.outputs.sha }}
         run: |
           set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-          if ! docker manifest inspect "$IMAGE:$SHA" >/dev/null; then
-            echo "No image $IMAGE:$SHA. Only commits that were pushed to main have one." >&2
-            exit 1
+          echo "previous=$(bash scripts/production-hold.sh get)" >> "$GITHUB_OUTPUT"
+          bash scripts/production-hold.sh set "$SHA"
+          {
+            echo "The server is held at \`$SHA\`. Pushes to main build their image but leave it alone."
+            echo 'Lift the hold with **Actions > Resume**.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Switch the server
+    needs: prepare
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      respect_hold: false
+    secrets: inherit
+
+  # A rollback that did not happen must not leave a hold behind that says it did.
+  restore:
+    name: Put the hold back
+    needs: [prepare, deploy]
+    if: always() && needs.prepare.result == 'success' && needs.deploy.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Restore the earlier hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$PREVIOUS" ]]; then
+            bash scripts/production-hold.sh set "$PREVIOUS"
+            echo "The rollback failed. The hold is back at \`$PREVIOUS\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            bash scripts/production-hold.sh clear
+            echo 'The rollback failed. The hold is lifted again, so the next push to main deploys.' >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: SSH key
-        env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-
-      - name: Switch the server to the release
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ github.token }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          SHA: ${{ steps.release.outputs.sha }}
-        # The same forced command as the deploy job; it takes compose.yml and the
-        # image from that commit and waits for /api/health.
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "/usr/local/bin/tradoor-deploy $SHA $GHCR_USER $SITE_URL"

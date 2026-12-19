@@ -1,0 +1,57 @@
+# Lifts the production hold a rollback set, so pushes to main deploy again. By default
+# it also switches the server to the head of main right away. Run by hand from the
+# Actions tab.
+name: Resume
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Switch the server to the head of main now
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rollback-production
+  cancel-in-progress: false
+
+jobs:
+  lift:
+    name: Lift the hold
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.main.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Lift the hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/production-hold.sh clear
+          echo 'The production hold is lifted.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Head of main
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Switch the server
+    needs: lift
+    if: inputs.deploy
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      sha: ${{ needs.lift.outputs.sha }}
+      respect_hold: false
+    secrets: inherit
