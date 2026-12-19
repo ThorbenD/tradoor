@@ -1,0 +1,89 @@
+# Puts the server back on an already published release: the commit its tag points
+# to, with the image the deploy job built for that commit. Run by hand from the
+# Actions tab; the next push to main ships forward again.
+name: Roll back
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release to run, for example 0.14.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rollback-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Switch the server to the release
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Find the release commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a stable version such as 0.14.1.' >&2
+            exit 1
+          fi
+          tag="v$VERSION"
+          if [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" != false ]]; then
+            echo "$tag is not a published stable release." >&2
+            exit 1
+          fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          echo "$tag is $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      # The server rewrites its .env before it pulls, so a missing image would leave
+      # it pointing at nothing. Look for it first.
+      - name: Check the image exists
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          if ! docker manifest inspect "$IMAGE:$SHA" >/dev/null; then
+            echo "No image $IMAGE:$SHA. Only commits that were pushed to main have one." >&2
+            exit 1
+          fi
+
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Switch the server to the release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          SHA: ${{ steps.release.outputs.sha }}
+        # The same forced command as the deploy job; it takes compose.yml and the
+        # image from that commit and waits for /api/health.
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "/usr/local/bin/tradoor-deploy $SHA $GHCR_USER $SITE_URL"

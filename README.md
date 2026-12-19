@@ -450,7 +450,7 @@ gh secret set VPS_SSH_KEY < ~/.ssh/tradoor_deploy
 ssh-keyscan -p <port> <server> | gh secret set VPS_KNOWN_HOSTS
 ```
 
-To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
+To roll back to a published release, open **Actions → Roll back → Run workflow** and enter its version, for example `0.14.1`. It takes the commit the tag `v0.14.1` points to, checks that the deploy job built an image for it, and switches the server to it. The next push to `main` ships forward again. By hand, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
 
 </details>
 
