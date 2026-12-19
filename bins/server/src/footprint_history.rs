@@ -10,7 +10,9 @@
 //! names a market and a first day — `binance-perp:BTCUSDT@2026-01-01` — and the
 //! server reads each month since, then each day of this one: one file at a
 //! time, downloaded beside the data, checked against its checksum, added up,
-//! deleted, and marked read so a restart carries on. An archived hour stands
+//! deleted, and marked read so a restart carries on. Bitget's markets are read
+//! the same way from its files of every trade, a day at a time (days of UTC+8,
+//! cut into parts of 100,000 trades; kept since 2024-04-20). An archived hour stands
 //! over one added up from recorded minutes: the archive misses no trade, and a
 //! recorder that restarted did.
 
@@ -142,12 +144,16 @@ pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, data_dir: PathBuf, h
     Ok(())
 }
 
-/// `binance-perp:BTCUSDT@2026-01-01`: a recorded market on Binance, and its first day.
+/// Bitget's files of every trade: `{SPBL|UMCBL}/{SYMBOL}/{YYYYMMDD}_{NNN}.zip`,
+/// from 2026-08-18 `.../{SYMBOL}_{YYYYMMDD}_{NNN}.zip`; a day is out some days after.
+const BITGET_TRADES: &str = "https://img.bitgetimg.com/online/trades";
+
+/// `binance-perp:BTCUSDT@2026-01-01`: a recorded market on Binance or Bitget, and its first day.
 fn parse_history(raw: &str) -> anyhow::Result<(String, i64)> {
     let (market, day) = raw.trim().split_once('@').ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {raw:?} is not market@YYYY-MM-DD"))?;
     let parsed = MarketRef::parse(market).ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {market:?} is not a market"))?;
-    if !matches!(parsed.venue, Venue::BinancePerp | Venue::BinanceSpot) || tick_of(market).is_none() {
-        bail!("TRADOOR_FOOTPRINT_HISTORY: {market} is not a Binance market whose footprint is recorded");
+    if !matches!(parsed.venue, Venue::BinancePerp | Venue::BinanceSpot | Venue::BitgetPerp | Venue::BitgetSpot) || tick_of(market).is_none() {
+        bail!("TRADOOR_FOOTPRINT_HISTORY: {market} is not a Binance or Bitget market whose footprint is recorded");
     }
     Ok((market.to_string(), day_ms(day).ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {day:?} is not YYYY-MM-DD"))?))
 }
@@ -280,6 +286,28 @@ fn archive_url(market: &str, period: Period) -> Option<String> {
     Some(format!("{}/data/{segment}/{frequency}/aggTrades/{s}/{s}-aggTrades-{name}.zip", tradoor_venues::binance::ARCHIVE, s = m.symbol))
 }
 
+/// Bitget's days from `from` until yesterday: it writes no months.
+fn bitget_days(from: i64, now: i64) -> Vec<Period> {
+    let today = now - now.rem_euclid(DAY);
+    (0..).map(|n| from - from.rem_euclid(DAY) + n * DAY).take_while(|&t| t < today).map(|t| {
+        let ((y, m, d), _) = ymd(t);
+        Period::Day(y, m, d)
+    }).collect()
+}
+
+/// Part `part` (from 1) of one of Bitget's days, named by its date in UTC+8.
+fn bitget_url(market: &str, period: Period, part: u32) -> Option<String> {
+    let m = MarketRef::parse(market)?;
+    let kind = match m.venue {
+        Venue::BitgetPerp => "UMCBL",
+        Venue::BitgetSpot => "SPBL",
+        _ => return None,
+    };
+    let Period::Day(y, mo, d) = period else { return None };
+    let named = if (y, mo, d) >= (2026, 8, 18) { format!("{}_", m.symbol) } else { String::new() };
+    Some(format!("{BITGET_TRADES}/{kind}/{}/{named}{y}{mo:02}{d:02}_{part:03}.zip", m.symbol))
+}
+
 /// Every period of a market not read yet, one at a time, the oldest first.
 async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, dir: &Path, market: &str, from: i64) -> anyhow::Result<()> {
     let tick = tick_of(market).ok_or_else(|| anyhow!("{market} is not recorded"))?;
@@ -291,7 +319,9 @@ async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, 
         .iter()
         .map(|r| r.get(0))
         .collect();
-    let mut queue: std::collections::VecDeque<Period> = periods(from, now_ms()).into_iter().filter(|p| !done.contains(&p.name())).collect();
+    let bitget = matches!(MarketRef::parse(market).map(|m| m.venue), Some(Venue::BitgetPerp | Venue::BitgetSpot));
+    let all = if bitget { bitget_days(from, now_ms()) } else { periods(from, now_ms()) };
+    let mut queue: std::collections::VecDeque<Period> = all.into_iter().filter(|p| !done.contains(&p.name())).collect();
     let mark = |period: Period, hours: i32| async move {
         pool.get()
             .await?
@@ -311,9 +341,42 @@ async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, 
                 continue;
             }
         }
-        let url = archive_url(market, period).ok_or_else(|| anyhow!("{market} has no archive"))?;
         let started = std::time::Instant::now();
-        let Some(file) = download(http, &url, dir).await? else {
+        if bitget {
+            // Its parts in order, until the one after the last: a day with none is not out yet.
+            let mut files = Vec::new();
+            for part in 1.. {
+                let url = bitget_url(market, period, part).ok_or_else(|| anyhow!("{market} has no archive"))?;
+                match download(http, &url, dir, false).await {
+                    Ok(Some(file)) => files.push(file),
+                    Ok(None) => break,
+                    Err(e) => {
+                        files.iter().for_each(|f| { let _ = std::fs::remove_file(f); });
+                        return Err(e);
+                    }
+                }
+            }
+            if files.is_empty() {
+                continue;
+            }
+            let read = tokio::task::spawn_blocking({
+                let files = files.clone();
+                move || read_archive(&files, tick)
+            })
+            .await
+            .map_err(|e| anyhow!("reading {market} {}: {e}", period.name()));
+            files.iter().for_each(|f| { let _ = std::fs::remove_file(f); });
+            let hours = read??;
+            let client = pool.get().await?;
+            for (hour, (bar, swing)) in &hours {
+                write_hour(&client, market, *hour, tick, bar, swing, true).await?;
+            }
+            mark(period, hours.len() as i32).await?;
+            tracing::info!(market, period = %period.name(), parts = files.len(), hours = hours.len(), secs = started.elapsed().as_secs(), "footprint history read");
+            continue;
+        }
+        let url = archive_url(market, period).ok_or_else(|| anyhow!("{market} has no archive"))?;
+        let Some(file) = download(http, &url, dir, true).await? else {
             // A month not packed yet is there by its days; a day not out yet, next time.
             if let Period::Month(y, m) = period {
                 for day in days_of(y, m, now_ms()).into_iter().rev() {
@@ -326,7 +389,7 @@ async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, 
         };
         let read = tokio::task::spawn_blocking({
             let file = file.clone();
-            move || read_archive(&file, tick)
+            move || read_archive(std::slice::from_ref(&file), tick)
         })
         .await
         .map_err(|e| anyhow!("reading {url}: {e}"));
@@ -342,18 +405,23 @@ async fn archive_market(pool: &deadpool_postgres::Pool, http: &reqwest::Client, 
     Ok(())
 }
 
-/// The file at `url`, written beside the data and checked against the
-/// checksum the archive publishes; None where the archive has no such file.
-async fn download(http: &reqwest::Client, url: &str, dir: &Path) -> anyhow::Result<Option<PathBuf>> {
+/// The file at `url`, written beside the data and, where the archive
+/// publishes one (`checked`), checked against its checksum; None where the
+/// archive has no such file. Bitget's storage answers 403 for a file it lacks.
+async fn download(http: &reqwest::Client, url: &str, dir: &Path, checked: bool) -> anyhow::Result<Option<PathBuf>> {
     let mut res = http.get(url).send_limited().await.with_context(|| format!("asking for {url}"))?;
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
+    if res.status() == reqwest::StatusCode::NOT_FOUND || (!checked && res.status() == reqwest::StatusCode::FORBIDDEN) {
         return Ok(None);
     }
     if !res.status().is_success() {
         bail!("{url}: {}", res.status());
     }
-    let expected = http.get(format!("{url}.CHECKSUM")).send_limited().await?.error_for_status()?.text().await?;
-    let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    let expected = if checked {
+        let text = http.get(format!("{url}.CHECKSUM")).send_limited().await?.error_for_status()?.text().await?;
+        Some(text.split_whitespace().next().unwrap_or_default().to_ascii_lowercase())
+    } else {
+        None
+    };
     std::fs::create_dir_all(dir)?;
     let path = dir.join(url.rsplit('/').next().unwrap_or("archive.zip"));
     let mut out = std::fs::File::create(&path)?;
@@ -364,25 +432,28 @@ async fn download(http: &reqwest::Client, url: &str, dir: &Path) -> anyhow::Resu
     }
     out.flush()?;
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if got != expected {
+    if let Some(expected) = expected.filter(|e| *e != got) {
         let _ = std::fs::remove_file(&path);
         bail!("{url}: checksum {got} is not the {expected} published");
     }
     Ok(Some(path))
 }
 
-/// An archive file's trades added up into hours. Its CSV is the aggregate
+/// Archive files' trades added up into hours, the files in order (a day's
+/// parts: an hour may run on into the next). Binance's CSV is the aggregate
 /// trades in order: id, price, quantity, first and last trade id, time, and
 /// whether the buyer was the maker — the taker sold, then. Futures files open
 /// with a header; spot files from 2025 on stamp times in microseconds.
-fn read_archive(file: &Path, tick: f64) -> anyhow::Result<BTreeMap<i64, (Bar, Swing)>> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
-    let entry = zip.by_index(0)?;
+/// Bitget's is each trade: id, time, price, the taker's side, quote, coins.
+fn read_archive(files: &[PathBuf], tick: f64) -> anyhow::Result<BTreeMap<i64, (Bar, Swing)>> {
     let mut out = BTreeMap::new();
     let mut current: Option<(i64, Hour)> = None;
+    for file in files {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
+    let entry = zip.by_index(0)?;
     for (n, line) in BufReader::with_capacity(1 << 20, entry).lines().enumerate() {
         let line = line?;
-        let Some(trade) = parse_trade(&line) else {
+        let Some(trade) = parse_trade(&line).or_else(|| parse_bitget(&line)) else {
             if n == 0 {
                 continue;
             }
@@ -399,6 +470,7 @@ fn read_archive(file: &Path, tick: f64) -> anyhow::Result<BTreeMap<i64, (Bar, Sw
         let (buy, sell) = if trade.buy { (trade.qty, 0.0) } else { (0.0, trade.qty) };
         sum.add(trade.at - trade.at.rem_euclid(MINUTE), (trade.price / tick).floor() as i64, trade.price, buy, sell);
         sum.bar.trades += trade.prints;
+    }
     }
     if let Some((h, sum)) = current.take() {
         out.insert(h, sum.finish());
@@ -429,6 +501,19 @@ fn parse_trade(line: &str) -> Option<Trade> {
         _ => return None,
     };
     (price > 0.0 && qty > 0.0).then_some(Trade { at: if raw >= 100_000_000_000_000 { raw / 1_000 } else { raw }, price, qty, buy: !maker, prints: (last - first + 1).max(1) })
+}
+
+/// One of Bitget's trades: `id,time (ms),price,buy|sell,quote,coins`.
+fn parse_bitget(line: &str) -> Option<Trade> {
+    let f: Vec<&str> = line.trim().split(',').collect();
+    let [_, at, price, side, _, qty] = f.as_slice() else { return None };
+    let (price, qty): (f64, f64) = (price.parse().ok()?, qty.parse().ok()?);
+    let buy = match *side {
+        "buy" => true,
+        "sell" => false,
+        _ => return None,
+    };
+    (price > 0.0 && qty > 0.0).then_some(Trade { at: at.parse().ok()?, price, qty, buy, prints: 1 })
 }
 
 // ---------------------------------------------------------------- the chart's side
@@ -695,6 +780,27 @@ mod tests {
         // Spot from 2025: microseconds, a capitalised flag, and one more column.
         assert_eq!(parse_trade("1,87150.1,0.5,7,7,1767225600123456,False,True").map(|t| (t.at, t.buy)), Some((1_767_225_600_123, true)));
         assert_eq!(parse_trade("agg_trade_id,price,quantity,first_trade_id,last_trade_id,transact_time,is_buyer_maker"), None, "the header");
+    }
+
+    #[test]
+    fn bitget_is_read_a_day_and_a_part_at_a_time() {
+        // Lines of BTCUSDT_UMCBL_20241201_001.csv: the day of UTC+8 begins at 16:00 UTC.
+        assert_eq!(parse_bitget("1246784044935655426,1732982401000,96707.7,buy,29399.1408,0.304"), Some(Trade { at: 1_732_982_401_000, price: 96_707.7, qty: 0.304, buy: true, prints: 1 }));
+        assert_eq!(parse_bitget("1,1732982401000,96707.7,sell,1,0.5").map(|t| t.buy), Some(false));
+        assert_eq!(parse_bitget("trade_id,timestamp,price,side,volume(quote),size(base)"), None, "the header");
+        assert_eq!(parse_trade("1246784044935655426,1732982401000,96707.7,buy,29399.1408,0.304"), None, "not taken for Binance's");
+        assert_eq!(
+            bitget_url("bitget-perp:BTCUSDT", Period::Day(2024, 12, 1), 2).as_deref(),
+            Some("https://img.bitgetimg.com/online/trades/UMCBL/BTCUSDT/20241201_002.zip")
+        );
+        assert_eq!(
+            bitget_url("bitget-spot:ETHUSDT", Period::Day(2026, 12, 8), 20).as_deref(),
+            Some("https://img.bitgetimg.com/online/trades/SPBL/ETHUSDT/ETHUSDT_20261208_020.zip"),
+            "the name it gives from 2026-08-18"
+        );
+        let now = day_ms("2026-03-04").unwrap() + 10 * HOUR;
+        let names: Vec<String> = bitget_days(day_ms("2026-02-27").unwrap(), now).iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02", "2026-03-03"]);
     }
 
     #[test]

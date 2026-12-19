@@ -1,14 +1,33 @@
 /**
- * A position as a picture to share: the coin, which way and how levered, its
- * return on margin in large figures, the money (or not), its entry and mark,
- * the exchange and the day — 1200 × 630, the size a post shows whole. Copied
- * to the clipboard or saved as a PNG, made in this browser.
+ * A position, or a trade closed, as a picture to share: the coin, which way and how levered, its
+ * return in large figures, the money (or not), its entry and mark (or exit), the exchange with its
+ * mark, and the day — 1200 × 630, the size a post shows whole. Copied to the clipboard or saved as a
+ * PNG, made in this browser.
  */
 import { createEffect, createSignal, onMount } from 'solid-js';
 import { toast } from '../lib/toasts';
 import { price } from './format';
-import { VENUE_NAME, type AccountRef, type Position } from './protocol';
+import { VENUE_NAME, type Venue } from './protocol';
+import type { ExchangeMark } from '../lib/exchange-marks';
 import { tl } from '../lib/i18n';
+
+/** What the card shows: a position held, or a trade closed. */
+export interface Shot {
+  coin: string;
+  long: boolean;
+  /** Unknown for a trade closed whose leverage the account no longer says: then left off. */
+  leverage: number | null;
+  /** Its return as a fraction: on the margin where the leverage is known, else the price's move. */
+  pct: number;
+  pnl: number;
+  entry: number;
+  last: number | null;
+  /** Mark for a position held, Exit for a trade closed. */
+  closed: boolean;
+  venue: Venue;
+  /** When it closed; now for a position held. */
+  at?: number;
+}
 
 const W = 1200;
 const H = 630;
@@ -18,14 +37,29 @@ function css(name: string, fallback: string) {
   return v || fallback;
 }
 
-function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | null, showMoney: boolean, showPrices: boolean, logo: HTMLImageElement | null) {
+/** The exchange's own mark, its paths filled in a square of `size` at x, y. */
+function drawMark(ctx: CanvasRenderingContext2D, m: ExchangeMark, x: number, y: number, size: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / m.box, size / m.box);
+  for (const p of m.paths) {
+    ctx.save();
+    if (p.t) (ctx.translate(p.t[0], p.t[1]), ctx.scale(p.t[2], p.t[2]));
+    ctx.fillStyle = p.fill;
+    ctx.fill(new Path2D(p.d));
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function draw(c: HTMLCanvasElement, p: Shot, showMoney: boolean, showPrices: boolean, logo: HTMLImageElement | null, mark: ExchangeMark | null) {
   const ctx = c.getContext('2d')!;
   const font = getComputedStyle(document.body).fontFamily || 'monospace';
   const bull = css('--bull', '#aafd35');
   const bear = css('--bear', '#ff4d5f');
   const text = css('--text', '#e6e8e6');
   const muted = css('--muted', '#8a908a');
-  const long = p.size > 0;
+  const long = p.long;
   const gain = p.pnl >= 0;
   const tone = gain ? bull : bear;
   // The ground: dark, a faint grid, a glow of the result's colour.
@@ -52,7 +86,30 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   ctx.fillStyle = muted;
   ctx.font = `400 20px ${font}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`${VENUE_NAME[a.venue]}${a.network === 'testnet' ? ' testnet' : ''}`, W - 64, 92);
+  if (p.venue === 'paper') {
+    // Training's: a stamp that says so, its letters' capitals in the box's exact middle, and where its prices came from.
+    ctx.font = `700 22px ${font}`;
+    const word = 'TRAINING';
+    const cap = ctx.measureText('H').actualBoundingBoxAscent;
+    const tw = ctx.measureText(word).width;
+    const bw = tw + 32;
+    const bh = 44;
+    const mid = 84;
+    ctx.strokeStyle = bull;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(W - 64 - bw + 1, mid - bh / 2, bw - 2, bh);
+    ctx.fillStyle = bull;
+    ctx.fillText(word, W - 64 - 16, mid + cap / 2);
+    ctx.fillStyle = muted;
+    ctx.font = `400 18px ${font}`;
+    ctx.fillText("Paper trade at Binance's prices", W - 64, mid + bh / 2 + 30);
+  } else {
+    // The exchange by its name and its own mark, the mark to the name's left. Test or real money is not said.
+    ctx.fillText(VENUE_NAME[p.venue], W - 64, 92);
+    // The mark's middle on the name's capitals' middle, not on its line box.
+    const cap = ctx.measureText('H').actualBoundingBoxAscent;
+    if (mark) drawMark(ctx, mark, W - 64 - ctx.measureText(VENUE_NAME[p.venue]).width - 44, 92 - cap / 2 - 17, 34);
+  }
   ctx.textAlign = 'left';
   // The coin, the side, the leverage.
   ctx.fillStyle = text;
@@ -69,11 +126,11 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   ctx.font = `700 26px ${font}`;
   ctx.fillText(side, x0 + 18, 220);
   ctx.fillStyle = muted;
-  ctx.fillText(`${p.leverage}×`, x0 + sw + 18, 220);
+  if (p.leverage) ctx.fillText(`${p.leverage}×`, x0 + sw + 18, 220);
   // The result, large.
   ctx.fillStyle = tone;
   ctx.font = `700 132px ${font}`;
-  const roe = `${gain ? '+' : '−'}${Math.abs(p.roe * 100).toFixed(2)}%`;
+  const roe = `${p.pct >= 0 ? '+' : '−'}${Math.abs(p.pct * 100).toFixed(2)}%`;
   ctx.fillText(roe, 60, 390);
   if (showMoney) {
     ctx.font = `600 36px ${font}`;
@@ -84,31 +141,34 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
     ctx.font = `400 22px ${font}`;
     ctx.fillStyle = muted;
     ctx.fillText('Entry', 64, 528);
-    ctx.fillText('Mark', 344, 528);
+    ctx.fillText(p.closed ? 'Exit' : 'Mark', 344, 528);
     ctx.fillStyle = text;
     ctx.font = `600 30px ${font}`;
     ctx.fillText(price(p.entry), 64, 566);
-    ctx.fillText(price(mark), 344, 566);
+    ctx.fillText(price(p.last), 344, 566);
   }
   ctx.textAlign = 'right';
   ctx.font = `400 20px ${font}`;
   ctx.fillStyle = muted;
-  ctx.fillText(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), W - 64, 566);
+  ctx.fillText(new Date(p.at ?? Date.now()).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), W - 64, 566);
   ctx.fillText('tradoorterminal.com', W - 64, 536);
   ctx.textAlign = 'left';
 }
 
-export function PnlCard(props: { account: AccountRef; position: Position; mark: number | null; onClose: () => void }) {
+export function PnlCard(props: { shot: Shot; onClose: () => void }) {
   let canvas!: HTMLCanvasElement;
   const [money, setMoney] = createSignal(true);
   const [prices, setPrices] = createSignal(true);
   const [logo, setLogo] = createSignal<HTMLImageElement | null>(null);
+  const [mark, setMark] = createSignal<ExchangeMark | null>(null);
   onMount(() => {
     const img = new Image();
     img.onload = () => setLogo(img);
     img.src = '/logo.svg';
+    // Trade venues are named as the exchanges are: hyperliquid, lighter, bitget, gate.
+    void import('../lib/exchange-marks').then((m) => setMark((m.MARKS as Record<string, (typeof m.MARKS)[keyof typeof m.MARKS]>)[props.shot.venue] ?? null));
   });
-  createEffect(() => draw(canvas, props.position, props.account, props.mark, money(), prices(), logo()));
+  createEffect(() => draw(canvas, props.shot, money(), prices(), logo(), mark()));
   const blob = () => new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
   const copy = async () => {
     try {
@@ -126,7 +186,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
     const url = URL.createObjectURL(b);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `tradoor ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}.png`;
+    a.download = `tradoor ${props.shot.coin} ${props.shot.long ? 'long' : 'short'}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
@@ -134,7 +194,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
     <div class="backdrop" onPointerDown={() => props.onClose()}>
       <div class="dialog om-card" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && props.onClose()} tabIndex={-1}>
         <header>
-          <span class="title caps">{tl('Share the position')}</span>
+          <span class="title caps">{props.shot.closed ? tl('Share the trade') : tl('Share the position')}</span>
           <span class="spacer" />
           <span class="dim">{tl('Your address is never on it')}</span>
           <button class="x" onClick={() => props.onClose()}>
@@ -148,7 +208,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
               <input type="checkbox" checked={money()} onChange={(e) => setMoney(e.currentTarget.checked)} /> {tl('The money')}
             </label>
             <label class="om-check">
-              <input type="checkbox" checked={prices()} onChange={(e) => setPrices(e.currentTarget.checked)} /> {tl('Entry and mark')}
+              <input type="checkbox" checked={prices()} onChange={(e) => setPrices(e.currentTarget.checked)} /> {props.shot.closed ? tl('Entry and exit') : tl('Entry and mark')}
             </label>
           </span>
           <span class="om-card-acts">

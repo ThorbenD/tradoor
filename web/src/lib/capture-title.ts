@@ -1,7 +1,7 @@
 /**
- * A chart picture's title, in its top-left corner where the legend stands on
- * screen: the market, its timeframe and exchange, the bar's prices, and when
- * the picture was taken — a picture passed on says what it is of. Drawn on
+ * A chart picture's title, one line over the chart rather than on it: the
+ * market, its timeframe and exchange, the bar's prices, when the picture was
+ * taken and, when asked, whose it is — a picture passed on says what it is of. Drawn on
  * the page, in its own font and colours, and only then made a PNG. Loaded
  * with the first picture.
  */
@@ -24,73 +24,79 @@ async function owl(): Promise<HTMLImageElement | null> {
   return img.decode().then(() => img, () => null);
 }
 
+/** The strip's height over the chart, in CSS pixels. */
+const STRIP = 26;
+
 export async function titled({ picture, px }: { picture: ImageBitmap; px: number }, title: CaptureTitle): Promise<Blob> {
   const mark = title.mark ? await owl() : null;
   const canvas = document.createElement('canvas');
+  const strip = Math.round(STRIP * px);
   canvas.width = picture.width;
-  canvas.height = picture.height;
+  canvas.height = picture.height + strip;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('this browser will not draw the picture');
-  ctx.drawImage(picture, 0, 0);
+  ctx.drawImage(picture, 0, strip);
+  const wide = picture.width / px;
   picture.close();
   ctx.scale(px, px);
   const family = getComputedStyle(document.body).fontFamily || 'monospace';
   const text = themed('--text', '#dfe6e0');
-  // Muted and dim are the text over the surface, as the page mixes them: drawn faded over the box.
-  type Run = { text: string; size: number; bold?: boolean; color: string; alpha?: number };
-  const lines: Run[][] = [
-    [
-      { text: title.symbol, size: 15, bold: true, color: text },
-      { text: `  ${title.detail}`, size: 12, color: text, alpha: 0.6 },
-    ],
-    ...(title.ohlc
-      ? [
-          [
-            { text: title.ohlc, size: 11.5, color: text, alpha: 0.6 },
-            { text: ` ${title.change}`, size: 11.5, color: themed(title.up ? '--bull' : '--bear', title.up ? '#aafd35' : '#ff4d5f') },
-          ],
-        ]
-      : []),
-    [{ text: title.time, size: 11, color: text, alpha: 0.42 }],
-  ];
-  const font = (run: Run) => `${run.bold ? 700 : 400} ${run.size}px ${family}`;
-  const heights = lines.map((line) => Math.max(...line.map((r) => r.size)) * 1.35);
-  const width = Math.max(
-    ...lines.map((line) =>
-      line.reduce((sum, run) => {
-        ctx.font = font(run);
-        return sum + ctx.measureText(run.text).width;
-      }, 0),
-    ),
-  );
-  const [x, y, padX, padY] = [8, 8, 10, 7];
-  const box = { w: width + padX * 2, h: heights.reduce((a, b) => a + b, 0) + padY * 2 };
-  ctx.beginPath();
-  ctx.roundRect(x, y, box.w, box.h, 5);
-  ctx.globalAlpha = 0.9;
+  // One line over the chart, nothing on it: the market and the bar on the left, when (and by whom) on the right.
   ctx.fillStyle = themed('--surface', '#0d100e');
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = themed('--border', '#232823');
-  ctx.stroke();
-  ctx.textBaseline = 'middle';
-  let top = y + padY;
-  lines.forEach((line, i) => {
-    let left = x + padX;
-    const middle = top + heights[i]! / 2;
-    for (const run of line) {
+  ctx.fillRect(0, 0, wide, STRIP);
+  ctx.fillStyle = themed('--border', '#232823');
+  ctx.fillRect(0, STRIP - 1, wide, 1);
+  type Run = { text: string; size: number; bold?: boolean; color: string; alpha?: number };
+  const font = (run: Run) => `${run.bold ? 700 : 400} ${run.size}px ${family}`;
+  const measure = (runs: Run[]) =>
+    runs.reduce((sum, run) => {
+      ctx.font = font(run);
+      return sum + ctx.measureText(run.text).width;
+    }, 0);
+  const symbol: Run = { text: title.symbol, size: 12.5, bold: true, color: text };
+  const detail: Run = { text: `  ${title.detail}`, size: 11, color: text, alpha: 0.6 };
+  const ohlc: Run = { text: `   ${title.ohlc}`, size: 11, color: text, alpha: 0.6 };
+  const change: Run = { text: ` ${title.change}`, size: 11, color: themed(title.up ? '--bull' : '--bear', title.up ? '#aafd35' : '#ff4d5f') };
+  const name: Run[] = title.by ? [{ text: `@${title.by}`, size: 11, bold: true, color: text, alpha: 0.85 }] : [];
+  const time: Run = { text: title.time, size: 11, color: text, alpha: 0.5 };
+  const dot: Run = { text: '  ·  ', size: 11, color: text, alpha: 0.42 };
+  const bar = title.ohlc ? [ohlc, change] : [];
+  const percent = /\(([^)]+)\)/.exec(title.change)?.[1] ?? '';
+  const moved = title.ohlc ? [{ ...change, text: `  ${title.change.trim()}` }] : [];
+  const tf: Run = { ...detail, text: `  ${title.detail.split(' · ')[0]}` };
+  const pct: Run[] = percent ? [{ ...change, text: `  ${percent}` }] : [];
+  const [pad, gap] = [10, 16];
+  // A narrow chart (a phone's) gives up the bar's prices first, then the time, the exchange, the move in price for its percent; the market and the name stay.
+  const choices: [Run[], Run[]][] = [
+    [[symbol, detail, ...bar], [...name, ...(name.length ? [dot] : []), time]],
+    [[symbol, detail, ...moved], [...name, ...(name.length ? [dot] : []), time]],
+    [[symbol, detail, ...moved], name],
+    [[symbol, tf, ...moved], name],
+    [[symbol, tf, ...pct], name],
+    [[symbol, ...pct], name],
+  ];
+  const needs = ([l, r]: [Run[], Run[]]) => measure(l) + measure(r) + pad * 2 + gap;
+  const found = choices.find((c) => needs(c) <= wide);
+  // Narrower still, the last of them made smaller until it fits, never under two thirds.
+  const last = choices[choices.length - 1]!;
+  const k = found ? 1 : Math.max(2 / 3, (wide - pad * 2 - gap) / (needs(last) - pad * 2 - gap));
+  const small = (runs: Run[]) => runs.map((r) => ({ ...r, size: r.size * k }));
+  const [left, tail] = found ?? [small(last[0]), small(last[1])];
+  const draw = (runs: Run[], x: number) => {
+    for (const run of runs) {
       ctx.font = font(run);
       ctx.fillStyle = run.color;
       ctx.globalAlpha = run.alpha ?? 1;
-      ctx.fillText(run.text, left, middle);
-      left += ctx.measureText(run.text).width;
+      ctx.fillText(run.text, x, STRIP / 2);
+      x += ctx.measureText(run.text).width;
     }
-    top += heights[i]!;
-  });
+  };
+  ctx.textBaseline = 'middle';
+  draw(left, pad);
+  draw(tail, wide - pad - measure(tail));
   // The owl, where the live chart has it (the engine leaves it out of the picture), and the name beside it.
   ctx.globalAlpha = 1;
-  if (mark && title.mark) signed(ctx, mark, title.mark.x, title.mark.y, family, text);
+  if (mark && title.mark) signed(ctx, mark, title.mark.x, title.mark.y + STRIP, family, text);
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture was not made'))), 'image/png'));
 }
 

@@ -19,7 +19,7 @@ const ALLOW: Record<string, number> = {
   'sapi.asterdex.com': 2400,
   'api.bybit.com': 3600,
   'www.okx.com': 600,
-  'api.bitget.com': 1200,
+  'api.bitget.com': 360,
   'api.hyperliquid.xyz': 1200,
   'api.kraken.com': 60,
   'api.gateio.ws': 1200,

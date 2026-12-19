@@ -182,9 +182,10 @@ function disjoint(list: readonly PartitionInfo[]): PartitionInfo[] {
  * The months this browser keeps of a market (candle-store), before `before`,
  * newest last, enough for `want` bars; `all` when the oldest is the market's
  * listing. Null when nothing kept reaches back from `before`. The worker sets
- * it, loading the reader as a file of its own.
+ * it, loading the reader as a file of its own. A `want` below zero tells it
+ * instead the bars a chart fetched before `before`, to keep (kept.ts `told`).
  */
-type Kept = (key: string, before: number, want: number) => Promise<{ parts: Cols[]; all: boolean } | null>;
+type Kept = (key: string, before: number, want: number, fetched?: Cols) => Promise<{ parts: Cols[]; all: boolean } | null>;
 let kept: Kept | null = null;
 export const readKept = (read: Kept): void => void (kept = read);
 
@@ -288,12 +289,20 @@ export class Series {
     // meanwhile: in one piece, a second chart on these bars waited on all of
     // it for its first screen — sixty of Bitget's 200-bar pages, twenty
     // seconds. A pause between chunks keeps under the exchanges' rates.
+    // A chunk the exchange refused is asked again 2, 8 and 32 s later: given
+    // up, the chart kept its first screen and never scrolled further back.
+    let failures = 0;
     const more = async () => {
       if (this.cols.time.length >= bars || this.exhausted) return;
       const before = this.cols.time.length;
-      if ((await this.olderChunk(bars - before)) === 0) this.exhausted = true;
+      try {
+        if ((await this.olderChunk(bars - before)) === 0) this.exhausted = true;
+        failures = 0;
+      } catch {
+        if (++failures > 3) return;
+      }
       if (this.cols.time.length !== before) this.emit();
-      if (this.cols.time.length < bars && !this.exhausted) setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS);
+      if (this.cols.time.length < bars && !this.exhausted) setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS * 4 ** failures);
     };
     // The first chunk waits too, so another chart's first screen asked in the
     // same moment — the Values panel's, a second chart's — goes ahead of it.
@@ -352,7 +361,10 @@ export class Series {
       if (loaded.time.length > 0 || got.all) return loaded.time.length;
     }
     // Before the first stored file, or a market with none: page back through the exchange.
-    return this.pageBack(want);
+    const added = await this.pageBack(want);
+    // What was fetched, to be kept for next time (kept.ts `told`).
+    if (added > 0 && this.source === 'exchange') void kept?.(this.key, end ?? 1e15, -1, this.cols);
+    return added;
   }
 
   private async loadPartitions(want: number): Promise<number> {
@@ -501,7 +513,9 @@ export async function openSeries(market: string, base: string, interval: string)
   const at = source === 'archive' ? kept : marketInterval(market, ref.venue, interval);
   const key = `${market}|${at}`;
   let series = registry.get(key);
-  if (!series) {
+  // One that came back with no bars at all is asked again, not kept: an empty
+  // first answer of the exchange's left a chart blank for the quarter hour it is kept.
+  if (!series || (series.exhausted && series.cols.time.length === 0)) {
     series = new Series(key, ref, at, source, disjoint(stored));
     registry.set(key, series);
   }

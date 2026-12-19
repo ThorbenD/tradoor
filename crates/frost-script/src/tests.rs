@@ -435,7 +435,9 @@ fn every_limit_holds() {
     fails("for i = 1 to 50000 {\n  x = i\n}", 1, "10000 times at most");
     fails("i = 0\nwhile true {\n  i = i + 1\n}", 2, "10000 times at most");
     let slow = "total = 0\nfor i = 1 to 1000 {\n  for j = 1 to 1000 {\n    total = total + j\n  }\n}\nplot(total, \"T\")";
-    assert!(check(slow).unwrap_err().message.contains("takes too long"));
+    let e = check(slow).unwrap_err();
+    assert!(e.message.contains("takes too long") && e.message.contains("this loop") && e.message.contains("on bar 10 of 300"), "{}", e.message);
+    assert_eq!(e.line, 3, "the inner loop named");
     fails("x = close[6000]\nplot(x, \"X\")", 1, "5000 bars at most");
     let many = (0..=MAX_PLOTS).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
     assert!(check(&many).unwrap_err().message.contains(&format!("{MAX_PLOTS} lines at most")));
@@ -956,4 +958,173 @@ fn a_plot_and_a_box_may_go_on_the_candles() {
 fn an_overlay_may_take_no_room_at_all() {
     let out = check("overlay(0, 0)\nplot(close, \"C\")").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(out.overlay, Some((0.0, 0.0)));
+}
+
+/// Each bar's candle of a higher timeframe by hand: the one it is in so far, and the ones closed before it.
+fn by_hand(k: &Columns, key: impl Fn(i64) -> i64) -> (Vec<[f64; 5]>, Vec<usize>, Vec<[f64; 5]>) {
+    let (mut so_far, mut of, mut ends) = (Vec::new(), Vec::new(), Vec::<[f64; 5]>::new());
+    for i in 0..k.time.len() {
+        let first = i == 0 || key(k.time[i] as i64) != key(k.time[i - 1] as i64);
+        if first && i > 0 {
+            ends.push(so_far[i - 1]);
+        }
+        let c: [f64; 5] = if first {
+            [k.open[i], k.high[i], k.low[i], k.close[i], k.volume[i]]
+        } else {
+            let p: [f64; 5] = so_far[i - 1];
+            [p[0], p[1].max(k.high[i]), p[2].min(k.low[i]), k.close[i], p[4] + k.volume[i]]
+        };
+        so_far.push(c);
+        of.push(ends.len());
+    }
+    (so_far, of, ends)
+}
+
+#[test]
+fn a_higher_timeframe_is_the_charts_own_bars_grouped_with_nothing_read_ahead() {
+    use tradoor_core::time::{month_index, week_index, DAY};
+    let c = candles();
+    let k = columns(&c);
+    let src = "plot(open(\"1D\"), \"O\")\nplot(high(\"1D\"), \"H\")\nplot(low(\"D\", 1), \"L1\")\nplot(close(\"1W\", 2), \"C2\")\nplot(volume(\"4h\"), \"V\")\nplot(high(\"240\", 1), \"H240\")\nplot(close(\"1M\", 1), \"M1\")\nplot(high(\"4h\", 1), \"H4\")";
+    let bars = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    let out = run(src, &[], &bars, 2).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.wanted.is_empty(), "a timeframe is no market");
+    let back = |(so_far, of, ends): &(Vec<[f64; 5]>, Vec<usize>, Vec<[f64; 5]>), n: usize, col: usize| -> Vec<f64> {
+        (0..so_far.len()).map(|i| if n == 0 { so_far[i][col] } else { of[i].checked_sub(n).map_or(f64::NAN, |j| ends[j][col]) }).collect()
+    };
+    let day = by_hand(&k, |t| t.div_euclid(DAY));
+    let h4 = by_hand(&k, |t| t.div_euclid(4 * HOUR));
+    let week = by_hand(&k, week_index);
+    let month = by_hand(&k, month_index);
+    let alike = |name: &str, want: Vec<f64>| {
+        let got = line(&out, name);
+        assert!(got.iter().zip(&want).all(|(a, b)| a == b || (a.is_nan() && b.is_nan())), "{name}");
+    };
+    alike("O", back(&day, 0, 0));
+    alike("H", back(&day, 0, 1));
+    alike("L1", back(&day, 1, 2));
+    alike("C2", back(&week, 2, 3));
+    alike("V", back(&h4, 0, 4));
+    alike("H240", back(&h4, 1, 1));
+    alike("M1", back(&month, 1, 3));
+    alike("H4", line(&out, "H240").to_vec());
+    assert!(line(&out, "M1").iter().any(|v| !v.is_nan()), "the bars span months");
+
+    // Run again with fewer bars: what was drawn on a bar never changes, as on a forming bar.
+    let n = 1_234;
+    let cut = Bars { time: &k.time[..n], open: &k.open[..n], high: &k.high[..n], low: &k.low[..n], close: &k.close[..n], volume: &k.volume[..n], buy: &[], others: &[] };
+    let part = run(src, &[], &cut, 2).unwrap();
+    for p in &part.plots {
+        let full = line(&out, &p.title);
+        assert!(p.values.iter().zip(full).all(|(a, b)| a == b || (a.is_nan() && b.is_nan())), "{} read ahead", p.title);
+    }
+}
+
+#[test]
+fn a_timeframe_takes_a_count_back_and_a_market_does_not() {
+    let err = |src: &str| check(src).err().map(|e| e.message).unwrap_or_default();
+    assert!(err("plot(close(\"bybit-perp\", 1))").contains("another market is read on this bar alone"));
+    assert!(err("plot(delta(\"1D\"))").contains("not a timeframe"));
+    assert!(err("plot(cvd(\"4h\"))").contains("not a timeframe"));
+    let many = (1..=9).map(|h| format!("plot(high(\"{h}h\"))")).collect::<Vec<_>>().join("\n");
+    assert!(err(&many).contains(&format!("{MAX_NAMED_TIMEFRAMES} timeframes at most")));
+    // The help page's example.
+    let strat = "up = high(\"1D\") > high(\"1D\", 1)\ndown = low(\"1D\") < low(\"1D\", 1)\nkind = isna(high(\"1D\", 1)) ? na : (up and down ? 3 : (up ? 2 : (down ? -2 : 1)))\nplot(high(\"1D\", 1), \"Yesterday's high\", green, 1, steps)\nplot(low(\"1D\", 1), \"Yesterday's low\", red, 1, steps)\nmark(changed(kind) and kind == 3, \"3\", above, orange)";
+    let out = check(strat).unwrap_or_else(|e| panic!("{e}"));
+    let out = check("plot(high(\"1D\", -1), \"Neg\")\nplot(high(\"1D\", na), \"Na\")\nplot(high(\"1D\", 400), \"Far\")").unwrap();
+    for name in ["Neg", "Na", "Far"] {
+        assert!(line(&out, name).iter().all(|v| v.is_nan()), "{name}");
+    }
+}
+
+#[test]
+fn another_markets_timeframe_is_its_bars_grouped_as_the_charts_are() {
+    let c = candles();
+    let k = columns(&c);
+    let n = k.time.len();
+    let src = "plot(close(\"bybit-perp@1D\"), \"C\")\nplot(high(\"bybit-perp@4h\", 1), \"H\")\nplot(close(\"1D\"), \"Own\")\nplot(close(\"@1D\"), \"Bare\")\nplot(low(\"bybit-perp@1s\"), \"Short\")";
+    let bare = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    let first = run(src, &[], &bare, 2).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(first.wanted, ["bybit-perp"], "the market loaded once, on the chart's timeframe, however many of its timeframes are read");
+    assert!(line(&first, "C").iter().all(|v| v.is_nan()), "na until it is given");
+    assert_eq!(line(&first, "Bare"), line(&first, "Own"), "no market before @ is the chart's own");
+
+    // The same bars as the chart's, but for one it lacks.
+    let gap = 40;
+    let hole = |xs: &[f64]| xs.iter().enumerate().map(|(i, v)| if i == gap { f64::NAN } else { *v }).collect::<Vec<f64>>();
+    let (open, high, low, close, volume) = (hole(&k.open), hole(&k.high), hole(&k.low), hole(&k.close), hole(&k.volume));
+    let given = [Other { market: "bybit-perp", open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[] }];
+    let out = run(src, &[], &Bars { others: &given, ..bare }, 2).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.wanted.is_empty() && out.read == ["bybit-perp"]);
+    let (theirs, own) = (line(&out, "C"), line(&out, "Own"));
+    assert!((0..n).filter(|i| *i != gap).all(|i| theirs[i] == own[i]), "its daily close is the chart's where it has the same bars");
+    assert_eq!(theirs[gap], theirs[gap - 1], "a bar it lacks leaves its candle as it was");
+    assert_eq!(&line(&out, "Short")[..gap], &k.low[..gap], "a timeframe no longer than the chart's is its own bars");
+    assert!(line(&out, "H").iter().any(|v| !v.is_nan()));
+
+    let quote = run("plot(close(\"coinbase-spot@USD\"), \"Q\")\nplot(close(\"binance-spot:ETH@USDT@1h\"), \"E\")", &[], &bare, 2).unwrap();
+    assert_eq!(quote.wanted, ["coinbase-spot@USD", "binance-spot:ETH@USDT"], "a quote after @ is a market's, a count a timeframe");
+    let err = |src: &str| check(src).err().map(|e| e.message).unwrap_or_default();
+    assert!(err("plot(delta(\"bybit-perp@1h\"))").contains("not a timeframe"));
+    assert!(err("plot(close(\"bybit-perp@USD\", 1))").contains("another market is read on this bar alone"));
+}
+
+#[test]
+fn shapes_placed_from_the_right_edge() {
+    use tradoor_core::studies::RIGHT_EDGE;
+    let src = "if islast {\n  box(rightedge - 40, high, rightedge, low, color = #ff000080, border = na)\n  line(bar, close, rightedge, close)\n  label(rightedge, high, \"edge\")\n  box(bar + 4000, high, bar + 4040, low)\n}";
+    let out = check(src).unwrap();
+    let n = 299.0;
+    assert_eq!((out.boxes[0].x1, out.boxes[0].x2), (RIGHT_EDGE - 40.0, RIGHT_EDGE));
+    assert_eq!((out.lines[0].x1, out.lines[0].x2), (n, RIGHT_EDGE), "one end on a bar, one on the edge");
+    assert_eq!(out.labels[0].x, RIGHT_EDGE);
+    // Far past the bars: moved back whole, as wide as it was, not squeezed to nothing.
+    assert_eq!((out.boxes[1].x1, out.boxes[1].x2), (n + MAX_AHEAD - 40.0, n + MAX_AHEAD));
+}
+
+#[test]
+fn drawings_of_the_charts_own_tools() {
+    use tradoor_core::studies::{DRAWING_KINDS, RIGHT_EDGE};
+    let kind = |k: &str| DRAWING_KINDS.iter().position(|(name, _)| *name == k).unwrap() as u8;
+    let src = "lo = lowest(low, 50)\nhi = highest(high, 50)\nif islast {\n  f = drawing(\"fib\", bar - 50, lo, bar, hi, color = red, width = 2, style = dashed, options = \"showLevels=1\")\n  set_width(f, 3)\n  drawing(\"text\", rightedge - 3, close, text = \"Now \" + str(close, 0))\n  hs = drawing(\"headshoulders\", bar - 60, 1, bar - 50, 2, bar - 40, 1.5, bar - 30, 3, bar - 20, 1.5, bar - 10, 2, bar, 1)\n  delete(hs)\n  drawing(\"path\", bar - 3, 1, bar - 2, 2, bar - 1, 3)\n}";
+    let out = check(src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.drawings.len(), 3, "the pattern let go");
+    let fib = &out.drawings[0];
+    assert_eq!((fib.kind, fib.points.len(), fib.points[1].0, fib.style, fib.width, fib.options.as_str()), (kind("fib"), 2, 299.0, 1, 3.0, "showLevels=1"));
+    assert_eq!(fib.color, 0xff4d_5fff, "red");
+    assert_eq!(out.drawings[1].points[0].0, RIGHT_EDGE - 3.0);
+    assert!(out.drawings[1].text.starts_with("Now "), "a text worked out: {}", out.drawings[1].text);
+    assert_eq!((out.drawings[2].kind, out.drawings[2].points.len()), (kind("path"), 3));
+    // Its kind and points checked as it is written.
+    fails("drawing(\"fibb\", 1, 2, 3, 4)", 1, "no drawing is called fibb");
+    fails("drawing(\"fib\", 1, 2, 3)", 1, "a fib drawing takes 2 points");
+    fails("drawing(\"text\", 1, 2, 3, 4)", 1, "takes 1 point");
+    fails("drawing(\"path\", 1, 2)", 1, "2 to 10 points");
+    fails("drawing(\"fib\", 1, 2, 3, 4, size = 2)", 1, "drawing(…) has no size");
+    fails("k = \"fib\"\ndrawing(k, 1, 2, 3, 4)", 2, "its kind first, written out");
+    // Past 50, the oldest goes.
+    let many = check("drawing(\"horizontal\", bar, close)").unwrap();
+    assert_eq!(many.drawings.len(), MAX_DRAWINGS);
+}
+
+#[test]
+fn profile_is_the_charts_own_volume_profile() {
+    use tradoor_core::indicators::profile::{session_profile, ProfileOptions};
+    let src = "poc, vah, val = profile(100, 24)\nplot(poc, \"POC\")\nplot(vah, \"VAH\")\nplot(val, \"VAL\")\nplot(profile(100, 24), \"Alone\")\nplot(poc[5], \"Back\")";
+    let out = check(src).unwrap_or_else(|e| panic!("{e}"));
+    let c = &candles()[..300];
+    let (poc, vah, val) = (line(&out, "POC"), line(&out, "VAH"), line(&out, "VAL"));
+    assert!(poc[98].is_nan() && !poc[99].is_nan(), "na until the window is full");
+    for i in [99, 200, 299] {
+        let p = session_profile(&c[i - 99..=i], 0, &ProfileOptions { bins: 24, ..ProfileOptions::default() }).unwrap();
+        assert_eq!((poc[i], vah[i], val[i]), (p.poc, p.vah, p.val), "bar {i}");
+        assert!(val[i] <= poc[i] && poc[i] <= vah[i]);
+    }
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(line(&out, "Alone")), bits(poc));
+    assert_eq!(line(&out, "Back")[200], poc[195]);
+    fails("x = profile(100)", 1, "profile(length, rows)");
+    fails("x = profile(100, 0)", 1, "rows is from 1 to 500");
+    fails("if close > open {\n  x = profile(100, 24)\n}", 2, "runs on every bar");
+    fails("a, b = profile(100, 24)", 1, "three names");
 }

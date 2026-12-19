@@ -7,7 +7,7 @@
  * Run with `deno task test`; tsc skips this file (see tsconfig exclude).
  */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { concatCols, emptyCols, sameCols, Series } from './history.ts';
+import { concatCols, emptyCols, getJson, openSeries, sameCols, Series } from './history.ts';
 import { parseMarket } from '../lib/markets.ts';
 import { isBlocked, reached } from './reach.ts';
 
@@ -71,6 +71,23 @@ Deno.test('bars brought again unchanged are known as the same, and one changed f
   assertEquals(sameCols(emptyCols(), concatCols([emptyCols()])), true);
 });
 
+Deno.test('a 429 from an exchange but Binance is waited out and asked again straight, not sent through the server', async () => {
+  const asked: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    asked.push(href.startsWith('/api/relay') ? 'relay' : 'direct');
+    return Promise.resolve(asked.length === 1 ? new Response('{"code":"50011"}', { status: 429 }) : new Response('{"data":[]}', { status: 200 }));
+  }) as typeof fetch;
+  try {
+    assertEquals(await getJson('https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP'), { data: [] });
+    assertEquals(asked, ['direct', 'direct']);
+    assertEquals(isBlocked('www.okx.com'), false, 'the network reaches OKX: later calls go straight too');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 Deno.test('an address banned or counted out by the exchange gets its bars through the server', async () => {
   for (const status of [418, 429]) {
     const now = Date.now();
@@ -88,5 +105,29 @@ Deno.test('an address banned or counted out by the exchange gets its bars throug
       reached('fapi.binance.com');
       restore();
     }
+  }
+});
+
+Deno.test('a series the exchange first answered with no bars is asked again, not kept empty', async () => {
+  const real = globalThis.fetch;
+  let empty = true;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    // No stored files, no server: the exchange alone.
+    if (href.startsWith('/')) return Promise.resolve(new Response('', { status: 404 }));
+    const now = Math.floor(Date.now() / MINUTE) * MINUTE;
+    const rows = empty ? [] : Array.from({ length: 30 }, (_, i) => [now - (29 - i) * MINUTE, '1', '2', '0.5', '1.5', '10']);
+    return Promise.resolve(new Response(JSON.stringify(rows), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const first = await openSeries('binance-perp:ETHUSDT', '1m', '1m');
+    await first.ensure(20);
+    assertEquals([first.cols.time.length, first.exhausted], [0, true], 'nothing came');
+    empty = false;
+    const again = await openSeries('binance-perp:ETHUSDT', '1m', '1m');
+    await again.ensure(20);
+    assertEquals(again.cols.time.length >= 20, true, 'the chart refreshed has its bars');
+  } finally {
+    globalThis.fetch = real;
   }
 });

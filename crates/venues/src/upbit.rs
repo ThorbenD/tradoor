@@ -114,3 +114,42 @@ mod tests {
         assert_eq!((TRADES.subscribe)(Venue::UpbitSpot, &["KRW-BTC".into()]), [r#"[{"ticket":"tradoor"},{"type":"trade","codes":["KRW-BTC"]},{"format":"SIMPLE"}]"#]);
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 200;
+
+/// The bars of `market` (`KRW-BTC`) up to `to`, newest first, at Upbit
+/// (`api.upbit.com`) or Bithumb (`api.bithumb.com`), which asks in Korean time.
+/// Bithumb's days and four hours open at midnight in Seoul, off tradoor's UTC
+/// bars, so there they are rolled up from minutes instead.
+pub fn klines_url(host: &str, market: &str, interval: tradoor_core::Interval, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let korean = host == "api.bithumb.com";
+    let name = match interval {
+        I::M1 => "minutes/1",
+        I::M5 => "minutes/5",
+        I::M15 => "minutes/15",
+        I::M30 => "minutes/30",
+        I::H1 => "minutes/60",
+        I::H4 if !korean => "minutes/240",
+        I::D1 if !korean => "days",
+        _ => return None,
+    };
+    // A second past the last bar wanted: `to` is where the page stops, not included.
+    let at = to + if korean { 9 * 3_600_000 } else { 0 };
+    let stamp = format!("{}:01", tradoor_core::time::iso_minute(at).replace(' ', "T"));
+    Some(format!("https://{host}/v1/candles/{name}?market={market}&count={MAX_CANDLES}&to={stamp}"))
+}
+
+/// `[{candle_date_time_utc, opening_price, high_price, low_price, trade_price, candle_acc_trade_volume}]`.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if let Some(e) = v.get("error") {
+        return Err(refused(e["message"].as_str().unwrap_or("the exchange refused the candle request").to_string()));
+    }
+    read_rows(v.as_array(), "upbit candles", |k| bar(tradoor_core::time::parse_iso(k["candle_date_time_utc"].as_str()?)?, &k["opening_price"], &k["high_price"], &k["low_price"], &k["trade_price"], coins(&k["candle_acc_trade_volume"])))
+}

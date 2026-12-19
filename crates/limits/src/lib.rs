@@ -145,7 +145,10 @@ impl Bucket {
             Bybit => 3600.0,
             // Twenty in two seconds an endpoint.
             Okx | Mexc => 600.0,
-            Bitget | Gate | Htx | KucoinSpot | KucoinFutures => 1200.0,
+            Gate | Htx | KucoinSpot | KucoinFutures => 1200.0,
+            // Twenty a second on paper; candle pages are refused above about
+            // seven a second (2026-12-10), so six.
+            Bitget => 360.0,
             // A hundred in ten seconds.
             Bingx => 600.0,
             Hyperliquid => 1200.0,

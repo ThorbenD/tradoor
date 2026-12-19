@@ -2,7 +2,7 @@
  * Lighter in the trade worker. One hub a network: the markets (prices and sizes
  * as integers, by each market's decimals), one socket for the best bids and
  * asks and every account's positions, trades and figures, and tradoor's own
- * signer (signers/lighter), which signs orders, cancels, changes and leverage
+ * signer (crates/trade, `lighter`), which signs orders, cancels, changes and leverage
  * and has no way to sign a transfer or a withdrawal.
  *
  * Each API key has its own nonce, counted here from the exchange's; a
@@ -10,9 +10,11 @@
  * Open orders need an auth token signed by the key: a watched account shows
  * its positions and trades, not its orders.
  */
+import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
-import type { AccountRef, Fill, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
-import { emptyState, Follows, guard, num, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { LIGHTER_TAG } from '../counted';
 
 export const LIGHTER: Record<Network, { http: string; ws: string; chain: number; app: string }> = {
   mainnet: { http: 'https://mainnet.zklighter.elliot.ai', ws: 'wss://mainnet.zklighter.elliot.ai/stream', chain: 304, app: 'https://app.lighter.xyz' },
@@ -46,6 +48,8 @@ export class LighterHub implements Hub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private ping = 0;
+  /** When the last ping went, to time its answer. */
+  private pingAt = 0;
   private conns = new Map<string, LighterConn>();
   private followed = new Set<string>();
   private ladders = new Set<string>();
@@ -58,25 +62,16 @@ export class LighterHub implements Hub {
   constructor(
     readonly network: Network,
     readonly env: Env,
-    private signerUrls: () => { wasm: string; glue: string },
+    private signerUrl: () => string,
   ) {}
 
   get api() {
     return LIGHTER[this.network];
   }
 
-  /** tradoor's Lighter signer, loaded the first time it is needed: a few megabytes, so only then. */
+  /** tradoor's Lighter signer, loaded the first time it is needed. */
   signer(): Promise<SignerCall> {
-    this.signerCall ??= (async () => {
-      const { wasm, glue } = this.signerUrls();
-      await import(/* @vite-ignore */ glue);
-      const go = new (globalThis as unknown as { Go: new () => { importObject: WebAssembly.Imports; run(i: WebAssembly.Instance): Promise<void> } }).Go();
-      const { instance } = await WebAssembly.instantiateStreaming(fetch(wasm), go.importObject).catch(async () => WebAssembly.instantiate(await (await fetch(wasm)).arrayBuffer(), go.importObject));
-      void go.run(instance);
-      const fn = (globalThis as unknown as { tradoorLighter?: (json: string) => string }).tradoorLighter;
-      if (!fn) throw new Error('The Lighter signer did not start');
-      return (req) => JSON.parse(fn(JSON.stringify(req)));
-    })();
+    this.signerCall ??= loadLighterSigner(this.signerUrl());
     return this.signerCall;
   }
 
@@ -164,8 +159,10 @@ export class LighterHub implements Hub {
       for (const c of this.ladders) this.send({ type: 'subscribe', channel: `order_book/${this.byCoin.get(c)!.id}` });
       for (const c of this.conns.values()) c.subscribe();
       clearInterval(this.ping);
-      // A frame at least every two minutes keeps the socket.
-      this.ping = setInterval(() => this.send({ type: 'ping' }), 50_000) as unknown as number;
+      // A frame at least every two minutes keeps the socket; a ping every few seconds also times the line to it.
+      const ping = () => this.open() && ((this.pingAt = performance.now()), this.send({ type: 'ping' }));
+      ping();
+      this.ping = setInterval(ping, 5_000) as unknown as number;
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
@@ -177,6 +174,11 @@ export class LighterHub implements Hub {
   }
 
   private onMessage(m: any) {
+    if (m.type === 'pong') {
+      if (this.pingAt) this.env.say({ t: 'rtt', venue: 'lighter', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+      this.pingAt = 0;
+      return;
+    }
     const channel = String(m.channel ?? '');
     const [name, a] = channel.split(':');
     if (name === 'ticker') {
@@ -267,10 +269,10 @@ export class LighterHub implements Hub {
   }
 }
 
-/** An id of tradoor's own for an order: unique across markets, under 2^47. */
+/** An id of tradoor's own for an order: unique across markets, under 2^47, its top seven bits `LIGHTER_TAG` so tradoor knows its own fills. */
 const clientIndex = () => {
   const b = crypto.getRandomValues(new Uint32Array(2));
-  return (b[0]! & 0x7fff) * 2 ** 32 + b[1]!;
+  return LIGHTER_TAG * 2 ** 40 + (b[0]! & 0xff) * 2 ** 32 + b[1]!;
 };
 
 const KIND: Record<string, string> = { limit: 'Limit', market: 'Market', 'stop-loss': 'Stop Market', 'stop-loss-limit': 'Stop Limit', 'take-profit': 'Take Profit Market', 'take-profit-limit': 'Take Profit Limit', twap: 'TWAP', 'twap-sub': 'TWAP slice', liquidation: 'Liquidation' };
@@ -626,13 +628,25 @@ export class LighterConn implements Conn {
     return this.send(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, async (sign) => [await sign({ op: 'leverage', market: m.id, fraction: Math.round(10_000 / l), marginMode: cross ? 0 : 1 })]);
   }
 
-  async exits(coin: string, tp: number | null, sl: number | null): Promise<string | null> {
+  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const m = this.market(coin);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
     if (!m || !p) return `No ${coin} position`;
     const buy = p.size < 0;
+    if (share < 1) {
+      // A part of the position: a reduce-only trigger of its own beside the others.
+      const at = tp ?? sl;
+      if (at === null) return null;
+      const isTp = tp !== null;
+      const taken = this.state.orders.filter((o) => o.coin === coin && o.reduceOnly && o.trigger !== null && isPartial({ ...o, positionTpsl: false }, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const size = partialSize(p.size, share, taken, (x) => this.base(m, x) / 10 ** m.sizeDec);
+      if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
+      const order = { market: m.id, clientOrder: clientIndex(), base: this.base(m, size), ask: buy ? 0 : 1, reduce: 1, price: this.px(m, triggerLimit(buy, at)), type: isTp ? TYPE.takeProfit : TYPE.stopLoss, tif: TIF.ioc, trigger: this.px(m, at), expiry: until() };
+      return this.send(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, async (sign) => [await sign({ op: 'order', order })]);
+    }
     const base = this.base(m, Math.abs(p.size));
-    const old = this.state.orders.filter((o) => o.coin === coin && o.positionTpsl && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
+    // The whole position's replaces the whole one there; the partial ones stay.
+    const old = this.state.orders.filter((o) => o.coin === coin && o.positionTpsl && !isPartial({ ...o, positionTpsl: false }, p.size) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
     // One expiry for both: one-cancels-the-other is refused when theirs differ.
     const at = until();
     const exit = (isTp: boolean, price: number) => ({ market: m.id, clientOrder: clientIndex(), base, ask: buy ? 0 : 1, reduce: 1, price: this.px(m, triggerLimit(buy, price)), type: isTp ? TYPE.takeProfit : TYPE.stopLoss, tif: TIF.ioc, trigger: this.px(m, price), expiry: at });
@@ -740,6 +754,30 @@ export class LighterConn implements Conn {
     for (const o of (d.orders ?? []) as any[]) past.set(o.order_index, readOrder(o));
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
+
+  async fundingHistory(since: number): Promise<FundingPay[]> {
+    // Public, no token: a hundred a page, newest first, followed by its cursor (five pages at most).
+    const out: FundingPay[] = [];
+    let cursor = '';
+    for (let page = 0; page < 5; page++) {
+      const d = await this.hub.get(`/api/v1/positionFunding?account_index=${this.idx}&limit=100&start_timestamp=${since}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      for (const f of (d.position_fundings ?? []) as any[]) {
+        const fp = readFunding(f, (id) => this.hub.byId.get(id)?.coin);
+        if (fp) out.push(fp);
+      }
+      cursor = d.next_cursor ?? '';
+      if (!cursor || (d.position_fundings ?? []).length < 100) break;
+    }
+    return out.sort((a, b) => b.time - a.time);
+  }
+}
+
+/** Lighter gives seconds, and the change as the account saw it. */
+export function readFunding(f: any, coinOf: (market: number) => string | undefined): FundingPay | null {
+  const coin = coinOf(Number(f.market_id));
+  if (!coin) return null;
+  const size = num(f.position_size);
+  return { coin, time: num(f.timestamp) * 1000, amount: num(f.change), rate: num(f.rate), size: f.position_side === 'short' ? -size : size };
 }
 
 /** A Lighter key as kept: its hex, back to bytes. */

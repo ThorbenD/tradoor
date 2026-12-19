@@ -48,6 +48,14 @@ impl Period {
         }
     }
 
+    /// The month a day is in; a month or year is itself.
+    pub fn month(self) -> Self {
+        match self {
+            Self::Day(y, m, _) => Self::Month(y, m),
+            other => other,
+        }
+    }
+
     pub fn start(self) -> i64 {
         match self {
             Self::Year(y) => utc(y, 0, 1),

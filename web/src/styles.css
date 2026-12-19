@@ -12,8 +12,9 @@
   --border: #232823;
   --grid: color-mix(in oklab, var(--surface), var(--text) 5%);
   --text: #dfe6e0;
-  --muted: color-mix(in oklab, var(--text) 55%, var(--surface));
-  --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
+  /* Nearer the text than they once were: a third of it read as a faint smear on an LCD's glowing black. */
+  --muted: color-mix(in oklab, var(--text) 70%, var(--surface));
+  --dim: color-mix(in oklab, var(--text) 50%, var(--surface));
   --bull: #aafd35;
   --bear: #ff4d5f;
   --warn: #ffc247;
@@ -35,6 +36,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* Phones draw text at the size it is given, never enlarged for a wide block. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* Every text size here is in rem, of this: the page's text size in Settings sets it on the root,
    larger or smaller, and nothing else moves. 16px whatever the browser's own default. */
 html { font-size: 16px; }
@@ -46,8 +49,8 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
-/* A button's words are never selected: a press held on one, on a phone above all, picked its text and brought up the copy menu. */
-button, [role^='menuitem'], [role='tab'], [role='option'] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* A button's words are never selected, nor a checkbox's label or the order panels' words (Trade, Positions): a press held on one, on a phone above all, picked its text and brought up the copy menu. */
+button, [role^='menuitem'], [role='tab'], [role='option'], label:has(> input[type='checkbox']), label:has(> input[type='radio']), .tradepanel { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* What is typed in stays selectable, inside a bar that is not. */
 input, textarea, [contenteditable='true'] { user-select: text; -webkit-user-select: text; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
@@ -57,6 +60,7 @@ input, select { font: inherit; color: inherit; }
 input[type='checkbox'], input[type='radio'], input[type='range'] { accent-color: var(--primary); }
 select { background: var(--surface-2); border: 1px solid var(--border); padding: 0 2px; height: 18px; font-size: .6875rem; }
 :focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
+.by-pointer :focus-visible:not(input, textarea, select, [contenteditable]) { outline: none; }
 ::selection { background: color-mix(in oklab, var(--primary) 35%, transparent); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
@@ -114,8 +118,10 @@ kbd { border: 1px solid var(--border); background: var(--surface-2); padding: 0 
 .statusbar .ver { color: inherit; text-decoration: none; }
 .statusbar .ver:hover { color: var(--text); }
 .statusbar .hint-key { display: flex; align-items: center; gap: 4px; }
-.statusbar .dc, .statusbar .gh { flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
+.statusbar .tg, .statusbar .dc, .statusbar .gh { flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
 /* The marks drawn by CSS, not as paths in what loads first. Discord's in its own blurple. */
+.statusbar .tg { --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z'/%3E%3C/svg%3E"); color: #26a5e4; }
+.statusbar .tg:hover { color: #52b8ea; }
 .statusbar .dc { --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z'/%3E%3C/svg%3E"); color: #5865f2; }
 .statusbar .dc:hover { color: #7b84f6; }
 .statusbar .gh { --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1C5.92 1 1 5.92 1 12c0 4.87 3.15 8.98 7.52 10.44.55.1.76-.23.76-.52l-.01-2.05c-2.77.51-3.48-.67-3.7-1.29-.13-.32-.66-1.3-1.13-1.56-.39-.2-.94-.71-.02-.73.87-.01 1.49.8 1.7 1.13.99 1.66 2.57 1.2 3.2.91.1-.72.39-1.2.7-1.47-2.45-.28-5-1.23-5-5.43 0-1.2.43-2.19 1.13-2.96-.11-.27-.5-1.4.11-2.91 0 0 .92-.29 3.02 1.13a10.2 10.2 0 0 1 5.5 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.51.22 2.64.11 2.91.7.77 1.13 1.75 1.13 2.96 0 4.22-2.57 5.16-5.02 5.43.4.34.74 1 .74 2.04l-.01 3.02c0 .29.2.63.75.52A11.02 11.02 0 0 0 23 12c0-6.08-4.92-11-11-11z'/%3E%3C/svg%3E"); color: color-mix(in oklab, var(--text) 80%, var(--surface)); }
@@ -353,6 +359,10 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 /* Cut sideways alone: the trimmed text's descenders sit below its box (Bybit read Bvbit). */
 .ss-venues .grow { flex: 1; min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
 .ss-all { width: 18px; text-align: center; color: var(--muted); }
+.ss-lock { display: grid; place-items: center; width: 20px; height: 20px; margin: -4px -4px -4px 0; color: var(--muted); opacity: 0.45; cursor: pointer; }
+.ss-venues button:hover .ss-lock { opacity: 1; }
+.ss-lock:hover { color: var(--text); }
+.ss-lock.on { color: var(--primary); opacity: 1; }
 .list .row { display: flex; align-items: center; gap: 10px; padding: 3px 8px; white-space: nowrap; cursor: pointer; }
 .list .row.cur { background: var(--surface-3); }
 .list .row.cur .sym { color: var(--primary); }
@@ -506,11 +516,13 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   .dialog.settings > header { flex-wrap: nowrap; padding: 0 0 0 12px; min-height: 44px; }
   .dialog.settings > header .title { display: block; padding: 0; font-size: .6875rem; }
   .dialog.settings > header .x { padding: 0 14px; font-size: .75rem; }
-  .set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .set-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+  /* The tabs on top, the section under them as wide as the screen and never wider: it scrolls down, not across. */
+  .set { display: flex; flex-direction: column; }
+  .set-body { flex: 1; min-width: 0; overflow-x: hidden; }
+  .set-nav { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
   .set-nav button:has(.short) .full { display: none; }
   .set-nav button .short { display: inline; }
-  .set-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .set-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; text-box: normal; }
   .notify-row { flex-wrap: wrap; gap: 6px 10px; padding-left: 0; }
   .notify-row .who { flex-basis: 100%; }
   .notify-row .since { flex: 1; }
@@ -614,7 +626,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .fp-menu .group .tb { width: auto; }
 .fp-menu .group .tb.on { background: var(--primary); color: var(--bg); }
 .tb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; font-size: .6875rem; color: var(--muted); }
-.tb:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); }
+/* Only where there is a pointer to hover with: a finger's tap would leave it lit. */
+@media (hover: hover) { .tb:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); } }
 .tb.on { background: var(--primary); color: var(--bg); }
 /* The chart's watchlist button: a star, filled once the market is in it. */
 /* The watchlist star: yellow and filled when the market is in it. */
@@ -687,6 +700,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .favbar .fx { width: 20px; color: var(--dim); }
 .canvasbox { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .canvasbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.chart-refresh { flex: none; height: 18px; margin-right: 4px; padding: 0 8px; border: 1px solid var(--primary); border-radius: 3px; background: color-mix(in oklab, var(--primary) 12%, transparent); color: var(--primary); font: inherit; font-size: .6875rem; white-space: nowrap; cursor: pointer; }
+.chart-refresh:hover { background: color-mix(in oklab, var(--primary) 24%, transparent); }
 /* Behind the legend and the drawings' handles, over the canvas: faint, never in the pointer's way. */
 .watermark { position: absolute; top: 0; left: 0; z-index: 1; display: flex; flex-direction: column; gap: 6px; padding: 36px 28px; pointer-events: none; color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; }
 .watermark .wm-main { display: flex; align-items: center; gap: 12px; font-size: 3.5rem; line-height: 1; }
@@ -707,7 +722,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 :root[data-chart-light] :is(.legend, .pane-tools), :root[data-chart-dark] :is(.legend, .pane-tools) {
   --surface: var(--chart-bg); --border: var(--chart-border);
   --surface-2: color-mix(in oklab, var(--surface), var(--text) 4%); --surface-3: color-mix(in oklab, var(--surface), var(--text) 8%);
-  --muted: color-mix(in oklab, var(--text) 55%, var(--surface)); --dim: color-mix(in oklab, var(--text) 33%, var(--surface));
+  --muted: color-mix(in oklab, var(--text) 70%, var(--surface)); --dim: color-mix(in oklab, var(--text) 50%, var(--surface));
 }
 :root[data-chart-light] :is(.legend, .pane-tools) {
   --text: #131722;
@@ -723,6 +738,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
    layer already hidden keeps its crossed eye so it can be brought back. */
 /* Larger than the text, but kept from making the row any taller. */
 .layer .btns { display: flex; gap: 1px; padding: 0 1px; opacity: 0.75; transition: opacity 0.1s; }
+/* The legend's letters sit high in their line: the icons, centred in it, looked a step lower than the names. */
+.layer .btns { position: relative; top: -1.5px; }
 .legend:hover .layer .btns { opacity: 0.9; }
 .layer:hover .btns, .layer.off .btns { opacity: 1; }
 /* The row under the pointer in a box, its name and figures with its buttons:
@@ -730,6 +747,9 @@ input.box:focus { border-color: var(--primary); outline: 0; }
    (with a border and a negative margin it reached the row above). */
 .layer:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .layer .btns button { padding: 0 3px; }
+/* Settings → Chart legend → Buttons first (the default): the eye, gear and bin before the name, in one column whatever its length;
+   three buttons wide, so a row with fewer (no gear, no bin) starts its name where the others do. */
+.layer.btns-first .btns { order: -1; padding: 0; min-width: 65px; }
 /* A finger cannot hover, so on a touch screen the eye and the rest are always
    out: without them an indicator there could be neither hidden nor removed. */
 @media (hover: none) {
@@ -982,18 +1002,37 @@ table.venues tr.off td { color: var(--dim); }
 .note { padding: 5px 8px; font-size: .625rem; line-height: 1.5; color: var(--dim); }
 
 /* The order system's entry line, hovered: a TP and an SL to drag out of it (ChartPanel). */
-.live-entry { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: 2px; }
-.live-entry.short { flex-direction: column-reverse; }
-.live-entry button { height: 20px; padding: 0 7px; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; font-weight: 700; cursor: ns-resize; touch-action: none; }
+.live-entry { position: absolute; z-index: 6; display: flex; gap: 2px; }
+.live-entry .close { color: var(--muted); cursor: pointer; }
+.live-entry .close.asking { color: var(--bear); }
+.live-entry button { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 7px; line-height: 1; text-box: trim-both cap alphabetic; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .625rem; font-weight: 700; cursor: ns-resize; touch-action: none; }
 .live-entry .tp { color: var(--bull); }
 .live-entry .sl { color: var(--bear); }
 .live-entry button:hover { background: var(--surface-3); }
-.live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; pointer-events: none; }
+.live-grip { position: absolute; z-index: 6; transform: translate(-50%, -50%); pointer-events: none; }
+.live-grip .grip { width: 12px; height: 12px; border-radius: 50%; background: currentColor; display: grid; place-items: center; }
+.live-grip .grip::before { content: ''; width: 6px; height: 1px; background: var(--surface); box-shadow: 0 -2.5px 0 var(--surface), 0 2.5px 0 var(--surface); }
+.live-x { position: absolute; z-index: 6; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 18px; padding: 0; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); cursor: pointer; }
+.live-x:hover { background: var(--surface-3); }
+/* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */
+.live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; background: color-mix(in srgb, currentColor 14%, transparent); pointer-events: none; }
+.live-ghost.down { border-top: 0; border-bottom: 1px dashed currentColor; }
+.live-ghost.down span { top: auto; bottom: -19px; }
 .live-ghost.tp { color: var(--bull); }
 .live-ghost.sl { color: var(--bear); }
-.live-ghost span { position: absolute; right: 8px; top: -18px; padding: 1px 6px; border-radius: 3px; background: currentColor; font-size: .625rem; font-weight: 700; }
+.live-ghost span { position: absolute; left: 8px; top: -18px; padding: 1px 6px; border-radius: 3px; background: currentColor; font-size: .625rem; font-weight: 700; }
 .live-ghost span { color: var(--bg); }
+.live-ghost span { white-space: nowrap; }
+.live-ghost.right span { left: auto; right: 8px; }
 .live-ghost.tp span { background: var(--bull); }
+.fill-tip { position: absolute; z-index: 8; padding: 3px 7px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); box-shadow: 0 3px 10px #0007; font-size: .6875rem; white-space: nowrap; pointer-events: none; }
+.fill-tip.before { transform: translateX(-100%); }
+.share-pick { --c: var(--bull); position: absolute; z-index: 8; display: flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--c); border-radius: 4px; background: var(--chart-bg, var(--surface)); color: var(--c); box-shadow: 0 4px 14px #0008; }
+.share-pick.sl { --c: var(--bear); }
+.share-pick b { padding: 0 4px; font-size: .625rem; }
+.share-pick button { padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 3px; background: transparent; color: var(--c); font: inherit; font-size: .6875rem; font-weight: 700; cursor: pointer; }
+.share-pick button:hover, .share-pick button.all { background: var(--c); color: var(--chart-bg, var(--surface)); }
+.share-pick:hover button.all:not(:hover) { background: transparent; color: var(--c); }
 .live-ghost.sl span { background: var(--bear); }
 .canvasbox.price-picking { outline: 1px dashed color-mix(in oklab, var(--primary) 60%, transparent); outline-offset: -1px; }
 
@@ -1030,6 +1069,31 @@ table.venues tr.off td { color: var(--dim); }
 .mdesks .act { padding: 8px 10px; color: var(--muted); font-size: .75rem; }
 .mdesks .act.danger { color: var(--bear); }
 .mdesks .add { padding: 13px 16px; text-align: left; color: var(--primary); font-size: .8125rem; }
+/* A phone's charts, and under them, while trading, the sheet with the ticket and the positions. */
+.mshell { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.mshell > .panelbody { flex: 1; min-height: 0; }
+.mdock { display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.mdock-grip { display: flex; flex: 0 0 16px; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+.mdock-grip i { width: 36px; height: 4px; background: var(--border); }
+.mdock-tabs { display: flex; flex: 0 0 34px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
+.mdock-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: .75rem; font-weight: 600; }
+.mdock-tabs [role='tab'] > span:first-child, .mdock-n > span { text-box: trim-both cap alphabetic; }
+.mdock-tabs [role='tab'].on { color: var(--text); box-shadow: inset 0 -2px 0 var(--primary); }
+.mdock-tabs .grow { flex: 1; }
+.mdock-tabs .iconbtn { align-self: center; min-width: 34px; height: 32px; color: var(--muted); }
+.mdock-n { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; background: var(--surface-3); color: var(--text); font-size: .625rem; font-weight: 700; }
+.mdock > .panelbody { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+/* The Positions panel's own tabs in the sheet: underlined like the sheet's, a row that scrolls, no tap flash. */
+.mdock .tradepanel > .toolbar { flex: 0 0 38px; gap: 0; padding: 0; overflow-x: auto; scrollbar-width: none; }
+.mdock .tradepanel > .toolbar::-webkit-scrollbar { display: none; }
+.mdock .tradepanel > .toolbar > .tb { flex: none; align-self: stretch; padding: 0 12px; background: none; color: var(--muted); font-size: .75rem; -webkit-tap-highlight-color: transparent; }
+.mdock .tradepanel > .toolbar > .tb > span:first-child { text-box: trim-both cap alphabetic; }
+.mdock .tradepanel > .toolbar > .tb.on { background: none; color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--primary); }
+.mdock-tabs [role='tab'], .mdock-tabs .iconbtn { -webkit-tap-highlight-color: transparent; }
+/* Dragged: the chart held at its size, the sheet over it, slid by its transform alone. */
+.mshell.sliding { position: relative; overflow: hidden; }
+.mshell.sliding > .panelbody { flex: none; height: var(--chart-h); }
+.mshell.sliding > .mdock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; will-change: transform; box-shadow: 0 -6px 16px rgb(0 0 0 / .35); }
 /* Two charts on a phone, one over the other. */
 .mstack { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mstack > .panelbody { flex: 1; min-height: 0; }
@@ -1386,12 +1450,21 @@ table.venues tr.off td { color: var(--dim); }
 @media (max-width: 760px) { .held-alerts .long { display: none; } .held-alerts .short { display: inline; } }
 .alerts-btn .al-badge { position: absolute; top: 1px; right: -2px; margin: 0; }
 /* The tradoor owl over a live chart (components/ChartMark): it plays now and then, and opens the rewards. */
-.chart-mark { position: absolute; z-index: 5; display: block; width: 34px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; }
+/* The engine sets it 12px in from the pane's corner (render mark_at, and so a picture of the chart);
+   on a desktop it sits 6px further into the corner. */
+.chart-mark { position: absolute; z-index: 5; display: block; width: 34px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; transform: translate(-6px, 6px); }
 /* Perched, the logo across the box; in flight, one frame of the sprite (four side by side) in its
    place, its face on the logo's face; the raised wings and the downstroke reach past the box. */
 .chart-mark .fly { position: absolute; inset: 0; pointer-events: none; transition: filter 0.15s; }
 .chart-mark .perch { position: absolute; left: 0; top: 10.7%; width: 100%; height: auto; }
-.chart-mark .owl { position: absolute; left: -10.9%; top: -41.2%; width: 121.2%; height: 159.7%; background: url(/owl-fly.svg) 0 0 / 400% 100% no-repeat; opacity: 0; }
+.chart-mark .owl, .mark-air .owl { position: absolute; left: -10.9%; top: -41.2%; width: 121.2%; height: 159.7%; background: url(/owl-fly.svg) 0 0 / 400% 100% no-repeat; opacity: 0; }
+/* Dragged off its perch (components/owl-flight): over the whole page, the perch empty until it lands. */
+.chart-mark.out { pointer-events: none; }
+.chart-mark.out .fly { visibility: hidden; }
+.mark-air { position: fixed; z-index: 130; left: 0; top: 0; cursor: grab; touch-action: none; user-select: none; will-change: transform; }
+.mark-air.held { cursor: grabbing; }
+/* One layer a wing frame: a beat only turns which one shows. */
+.mark-air .owl { will-change: opacity; }
 .chart-mark:hover .fly { filter: brightness(1.3) drop-shadow(0 0 4px color-mix(in oklab, var(--primary) 45%, transparent)); }
 /* A phone's chart is small: the owl a little smaller too, kept on the same corner — the engine
    places it for 34px, so the 4px it lost go on top, and its foot stays 12px above the axis. */
@@ -2038,37 +2111,17 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
   .jr-weeks button .dim { display: none; }
 }
 
-/* Training: the chart, the order ticket beside it and the account's tabs under it; stacked on a phone. */
+/* Training: the chart, the order system's ticket beside it and its positions under it; stacked on a phone. */
 .training .tr-worth { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-left: 8px; font-size: .6875rem; }
 .training .tr-worth .dim { margin-right: 4px; font-size: .625rem; }
-.tr-body { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: minmax(0, 1fr) minmax(150px, 32%); grid-template-areas: 'chart ticket' 'tabs ticket'; }
+.tr-body { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 440px; grid-template-rows: minmax(0, 1fr) minmax(170px, 34%); grid-template-areas: 'chart ticket' 'tabs ticket'; }
 .tr-chart { grid-area: chart; display: flex; min-width: 0; min-height: 0; border-bottom: 1px solid var(--border); }
-.tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(300px, 26%) 280px; grid-template-areas: 'chart dom ticket' 'tabs dom ticket'; }
-.tr-dom { grid-area: dom; display: flex; min-width: 0; min-height: 0; border-left: 1px solid var(--border); }
+.tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(280px, 24%) 440px; grid-template-areas: 'chart dom ticket' 'tabs dom ticket'; }
+.tr-dom { grid-area: dom; display: flex; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border); }
 .dom-coin { padding: 0 4px; font-weight: 700; }
-.tr-ticket { grid-area: ticket; display: flex; flex-direction: column; gap: 9px; min-height: 0; padding: 10px; overflow-y: auto; border-left: 1px solid var(--border); background: var(--surface); font-size: .6875rem; }
-.tr-price { display: flex; align-items: baseline; justify-content: space-between; font-size: .9375rem; font-weight: 600; }
-.tr-price .tr-coin { color: var(--muted); font-size: .6875rem; font-weight: 500; }
-.tr-types, .tr-steps { padding: 0; }
-.tr-types button { flex: 1; padding: 4px 0; font-size: .6875rem; }
-.tr-steps button { flex: 1; padding: 2px 0; border: 1px solid var(--border); }
-.tr-ticket input[type='range'] { width: 100%; }
-.tr-ticket .dinput { width: 100%; }
-.tr-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
-.tr-sides button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px; color: #fff; font-size: .75rem; font-weight: 600; }
-.tr-sides button .num { font-size: .59375rem; font-weight: 400; opacity: 0.8; }
-.tr-sides button:disabled { opacity: 0.45; }
-.tr-buy { background: var(--bull); }
-.tr-sell { background: var(--bear); }
-.tr-tabs { grid-area: tabs; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.tr-tab { flex: 1; min-height: 0; overflow: auto; }
-.tr-tab .jr-empty { margin: 20px auto; }
-.tr-table { min-width: 0; }
-.tr-coin-pick, .tr-exits { display: inline-flex; align-items: center; gap: 4px; font: inherit; }
-.tr-coin-pick:hover b, .tr-exits:hover { text-decoration: underline; }
-.tr-actions { display: flex; justify-content: flex-end; gap: 4px; }
-.tr-edit td { text-align: left; }
-.tr-edit .dinput { width: 110px; height: 22px; margin: 0 8px 0 4px; }
+.tr-ticket { grid-area: ticket; display: flex; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border); }
+.tr-tabs { grid-area: tabs; display: flex; min-width: 0; min-height: 0; }
+.tr-ticket > .tradepanel, .tr-tabs > .tradepanel { flex: 1; min-width: 0; }
 .tr-stats { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
 .tr-runs { display: flex; align-items: center; gap: 8px; font-size: .6875rem; }
 .tr-runs .dinput { width: auto; }
@@ -2084,16 +2137,15 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-curve .tr-zero { stroke: var(--border); stroke-dasharray: 3 3; }
 .tr-venue { padding: 0 6px; font-size: .625rem; }
 .tr-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+/* Training's mark where the order system shows its account. */
+.venue-owl { flex: none; border-radius: 50%; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .tr-body { display: flex; flex-direction: column; overflow-y: auto; }
   .tr-chart { flex: none; height: 52dvh; }
   /* A phone has no room beside the chart for the book. */
   .tr-dom, .tr-dom-toggle { display: none; }
   .tr-ticket { flex: none; border-left: 0; border-bottom: 1px solid var(--border); }
-  .tr-ticket .dinput { height: 34px; font-size: 1rem; }
-  .tr-sides button { padding: 10px 4px; }
-  .tr-tabs { flex: none; min-height: 260px; }
-  .tr-tab { overflow-x: auto; }
+  .tr-tabs { flex: none; min-height: 300px; }
   .training .tr-worth { display: none; }
 }
 
@@ -2120,8 +2172,11 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .fx-mend .dbtn { height: 22px; padding: 0 8px; font-size: .6875rem; }
 .fx-mend ul { width: 100%; margin: 2px 0 0; padding-left: 16px; }
 .fx-status .ok { color: var(--bull); }
-.fx-error { padding: 0; border: 0; background: none; color: var(--warn); font: inherit; font-size: .6875rem; text-align: left; cursor: pointer; }
-.fx-error:hover { text-decoration: underline; }
+.fx-error { color: var(--warn); font-size: .6875rem; user-select: text; -webkit-user-select: text; }
+.fx-error button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.fx-error .fx-at:hover { text-decoration: underline; }
+.fx-error .fx-copy { color: var(--dim); text-decoration: underline; }
+.fx-error .fx-copy:hover { color: var(--text); }
 .set-username { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); }
 .set-username-head { display: flex; align-items: baseline; gap: 10px; }
 .set-username .note { margin: 0; }

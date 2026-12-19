@@ -19,7 +19,7 @@ import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
-import { formatPct, formatPrice, formatVolume, priceDecimals } from '../lib/format';
+import { formatPct, formatVolume, marketPrice, priceDecimals } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
 import { parseMarket, symbolOf, venueLabel } from '../lib/markets';
@@ -390,7 +390,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                   <span class="kind">{kindLabel(item)}</span>
                 </span>
                 <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
-                  {rows[item] ? formatPrice(rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
+                  {rows[item] ? marketPrice(item, rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
                 </span>
                 <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (changePct(rows[item]) ?? 0) > 0, bear: (changePct(rows[item]) ?? 0) < 0, dim: changePct(rows[item]) === null }}>
                   {formatPct(changePct(rows[item]))}

@@ -5,7 +5,12 @@
 
 use std::sync::Arc;
 
-use crate::api::{short_owner, ApiResult};
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::Json;
+use serde_json::{json, Value};
+
+use crate::api::{owner, short_owner, ApiError, ApiResult, AppState};
 use crate::discord::Discord;
 use crate::push::Push;
 use crate::telegram::Telegram;
@@ -137,4 +142,26 @@ mod tests {
         n.budget.lock().unwrap().get_mut("abuser").unwrap().1 -= std::time::Duration::from_secs(60);
         assert_eq!((0..100).filter(|_| n.spend("abuser")).count(), PER_MIN as usize);
     }
+}
+
+/// `POST /api/notify/me`: `{text}`, a message the page itself raises (the order
+/// system's liquidation protection), to the places this browser turned on. Only
+/// its own: the owner header names who is told. Plain text, 500 characters at
+/// most, inside the same budget as every other alert. The admin's alone, as the
+/// order system is for now.
+pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    if !crate::presence::admin_session(&state, &headers).await {
+        return Err(ApiError::forbidden("the order system is not open to this account"));
+    }
+    let text: String = body["text"].as_str().unwrap_or_default().trim().chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("text is the message to send"));
+    }
+    let Some(notify) = state.notify.clone() else { return Ok(Json(json!({ "sent": false }))) };
+    let linked = notify.linked(&owner).await?;
+    if linked {
+        notify.send_to_owner(&owner, |_| text.clone()).await;
+    }
+    Ok(Json(json!({ "sent": linked })))
 }

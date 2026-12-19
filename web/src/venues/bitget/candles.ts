@@ -37,20 +37,40 @@ export const CANDLES: Record<string, () => Protocol> = {
   bitget: () => candleSocket(['wss://ws.bitget.com/v2/ws/public', ...relay('bitget')]),
 };
 
+/**
+ * Bitget's recent bars come 1,000 a request (`candles`), but only for its last
+ * weeks: a month of minutes, ninety days of a perpetual's days. Older ones come
+ * 200 at a time (`history-candles`), which at the seven requests a second it
+ * takes made a chart's first screen eight round trips (2026-12-11).
+ */
+const RECENT_MS = 25 * 86_400_000;
+const HISTORY_PAGE = 200;
+
 /** Candle rows, oldest first, in coins (see kit's `Rows`). */
 export const rows: Rows = async (venue, native, interval, range, limit, getJson, ms) => {
   const name = INTERVALS[venue as Venue]?.[interval] ?? interval;
   const end = range.end ?? Date.now();
-  switch (venue) {    case 'bitget-spot':
-
-    case 'bitget-perp': {
-      const path = venue === 'bitget-perp' ? `mix/market/history-candles?productType=usdt-futures&` : 'spot/market/history-candles?';
-      const url = `https://api.bitget.com/api/v2/${path}symbol=${native}&granularity=${name}&limit=${limit}&endTime=${end}`;
-      const body = (await getJson(url)) as { code?: string; msg?: string; data?: string[][] };
-      if (body.code !== '00000') throw new Error(body.msg || 'Bitget refused the candle request');
-      return inRange((body.data ?? []).map((r) => [num(r[0]), num(r[1]), num(r[2]), num(r[3]), num(r[4]), num(r[5])]), range);
-    }
-    default:
-      throw new Error(`no candle loader for ${venue}`);
+  if (venue !== 'bitget-spot' && venue !== 'bitget-perp') throw new Error(`no candle loader for ${venue}`);
+  const base = venue === 'bitget-perp' ? 'mix/market/%s?productType=usdt-futures&' : 'spot/market/%s?';
+  const page = async (kind: string, to: number, count: number) => {
+    const url = `https://api.bitget.com/api/v2/${base.replace('%s', kind)}symbol=${native}&granularity=${name}&limit=${count}&endTime=${to}`;
+    const body = (await getJson(url)) as { code?: string; msg?: string; data?: string[][] };
+    if (body.code !== '00000') throw new Error(body.msg || 'Bitget refused the candle request');
+    return (body.data ?? []).map((r) => [num(r[0]), num(r[1]), num(r[2]), num(r[3]), num(r[4]), num(r[5])]).sort((a, b) => a[0]! - b[0]!);
+  };
+  const wanted = Math.min(limit, range.start === undefined ? limit : Math.ceil((end - range.start) / ms) + 1);
+  const from = range.start ?? end - wanted * ms;
+  let got: number[][] = Date.now() - end < RECENT_MS ? await page('candles', end, Math.min(wanted, 1000)) : [];
+  // What the recent pages do not reach, from the older ones. `endTime` is
+  // held against a bar's close: the next page ends where the oldest opens.
+  for (let to = got.length > 0 ? got[0]![0]! : end; got.length < wanted && to > from; ) {
+    const ask = Math.min(HISTORY_PAGE, wanted - got.length + 1);
+    const older = (await page('history-candles', to, ask)).filter((r) => r[0]! < to);
+    if (older.length === 0) break;
+    got = [...older, ...got];
+    to = older[0]![0]!;
+    // A short page is not the start of the market: a request spans 90 days at
+    // most, 90 bars of days. Only an empty one is (above).
   }
+  return inRange(got, range);
 };

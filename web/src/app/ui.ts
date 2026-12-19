@@ -6,7 +6,7 @@ import type { Style } from '../lib/drawing-style';
 import { readJson, readPref, writePref } from '../lib/prefs';
 
 export type Overlay =
-  | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string }
+  | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string; /** Perpetuals only at first. */ perp?: boolean; title?: string; /** Where the pick goes in place of a panel: an order's leg. */ pick?(market: string): void }
   | { kind: 'indicators'; panelId: string }
   | { kind: 'tpoSettings'; panelId: string }
   | { kind: 'palette' }
@@ -68,9 +68,14 @@ export interface ChartController {
 /**
  * A price field waiting for a chart click: while one has focus (and until
  * another field takes it), a click on a chart fills it with the price there
- * instead of panning. `pickPrice` wires a field to it.
+ * instead of panning. `pickPrice` wires a field to it. A sticky one (the
+ * Scaler's chart clicks) stays until it is turned off or Esc is pressed.
  */
-export const [pricePick, setPricePick] = createSignal<{ set(price: number): void } | null>(null);
+export const [pricePick, setPricePick] = createSignal<{ set(price: number): void; sticky?: boolean; ladder?: boolean; hover?(price: number | null): void; clear?(): boolean } | null>(null);
+
+/** The press on a chart lays out a ladder (the Scale tab's drag), not a line held: the order system's
+ *  lines keep going to the chart under it, so the ladder follows the pointer. Reset at each press. */
+export const ladderPress = { on: false };
 
 /** Props for an <input> whose price a chart click can fill: `{...pickPrice(setX)}`. */
 export const pickPrice = (set: (price: number) => void) => ({
@@ -81,7 +86,7 @@ export const pickPrice = (set: (price: number) => void) => ({
 // Another field taken leaves the chart to its own clicks again; a click on a chart takes no focus.
 if (typeof document !== 'undefined') {
   document.addEventListener('focusin', (e) => {
-    if (pricePick() && !(e.target instanceof HTMLElement && e.target.hasAttribute('data-pick'))) setPricePick(null);
+    if (pricePick() && !pricePick()!.sticky && !(e.target instanceof HTMLElement && e.target.hasAttribute('data-pick'))) setPricePick(null);
   });
   document.addEventListener('keydown', (e) => e.key === 'Escape' && pricePick() && setPricePick(null));
 }
@@ -235,7 +240,8 @@ export interface ShownTrades {
   /** The first entry and the last close. */
   from: number;
   to: number;
-  parts: { kind: string; points: DrawingPoint[]; label: string | null; style: Style }[];
+  /** `id`: an order system line's own (trade/chart-live), the same from one drawing to the next. */
+  parts: { kind: string; points: DrawingPoint[]; label: string | null; style: Style; id?: number }[];
   /** Over the chart: the pair, and how the trades went. */
   title: string;
   summary: string;
@@ -254,3 +260,40 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable;
 }
+
+// How the order system draws on the chart: fills as arrows, B / S badges or their price; and
+// amounts (sizes, P&L) shown or hidden, for a screen that is shared; fills off altogether (`noFills`,
+// from the chart's right-click menu). Kept in this browser.
+const CHART_KEY = 'tradeChart';
+export type FillMarks = 'arrows' | 'triangles' | 'badges' | 'quote';
+export interface ChartPrefs {
+  fills: FillMarks;
+  hide: boolean;
+  noFills: boolean;
+  /** The band a TP or SL dragged shades: across the chart, half of it or a quarter, from its left or its right. */
+  band: 'full' | 'half' | 'quarter';
+  bandSide: 'left' | 'right';
+  /** Every fill its own mark up its bar, not one mark a bar and a side (the chart's right-click menu). */
+  stackFills: boolean;
+  /** A market order's two lines on the chart, where a long and a short would fill: off unless asked for. */
+  marketLines: boolean;
+}
+const readChart = (): ChartPrefs => {
+  const j = readJson(CHART_KEY) as Partial<ChartPrefs> | null;
+  return { fills: j?.fills === 'badges' || j?.fills === 'quote' || j?.fills === 'triangles' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'left' ? 'left' : 'right', stackFills: j?.stackFills === true, marketLines: j?.marketLines === true };
+};
+const [chartLook, setChartLook] = createSignal<ChartPrefs>(readChart());
+/** How the order system draws on the chart. */
+export const chartPrefs = chartLook;
+export function setChartPrefs(p: Partial<ChartPrefs>): void {
+  const next = { ...chartLook(), ...p };
+  setChartLook(next);
+  writePref(CHART_KEY, JSON.stringify(next));
+}
+
+/** Fills picked on a chart (a click on their mark): the Positions panel shows them in its Trades tab. */
+export const [fillFocus, setFillFocus] = createSignal<{ account: string; tids: string[]; at: number } | null>(null);
+/** How many Positions panels are open: a fill's mark clicked with none says where its trades would show. */
+export const [positionsPanels, setPositionsPanels] = createSignal(0);
+/** A fill picked in the Trades tab: the chart it goes to brings its bar into view and marks it a moment. */
+export const [fillOnChart, setFillOnChart] = createSignal<{ chart: string; market: string; time: number; tid: string } | null>(null);

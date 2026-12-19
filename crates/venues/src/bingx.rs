@@ -102,9 +102,11 @@ pub fn parse_perps(contracts: &str, tickers: Option<&str>) -> Result<Vec<Product
     Ok(unique(list))
 }
 
-/// Bars one candle request returns at most.
-pub fn max_candles(venue: Venue) -> u32 {
-    if venue.kind() == Kind::Perp { 1440 } else { 1000 }
+/// Bars one candle request returns at most: a thousand. Perpetuals give 1,440
+/// minutes, but a thousand of any longer length however many are asked, and
+/// a window of 1,440 hours lost its oldest 440 (2026-12-11).
+pub fn max_candles(_: Venue) -> u32 {
+    1000
 }
 
 /// Whether BingX serves bars this long: spot stops at four hours.
@@ -143,6 +145,11 @@ pub fn parse_klines(body: &str) -> Result<Vec<OwnedKline>, VenueError> {
         return Err(VenueError::Api { code: v["code"].as_i64().unwrap_or(-1), message: v["msg"].as_str().unwrap_or_default().to_string() });
     }
     let list = v["data"].as_array().ok_or_else(|| shape("bingx candles"))?;
+    // Throttled, BingX answers code 0, no bars and a message ("请稍后重试", try
+    // again later): a refusal, never an empty stretch of history.
+    if let Some(message) = v["msg"].as_str().filter(|m| !m.is_empty() && list.is_empty()) {
+        return Err(VenueError::Api { code: 0, message: message.to_string() });
+    }
     let mut out = list
         .iter()
         .map(|k| {
@@ -225,6 +232,12 @@ mod trades {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_throttled_page_is_a_refusal_not_an_empty_stretch() {
+        assert!(parse_klines(r#"{"code":0,"msg":"请稍后重试","data":[]}"#).is_err());
+        assert_eq!(parse_klines(r#"{"code":0,"msg":"","data":[]}"#).unwrap().len(), 0, "a stretch with no trades is still empty");
+    }
     use super::*;
 
     // Captured 2026-11-18, trimmed.

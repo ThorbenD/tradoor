@@ -8,7 +8,7 @@
 mod data;
 mod db;
 
-pub use data::DataDir;
+pub use data::{DataDir, BASES};
 pub use db::{Db, TrackedMarket};
 
 #[derive(Debug, thiserror::Error)]

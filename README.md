@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <b>A trading terminal in the browser, built for speed.</b><br>
+  <b>A high-performance, open-source trading terminal in the browser.</b><br>
   Charts, market profile, footprints, an order book heatmap, a DOM, alerts, your own indicators and backtests, drawn by a Rust engine in WebAssembly, live from twenty-six exchanges.
 </p>
 
@@ -24,6 +24,8 @@
 <p align="center">
   <a href="https://tradoorterminal.com/"><img alt="Open Tradoor Terminal" src="https://img.shields.io/badge/Open%20tradoor-tradoorterminal.com-aafd35?style=for-the-badge&labelColor=070907" height="36"></a>
   <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/tradoorterminal"><img alt="tradoor announcements on Telegram" src="https://img.shields.io/badge/Telegram-Announcements-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/+atMVUetB5DE5Y2E1"><img alt="tradoor chat on Telegram" src="https://img.shields.io/badge/Telegram-Join%20the%20chat-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
 </p>
 
 <p align="center">
@@ -39,7 +41,8 @@
   <a href="#disclaimer">Disclaimer</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="https://github.com/tradoor-terminal/tradoor/discussions">Discussions</a> ·
-  <a href="https://discord.gg/zCaWsFpXq4">Discord</a>
+  <a href="https://discord.gg/zCaWsFpXq4">Discord</a> ·
+  <a href="https://t.me/tradoorterminal">Telegram</a>
 </p>
 
 https://github.com/user-attachments/assets/b2c01779-4422-43ef-a779-b952d131a8eb
@@ -56,7 +59,7 @@ https://github.com/user-attachments/assets/b2c01779-4422-43ef-a779-b952d131a8eb
 
 **🧪 Backtests in your browser.** Rules picked from lists or a Frost Script strategy, filled with each exchange's fees, slippage and funding, beside the chart or under it.
 
-**✏️ 46 drawing tools.** Fibonacci, channels, pitchforks, Gann, anchored VWAP, volume profiles, long and short positions, kept with the market on every chart of it.
+**✏️ 62 drawing tools.** Fibonacci, channels, pitchforks, Gann, anchored VWAP, volume profiles, long and short positions, kept with the market on every chart of it.
 
 **📓 Journal and training.** Every position you draw becomes a trade that price settles, and a paper account trades Binance's perpetuals at live prices.
 
@@ -462,6 +465,7 @@ To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `
 - **Partner exchanges:** Rewards in the top bar lists referral links (`web/src/components/Referrals.tsx`), offered once per browser; `?noreferral` turns the offer off on a device.
 - **Flow of other coins:** signed-in readers add up to seven coins of their own; the server records at most twenty at a time.
 - **Indices:** TOTAL, BTC.D and the rest are worked out by the server from CoinGecko's figures; the VIX is Cboe's, delayed.
+- **Hyperliquid minutes before December 2026** come from [Hydromancer's Reservoir](https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir) (CC BY 4.0): `tradoor-backfill hyperliquid-perp:HYPEUSD --from 2025-11-18 --hydromancer --track`.
 
 </details>
 

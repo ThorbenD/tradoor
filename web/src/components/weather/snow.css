@@ -1,0 +1,17 @@
+/* Snow over the chart's owl (weather/snow.ts). Sizes in % of the owl's box, so a phone's smaller
+   owl gets the same scene; snow.ts moves flakes and cloud by transform and opacity only, so a step
+   repaints nothing. */
+.wx { position: absolute; inset: 0; pointer-events: none; }
+.wx.paused, .wx-on.paused, .wx.dry { display: none; }
+.wx svg, .wx-on svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.wx-cloud { position: absolute; left: -16%; top: -92%; width: 132%; height: 48%; opacity: 0; color: color-mix(in oklab, var(--text) 34%, transparent); will-change: transform; }
+.wx-cloud path { fill: currentColor; }
+.wx-flakes { position: absolute; inset: 0; opacity: 0; }
+/* A flake is the top of a column as tall as its fall; the column moves down its own height. */
+.wx-f { position: absolute; width: 2px; opacity: 0; will-change: transform, opacity; }
+.wx-f::before { content: ''; position: absolute; left: 0; top: -2px; width: 2px; height: 2px; border-radius: 50%; background: #fff; box-shadow: 0 0 1px #0007; }
+/* Lying on the owl: drawn in the logo's frame, set where the logo is (ChartMark's .perch). */
+.wx-on { position: absolute; pointer-events: none; left: 0; top: 10.7%; width: 100%; aspect-ratio: 2320 / 1820; }
+.wx-lie { position: absolute; inset: 0; opacity: 0; }
+.wx-lie path { fill: #f4f8fb; }
+.wx-crumb { position: absolute; width: 2px; height: 2px; margin: -1px 0 0 -1px; box-shadow: 0 0 1px #0007; border-radius: 50%; background: #fff; opacity: 0; }

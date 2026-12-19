@@ -195,6 +195,18 @@ mod liquidations {
 mod tests {
     use super::*;
 
+    // Rows of the files for 2024-01, as Gate wrote them; its REST gives the same day.
+    #[test]
+    fn archive_rows_read_as_bars_and_contracts_as_coins() {
+        let spot = parse_archive("1704067200,136831.2323303,77.86,81.66,74.18,78.5\n", None).unwrap();
+        assert_eq!((spot[0].open_time, spot[0].open.as_str(), spot[0].high.as_str(), spot[0].low.as_str(), spot[0].close.as_str(), spot[0].volume.as_str()), (1_704_067_200_000, "78.5", "81.66", "74.18", "77.86", "136831.2323303"));
+        let perp = parse_archive("1704067200,6525003,77.942,81.7,74.15,78.55\n", Some(0.01)).unwrap();
+        assert_eq!((perp[0].open.as_str(), perp[0].close.as_str(), perp[0].volume.as_str()), ("78.55", "77.942", "65250.03"));
+        assert!(parse_archive("1704067200,1,2\n", None).is_err(), "a row of another shape is an error");
+        assert_eq!(archive_url(Venue::GatePerp, "ORDI_USDT", tradoor_core::Interval::H1, "202401").unwrap(), "https://download.gatedata.org/futures_usdt/candlesticks_1h/202401/ORDI_USDT-202401.csv.gz");
+        assert_eq!(contract_size(r#"{"name":"ORDI_USDT","quanto_multiplier":"0.01"}"#), Some(0.01));
+    }
+
     // Captured 2026-11-05, trimmed.
     #[test]
     fn spot_keeps_traded_dollar_pairs_under_gates_name() {
@@ -224,5 +236,92 @@ mod tests {
         let p = parse_perps(contracts, Some(tickers)).unwrap();
         assert_eq!(p.iter().map(|p| p.market.as_str()).collect::<Vec<_>>(), ["gate-perp:BTCUSDT", "gate-perp:1000BONKUSDT"]);
         assert_eq!((p[0].base.as_str(), p[0].quote.as_str(), p[0].price_decimals, p[0].quote_volume_24h), ("BTC", "USDT", Some(1), Some(7785996417.0)));
+    }
+}
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most: two thousand on perpetuals, a thousand on spot.
+pub fn max_candles(venue: Venue) -> u32 {
+    if venue == Venue::GatePerp { 2000 } else { 1000 }
+}
+/// Bars of each length Gate still serves: its last ten thousand.
+pub const KEPT: u32 = 10_000;
+
+/// The bars of `name` (`BTC_USDT`) opening in `[from, to]`.
+pub fn klines_url(venue: Venue, name: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    let (from, to, i) = (from.div_euclid(1000), to.div_euclid(1000), interval.as_str());
+    Some(if venue == Venue::GatePerp {
+        format!("https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract={name}&interval={i}&from={from}&to={to}")
+    } else {
+        format!("https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair={name}&interval={i}&from={from}&to={to}")
+    })
+}
+
+/// Gate's monthly candle files: every bar of a month, where its REST keeps the
+/// last 10,000 of a length (a year and two months of hours).
+pub const ARCHIVE: &str = "https://download.gatedata.org";
+
+/// The file of `month` (`YYYYMM`) of one market's bars, for the lengths Gate
+/// writes files of: minutes, 5 minutes, hours, 4 hours and days.
+pub fn archive_url(venue: Venue, name: &str, interval: tradoor_core::Interval, month: &str) -> Option<String> {
+    use tradoor_core::Interval;
+    let length = match interval {
+        Interval::M1 | Interval::M5 | Interval::H1 | Interval::H4 | Interval::D1 => interval.as_str(),
+        _ => return None,
+    };
+    let kind = if venue == Venue::GatePerp { "futures_usdt" } else { "spot" };
+    Some(format!("{ARCHIVE}/{kind}/candlesticks_{length}/{month}/{name}-{month}.csv.gz"))
+}
+
+/// One perpetual's contract, for its `quanto_multiplier`: the archive counts contracts.
+pub fn contract_url(name: &str) -> String {
+    format!("{REST}/futures/usdt/contracts/{name}")
+}
+
+/// `quanto_multiplier` from one contract's answer.
+pub fn contract_size(body: &str) -> Option<f64> {
+    crate::feed::number(&serde_json::from_str::<Value>(body).ok()?["quanto_multiplier"])
+}
+
+/// An archive file's rows, `time (s), volume, close, high, low, open`: the
+/// volume in coins for spot, in contracts for a perpetual (times `contract`,
+/// the coins in one, to give coins).
+pub fn parse_archive(csv: &str, contract: Option<f64>) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins};
+    let mut out = Vec::new();
+    for line in csv.lines().filter(|l| !l.trim().is_empty()) {
+        let f: Vec<&str> = line.split(',').map(str::trim).collect();
+        let read = || {
+            let [t, v, c, h, l, o] = f.as_slice() else { return None };
+            let volume = match contract {
+                Some(per) => coins(&Value::from(v.parse::<f64>().ok()? * per)),
+                None => Some((*v).to_string()),
+            };
+            bar(t.parse::<i64>().ok()? * 1000, &Value::from(*o), &Value::from(*h), &Value::from(*l), &Value::from(*c), volume)
+        };
+        out.push(read().ok_or_else(|| crate::shape("gate archive row"))?);
+    }
+    out.sort_by_key(|k| k.open_time);
+    Ok(out)
+}
+
+/// Perpetuals `[{t s, o, h, l, c, v (contracts), sum (turnover)}]`, whose coins
+/// are the turnover over the close; spot `[[t s, turnover, close, high, low, open, coins, closed]]`.
+pub fn parse_klines(venue: Venue, body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, coins_of, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if !v.is_array() {
+        return Err(refused(v["message"].as_str().unwrap_or("Gate refused the candle request")));
+    }
+    if venue == Venue::GatePerp {
+        read_rows(v.as_array(), "gate futures candles", |k| bar(int(&k["t"])? * 1000, &k["o"], &k["h"], &k["l"], &k["c"], coins_of(&k["sum"], &k["c"])))
+    } else {
+        read_rows(v.as_array(), "gate candles", |k| bar(int(&k[0])? * 1000, &k[5], &k[3], &k[4], &k[2], coins(&k[6])))
     }
 }

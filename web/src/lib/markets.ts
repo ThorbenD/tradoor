@@ -3,7 +3,6 @@
  *  prices, so the venue is part of the identity. The symbol is this app's
  *  spelling; where an exchange names the market otherwise (`BTC-USDT-SWAP`,
  *  `BTC/USD`, a Lighter market number) the catalogue carries that name. */
-
 export type Venue =
   | 'binance-spot'
   | 'binance-perp'
@@ -65,6 +64,9 @@ export function parseMarket(ref: string): MarketRef | null {
   const m = MARKET.exec(ref);
   return m && KNOWN.has(m[1]!) ? { venue: m[1] as Venue, symbol: m[2]! } : null;
 }
+
+/** The market-cap indices count in billions of dollars: their prices read `1.75T`, `761.80B`. */
+export const inBillions = (market: string): boolean => /^index:(TOTAL|TOTAL2|TOTAL3|TOTALES|OTHERS)$/.test(market);
 
 export const isMarket = (v: unknown): v is string => typeof v === 'string' && parseMarket(v) !== null;
 

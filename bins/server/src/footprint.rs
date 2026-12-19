@@ -37,7 +37,7 @@ use crate::trades::{self, Print};
 /// the finest a reader would ever want: a dollar on BTC is some forty levels a
 /// minute, a tenth on ETH about twenty. Coarser groupings are made by adding
 /// levels together, which cannot be undone — so the finest is what is kept.
-const MARKETS: [(&str, f64); 12] = [
+const MARKETS: [(&str, f64); 17] = [
     ("binance-spot:BTCUSDT", 1.0),
     ("binance-perp:BTCUSDT", 1.0),
     ("bybit-spot:BTCUSDT", 1.0),
@@ -53,6 +53,12 @@ const MARKETS: [(&str, f64); 12] = [
     // Gold: the most traded market, and Hyperliquid's own, recorded as it trades.
     ("binance-perp:XAUUSDT", 0.1),
     ("hyperliquid-perp:GOLDUSD", 0.1),
+    // HYPE on its own exchange, at about $60: a cent a row.
+    ("hyperliquid-perp:HYPEUSD", 0.01),    // Bitget, read back from its files of every trade (footprint_history).
+    ("bitget-spot:BTCUSDT", 1.0),
+    ("bitget-perp:BTCUSDT", 1.0),
+    ("bitget-spot:ETHUSDT", 0.1),
+    ("bitget-perp:ETHUSDT", 0.1),
 ];
 /// Minutes kept: a month, as the panel offers.
 pub(crate) const KEPT_MS: i64 = 30 * 24 * 3_600_000;
@@ -454,12 +460,13 @@ mod tests {
 
     #[test]
     fn every_market_recorded_is_one_this_server_can_read() {
-        assert_eq!(markets().len(), 12);
+        assert_eq!(markets().len(), 17);
         assert!(markets().iter().all(|m| MarketRef::parse(m).is_some_and(|r| !trades::stream_urls(r.venue).is_empty())));
         assert_eq!(tick_of("binance-perp:BTCUSDT"), Some(1.0), "a dollar on BTC is some forty levels a minute");
         assert_eq!(tick_of("bybit-spot:ETHUSDT"), Some(0.1));
         assert_eq!(tick_of("hyperliquid-perp:BTCUSD"), Some(1.0));
         assert_eq!(tick_of("lighter-perp:BTCUSD"), Some(1.0));
+        assert_eq!(tick_of("hyperliquid-perp:HYPEUSD"), Some(0.01));
         assert_eq!(tick_of("okx-perp:BTCUSDT"), None, "and what is not recorded says so");
     }
 }

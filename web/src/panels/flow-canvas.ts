@@ -5,6 +5,7 @@
  * Both redraw many times a second, which a table of elements would not take.
  */
 import { onCleanup } from 'solid-js';
+import { watchPixels } from '../lib/pixel-size';
 import { banded, type Band } from '../lib/format';
 import type { SizeUnit } from '../workspace/model';
 
@@ -24,17 +25,15 @@ export function useCanvas(host: HTMLElement, canvas: HTMLCanvasElement, draw: (c
   let forced = true;
   let last = 0;
   const ctx = canvas.getContext('2d', { alpha: false });
-  const observer = new ResizeObserver(() => {
-    width = host.clientWidth;
-    height = host.clientHeight;
-    dpr = devicePixelRatio || 1;
+  // In the screen's own pixels, so the rows' text is drawn 1:1 at any scaling (see lib/pixel-size).
+  const unwatch = watchPixels(host, (s) => {
+    ({ width, height, dpr } = s);
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     forced = true;
   });
-  observer.observe(host);
   let frame = requestAnimationFrame(function loop(t) {
     frame = requestAnimationFrame(loop);
     if (!ctx || width === 0 || height === 0) return;
@@ -46,7 +45,7 @@ export function useCanvas(host: HTMLElement, canvas: HTMLCanvasElement, draw: (c
   });
   onCleanup(() => {
     cancelAnimationFrame(frame);
-    observer.disconnect();
+    unwatch();
   });
   return { redraw: () => (forced = true) };
 }

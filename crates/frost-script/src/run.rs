@@ -13,8 +13,10 @@ use crate::compile::{math, Ex, Field, Fmt, Keep, ListOp, Order, Program, Ret, Ru
 use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
 use tradoor_core::ChartTimeframe;
-use crate::{frames, Frames, FrameBars, INTRA, MAX_INSIDE, MAX_FRAME_BARS, Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
+use crate::{frames, Frames, FrameBars, INTRA, MAX_INSIDE, MAX_FRAME_BARS, Bars, BoxArt, DrawingArt, MAX_DRAWINGS, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, MAX_NAMED_TIMEFRAMES, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
+use tradoor_core::indicators::profile;
+use tradoor_core::studies::{FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::num::Within;
 use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
 
@@ -218,6 +220,7 @@ enum State {
     Cvd(f64),
     CvdOf(f64),
     CumSince(f64, bool),
+    Profile { bars: VecDeque<(f64, f64, f64)>, len: usize, rows: usize, part: u8 },
 }
 
 /// What a remembering function reads besides what it is given.
@@ -273,6 +276,7 @@ impl State {
             Keep::Cvd => State::Cvd(0.0),
             Keep::CvdOf => State::CvdOf(0.0),
             Keep::CumSince => State::CumSince(0.0, false),
+            Keep::Profile(len, rows, part) => State::Profile { bars: VecDeque::new(), len, rows, part },
         }
     }
 
@@ -410,6 +414,41 @@ impl State {
             }
             State::Rising(p) => trend(p, a, true),
             State::Falling(p) => trend(p, a, false),
+            State::Profile { bars, len, rows, part } => {
+                if a.is_nan() || b.is_nan() {
+                    bars.clear();
+                    return (NA, 1);
+                }
+                bars.push_back((a, b, ctx.volume));
+                if bars.len() > *len {
+                    bars.pop_front();
+                }
+                if bars.len() < *len {
+                    return (NA, 1);
+                }
+                // As the chart's own profile: each bar's volume over the rows its range covers.
+                let (top, low) = bars.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(t, l), (h, lo, _)| (t.max(*h), l.min(*lo)));
+                let steps = *len as u64;
+                if top <= low {
+                    return (top, steps);
+                }
+                let size = (top - low) / *rows as f64;
+                let mut buckets = vec![0.0; *rows];
+                for (h, lo, v) in bars.iter() {
+                    profile::spread(&mut buckets, *lo, *h, *v, low, size);
+                }
+                if !(buckets.iter().sum::<f64>() > 0.0) {
+                    return (NA, steps);
+                }
+                let poc = profile::arg_max(&buckets);
+                let (under, over) = profile::value_area(&buckets, poc, 0.7);
+                let v = match part {
+                    0 => low + (poc as f64 + 0.5) * size,
+                    1 => low + (over as f64 + 1.0) * size,
+                    _ => low + under as f64 * size,
+                };
+                (v, steps)
+            }
             State::Pivot { left, past, high } => {
                 past.push(a);
                 if !past.full() {
@@ -551,10 +590,12 @@ struct Shapes {
     lines: VecDeque<(u64, LineArt)>,
     labels: VecDeque<(u64, LabelArt)>,
     boxes: VecDeque<(u64, BoxArt)>,
+    /// Few, so a plain list: the oldest taken from its front.
+    drawings: Vec<(u64, DrawingArt)>,
     next: u64,
 }
 
-/// A shape's id, as a script holds it: its serial and its kind (1 line, 2 label, 3 box).
+/// A shape's id, as a script holds it: its serial and its kind (0 drawing, 1 line, 2 label, 3 box).
 fn id(serial: u64, kind: u64) -> f64 {
     (serial * 4 + kind) as f64
 }
@@ -593,6 +634,8 @@ pub(crate) struct Machine<'a> {
     steps: u64,
     /// Steps a run may take.
     limit: u64,
+    /// The loops running now, the innermost last: a run that takes too long names it.
+    looping: Vec<At>,
     /// Each alert's text where it held on the newest bar.
     alerts: Vec<Option<String>>,
     plots: Vec<Vec<f64>>,
@@ -622,6 +665,109 @@ pub(crate) struct Machine<'a> {
     frames: Vec<Read>,
     /// The first bar run: past 0 where the script asks for less history.
     from: usize,
+    /// The higher timeframes read by name (`high("1D")`), built the first time each is.
+    tfs: Vec<(Rc<str>, Frame)>,
+}
+
+/// A timeframe's length: fixed, or whole weeks (from Monday) or months, UTC.
+#[derive(Clone, Copy)]
+enum Period {
+    Ms(i64),
+    Weeks(i64),
+    Months(i64),
+}
+
+impl Period {
+    /// `"4h"`, `"1D"`, `"W"`, `"3M"`, `"240"` (minutes); None for anything else, a market's name.
+    fn parse(text: &str) -> Option<Self> {
+        // Read as bytes: slicing a text brings in a panic's formatting, kilobytes of wasm.
+        let bytes = text.as_bytes();
+        let (mut n, mut digits) = (0i64, 0);
+        for b in bytes.iter().take_while(|b| b.is_ascii_digit()) {
+            n = n * 10 + i64::from(b - b'0');
+            digits += 1;
+            if n > 100_000 {
+                return None;
+            }
+        }
+        if digits == 0 {
+            n = 1;
+        }
+        if n == 0 {
+            return None;
+        }
+        Some(match bytes.get(digits..) {
+            Some([]) if digits > 0 => Period::Ms(n * 60_000),
+            Some([b's' | b'S']) => Period::Ms(n * 1_000),
+            Some([b'm']) => Period::Ms(n * 60_000),
+            Some([b'h' | b'H']) => Period::Ms(n * 3_600_000),
+            Some([b'd' | b'D']) => Period::Ms(n * DAY),
+            Some([b'w' | b'W']) => Period::Weeks(n),
+            Some([b'M']) => Period::Months(n),
+            _ => return None,
+        })
+    }
+
+    /// Which of its candles the moment `ms` falls in.
+    fn key(self, ms: i64) -> i64 {
+        match self {
+            Period::Ms(len) => ms.div_euclid(len),
+            Period::Weeks(n) => week_index(ms).div_euclid(n),
+            Period::Months(n) => month_index(ms).div_euclid(n),
+        }
+    }
+}
+
+/// A higher timeframe's candles built from bars at the chart's times, the chart's or another
+/// market's: nothing in one is read before the bar that made it, so the newest is the candle
+/// so far. A bar another market lacks (NaN) adds nothing.
+struct Frame {
+    /// The candle each bar falls in.
+    of: Vec<u32>,
+    /// Open, high, low, close and volume of its candle through each bar.
+    so_far: Vec<[f64; 5]>,
+    /// Each candle as its last bar left it.
+    ends: Vec<[f64; 5]>,
+}
+
+impl Frame {
+    /// From the times and open, high, low, close and volume columns.
+    fn build(time: &[f64], cols: [&[f64]; 5], period: Period) -> Self {
+        let n = time.len();
+        let (mut of, mut so_far, mut ends) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::new());
+        let mut key = i64::MIN;
+        let mut c = [NA; 5];
+        for (i, t) in time.iter().enumerate() {
+            let [open, high, low, close, volume] = cols.map(|xs| xs.get(i).copied().unwrap_or(NA));
+            let k = period.key(*t as i64);
+            if i == 0 || k != key {
+                if i > 0 {
+                    ends.push(c);
+                }
+                key = k;
+                c = [NA; 5];
+            }
+            if !close.is_nan() {
+                if c[3].is_nan() {
+                    c = [open, high, low, close, 0.0];
+                }
+                if high > c[1] || c[1].is_nan() {
+                    c[1] = high;
+                }
+                if low < c[2] || c[2].is_nan() {
+                    c[2] = low;
+                }
+                c[3] = close;
+                c[4] += volume;
+            }
+            of.push(ends.len() as u32);
+            so_far.push(c);
+        }
+        if n > 0 {
+            ends.push(c);
+        }
+        Frame { of, so_far, ends }
+    }
 }
 
 /// The bar length of `bars`: the commonest gap among the first ones.
@@ -661,6 +807,7 @@ impl<'a> Machine<'a> {
             states: p.sites.iter().map(|k| State::new(*k)).collect(),
             steps: 0,
             limit,
+            looping: Vec::new(),
             alerts: vec![None; p.alerts.len()],
             plots: vec![vec![NA; n]; p.plots.len()],
             plot_colors: p.plots.iter().map(|s| s.per_bar.then(|| vec![0; n])).collect(),
@@ -680,6 +827,7 @@ impl<'a> Machine<'a> {
             asked_inside: Vec::new(),
             read: vec![false; bars.others.len()],
             frames: Vec::new(),
+            tfs: Vec::new(),
             from: 0,
         }
     }
@@ -830,7 +978,7 @@ impl<'a> Machine<'a> {
     /// A copy of where it stands, to go on over `bars`: the same bars as far as it has run.
     /// Every field named, so that one added is not forgotten. A backtest is never copied.
     pub(crate) fn copy_onto<'b>(&self, bars: &'b Bars<'b>) -> Machine<'b> {
-        let Machine { bars: _, n, i, decimals, interval, nums, texts, started, started_texts, past, states, steps, limit, alerts, plots, plot_colors, candles, candle_paint, marks, backgrounds, bar_colors, lists, shapes, cells, empty, broker: _, signals, wanted, read, frames, from, minutes: _, asked_inside: _ } = self;
+        let Machine { bars: _, n, i, decimals, interval, nums, texts, started, started_texts, past, states, steps, limit, alerts, plots, plot_colors, candles, candle_paint, marks, backgrounds, bar_colors, lists, shapes, cells, empty, broker: _, signals, wanted, read, frames, from, minutes: _, asked_inside: _, looping, tfs: _ } = self;
         Machine {
             bars,
             n: *n,
@@ -845,6 +993,7 @@ impl<'a> Machine<'a> {
             states: states.clone(),
             steps: *steps,
             limit: *limit,
+            looping: looping.clone(),
             alerts: alerts.clone(),
             plots: plots.clone(),
             plot_colors: plot_colors.clone(),
@@ -864,6 +1013,8 @@ impl<'a> Machine<'a> {
             asked_inside: Vec::new(),
             read: read.clone(),
             frames: frames.clone(),
+            // Built over every bar, so over the new ones when it goes on: built again on its first read.
+            tfs: Vec::new(),
             from: *from,
         }
     }
@@ -957,14 +1108,61 @@ pub(crate) fn finish<'a>(m: Machine<'a>, p: &Program, asked: (Vec<String>, Vec<S
     let candles = p.candles.as_ref().zip(m.candles).map(|(spec, bars)| Candles { title: spec.title.clone(), ohlc: spec.ohlc, bars, paint: m.candle_paint });
     let marks = p.marks.iter().zip(m.marks).map(|(s, hits)| Mark { text: s.text.clone(), above: s.above, color: s.color, hits }).collect();
     let fills = p.fills.iter().map(|(upper, lower, color)| Fill { upper: *upper, lower: *lower, color: *color }).collect();
-    let reach = |x: f64| x.within(-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD);
+    let reach = |x: f64| reach(x, n);
     let ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
-    let lines = m.shapes.lines.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x1, l.y1, l.x2, l.y2])).map(|l| LineArt { x1: reach(l.x1), x2: reach(l.x2), ..l }).collect();
+    let lines = m.shapes.lines.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x1, l.y1, l.x2, l.y2])).map(|l| {
+        let (x1, x2) = span(l.x1, l.x2, n);
+        LineArt { x1, x2, ..l }
+    }).collect();
     let labels = m.shapes.labels.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x, l.y])).map(|l| LabelArt { x: reach(l.x), ..l }).collect();
-    let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
+    let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| {
+        let (x1, x2) = span(b.x1, b.x2, n);
+        BoxArt { x1, x2, ..b }
+    }).collect();
+    let drawings = m.shapes.drawings.into_iter().map(|(_, d)| d).filter(|d| d.points.iter().all(|(x, y)| x.is_finite() && y.is_finite())).map(|d| {
+        // Its points moved back together where they all reach too far, as a box's are.
+        let points = match d.points.as_slice() {
+            [(x1, _), (x2, _), ..] => {
+                let (a, b) = span(*x1, *x2, n);
+                let shift = a - x1;
+                d.points.iter().enumerate().map(|(i, (x, y))| (match i { 0 => a, 1 => b, _ if *x > FROM_EDGE => reach(*x), _ => reach(x + shift) }, *y)).collect()
+            }
+            _ => d.points.iter().map(|(x, y)| (reach(*x), *y)).collect(),
+        };
+        DrawingArt { points, ..d }
+    }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells, on_price: p.table_on_price, size: p.table_size });
     let report = m.broker.map(|b| b.finish(bars));
-    (Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, priced: p.priced.clone(), unmarked: p.unmarked.clone(), minutes: m.asked_inside, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1, quiet: p.quiet.clone() }, report)
+    (Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, drawings, table, priced: p.priced.clone(), unmarked: p.unmarked.clone(), minutes: m.asked_inside, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect(), frames: asked.0, late: asked.1, quiet: p.quiet.clone() }, report)
+}
+
+/// A shape's place kept in reach: up to `MAX_AHEAD` bars either side of the bars, or, counted from
+/// the plot's right edge (`rightedge`), as far in as any chart is wide and `MAX_AHEAD` past it.
+fn reach(x: f64, n: usize) -> f64 {
+    if x > FROM_EDGE {
+        x.within(RIGHT_EDGE - EDGE_DEPTH, RIGHT_EDGE + MAX_AHEAD)
+    } else {
+        x.within(-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD)
+    }
+}
+
+/// How far in from the right edge a place may be counted.
+const EDGE_DEPTH: f64 = 100_000.0;
+
+/// A box's or line's two places kept in reach. Wholly past it, the shape is moved back to it whole,
+/// its width kept, as a label is: not squeezed to nothing.
+fn span(x1: f64, x2: f64, n: usize) -> (f64, f64) {
+    let (lo, hi) = (-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD);
+    let shift = if x1 > FROM_EDGE || x2 > FROM_EDGE {
+        0.0
+    } else if x1.min(x2) > hi {
+        hi - x1.max(x2)
+    } else if x1.max(x2) < lo {
+        lo - x1.min(x2)
+    } else {
+        0.0
+    };
+    (reach(x1 + shift, n), reach(x2 + shift, n))
 }
 
 /// `v` as a text: a whole number bare, else up to eight decimals with no zeros left over.
@@ -983,8 +1181,16 @@ impl Machine<'_> {
     fn count(&mut self, steps: u64, at: Option<At>) -> Result<(), Error> {
         self.steps += steps;
         if self.steps > self.limit {
-            let message = "this script takes too long to work out: fewer loops, or shorter ones";
-            return Err(at.map_or_else(|| Error::whole(message), |at| Error::at(at, message)));
+            // Where it was when it ran out: the loop running then (or the list work named), and how far through the bars.
+            let hint = match (at, self.looping.last()) {
+                (None, Some(_)) => ", this loop most likely: make it go round fewer times, or do less each round",
+                _ => ": fewer loops, or shorter ones",
+            };
+            let message = format!("this script takes too long to work out{hint} (it ran out on bar {} of {})", self.i + 1, self.n);
+            return Err(match at.or(self.looping.last().copied()) {
+                Some(at) => Error::at(at, message),
+                None => Error::whole(message),
+            });
         }
         Ok(())
     }
@@ -1045,18 +1251,24 @@ impl Machine<'_> {
                         return Err(Error::at(*at, format!("a loop goes round {MAX_LOOP} times at most")));
                     }
                     let mut k = from;
+                    self.looping.push(*at);
                     while if by > 0.0 { k <= to } else { k >= to } {
                         self.nums[*slot] = k;
                         match self.lines(body)? {
                             Flow::Break => break,
-                            Flow::Return => return Ok(Flow::Return),
+                            Flow::Return => {
+                                self.looping.pop();
+                                return Ok(Flow::Return);
+                            }
                             _ => {}
                         }
                         k += by;
                     }
+                    self.looping.pop();
                 }
                 Run::While { cond, body, at } => {
                     let mut rounds = 0usize;
+                    self.looping.push(*at);
                     while truth(self.ex(cond)?) {
                         rounds += 1;
                         if rounds > MAX_LOOP {
@@ -1064,10 +1276,14 @@ impl Machine<'_> {
                         }
                         match self.lines(body)? {
                             Flow::Break => break,
-                            Flow::Return => return Ok(Flow::Return),
+                            Flow::Return => {
+                                self.looping.pop();
+                                return Ok(Flow::Return);
+                            }
                             _ => {}
                         }
                     }
+                    self.looping.pop();
                 }
                 Run::Break => return Ok(Flow::Break),
                 Run::Continue => return Ok(Flow::Continue),
@@ -1200,16 +1416,7 @@ impl Machine<'_> {
         if market.is_empty() {
             return Ok(NA);
         }
-        let Some(k) = self.bars.others.iter().position(|o| o.market == market) else {
-            if !self.wanted.iter().any(|w| &**w == market) {
-                if self.wanted.len() + self.bars.others.len() >= MAX_MARKETS {
-                    return Err(Error::whole(format!("a script reads {MAX_MARKETS} other markets at most")));
-                }
-                self.wanted.push(Rc::from(market));
-            }
-            return Ok(NA);
-        };
-        self.read[k] = true;
+        let Some(k) = self.other(market)? else { return Ok(NA) };
         let o = &self.bars.others[k];
         let at = |xs: &[f64]| xs.get(i).copied().unwrap_or(NA);
         Ok(match field {
@@ -1225,6 +1432,68 @@ impl Machine<'_> {
                 }
                 tradoor_core::indicators::bar_delta(volume, Some(at(o.buy)).filter(|v| *v >= 0.0), high, low, close).0
             }
+        })
+    }
+
+    /// Which of the markets given is `market`, noted as read; None, and noted as wanted, where it was not given.
+    fn other(&mut self, market: &str) -> Result<Option<usize>, Error> {
+        let Some(k) = self.bars.others.iter().position(|o| o.market == market) else {
+            if !self.wanted.iter().any(|w| &**w == market) {
+                if self.wanted.len() + self.bars.others.len() >= MAX_MARKETS {
+                    return Err(Error::whole(format!("a script reads {MAX_MARKETS} other markets at most")));
+                }
+                self.wanted.push(Rc::from(market));
+            }
+            return Ok(None);
+        };
+        self.read[k] = true;
+        Ok(Some(k))
+    }
+
+    /// The chart's own bars, or another market's (`market`, not empty), as `period`'s candles: the one
+    /// this bar is in, so far, or `back` closed ones before it. A period no longer than the chart's
+    /// bar is the bars themselves.
+    fn higher(&mut self, field: Field, name: &Rc<str>, market: &str, period: Period, back: f64) -> Result<f64, Error> {
+        let column = match field {
+            Field::Open => 0,
+            Field::High => 1,
+            Field::Low => 2,
+            Field::Close => 3,
+            Field::Volume => 4,
+            Field::Delta => return Err(Error::whole(format!("delta and cvd read another market, not a timeframe: \"{name}\""))),
+        };
+        let k = match self.tfs.iter().position(|(n, _)| n == name) {
+            Some(k) => k,
+            None => {
+                if self.tfs.len() >= MAX_NAMED_TIMEFRAMES {
+                    return Err(Error::whole(format!("a script reads {MAX_NAMED_TIMEFRAMES} timeframes at most")));
+                }
+                let b = self.bars;
+                let cols = if market.is_empty() {
+                    [b.open, b.high, b.low, b.close, b.volume]
+                } else {
+                    // Built once that market is given: until then, na.
+                    let Some(o) = self.other(market)? else { return Ok(NA) };
+                    let o = &b.others[o];
+                    [o.open, o.high, o.low, o.close, o.volume]
+                };
+                // Built once, over every bar.
+                self.count(self.n as u64 * 4, None)?;
+                self.tfs.push((name.clone(), Frame::build(b.time, cols, period)));
+                self.tfs.len() - 1
+            }
+        };
+        let back = back.round();
+        if back.is_nan() || back < 0.0 || back > MAX_LOOKBACK as f64 {
+            return Ok(NA);
+        }
+        let f = &self.tfs[k].1;
+        let (i, back) = (self.i, back as usize);
+        let Some(&g) = f.of.get(i) else { return Ok(NA) };
+        Ok(if back == 0 {
+            f.so_far[i][column]
+        } else {
+            (g as usize).checked_sub(back).map_or(NA, |j| f.ends[j][column])
         })
     }
 
@@ -1270,6 +1539,7 @@ impl Machine<'_> {
             Series::IsFirst => flag(i == self.from),
             Series::IsLast => flag(i + 1 == self.n),
             Series::LastBar => self.n as f64 - 1.0,
+            Series::RightEdge => RIGHT_EDGE,
             Series::Interval => self.interval,
             Series::Tick => 10f64.powi(-i32::from(self.decimals)),
             Series::Decimals => f64::from(self.decimals),
@@ -1372,9 +1642,26 @@ impl Machine<'_> {
                 let read = &self.frames[*call];
                 read.at.get(self.i).copied().flatten().map_or(NA, |j| read.values[*value][j])
             }
-            Ex::Of(field, market) => {
+            Ex::Of(field, market, back) => {
                 let market = self.tx(market)?;
-                self.of(*field, &market)?
+                // A plain count is read as it stands: a market's read costs what it did.
+                let back = match &**back {
+                    Ex::Num(v) => *v,
+                    e => self.ex(e)?,
+                };
+                // "bybit-perp@1h", "binance-spot:ETH@USDT@1h": another market's timeframe, a count
+                // after its last @ (a letter there is a quote: "coinbase-spot@USD"). Read as bytes:
+                // slicing a text brings in a panic's formatting.
+                let at = market.as_bytes().iter().rposition(|b| *b == b'@').filter(|at| market.as_bytes().get(at + 1).is_some_and(u8::is_ascii_digit));
+                let (who, frame) = match at {
+                    Some(at) => (market.get(..at).unwrap_or(""), market.get(at + 1..).unwrap_or("")),
+                    None => ("", &*market),
+                };
+                match Period::parse(frame) {
+                    Some(period) => self.higher(*field, &market, who, period, back)?,
+                    None if back != 0.0 => return Err(Error::whole(format!("{market}: a timeframe such as \"4h\", \"1D\", \"1W\" or \"1M\" takes a count back; another market is read on this bar alone"))),
+                    None => self.of(*field, &market)?,
+                }
             }
             Ex::Call(call) => {
                 let (body, slot) = &**call;
@@ -1527,6 +1814,27 @@ impl Machine<'_> {
     fn shape(&mut self, op: ShapeOp, args: &[Ex], text: Option<&Tx>, _at: At) -> Result<f64, Error> {
         // A shape made, found or let go is a few steps' work.
         self.count(4, None)?;
+        if op == ShapeOp::Drawing {
+            let mut v = Vec::with_capacity(args.len());
+            for a in args {
+                v.push(self.ex(a)?);
+            }
+            let text = match text {
+                Some(t) => self.tx(t)?,
+                None => Rc::from(""),
+            };
+            let points = v[5..].chunks(2).map(|xy| (xy[0], xy[1])).collect();
+            let (words, options) = text.split_once('\u{1e}').unwrap_or(("", ""));
+            let d = DrawingArt { kind: v[0] as u8, points, text: words.to_string(), options: options.to_string(), color: colour(v[1]), width: if v[2] > 0.0 { v[2].within(0.5, 10.0) as f32 } else { 0.0 }, style: if v[3].is_finite() { v[3].round().within(0.0, 2.0) as u8 } else { 0 } };
+            let s = &mut self.shapes;
+            let serial = s.next;
+            s.next += 1;
+            s.drawings.push((serial, d));
+            if s.drawings.len() > MAX_DRAWINGS {
+                s.drawings.remove(0);
+            }
+            return Ok(id(serial, 0));
+        }
         let mut v = [NA; 9];
         for (slot, a) in v.iter_mut().zip(args) {
             *slot = self.ex(a)?;
@@ -1573,6 +1881,19 @@ impl Machine<'_> {
         let Some((serial, kind)) = parts(v[0]) else { return Ok(NA) };
         let (a, b) = (v[1], v[2]);
         Ok(match kind {
+            0 => {
+                let Ok(i) = s.drawings.binary_search_by_key(&serial, |(k, _)| *k) else { return Ok(NA) };
+                // Let go, or its text, colour or width changed: its points are where it was drawn.
+                let d = &mut s.drawings[i].1;
+                match op {
+                    ShapeOp::Delete => _ = s.drawings.remove(i),
+                    ShapeOp::SetText => d.text = text.map_or_else(String::new, |t| t.to_string()),
+                    ShapeOp::SetColor => d.color = colour(a),
+                    ShapeOp::SetWidth => d.width = width(a),
+                    _ => {}
+                }
+                NA
+            }
             1 => {
                 if op == ShapeOp::Delete {
                     if let Ok(i) = s.lines.binary_search_by_key(&serial, |(k, _)| *k) {

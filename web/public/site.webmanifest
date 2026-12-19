@@ -1,7 +1,7 @@
 {
   "name": "Tradoor Terminal",
   "short_name": "Tradoor",
-  "description": "Crypto charts, TPO market profile, open interest and liquidations in the browser.",
+  "description": "A high-performance, open-source trading terminal: footprint, TPO, order book heatmap and order flow from 26 exchanges.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#070907",

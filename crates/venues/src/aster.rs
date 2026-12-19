@@ -88,3 +88,21 @@ mod tests {
         assert!(exchange_info_url(Venue::AsterSpot).contains("/api/v1/") && tickers_url(Venue::AsterPerp).contains("/fapi/v1/"));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most: Binance's rows, Binance's limits.
+pub fn max_candles(venue: Venue) -> u32 {
+    if venue == Venue::AsterPerp { 1500 } else { 1000 }
+}
+
+/// The bars of `symbol` opening in `[from, to]`.
+pub fn klines_url(venue: Venue, symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64, limit: u32) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    let base = if venue == Venue::AsterPerp { "https://fapi.asterdex.com/fapi/v1" } else { "https://sapi.asterdex.com/api/v1" };
+    Some(format!("{base}/klines?symbol={symbol}&interval={}&startTime={from}&endTime={to}&limit={limit}", interval.as_str()))
+}

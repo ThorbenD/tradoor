@@ -112,3 +112,36 @@ mod tests {
         assert_eq!((p[0].class, p[2].class), (None, Some("stock")));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 1440;
+
+/// The bars of `inst` (`BTC-USDT`) opening in `[from, to]`, paged as OKX pages:
+/// `after` the newest wanted plus one, `before` the oldest less one.
+pub fn klines_url(inst: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let bar = match interval {
+        I::M1 => "1m",
+        I::M5 => "5m",
+        I::M15 => "15m",
+        I::M30 => "30m",
+        I::H1 => "1H",
+        I::H4 => "4H",
+        I::D1 => "1D",
+        _ => return None,
+    };
+    Some(format!("https://openapi.blofin.com/api/v1/market/candles?instId={inst}&bar={bar}&limit={MAX_CANDLES}&after={}&before={}", to + 1, from - 1))
+}
+
+/// `{code, data: [[ts, o, h, l, c, contracts, coins, quote, confirm]]}`, newest first.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v["code"].as_str() != Some("0") {
+        return Err(refused(v["msg"].as_str().unwrap_or("BloFin refused the candle request")));
+    }
+    read_rows(v["data"].as_array(), "blofin candles", |r| bar(int(&r[0])?, &r[1], &r[2], &r[3], &r[4], coins(&r[6])))
+}

@@ -11,6 +11,10 @@ tradoor-venues.workspace = true
 tradoor-limits.workspace = true
 tradoor-store = { path = "../../crates/store" }
 tradoor-ingest = { path = "../../crates/ingest" }
+tradoor-codec.workspace = true
+bytes = "1.12.2"
+parquet = { version = "60.2.0", default-features = false, features = ["zstd"] }
+reqwest = "0.13.5"
 anyhow = "1.0.104"
 clap = { version = "4.6.6", features = ["derive", "env"] }
 serde_json = "1.0.151"

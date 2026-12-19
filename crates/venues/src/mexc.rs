@@ -115,3 +115,40 @@ mod tests {
         assert_eq!(out, [Print { symbol: "BTC_USDT", price: 47582.0, qty: 139.0, buy: false, at: 1796727621780 }, Print { symbol: "BTC_USDT", price: 47582.1, qty: 3000.0, buy: true, at: 1796727621731 }]);
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 2000;
+/// Minutes MEXC still serves: a month of them. Longer bars go back further.
+pub const KEPT_MINUTES: u32 = 43_200;
+
+/// The bars of `symbol` (`BTC_USDT`) opening in `[from, to]`.
+pub fn klines_url(symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let name = match interval {
+        I::M1 => "Min1",
+        I::M5 => "Min5",
+        I::M15 => "Min15",
+        I::M30 => "Min30",
+        I::H1 => "Min60",
+        I::H4 => "Hour4",
+        I::D1 => "Day1",
+        _ => return None,
+    };
+    Some(format!("https://contract.mexc.com/api/v1/contract/kline/{symbol}?interval={name}&start={}&end={}", from.div_euclid(1000), to.div_euclid(1000)))
+}
+
+/// `{success, data: {time, open, high, low, close, amount}}`, a column each;
+/// the coins are the turnover (`amount`) over the close.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins_of, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    let d = &v["data"];
+    let Some(time) = d["time"].as_array().filter(|_| v["success"].as_bool() == Some(true)) else {
+        return Err(refused(v["message"].as_str().unwrap_or("MEXC refused the candle request")));
+    };
+    let rows: Vec<Value> = (0..time.len()).map(|i| Value::Array(["time", "open", "high", "low", "close", "amount"].iter().map(|c| d[*c][i].clone()).collect())).collect();
+    read_rows(Some(&rows), "mexc candles", |r| bar(int(&r[0])? * 1000, &r[1], &r[2], &r[3], &r[4], coins_of(&r[5], &r[4])))
+}

@@ -11,6 +11,9 @@ import { readJson, writePref } from './prefs';
 
 const KEY = 'username';
 
+/** Pictures of a chart carry the username, in this browser: Settings, Chart. */
+export const CAPTURE_NAME = 'captureName';
+
 function held(): string | null {
   const raw = readJson(KEY) as { who?: unknown; name?: unknown } | null;
   return session() && raw?.who === identity() && typeof raw.name === 'string' ? raw.name : null;

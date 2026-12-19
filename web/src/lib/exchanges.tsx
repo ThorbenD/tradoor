@@ -55,23 +55,23 @@ const logo = (id: ExchangeId): Component<LogoProps> => (p) => (
   </Show>
 );
 
+/** In the order the exchange lists show them: Index, tradoor's own, last. */
 export const EXCHANGES: Record<ExchangeId, ExchangeDef> = {
   binance: { id: 'binance', name: 'Binance', live: true, Logo: logo('binance') },
   bybit: { id: 'bybit', name: 'Bybit', live: true, Logo: logo('bybit') },
   okx: { id: 'okx', name: 'OKX', live: true, Logo: logo('okx') },
   bitget: { id: 'bitget', name: 'Bitget', live: true, Logo: logo('bitget') },
   hyperliquid: { id: 'hyperliquid', name: 'Hyperliquid', live: true, Logo: logo('hyperliquid') },
-  kraken: { id: 'kraken', name: 'Kraken', live: true, Logo: logo('kraken') },
-  lighter: { id: 'lighter', name: 'Lighter', live: true, Logo: logo('lighter') },
-  index: { id: 'index', name: 'Index', live: true, Logo: logo('index') },
   gate: { id: 'gate', name: 'Gate', live: true, Logo: logo('gate') },
+  lighter: { id: 'lighter', name: 'Lighter', live: true, Logo: logo('lighter') },
+  bingx: { id: 'bingx', name: 'BingX', live: true, Logo: logo('bingx') },
+  kraken: { id: 'kraken', name: 'Kraken', live: true, Logo: logo('kraken') },
   htx: { id: 'htx', name: 'HTX', live: true, Logo: logo('htx') },
   bitfinex: { id: 'bitfinex', name: 'Bitfinex', live: true, Logo: logo('bitfinex') },
   aster: { id: 'aster', name: 'Aster', live: true, Logo: logo('aster') },
   deribit: { id: 'deribit', name: 'Deribit', live: true, Logo: logo('deribit') },
   coinbase: { id: 'coinbase', name: 'Coinbase', live: true, Logo: logo('coinbase') },
   bitstamp: { id: 'bitstamp', name: 'Bitstamp', live: true, Logo: logo('bitstamp') },
-  bingx: { id: 'bingx', name: 'BingX', live: true, Logo: logo('bingx') },
   blofin: { id: 'blofin', name: 'BloFin', live: true, Logo: logo('blofin') },
   bitunix: { id: 'bitunix', name: 'Bitunix', live: true, Logo: logo('bitunix') },
   upbit: { id: 'upbit', name: 'Upbit', live: true, Logo: logo('upbit') },
@@ -83,6 +83,7 @@ export const EXCHANGES: Record<ExchangeId, ExchangeDef> = {
   woofi: { id: 'woofi', name: 'WOOFi Pro', live: true, Logo: logo('woofi') },
   nado: { id: 'nado', name: 'Nado', live: true, Logo: logo('nado') },
   poloniex: { id: 'poloniex', name: 'Poloniex', live: true, Logo: logo('poloniex') },
+  index: { id: 'index', name: 'Index', live: true, Logo: logo('index') },
 };
 
 export const ALL_EXCHANGES: readonly ExchangeDef[] = Object.values(EXCHANGES);

@@ -20,6 +20,7 @@ import * as deribit from '../venues/deribit/candles';
 import * as coinbase from '../venues/coinbase/candles';
 import * as bitstamp from '../venues/bitstamp/candles';
 import * as bingx from '../venues/bingx/candles';
+import * as bitget from '../venues/bitget/candles';
 import * as blofin from '../venues/blofin/candles';
 import * as bitunix from '../venues/bitunix/candles';
 import * as upbit from '../venues/upbit/candles';
@@ -36,7 +37,7 @@ export { bitunixOpen } from '../venues/bitunix/candles';
 
 export const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, gate.CANDLES, aster.CANDLES, htx.CANDLES, bitfinex.CANDLES, deribit.CANDLES, coinbase.CANDLES, bitstamp.CANDLES, bingx.CANDLES, blofin.CANDLES, bitunix.CANDLES, upbit.CANDLES, bithumb.CANDLES, kucoin.CANDLES, cryptocom.CANDLES, hashkey.CANDLES, mexc.CANDLES, woofi.CANDLES, nado.CANDLES, poloniex.CANDLES);
 
-const ROWS: Record<string, Rows> = { gate: gate.rows, aster: aster.rows, htx: htx.rows, bitfinex: bitfinex.rows, deribit: deribit.rows, coinbase: coinbase.rows, bitstamp: bitstamp.rows, bingx: bingx.rows, blofin: blofin.rows, bitunix: bitunix.rows, upbit: upbit.rows, bithumb: bithumb.rows, kucoin: kucoin.rows, cryptocom: cryptocom.rows, hashkey: hashkey.rows, mexc: mexc.rows, woofi: woofi.rows, nado: nado.rows, poloniex: poloniex.rows };
+const ROWS: Record<string, Rows> = { bitget: bitget.rows, gate: gate.rows, aster: aster.rows, htx: htx.rows, bitfinex: bitfinex.rows, deribit: deribit.rows, coinbase: coinbase.rows, bitstamp: bitstamp.rows, bingx: bingx.rows, blofin: blofin.rows, bitunix: bitunix.rows, upbit: upbit.rows, bithumb: bithumb.rows, kucoin: kucoin.rows, cryptocom: cryptocom.rows, hashkey: hashkey.rows, mexc: mexc.rows, woofi: woofi.rows, nado: nado.rows, poloniex: poloniex.rows };
 
 /**
  * Each module is named member by member, never handed round whole, so the build

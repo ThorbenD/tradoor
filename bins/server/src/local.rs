@@ -182,7 +182,7 @@ pub async fn sign_in(State(state): State<AppState>, ConnectInfo(peer): ConnectIn
     match opened.await {
         Ok(session) => {
             tracing::info!("local mode: a browser signed in");
-            Json(json!({ "session": session })).into_response()
+            crate::session::hand_over(&session, false, json!({}))
         }
         Err(e) => {
             tracing::error!(error = %e, "opening a local session");

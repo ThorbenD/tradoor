@@ -169,3 +169,46 @@ mod tests {
         assert_eq!(out, [Print { symbol: "BTC-USDT", price: 47650.1, qty: 0.002, buy: false, at: 1796727841450 }, Print { symbol: "XBTUSDTM", price: 47646.4, qty: 3.0, buy: true, at: 1796727841450 }]);
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one spot candle request returns at most.
+pub const SPOT_CANDLES: u32 = 1500;
+/// Bars one futures candle request returns at most.
+pub const FUTURES_CANDLES: u32 = 200;
+
+/// The bars of `symbol` (`BTC-USDT`, `XBTUSDTM`) opening in `[from, to]`.
+pub fn klines_url(venue: Venue, symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let minutes = match interval {
+        I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1 => interval.ms()? / 60_000,
+        _ => return None,
+    };
+    if venue == Venue::KucoinPerp {
+        return Some(format!("https://api-futures.kucoin.com/api/v1/kline/query?symbol={symbol}&granularity={minutes}&from={from}&to={to}"));
+    }
+    let name = match interval {
+        I::H1 => "1hour".to_string(),
+        I::H4 => "4hour".to_string(),
+        I::D1 => "1day".to_string(),
+        _ => format!("{minutes}min"),
+    };
+    Some(format!("https://api.kucoin.com/api/v1/market/candles?type={name}&symbol={symbol}&startAt={}&endAt={}", from.div_euclid(1000), to.div_euclid(1000) + 1))
+}
+
+/// Spot `[[time s, open, close, high, low, coins, turnover]]`, newest first;
+/// futures `[[time ms, open, high, low, close, contracts, turnover]]`, whose
+/// coins are the turnover over the close.
+pub fn parse_klines(venue: Venue, body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, coins_of, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v["code"].as_str() != Some("200000") {
+        return Err(refused(v["msg"].as_str().unwrap_or("KuCoin refused the candle request")));
+    }
+    if venue == Venue::KucoinPerp {
+        read_rows(v["data"].as_array(), "kucoin futures candles", |k| bar(int(&k[0])?, &k[1], &k[2], &k[3], &k[4], coins_of(&k[6], &k[4])))
+    } else {
+        read_rows(v["data"].as_array(), "kucoin candles", |k| bar(int(&k[0])? * 1000, &k[1], &k[3], &k[4], &k[2], coins(&k[5])))
+    }
+}
