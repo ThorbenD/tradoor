@@ -1,0 +1,520 @@
+#!/bin/bash
+# tradoor-update – baut Tradoor-Releases auf dem Pi aus dem Quellcode, installiert sie mit
+# DB-Snapshot und Health-Check und rollt bei Fehlern automatisch zurück.
+#
+#   tradoor-update status                   installierter/vorheriger Stand, Snapshots, Hold, Skip-Liste
+#   tradoor-update check                    zeigt, was "run" tun würde (ändert nichts außer dem Git-Fetch)
+#   tradoor-update run [--force]            Timer-Modus: prüfen → bauen → (MODE=auto) installieren
+#   tradoor-update build <tag>              nur bauen und unter releases/ bereitstellen
+#   tradoor-update deploy <tag> [--force]   bereitgestellten Build installieren (--force erlaubt Downgrade)
+#   tradoor-update rollback [--with-db]     zurück auf den vorherigen Release (optional inkl. DB-Snapshot)
+#   tradoor-update hold [grund] | unhold    automatische Updates pausieren / fortsetzen
+#   tradoor-update unskip <tag>             als fehlerhaft markierten Release wieder zulassen
+#   tradoor-update adopt <commit-sha>       einmalig: bestehende Installation in die Release-Struktur übernehmen
+#   tradoor-update prune                    alte Releases und DB-Snapshots aufräumen
+#
+# Layout:  /var/www/tradoor/releases/<tag>/{bin,web,RELEASE}   (root-owned, read-only)
+#          /var/www/tradoor/current -> releases/<tag>
+#          /var/www/tradoor/bin -> current/bin,  /var/www/tradoor/web -> current/web
+# Die systemd-Units und die .env bleiben unverändert.
+set -Eeuo pipefail
+umask 022
+export LC_ALL=C.UTF-8
+cd /
+
+# ---------- Konfiguration (überschreibbar in /etc/tradoor-update.conf) ----------
+REPO=tradoor-terminal/tradoor
+APP_DIR=/var/www/tradoor
+SITE_URL=${SITE_URL:-https://trading.dreier.world}
+BUILD_USER=${BUILD_USER:-tradoor-build}
+BUILD_HOME=${BUILD_HOME:-/var/lib/tradoor-build}
+BUILD_JOBS=${BUILD_JOBS:-3}
+TARGET_MAX_GB=${TARGET_MAX_GB:-25}
+MODE=auto                 # auto = bauen + installieren, stage = nur bauen + melden, off = nichts
+COOLDOWN_HOURS=24         # so alt muss ein Release sein, bevor er automatisch installiert wird
+DB_NAME=tradoor
+KEEP_RELEASES=3
+KEEP_DB_SNAPSHOTS=2
+HEALTH_URL=http://127.0.0.1:8080/api/health
+WEB_URL=http://127.0.0.1:8080/
+HEALTH_TIMEOUT=180
+SETTLE_SECONDS=45
+UNITS="tradoor-server tradoor-recorder"   # Server zuerst; weitere aktive tradoor-*-Units werden automatisch mitgenommen
+BUILD_FAILS_BEFORE_SKIP=2
+TG_BOT_TOKEN=""
+TG_CHAT_ID=""
+CONF=/etc/tradoor-update.conf
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+STATE=/var/lib/tradoor-update
+RELEASES=$APP_DIR/releases
+SRC=$BUILD_HOME/src
+OUT=$BUILD_HOME/out
+TOOLS=$BUILD_HOME/tools
+TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+SELF=$(readlink -f "$0")
+CYCLE=""   # Units, die bei diesem Lauf gestoppt/gestartet werden (einmal ermittelt)
+
+# ---------- Helfer ----------
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+die() { log "FEHLER: $*"; exit 1; }
+
+tg() {  # Telegram-Nachricht; Token taucht nicht in der Prozessliste auf (curl -K -)
+  [ -n "$TG_BOT_TOKEN" ] && [ -n "$TG_CHAT_ID" ] || return 0
+  printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_BOT_TOKEN" |
+    curl -fsS -m 20 -o /dev/null -K - \
+      --data-urlencode "chat_id=$TG_CHAT_ID" \
+      --data-urlencode "text=🛠 Tradoor-Update ($(hostname -s)): $*" \
+      --data-urlencode "disable_web_page_preview=true" ||
+    log "Telegram-Benachrichtigung fehlgeschlagen"
+}
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "bitte mit sudo ausführen"; }
+lock() { exec 9>/run/lock/tradoor-update.lock; flock -n 9 || die "läuft bereits"; }
+
+as_builder() { runuser -u "$BUILD_USER" -- env -i HOME="$BUILD_HOME" PATH=/usr/bin:/bin LC_ALL=C.UTF-8 "$@"; }
+bgit() { as_builder git -C "$SRC" "$@"; }
+pg() { runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -qAt -d postgres -c "$1"; }
+
+rel_field() { sed -n "s/^$2=//p" "$1/RELEASE" 2>/dev/null | head -1; }
+current_rel() { local t; t=$(readlink "$APP_DIR/current" 2>/dev/null) || return 1; basename "$t"; }
+previous_rel() { cat "$STATE/previous" 2>/dev/null || true; }
+
+is_skipped() { grep -qxF "$1" "$STATE/skip" 2>/dev/null; }
+mark_skip() { is_skipped "$1" || echo "$1" >>"$STATE/skip"; log "$1 auf die Skip-Liste gesetzt"; }
+
+# ---------- Quellen & Release-Auswahl ----------
+sync_source() {
+  if [ ! -d "$SRC/.git" ]; then
+    log "Klone $REPO …"
+    as_builder git clone -q "https://github.com/$REPO.git" "$SRC"
+  fi
+  bgit fetch -q --force --prune --tags origin '+refs/heads/main:refs/remotes/origin/main'
+}
+
+list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch"
+  curl -fsS -m 30 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/releases?per_page=40" |
+    jq -r '.[] | select((.draft|not) and (.prerelease|not))
+                | "\(.tag_name) \(.published_at|fromdateiso8601)"' |
+    sort -k2,2nr
+}
+
+# Setzt CAND/CAND_SHA. Rückgabe 1 = nichts zu tun.
+decide() {
+  local force=${1:-0} cur cur_sha cutoff t ts sha newest="" rels
+  cur=$(current_rel) || die "keine Release-Struktur – zuerst 'tradoor-update adopt <commit-sha>'"
+  cur_sha=$(rel_field "$RELEASES/$cur" sha)
+  [ -n "$cur_sha" ] || [ "$force" = 1 ] || die "Commit der installierten Version unbekannt – adopt mit SHA oder --force"
+  cutoff=$(( $(date +%s) - COOLDOWN_HOURS * 3600 ))
+  rels=$(list_releases) || die "GitHub-API nicht erreichbar"
+  while read -r t ts; do
+    [[ $t =~ $TAG_RE ]] || continue
+    [ -n "$newest" ] || newest=$t
+    if (( ts > cutoff )); then log "$t ist jünger als ${COOLDOWN_HOURS} h – wartet noch"; continue; fi
+    if is_skipped "$t"; then log "$t steht auf der Skip-Liste"; continue; fi
+    sha=$(bgit rev-parse -q --verify "refs/tags/$t^{commit}") || { log "$t: Tag fehlt lokal"; continue; }
+    if [ "$sha" = "$cur_sha" ]; then log "Installiert ist bereits $t ($cur) – nichts zu tun"; return 1; fi
+    if ! bgit merge-base --is-ancestor "$sha" origin/main; then log "$t liegt nicht auf main – übersprungen"; continue; fi
+    if [ -n "$cur_sha" ] && ! bgit merge-base --is-ancestor "$cur_sha" "$sha" 2>/dev/null; then
+      log "$t (${sha:0:12}) ist nicht neuer als die installierte Version $cur (${cur_sha:0:12}) – kein Downgrade"
+      return 1
+    fi
+    CAND=$t CAND_SHA=$sha
+    log "Kandidat: $t (${sha:0:12}), installiert: $cur (${cur_sha:0:12}), neuester Release: ${newest:-?}"
+    return 0
+  done <<<"$rels"
+  log "Kein geeigneter Release gefunden (neuester: ${newest:-keiner})"
+  return 1
+}
+
+# ---------- Build (läuft als $BUILD_USER in einer systemd-Sandbox) ----------
+fetch_verified() {  # url sha256 ziel
+  [[ $2 =~ ^[0-9a-f]{64}$ ]] || die "keine gültige Prüfsumme für $1"
+  curl -fsSL -m 900 -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c --quiet - || die "Prüfsumme falsch: $1"
+}
+sha_from() { curl -fsSL -m 30 "$1" | awk '{print $1; exit}'; }
+
+ensure_toolchain() {  # Versionen kommen aus dem Dockerfile des jeweiligen Releases
+  local df=Dockerfile rust go deno wb by tmp v
+  rust=$(sed -nE 's/^FROM rust:([0-9]+\.[0-9]+(\.[0-9]+)?)-.*/\1/p' $df | head -1)
+  go=$(sed -nE 's/^FROM golang:([0-9]+\.[0-9]+)(\.[0-9]+)?-.*/\1/p' $df | head -1)
+  deno=$(sed -nE 's/^FROM denoland\/deno:bin-([0-9.]+).*/\1/p' $df | head -1)
+  wb=$(sed -nE 's/^ARG WASM_BINDGEN=([0-9.]+).*/\1/p' $df | head -1)
+  by=$(sed -nE 's/^ARG BINARYEN=(version_[0-9]+).*/\1/p' $df | head -1)
+  for v in rust go deno wb by; do
+    [ -n "${!v}" ] || die "Toolchain-Version '$v' nicht im Dockerfile gefunden – Format geändert?"
+  done
+  log "Toolchain laut Dockerfile: Rust $rust, Go $go, Deno $deno, wasm-bindgen $wb, binaryen $by"
+  mkdir -p "$TOOLS/bin"; tmp=$(mktemp -d -p "$BUILD_HOME" tc.XXXX)
+
+  rustup toolchain install "$rust" --profile minimal --target wasm32-unknown-unknown --no-self-update >/dev/null
+  export RUSTUP_TOOLCHAIN=$rust
+
+  if ! grep -qE "^go${go//./\\.}(\.|$)" "$TOOLS/go/VERSION" 2>/dev/null; then
+    local gv gf gs
+    read -r gv gf gs < <(curl -fsS -m 30 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg p "go$go" '
+      [.[] | select(.stable and (.version == $p or (.version|startswith($p + "."))))][0]
+      | .version as $v | .files[] | select(.os=="linux" and .arch=="arm64" and .kind=="archive")
+      | "\($v) \(.filename) \(.sha256)"')
+    [ -n "${gf:-}" ] || die "Go $go für linux/arm64 nicht gefunden"
+    log "Installiere $gv …"
+    fetch_verified "https://go.dev/dl/$gf" "$gs" "$tmp/go.tgz"
+    rm -rf "$TOOLS/go.new"; mkdir -p "$TOOLS/go.new"
+    tar -xzf "$tmp/go.tgz" -C "$TOOLS/go.new" --strip-components=1
+    rm -rf "$TOOLS/go"; mv "$TOOLS/go.new" "$TOOLS/go"
+  fi
+
+  if ! deno --version 2>/dev/null | grep -qF "deno $deno "; then
+    local u="https://github.com/denoland/deno/releases/download/v$deno/deno-aarch64-unknown-linux-gnu.zip"
+    log "Installiere Deno $deno …"
+    fetch_verified "$u" "$(sha_from "$u.sha256sum")" "$tmp/deno.zip"
+    unzip -qo "$tmp/deno.zip" -d "$TOOLS/bin"; chmod +x "$TOOLS/bin/deno"
+  fi
+
+  if ! wasm-bindgen --version 2>/dev/null | grep -qF " $wb"; then
+    local n="wasm-bindgen-$wb-aarch64-unknown-linux-gnu"
+    local u="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$wb/$n.tar.gz"
+    log "Installiere wasm-bindgen $wb …"
+    fetch_verified "$u" "$(sha_from "$u.sha256sum")" "$tmp/wb.tgz"
+    tar -xzf "$tmp/wb.tgz" -C "$TOOLS/bin" --strip-components=1 "$n/wasm-bindgen"
+  fi
+
+  if ! wasm-opt --version 2>/dev/null | grep -qF "($by)"; then
+    local u="https://github.com/WebAssembly/binaryen/releases/download/$by/binaryen-$by-aarch64-linux.tar.gz"
+    log "Installiere binaryen $by …"
+    fetch_verified "$u" "$(sha_from "$u.sha256")" "$tmp/by.tgz"
+    tar -xzf "$tmp/by.tgz" -C "$TOOLS/bin" --strip-components=2 "binaryen-$by/bin/wasm-opt"
+    wasm-opt --version >/dev/null || die "wasm-opt startet nicht"
+  fi
+  rm -rf "$tmp"
+}
+
+cmd__build() {  # intern: tag sha
+  local tag=$1 sha=$2 o
+  [ "$(id -un)" = "$BUILD_USER" ] || die "_build läuft nur als $BUILD_USER"
+  export CARGO_HOME=$BUILD_HOME/.cargo RUSTUP_HOME=$BUILD_HOME/.rustup
+  export PATH="$TOOLS/bin:$TOOLS/go/bin:$CARGO_HOME/bin:/usr/local/bin:/usr/bin:/bin"
+  export CARGO_BUILD_JOBS=$BUILD_JOBS CARGO_TERM_COLOR=never NO_COLOR=1 CARGO_TERM_PROGRESS_WHEN=never
+  export GOTOOLCHAIN=local GOPATH=$BUILD_HOME/go GOCACHE=$BUILD_HOME/.cache/go-build
+  export DENO_DIR=$BUILD_HOME/.cache/deno DENO_NO_UPDATE_CHECK=1
+  cd "$SRC"
+  git -c advice.detachedHead=false checkout -q --force "refs/tags/$tag"
+  [ "$(git rev-parse HEAD)" = "$sha" ] || die "Tag $tag zeigt nicht mehr auf ${sha:0:12} – abgebrochen"
+  git clean -q -ffdx -e /target/ -e /web/node_modules/
+  if [ -d target ] && (( $(du -s --block-size=1G target | cut -f1) > TARGET_MAX_GB )); then
+    log "target/ größer als ${TARGET_MAX_GB} GB – wird geleert"; rm -rf target
+  fi
+  ensure_toolchain
+  log "cargo build (server, recorder, backfill) …"
+  cargo build --release --locked -p tradoor-server -p tradoor-recorder -p tradoor-backfill
+  log "WASM …"
+  ./scripts/build-wasm.sh
+  log "Web-App …"
+  (cd web && deno install && SITE_URL="$SITE_URL" deno task build)
+  o=$OUT/$tag; rm -rf "$o"; mkdir -p "$o/bin"
+  cp target/release/tradoor-server target/release/tradoor-recorder target/release/tradoor-backfill "$o/bin/"
+  cp -a web/dist "$o/web"
+  printf 'tag=%s\nsha=%s\nbuilt=%s\nrust=%s\n' "$tag" "$sha" "$(date -Is)" "$(rustc --version)" >"$o/RELEASE"
+  log "Build fertig: $o"
+}
+
+build_release() {  # tag sha  (als root)
+  local tag=$1 sha=$2 d=$RELEASES/$1 o=$OUT/$1 t0=$SECONDS fails b
+  if [ "$(rel_field "$d" sha)" = "$sha" ]; then log "$tag ist bereits gebaut"; return 0; fi
+  log "Baue $tag (${sha:0:12}) in der Sandbox als $BUILD_USER …"
+  if ! systemd-run --quiet --wait --pipe --collect --unit="tradoor-build-$tag-$(date +%s)" \
+      --uid="$BUILD_USER" --gid="$BUILD_USER" --working-directory="$BUILD_HOME" \
+      --setenv=HOME="$BUILD_HOME" --setenv=BUILD_HOME="$BUILD_HOME" --setenv=BUILD_USER="$BUILD_USER" \
+      --setenv=SITE_URL="$SITE_URL" --setenv=BUILD_JOBS="$BUILD_JOBS" --setenv=TARGET_MAX_GB="$TARGET_MAX_GB" \
+      -p RuntimeMaxSec=4h -p Nice=15 -p IOSchedulingClass=idle -p CPUSchedulingPolicy=batch -p MemoryHigh=75% \
+      -p NoNewPrivileges=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes \
+      -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes -p RestrictSUIDSGID=yes \
+      -p ReadWritePaths="$BUILD_HOME" \
+      "$SELF" _build "$tag" "$sha"; then
+    fails=$(( $(cat "$STATE/fails.$tag" 2>/dev/null || echo 0) + 1 )); echo "$fails" >"$STATE/fails.$tag"
+    (( fails >= BUILD_FAILS_BEFORE_SKIP )) && mark_skip "$tag"
+    tg "❌ Build von $tag fehlgeschlagen (Versuch $fails) – laufende Version unverändert. journalctl -u tradoor-update -n 200"
+    return 1
+  fi
+  rm -f "$STATE/fails.$tag"
+  # Ergebnis prüfen und root-owned, schreibgeschützt nach releases/ übernehmen
+  for b in tradoor-server tradoor-recorder tradoor-backfill; do
+    [ -x "$o/bin/$b" ] || { log "$b fehlt im Build"; return 1; }
+  done
+  [ -f "$o/web/index.html" ] || { log "web/index.html fehlt im Build"; return 1; }
+  [ "$(rel_field "$o" sha)" = "$sha" ] || { log "Build-Metadaten passen nicht"; return 1; }
+  rm -rf "$d.tmp"; mkdir -p "$d.tmp" || return 1
+  cp -a --no-preserve=ownership "$o/." "$d.tmp/" || return 1
+  chown -R root:root "$d.tmp" && chmod -R u=rwX,go=rX "$d.tmp" || return 1
+  rm -rf "$d"; mv "$d.tmp" "$d" || return 1
+  log "$tag gebaut in $(( (SECONDS - t0) / 60 )) min"
+}
+
+# ---------- Dienste ----------
+cycle_units() {  # Server zuerst, dann Recorder, dann alle übrigen aktiven tradoor-*-Units
+  { printf '%s\n' $UNITS
+    systemctl list-units --type=service --state=active --plain --no-legend 'tradoor-*' | awk '{print $1}' |
+      grep -vE '^tradoor-(update|build-)' || true
+  } | sed 's/\.service$//' | awk 'NF && !seen[$0]++'
+}
+
+transient_busy() {  # z. B. ein per systemd-run gestarteter Backfill – den nicht abschießen
+  local u
+  for u in $(cycle_units); do
+    if systemctl is-active --quiet "$u" && [ "$(systemctl show -p Transient --value "$u")" = yes ]; then
+      echo "$u"; return 0
+    fi
+  done
+  return 1
+}
+
+stop_units()  { local u; for u in $(tac <<<"$CYCLE"); do systemctl stop "$u" || true; done; }
+start_units() {  # Server und Recorder migrieren beide ohne Sperre: erst weiter, wenn der Server antwortet (= migriert hat)
+  local u first=1
+  for u in $CYCLE; do
+    systemctl start "$u" || return 1
+    if (( first )); then health_ok || return 1; first=0; fi
+  done
+}
+
+health_ok() {
+  local end=$(( SECONDS + HEALTH_TIMEOUT )) j=""
+  while (( SECONDS < end )); do
+    if j=$(curl -fsS -m 5 "$HEALTH_URL" 2>/dev/null) && jq -e '.ok == true and .db == true' >/dev/null <<<"$j" &&
+       curl -fsS -m 10 -o /dev/null "$WEB_URL"; then
+      return 0
+    fi
+    sleep 2
+  done
+  log "Health-Check nach ${HEALTH_TIMEOUT}s nicht grün: ${j:-keine Antwort}"
+  return 1
+}
+
+settled_ok() {  # Units dürfen in den ersten Sekunden weder crashen noch neu starten
+  local u; declare -A inv
+  for u in $CYCLE; do inv[$u]=$(systemctl show -p InvocationID --value "$u"); done
+  sleep "$SETTLE_SECONDS"
+  for u in $CYCLE; do
+    if systemctl is-failed --quiet "$u" || [ "$(systemctl show -p InvocationID --value "$u")" != "${inv[$u]}" ] ||
+       [ "$(systemctl show -p SubState --value "$u")" = auto-restart ]; then
+      log "$u ist nach dem Start nicht stabil"; return 1
+    fi
+  done
+  health_ok
+}
+
+switch_to() {  # atomarer Symlink-Wechsel
+  [ -d "$RELEASES/$1/bin" ] || { log "Release $1 nicht vorhanden"; return 1; }
+  ln -sfn "releases/$1" "$APP_DIR/.current.new" && mv -T "$APP_DIR/.current.new" "$APP_DIR/current"
+}
+
+# ---------- Datenbank-Snapshots (CREATE DATABASE … TEMPLATE: schnell, vollständig, sofort zurückholbar) ----------
+db_snapshot() {
+  local owner size free snap
+  owner=$(pg "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$DB_NAME'") || return 1
+  [ -n "$owner" ] || { log "Datenbank $DB_NAME nicht gefunden"; return 1; }
+  size=$(pg "SELECT pg_database_size('$DB_NAME')")
+  free=$(df --output=avail -B1 "$(pg 'SHOW data_directory')" | tail -1)
+  if (( free < size * 12 / 10 + 2 * 1024 ** 3 )); then log "zu wenig Platz für DB-Snapshot ($(( size >> 20 )) MB)"; return 1; fi
+  snap="${DB_NAME}_snap_$(date +%Y%m%d_%H%M%S)"
+  log "DB-Snapshot $snap ($(( size >> 20 )) MB) …"
+  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
+  pg "CREATE DATABASE \"$snap\" WITH TEMPLATE \"$DB_NAME\" OWNER \"$owner\" STRATEGY FILE_COPY" || return 1
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false" || return 1
+  echo "$snap"
+}
+
+db_restore() {  # snap wird wieder $DB_NAME; die ersetzte DB bleibt als *_failed_* liegen
+  local snap=$1 failed="${DB_NAME}_failed_$(date +%Y%m%d_%H%M%S)"
+  log "Stelle Datenbank aus $snap wieder her (aktuelle → $failed) …"
+  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
+  pg "ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\"" || return 1
+  pg "ALTER DATABASE \"$failed\" WITH ALLOW_CONNECTIONS false" || true
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
+  pg "ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\"" || return 1
+}
+
+prune() {
+  local cur prev keep n=0 r db kind
+  cur=$(current_rel); prev=$(previous_rel)
+  for r in $(ls -1t "$RELEASES" | grep -v '\.tmp$'); do
+    n=$((n + 1))
+    [ "$r" = "$cur" ] || [ "$r" = "$prev" ] || (( n <= KEEP_RELEASES )) && continue
+    log "Entferne alten Release $r"; rm -rf "${RELEASES:?}/$r" "${OUT:?}/$r"
+  done
+  for kind in snap failed; do
+    keep=$KEEP_DB_SNAPSHOTS; [ $kind = failed ] && keep=1
+    pg "SELECT datname FROM pg_database WHERE datname LIKE '${DB_NAME}\\_${kind}\\_%' ORDER BY datname DESC OFFSET $keep" |
+      while read -r db; do [ -n "$db" ] && { log "Lösche alten DB-Snapshot $db"; pg "DROP DATABASE \"$db\"" || true; }; done
+  done
+}
+
+# ---------- Deploy & Rollback ----------
+PHASE=""
+on_exit() {
+  local rc=$?
+  if [ "$PHASE" = stopped ]; then
+    log "Unerwarteter Abbruch mit gestoppten Diensten – starte sie wieder"
+    start_units || true
+    tg "⚠️ Update unerwartet abgebrochen (Exit $rc). Dienste wurden neu gestartet – bitte prüfen."
+  elif (( rc != 0 )) && [ "${NOTIFY:-0}" = 1 ]; then
+    tg "⚠️ Update abgebrochen (Exit $rc). journalctl -u tradoor-update -n 200"
+  fi
+}
+trap on_exit EXIT
+
+deploy_release() {  # tag [force]
+  local tag=$1 force=${2:-0} cur cur_sha sha snap busy t0
+  cur=$(current_rel) || die "keine Release-Struktur – zuerst adopt"
+  [ "$tag" != "$cur" ] || { log "$tag ist bereits installiert"; return 0; }
+  [ -d "$RELEASES/$tag/bin" ] || die "$tag ist nicht gebaut – zuerst 'tradoor-update build $tag'"
+  sha=$(rel_field "$RELEASES/$tag" sha); cur_sha=$(rel_field "$RELEASES/$cur" sha)
+  if [ "$force" != 1 ] && [ -n "$cur_sha" ] && ! bgit merge-base --is-ancestor "$cur_sha" "$sha" 2>/dev/null; then
+    die "$tag ist kein Nachfolger von $cur – Downgrade nur mit --force (DB-Migrationen!)"
+  fi
+  if busy=$(transient_busy); then
+    log "$busy läuft gerade (transiente Unit, z. B. Backfill) – Installation verschoben"
+    tg "⏸ $tag ist gebaut, Installation verschoben: $busy läuft noch. Nächster Versuch beim nächsten Timer-Lauf."
+    return 0
+  fi
+
+  log "Installiere $tag (bisher $cur) …"
+  t0=$SECONDS
+  CYCLE=$(cycle_units)
+  PHASE=stopped
+  stop_units
+  if ! snap=$(db_snapshot); then
+    start_units || true; PHASE=""
+    tg "❌ $tag nicht installiert: DB-Snapshot fehlgeschlagen. Laufende Version unverändert."
+    return 1
+  fi
+  printf '%s %s %s\n' "$snap" "$cur" "$tag" >"$STATE/last_snapshot"
+  switch_to "$tag" || { start_units || true; PHASE=""; return 1; }
+  echo "$cur" >"$STATE/previous"
+
+  if start_units && health_ok && settled_ok; then
+    PHASE=""
+    log "$tag läuft. Downtime ca. $(( SECONDS - t0 - SETTLE_SECONDS ))s"
+    tg "✅ $tag installiert (vorher $cur). DB-Snapshot: $snap"
+    prune
+    return 0
+  fi
+
+  log "$tag ist nicht gesund – Rollback auf $cur"
+  journalctl -u tradoor-server -n 60 --no-pager -o cat >&2 || true
+  mark_skip "$tag"
+  stop_units
+  db_restore "$snap" || { PHASE=""; tg "🚨 Rollback: DB-Restore aus $snap fehlgeschlagen – Dienste gestoppt, manuell eingreifen!"; return 1; }
+  switch_to "$cur" || true
+  echo "$tag" >"$STATE/previous"
+  : >"$STATE/last_snapshot"
+  if start_units && health_ok; then
+    PHASE=""
+    tg "↩️ $tag ist beim Health-Check durchgefallen → automatisch auf $cur zurückgerollt (DB aus Snapshot). $tag steht auf der Skip-Liste."
+  else
+    PHASE=""
+    tg "🚨 Rollback auf $cur ebenfalls nicht gesund – bitte sofort prüfen!"
+  fi
+  return 1
+}
+
+cmd_rollback() {
+  local with_db=0 cur prev snap="" s_old="" s_new=""
+  [ "${1:-}" = --with-db ] && with_db=1
+  cur=$(current_rel) || die "keine Release-Struktur"
+  prev=$(previous_rel); [ -n "$prev" ] && [ -d "$RELEASES/$prev/bin" ] || die "kein vorheriger Release vorhanden"
+  if (( with_db )); then
+    read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
+    [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] ||
+      die "kein passender DB-Snapshot für $cur → $prev"
+    log "Achtung: Daten seit dem Update ($snap) gehen verloren; die aktuelle DB bleibt als *_failed_* erhalten."
+  fi
+  CYCLE=$(cycle_units)
+  PHASE=stopped
+  stop_units
+  if (( with_db )); then db_restore "$snap" || die "DB-Restore fehlgeschlagen"; : >"$STATE/last_snapshot"; fi
+  switch_to "$prev"
+  echo "$cur" >"$STATE/previous"
+  mark_skip "$cur"
+  start_units && health_ok || { PHASE=""; tg "🚨 Manueller Rollback auf $prev nicht gesund"; die "Rollback nicht gesund"; }
+  PHASE=""
+  tg "↩️ Manuell zurückgerollt: $cur → $prev$( (( with_db )) && echo " (inkl. DB)")"
+  log "Zurück auf $prev. $cur steht auf der Skip-Liste ('unskip $cur' gibt ihn wieder frei)."
+}
+
+cmd_adopt() {
+  local sha=${1:-} name d webdir
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "Aufruf: tradoor-update adopt <40-stelliger Commit-SHA des laufenden Builds>"
+  [ -L "$APP_DIR/current" ] && die "bereits übernommen"
+  [ -d "$APP_DIR/bin" ] && [ ! -L "$APP_DIR/bin" ] || die "$APP_DIR/bin ist kein Verzeichnis"
+  webdir=$(sed -n 's/^TRADOOR_WEB_DIR=//p' "$APP_DIR/.env" | tr -d '"' | tail -1)
+  [ -z "$webdir" ] || [ "$webdir" = "$APP_DIR/web" ] || die "TRADOOR_WEB_DIR=$webdir – erwartet $APP_DIR/web"
+  name="main-${sha:0:12}"; d=$RELEASES/$name
+  mkdir -p "$d"
+  CYCLE=$(cycle_units)
+  PHASE=stopped
+  stop_units
+  mv "$APP_DIR/bin" "$d/bin"
+  [ -d "$APP_DIR/web" ] && mv "$APP_DIR/web" "$d/web"
+  printf 'tag=%s\nsha=%s\nbuilt=adopted %s\n' "$name" "$sha" "$(date -Is)" >"$d/RELEASE"
+  chown -R root:root "$d"; chmod -R u=rwX,go=rX "$d"
+  ln -s "releases/$name" "$APP_DIR/current"
+  ln -s current/bin "$APP_DIR/bin"
+  ln -s current/web "$APP_DIR/web"
+  start_units && health_ok || die "Dienste nach adopt nicht gesund – Layout prüfen"
+  PHASE=""
+  log "Übernommen als $name"
+}
+
+cmd_status() {
+  local cur prev
+  cur=$(current_rel 2>/dev/null || echo "– (noch nicht adoptiert)"); prev=$(previous_rel)
+  echo "Installiert: $cur  $(rel_field "$RELEASES/$cur" sha | cut -c1-12)  $(rel_field "$RELEASES/$cur" built)"
+  echo "Vorher:      ${prev:-–}"
+  echo "Modus:       $MODE, Cooldown ${COOLDOWN_HOURS} h"
+  [ -e "$STATE/hold" ] && echo "HOLD:        $(cat "$STATE/hold")"
+  [ -s "$STATE/skip" ] && echo "Skip-Liste:  $(paste -sd' ' "$STATE/skip")"
+  echo "Releases:    $(ls -1t "$RELEASES" 2>/dev/null | paste -sd' ')"
+  echo "DB-Snapshots:"
+  pg "SELECT '  ' || datname || '  ' || pg_size_pretty(pg_database_size(datname)) FROM pg_database WHERE datname LIKE '${DB_NAME}\\_%\\_%' ORDER BY 1" || true
+  systemctl list-timers --no-pager tradoor-update.timer 2>/dev/null | head -2 || true
+}
+
+# ---------- Hauptprogramm ----------
+cmd=${1:-help}; shift || true
+force=0; for a in "$@"; do [ "$a" = --force ] && force=1; done
+if [ "$cmd" != _build ] && [ "$(id -u)" -eq 0 ]; then mkdir -p "$STATE"; chmod 700 "$STATE"; fi
+
+case $cmd in
+  _build)   cmd__build "$@" ;;
+  status)   need_root; cmd_status ;;
+  check)    need_root; lock; sync_source
+            if decide "$force"; then echo "→ würde $CAND installieren"; else echo "→ nichts zu tun"; fi ;;
+  run)
+    need_root; lock; NOTIFY=1
+    [ "$MODE" = off ] && { log "MODE=off"; exit 0; }
+    if [ -e "$STATE/hold" ] && [ "$force" = 0 ]; then log "Hold aktiv: $(cat "$STATE/hold")"; exit 0; fi
+    sync_source
+    decide "$force" || exit 0
+    build_release "$CAND" "$CAND_SHA" || exit 1
+    if [ "$MODE" = stage ]; then tg "📦 $CAND ist gebaut. Installieren mit: sudo tradoor-update deploy $CAND"; exit 0; fi
+    deploy_release "$CAND" ;;
+  build)
+    need_root; lock; t=${1:-}; [[ $t =~ $TAG_RE ]] || die "Aufruf: build <vX.Y.Z>"
+    sync_source; sha=$(bgit rev-parse -q --verify "refs/tags/$t^{commit}") || die "Tag $t unbekannt"
+    bgit merge-base --is-ancestor "$sha" origin/main || die "$t liegt nicht auf main"
+    build_release "$t" "$sha" ;;
+  deploy)   need_root; lock; NOTIFY=1; deploy_release "${1:?Aufruf: deploy <tag>}" "$force" ;;
+  rollback) need_root; lock; cmd_rollback "${1:-}" ;;
+  hold)     need_root; echo "${*:-manuell} (seit $(date '+%d.%m.%Y %H:%M'))" >"$STATE/hold"; echo "Automatische Updates pausiert." ;;
+  unhold)   need_root; rm -f "$STATE/hold"; echo "Automatische Updates wieder aktiv." ;;
+  unskip)   need_root; t=${1:?Aufruf: unskip <tag>}
+            if [ -f "$STATE/skip" ]; then grep -vxF "$t" "$STATE/skip" >"$STATE/skip.new" || true; mv "$STATE/skip.new" "$STATE/skip"; fi
+            rm -f "$STATE/fails.$t"; echo "$t wieder zugelassen." ;;
+  adopt)    need_root; lock; cmd_adopt "${1:-}" ;;
+  prune)    need_root; lock; prune ;;
+  *)        sed -n '2,17p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

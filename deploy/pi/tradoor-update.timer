@@ -1,0 +1,10 @@
+[Unit]
+Description=Tradoor: täglich nach neuen Releases sehen
+
+[Timer]
+OnCalendar=*-*-* 04:15
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
