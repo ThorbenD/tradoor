@@ -22,8 +22,12 @@ umask 022
 export LC_ALL=C.UTF-8
 cd /
 
+# Das Skript läuft als root: Repository und Pfade kommen aus dem Skript und der Conf, nicht aus der
+# Umgebung. Nur die Tests (TRADOOR_UPDATE_TEST=1) lenken sie um.
+if [ "${TRADOOR_UPDATE_TEST:-}" != 1 ]; then unset REPO APP_DIR CONF STATE OUT; fi
+
 # ---------- Konfiguration (überschreibbar in /etc/tradoor-update.conf) ----------
-REPO=${REPO:-ThorbenD/tradoor}   # die Sandbox liest die Conf nicht, REPO kommt dort per --setenv
+REPO=${REPO:-ThorbenD/tradoor}
 APP_DIR=${APP_DIR:-/var/www/tradoor}
 BUILD_USER=${BUILD_USER:-tradoor-build}
 BUILD_HOME=${BUILD_HOME:-/var/lib/tradoor-build}
@@ -78,11 +82,13 @@ is_skipped() { grep -qxF "$1" "$STATE/skip" 2>/dev/null; }
 mark_skip() { is_skipped "$1" || echo "$1" >>"$STATE/skip"; log "$1 auf die Skip-Liste gesetzt"; }
 
 # ---------- Release-Auswahl ----------
+ghcurl() { curl --proto '=https' --proto-redir '=https' "$@"; }
+
 list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete" (complete=1: Archiv und SHA256SUMS hängen am Release)
-  curl -fsS -m 30 -H 'Accept: application/vnd.github+json' \
+  ghcurl -fsS -m 30 --max-filesize 5000000 -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/releases?per_page=40" |
     jq -r '.[] | select((.draft|not) and (.prerelease|not))
-                | . as $r | ([$r.assets[].name]) as $n
+                | . as $r | ([$r.assets[] | select(.state == "uploaded" and .size > 0) | .name]) as $n
                 | "\($r.tag_name) \($r.published_at|fromdateiso8601) \(
                     if ($n | index("tradoor-\($r.tag_name)-linux-aarch64.tar.gz")) != null and ($n | index("SHA256SUMS")) != null
                     then 1 else 0 end)"' |
@@ -91,7 +97,7 @@ list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch comp
 
 tag_sha() {  # tag → Commit-SHA des Tags laut GitHub
   local sha
-  sha=$(curl -fsS -m 30 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/commits/$1" | jq -r .sha) || return 1
+  sha=$(ghcurl -fsS -m 30 --max-filesize 5000000 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/commits/$1" | jq -r .sha) || return 1
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || return 1
   echo "$sha"
 }
@@ -124,7 +130,7 @@ decide() {
       log "$t ist nicht neuer als die installierte Version $cur – kein Downgrade"
       return 1
     fi
-    CAND_SHA=$(tag_sha "$t") || { log "$t: Commit des Tags nicht ermittelbar"; continue; }
+    CAND_SHA=$(tag_sha "$t") || { log "$t: Commit des Tags nicht ermittelbar – nächster Versuch beim nächsten Lauf"; return 1; }
     CAND=$t
     log "Kandidat: $t (${CAND_SHA:0:12}), installiert: $cur, neuester Release: ${newest:-?}"
     return 0
@@ -135,7 +141,7 @@ decide() {
 
 # ---------- Holen & prüfen (läuft als $BUILD_USER in einer systemd-Sandbox) ----------
 check_artifact() {  # dir tag sha – ist das entpackte Archiv das, was das Release verspricht?
-  local d=$1 tag=$2 sha=$3 b hdr
+  local d=$1 tag=$2 sha=$3 b hdr out
   [ "$(rel_field "$d" tag)" = "$tag" ] || { log "RELEASE nennt nicht den Tag $tag"; return 1; }
   [ "$(rel_field "$d" sha)" = "$sha" ] || { log "RELEASE-Commit passt nicht zum Tag $tag (${sha:0:12})"; return 1; }
   for b in tradoor-server tradoor-recorder tradoor-backfill; do
@@ -144,26 +150,37 @@ check_artifact() {  # dir tag sha – ist das entpackte Archiv das, was das Rele
     hdr=$(od -An -v -tx1 -N20 "$d/bin/$b" | tr -d ' \n')
     { [ "${hdr:0:12}" = 7f454c460201 ] && [ "${hdr:36:4}" = b700 ]; } || { log "$b ist kein aarch64-Binary"; return 1; }
     # Läuft nur in der Sandbox als $BUILD_USER: ältere ldd-Versionen führen das Binary dafür aus.
-    if ldd "$d/bin/$b" 2>&1 | grep -q 'not found'; then log "$b: Bibliotheken fehlen auf diesem System"; return 1; fi
+    out=$(ldd "$d/bin/$b" 2>&1 || true)
+    if grep -q 'not found' <<<"$out"; then log "$b: Bibliotheken fehlen auf diesem System"; return 1; fi
   done
   [ -f "$d/web/index.html" ] || { log "web/index.html fehlt im Archiv"; return 1; }
 }
 
-cmd__fetch() {  # intern: tag sha
+check_archive_listing() {  # archive – nur Dateien und Verzeichnisse, nur bin/, web/ und RELEASE, keine Pfadtricks
+  # Erst in Variablen lesen: "tar | grep -q" bricht unter pipefail bei einem frühen Treffer mit SIGPIPE (141) ab,
+  # das "if" wäre dann falsch und das Archiv würde durchgewunken.
+  local verbose names
+  verbose=$(tar -tvzf "$1") || { log "Archiv nicht lesbar"; return 1; }
+  names=$(tar -tzf "$1") || { log "Archiv nicht lesbar"; return 1; }
+  if grep -qv '^[-d]' <<<"$verbose"; then log "Archiv enthält Links oder Sonderdateien"; return 1; fi
+  if grep -qE '(^/|(^|/)\.\.(/|$))' <<<"$names"; then log "Archiv enthält unzulässige Pfade"; return 1; fi
+  if grep -qvE '^((bin|web)(/.*)?|RELEASE)$' <<<"$names"; then log "Archiv enthält unzulässige Pfade (nur bin/, web/, RELEASE)"; return 1; fi
+}
+
+cmd__fetch() {  # intern: tag sha  (Exit 75: Download nicht möglich, kein Prüffehler)
   local tag=$1 sha=$2 o=$OUT/$1 arch line base
   arch=tradoor-$tag-linux-aarch64.tar.gz
   [ "$(id -un)" = "$BUILD_USER" ] || die "_fetch läuft nur als $BUILD_USER"
+  [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "ungültiges Repository: $REPO"
   base="https://github.com/$REPO/releases/download/$tag"
   rm -rf "$o"; mkdir -p "$o/dl"
   log "Lade $arch …"
-  curl -fsSL -m 900 -o "$o/dl/$arch" "$base/$arch" || die "Download fehlgeschlagen: $arch"
-  curl -fsSL -m 60 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || die "Download fehlgeschlagen: SHA256SUMS"
+  ghcurl -fsSL -m 900 --max-filesize 400000000 -o "$o/dl/$arch" "$base/$arch" || { log "Download nicht möglich: $arch"; exit 75; }
+  ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
   line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
   [ -n "$line" ] || die "SHA256SUMS nennt $arch nicht"
   (cd "$o/dl" && echo "$line" | sha256sum -c --quiet -) || die "Prüfsumme falsch: $arch"
-  # Vor dem Entpacken: keine absoluten Pfade, kein .., keine Links
-  if tar -tzf "$o/dl/$arch" | grep -qE '(^/|(^|/)\.\.(/|$))'; then die "Archiv enthält unzulässige Pfade"; fi
-  if tar -tvzf "$o/dl/$arch" | grep -q '^[lh]'; then die "Archiv enthält Links"; fi
+  check_archive_listing "$o/dl/$arch" || die "Archiv abgelehnt"
   tar -xzf "$o/dl/$arch" -C "$o" --no-same-owner
   rm -rf "$o/dl"
   check_artifact "$o" "$tag" "$sha" || die "Prüfung von $tag fehlgeschlagen"
@@ -171,18 +188,26 @@ cmd__fetch() {  # intern: tag sha
 }
 
 build_release() {  # tag sha  (als root)
-  local tag=$1 sha=$2 d=$RELEASES/$1 o=$OUT/$1 t0=$SECONDS fails b
+  local tag=$1 sha=$2 d=$RELEASES/$1 o=$OUT/$1 t0=$SECONDS fails b rc
   if [ "$(rel_field "$d" sha)" = "$sha" ]; then log "$tag ist bereits bereitgestellt"; return 0; fi
   log "Hole $tag (${sha:0:12}) in der Sandbox als $BUILD_USER …"
-  if ! systemd-run --quiet --wait --pipe --collect --unit="tradoor-build-$tag-$(date +%s)" \
+  if systemd-run --quiet --wait --pipe --collect --unit="tradoor-build-$tag-$(date +%s)" \
       --uid="$BUILD_USER" --gid="$BUILD_USER" --working-directory="$BUILD_HOME" \
       --setenv=HOME="$BUILD_HOME" --setenv=BUILD_HOME="$BUILD_HOME" --setenv=BUILD_USER="$BUILD_USER" \
-      --setenv=REPO="$REPO" --setenv=OUT="$OUT" \
       -p RuntimeMaxSec=30min -p Nice=15 -p IOSchedulingClass=idle -p MemoryHigh=50% \
       -p NoNewPrivileges=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes \
       -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes -p RestrictSUIDSGID=yes \
       -p ReadWritePaths="$BUILD_HOME" \
-      "$SELF" _fetch "$tag" "$sha"; then
+      "$SELF" _fetch "$tag" "$sha" "$REPO"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if (( rc == 75 )); then  # Netz oder fehlende Datei: nicht als Prüffehler zählen, nächster Lauf versucht es wieder
+    log "Download von $tag nicht möglich – nächster Versuch beim nächsten Lauf"
+    tg "⚠️ Download von $tag nicht möglich (Netz oder Datei fehlt) – laufende Version unverändert."
+    return 1
+  elif (( rc != 0 )); then
     fails=$(( $(cat "$STATE/fails.$tag" 2>/dev/null || echo 0) + 1 )); echo "$fails" >"$STATE/fails.$tag"
     (( fails >= BUILD_FAILS_BEFORE_SKIP )) && mark_skip "$tag"
     tg "❌ Holen oder Prüfen von $tag fehlgeschlagen (Versuch $fails) – laufende Version unverändert. journalctl -u tradoor-update -n 200"
@@ -439,7 +464,7 @@ main() {
   if [ "$cmd" != _fetch ] && [ "$(id -u)" -eq 0 ]; then mkdir -p "$STATE"; chmod 700 "$STATE"; fi
 
   case $cmd in
-    _fetch)   cmd__fetch "$@" ;;
+    _fetch)   REPO=${3:?Aufruf: _fetch <tag> <sha> <repo>}; cmd__fetch "$1" "$2" ;;
     status)   need_root; cmd_status ;;
     check)    need_root; lock
               if decide; then echo "→ würde $CAND installieren"; else echo "→ nichts zu tun"; fi ;;
@@ -453,6 +478,7 @@ main() {
       deploy_release "$CAND" ;;
     build)
       need_root; lock; t=${1:-}; [[ $t =~ $TAG_RE ]] || die "Aufruf: build <vX.Y.Z>"
+      [ "$t" != "$(current_rel 2>/dev/null)" ] || die "$t läuft gerade und wird nicht neu bereitgestellt"
       sha=$(tag_sha "$t") || die "Tag $t unbekannt"
       build_release "$t" "$sha" ;;
     deploy)   need_root; lock; NOTIFY=1; deploy_release "${1:?Aufruf: deploy <tag>}" "$force" ;;

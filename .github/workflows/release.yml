@@ -92,14 +92,37 @@ jobs:
           # The site's public address, for its canonical URL and sitemap; unset is none.
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
+          if [[ -z "$SITE_URL" ]]; then
+            echo '::warning::The repository variable SITE_URL is not set, so the web app is built without its public address.'
+          fi
           deno install
           deno task build
 
       - name: Pack
+        id: pack
         run: |
           set -euo pipefail
           version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
           bash scripts/package-release.sh "v$version" "$GITHUB_SHA" release-assets
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      # The same checks the Pi makes before it installs: a release it would refuse is not published.
+      - name: Check the archive as the Pi will
+        env:
+          TAG: ${{ steps.pack.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Absolute: the updater script changes into / when it is loaded.
+          archive="$PWD/release-assets/tradoor-$TAG-linux-aarch64.tar.gz"
+          (cd release-assets && sha256sum -c --quiet SHA256SUMS)
+          dir=$(mktemp -d)
+          bash -c '
+            set -euo pipefail
+            source deploy/pi/tradoor-update
+            check_archive_listing "$1"
+            tar -xzf "$1" -C "$2" --no-same-owner
+            check_artifact "$2" "$3" "$4"
+          ' _ "$archive" "$dir" "$TAG" "$GITHUB_SHA"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -43,6 +43,15 @@ jobs:
           sudo tar -xzf wb.tar.gz -C /usr/local/bin --strip-components=1 "wasm-bindgen-${WASM_BINDGEN}-x86_64-unknown-linux-musl/wasm-bindgen"
           sudo tar -xzf bn.tar.gz -C /usr/local/bin --strip-components=2 "binaryen-${BINARYEN}/bin/wasm-opt"
 
+      # On Linux with GNU tar, like the Pi: the release and updater scripts and their tests.
+      - name: Script tests
+        run: |
+          set -euo pipefail
+          for t in scripts/*.test.sh deploy/pi/*.test.sh; do
+            echo "== $t"
+            bash "$t"
+          done
+
       - name: Rust tests
         run: cargo test --workspace --exclude tradoor-wasm --locked
 

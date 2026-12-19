@@ -27,6 +27,9 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/bin"
 for b in "${binaries[@]}"; do cp "$bin_dir/$b" "$stage/bin/$b"; done
 cp -R "$web_dir" "$stage/web"
+# The Pi refuses an archive with links, so a release with one would never be installed.
+links=$(find "$stage" -type l | head -5)
+[[ -z $links ]] || die "the build contains symbolic links, which the Pi refuses: $links"
 printf 'tag=%s\nsha=%s\nbuilt=%s\nrust=%s\n' "$tag" "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(rustc --version)" > "$stage/RELEASE"
 
 # GNU tar can give a stable order and root ownership; other tars still pack, just without.

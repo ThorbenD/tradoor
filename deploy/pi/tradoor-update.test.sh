@@ -21,7 +21,7 @@ out=""; url=""
 while [ $# -gt 0 ]; do
   case $1 in
     -o) out=$2; shift 2 ;;
-    -m|-H) shift 2 ;;
+    -m|-H|--max-filesize|--proto|--proto-redir) shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
@@ -44,7 +44,7 @@ chmod +x "$work/stub/curl" "$work/stub/ldd" "$work/stub/rustc"
 export PATH="$work/stub:$PATH" FIX="$work/fix"
 
 # ---- load the script without running it ----
-export CONF=/nonexistent APP_DIR="$work/app" STATE="$work/state" OUT="$work/out" BUILD_HOME="$work/home" \
+export TRADOOR_UPDATE_TEST=1 CONF=/nonexistent APP_DIR="$work/app" STATE="$work/state" OUT="$work/out" BUILD_HOME="$work/home" \
        BUILD_USER="$(id -un)" REPO=owner/repo COOLDOWN_HOURS=24
 mkdir -p "$APP_DIR/releases" "$STATE" "$OUT"
 # shellcheck disable=SC1091
@@ -55,6 +55,7 @@ trap - EXIT ERR
 now=$(date +%s)
 iso() { python3 -c "import sys,time; print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(sys.argv[1]))))" "$1"; }
 old=$(iso $((now - 5 * 86400)))
+newer=$(iso $((now - 3 * 86400)))   # published after $old, still outside the cooldown
 fresh=$(iso $((now - 3600)))
 
 install_current() {  # tag: pretend it is installed
@@ -65,7 +66,9 @@ install_current() {  # tag: pretend it is installed
 }
 release_json() {  # tag published complete(1|0)
   local assets='[]'
-  [ "$3" = 1 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\"},{\"name\":\"SHA256SUMS\"}]"
+  [ "$3" = 1 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"uploaded\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = empty ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"uploaded\",\"size\":0},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = starter ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"starter\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
   printf '{"tag_name":"%s","published_at":"%s","draft":false,"prerelease":false,"assets":%s}' "$1" "$2" "$assets"
 }
 set_releases() { local IFS=,; echo "[$*]" > "$FIX/releases.json"; }
@@ -93,6 +96,10 @@ grep -qE "^v0.14.2 [0-9]+ 1$" <<<"$listing" || fail "complete release not marked
 grep -qE "^v0.14.1 [0-9]+ 0$" <<<"$listing" || fail "release without assets not marked 0: $listing"
 grep -q 'v0.15.0\|v0.16.0' <<<"$listing" && fail "draft or prerelease listed: $listing"
 ok 'list_releases marks complete releases and drops drafts and prereleases'
+set_releases "$(release_json v0.14.2 "$old" empty)" "$(release_json v0.14.1 "$old" starter)"
+listing=$(list_releases)
+grep -qE "^v0.14.2 [0-9]+ 0$" <<<"$listing" && grep -qE "^v0.14.1 [0-9]+ 0$" <<<"$listing" || fail "an empty or unfinished upload counts as complete: $listing"
+ok 'list_releases wants uploaded assets that are not empty'
 
 # ---- decide ----
 CAND=""
@@ -128,7 +135,14 @@ try_decide && fail 'a downgrade was chosen'
 ok 'decide never downgrades'
 
 install_current v0.12.105
-set_releases "$(release_json v0.14.3 "$old" 0)" "$(release_json v0.14.2 "$old" 1)"
+set_releases "$(release_json v0.14.3 "$newer" 1)" "$(release_json v0.14.2 "$old" 1)"
+mv "$FIX/commits-v0.14.3.json" "$FIX/commits-v0.14.3.hidden"
+try_decide && fail "fell back to an older release ($CAND) although the newest one's commit is unknown"
+[ -z "$CAND" ] || fail "CAND set: $CAND"
+mv "$FIX/commits-v0.14.3.hidden" "$FIX/commits-v0.14.3.json"
+ok 'decide waits when the commit of the newest release cannot be found'
+
+set_releases "$(release_json v0.14.3 "$newer" 0)" "$(release_json v0.14.2 "$old" 1)"
 try_decide && [ "$CAND" = v0.14.2 ] || fail "the newest release has no build, expected v0.14.2, got '$CAND'"
 ok 'decide passes over a newest release that has no build yet'
 
@@ -155,12 +169,14 @@ publish() {  # archive dir with the archive and its SHA256SUMS in $FIX
   rm -f "$FIX/$arch_name" "$FIX/SHA256SUMS"
   BIN_DIR="$work/in/bin" WEB_DIR="$work/in/web" bash "$repo_root/scripts/package-release.sh" v0.14.2 "$sha" "$FIX" >/dev/null
 }
-fetch() { rm -rf "$OUT/v0.14.2"; ( cmd__fetch v0.14.2 "${1:-$sha}" ) >"$work/fetch.log" 2>&1; }
+FETCH_RC=0
+fetch() { rm -rf "$OUT/v0.14.2"; ( cmd__fetch v0.14.2 "${1:-$sha}" ) >"$work/fetch.log" 2>&1; FETCH_RC=$?; return $FETCH_RC; }
 # reject PATTERN MESSAGE [sha]: the fetch must fail, and for the reason the pattern names
 reject() {
   local pat=$1 msg=$2; shift 2
   if fetch "$@"; then fail "$msg"; fi
   grep -q -- "$pat" "$work/fetch.log" || fail "$msg: rejected for another reason: $(cat "$work/fetch.log")"
+  [ "$FETCH_RC" != 75 ] || fail "$msg: reported as a download problem (75), not as a failed check"
 }
 raw_publish() {  # an archive made by hand, whatever the packaging script would refuse
   rm -f "$FIX/$arch_name" "$FIX/SHA256SUMS"
@@ -208,6 +224,33 @@ evil_archive '/tmp/tradoor-test-escaped'; reject 'unzulässige Pfade' 'an absolu
 evil_archive 'bin/link' '/etc/passwd'; reject 'enthält Links' 'a symlink member was accepted'
 ok 'cmd__fetch rejects ../, absolute and link members before extracting'
 
+long_archive() {  # first-member [link-target]: a bad member first, then enough ordinary ones to fill the pipe
+  python3 - "$FIX/$arch_name" "$1" "${2:-}" <<'PY'
+import io, sys, tarfile
+path, name, link = sys.argv[1:4]
+with tarfile.open(path, 'w:gz') as t:
+    info = tarfile.TarInfo(name)
+    if link:
+        info.type = tarfile.SYMTYPE; info.linkname = link; t.addfile(info)
+    else:
+        info.size = 1; t.addfile(info, io.BytesIO(b'x'))
+    for n in range(60000):
+        i = tarfile.TarInfo('web/assets/file-%d.js' % n); i.size = 0; t.addfile(i)
+PY
+  (cd "$FIX" && sha256sum "$arch_name" > SHA256SUMS)
+}
+long_archive '../escaped'; reject 'unzulässige Pfade' 'a ../ member before a long list was accepted'
+long_archive 'bin/link' '/etc/passwd'; reject 'enthält Links' 'a link before a long list was accepted'
+ok 'cmd__fetch rejects a bad first member followed by a long list'
+
+evil_archive 'etc/cron.d/x'; reject 'unzulässige Pfade' 'a member outside bin/, web/ and RELEASE was accepted'
+ok 'cmd__fetch allows only bin/, web/ and RELEASE'
+
+make_inputs "$AARCH64"; publish; rm "$FIX/$arch_name"
+fetch && fail 'a missing archive was accepted'
+[ "$FETCH_RC" = 75 ] || fail "a missing archive should exit 75, got $FETCH_RC"
+ok 'cmd__fetch tells a missing download (75) from a failed check'
+
 make_inputs "$X86"; publish
 reject 'kein aarch64-Binary' 'an x86 binary was accepted'
 ok 'cmd__fetch rejects a binary of another architecture'
@@ -223,3 +266,9 @@ ok 'cmd__fetch rejects a build without web/index.html'
 make_inputs "$AARCH64"; publish
 LDD_BAD=1 reject 'Bibliotheken fehlen' 'a binary with a missing library was accepted'
 ok 'cmd__fetch rejects a binary with a missing library'
+
+# ---- the environment does not redirect the root script outside tests ----
+got=$(env -u TRADOOR_UPDATE_TEST REPO=evil/repo APP_DIR=/evil CONF=/evil/conf STATE=/evil/state OUT=/evil/out \
+  bash -c 'source "$1"; echo "$REPO $APP_DIR $STATE"' _ "$here/tradoor-update")
+[ "$got" = "ThorbenD/tradoor /var/www/tradoor /var/lib/tradoor-update" ] || fail "the environment redirected the updater: $got"
+ok 'REPO, APP_DIR and STATE are not taken from the environment'

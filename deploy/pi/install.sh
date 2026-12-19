@@ -23,7 +23,10 @@ install -m 0755 tradoor-update /usr/local/sbin/tradoor-update
 if [ ! -e /etc/tradoor-update.conf ]; then
   install -m 0600 tradoor-update.conf /etc/tradoor-update.conf
 else
-  echo "   /etc/tradoor-update.conf existiert – nicht überschrieben"
+  echo "   /etc/tradoor-update.conf existiert – nicht überschrieben. Prüfen: REPO= (Standard ThorbenD/tradoor) und MODE= (stage holt nur, auto installiert)."
+  if grep -E '^REPO=' /etc/tradoor-update.conf | grep -vq 'ThorbenD/tradoor'; then
+    echo "   ACHTUNG: in der Conf steht ein anderes REPO= als ThorbenD/tradoor."
+  fi
 fi
 install -m 0644 tradoor-update.service tradoor-update.timer /etc/systemd/system/
 install -d -m 0700 /var/lib/tradoor-update
