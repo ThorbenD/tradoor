@@ -18,19 +18,33 @@ const [OUT_MIN, OUT_MAX] = [800, 2200];
 const HAND_MS = 100;
 /** How long it stays away. */
 const [AWAY_MIN_MS, AWAY_MAX_MS] = [3_000, 5_000];
+/** How often (ms) the perch's place is read again on the way home: a chart can move under it. */
+const PERCH_MS = 250;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 /** Off the perch at `home`, held by the pointer of `e`; `landed` once it is back. What it returns ends it at once. */
 export function takeOff(home: HTMLElement, e: PointerEvent, landed: () => void): () => void {
-  const perch = () => home.getBoundingClientRect();
-  const start = perch();
+  // Where the perch is: read again at most every PERCH_MS, as a read can make the page lay itself out.
+  let seen = home.getBoundingClientRect();
+  let seenAt = performance.now();
+  const perch = (now = performance.now()) => {
+    if (now - seenAt > PERCH_MS) [seen, seenAt] = [home.getBoundingClientRect(), now];
+    return seen;
+  };
+  const start = seen;
   const size = start.width;
   const air = document.createElement('div');
   air.className = 'mark-air';
   air.style.width = air.style.height = `${size}px`;
-  const wings = document.createElement('span');
-  wings.className = 'owl';
-  air.append(wings);
+  // A frame each, shown in turn: a wingbeat changes no picture, so nothing is painted again in flight.
+  const wings = BEAT.map((f) => {
+    const w = document.createElement('span');
+    w.className = 'owl';
+    w.style.backgroundPosition = `${(f * 100) / 3}% 0`;
+    w.style.opacity = '0';
+    return w;
+  });
+  air.append(...wings);
   document.body.append(air);
 
   // Its middle, its speed (px/s), and how it is turned: 1 looks right, -1 left, between the two it is turning.
@@ -74,10 +88,9 @@ export function takeOff(home: HTMLElement, e: PointerEvent, landed: () => void):
     let rate = 11;
     let sway = 0;
     if (mode === 'held') {
-      // It trails the hand a little.
-      const k = 1 - Math.exp(-dt * 22);
-      const [dx, dy] = [(pointer.x - x) * k, (pointer.y - y) * k];
-      [x, y, vx, vy] = [x + dx, y + dy, dx / dt, dy / dt];
+      // Right on the hand: anything softer reads as lag.
+      const [dx, dy] = [pointer.x - x, pointer.y - y];
+      [x, y, vx, vy] = [pointer.x, pointer.y, dx / dt, dy / dt];
       rate += Math.min(8, Math.hypot(vx, vy) / 120);
       sway = Math.sin(now / 160) * 2;
     } else if (mode === 'out') {
@@ -91,7 +104,7 @@ export function takeOff(home: HTMLElement, e: PointerEvent, landed: () => void):
         return;
       }
     } else {
-      const p = perch();
+      const p = perch(now);
       curve.t += dt;
       const t = curve.t / curve.took;
       // Landed, or its chart is out of sight.
@@ -114,8 +127,12 @@ export function takeOff(home: HTMLElement, e: PointerEvent, landed: () => void):
     const lean = mode === 'home' && curve.took - curve.t < 0.3 ? 0 : clamp(Math.atan2(vy, Math.abs(vx) + 250) * 35, -28, 28);
     tilt += (lean - tilt) * (1 - Math.exp(-dt * 10));
     beat += dt * rate;
-    const f = rate === 0 ? GLIDE : BEAT[Math.floor(beat) % 4]!;
-    if (f !== shown) wings.style.backgroundPosition = `${((shown = f) * 100) / 3}% 0`;
+    // The glide frame is level wings, BEAT's last.
+    const f = rate === 0 ? BEAT.indexOf(GLIDE) : Math.floor(beat) % 4;
+    if (f !== shown) {
+      if (shown >= 0) wings[shown]!.style.opacity = '0';
+      wings[(shown = f)]!.style.opacity = '1';
+    }
     draw(sway);
     raf = requestAnimationFrame(frame);
   };

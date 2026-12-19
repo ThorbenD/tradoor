@@ -1443,7 +1443,9 @@ table.venues tr.off td { color: var(--dim); }
 @media (max-width: 760px) { .held-alerts .long { display: none; } .held-alerts .short { display: inline; } }
 .alerts-btn .al-badge { position: absolute; top: 1px; right: -2px; margin: 0; }
 /* The tradoor owl over a live chart (components/ChartMark): it plays now and then, and opens the rewards. */
-.chart-mark { position: absolute; z-index: 5; display: block; width: 34px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; }
+/* The engine sets it 12px in from the pane's corner (render mark_at, and so a picture of the chart);
+   on a desktop it sits 6px further into the corner. */
+.chart-mark { position: absolute; z-index: 5; display: block; width: 34px; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; transform: translate(-6px, 6px); }
 /* Perched, the logo across the box; in flight, one frame of the sprite (four side by side) in its
    place, its face on the logo's face; the raised wings and the downstroke reach past the box. */
 .chart-mark .fly { position: absolute; inset: 0; pointer-events: none; transition: filter 0.15s; }
@@ -1454,7 +1456,8 @@ table.venues tr.off td { color: var(--dim); }
 .chart-mark.out .fly { visibility: hidden; }
 .mark-air { position: fixed; z-index: 130; left: 0; top: 0; cursor: grab; touch-action: none; user-select: none; will-change: transform; }
 .mark-air.held { cursor: grabbing; }
-.mark-air .owl { opacity: 1; }
+/* One layer a wing frame: a beat only turns which one shows. */
+.mark-air .owl { will-change: opacity; }
 .chart-mark:hover .fly { filter: brightness(1.3) drop-shadow(0 0 4px color-mix(in oklab, var(--primary) 45%, transparent)); }
 /* A phone's chart is small: the owl a little smaller too, kept on the same corner — the engine
    places it for 34px, so the 4px it lost go on top, and its foot stays 12px above the axis. */
