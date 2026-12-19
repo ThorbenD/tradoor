@@ -107,7 +107,7 @@ export default function TradingSettings() {
                       {tl('Change')}
                     </button>
                   </div>
-                  <AddAccount venue={v()} onNetwork={setNet} />
+                  <AddAccount venue={v()} onNetwork={setNet} onDone={() => setAdding(null)} />
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back to the accounts')}
                   </button>

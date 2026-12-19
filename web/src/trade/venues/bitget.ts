@@ -108,6 +108,7 @@ const WORDS: Record<string, string> = {
   '45110': "Under Bitget's smallest order for this market",
   '43027': "Under Bitget's smallest order for this market",
   '40774': 'The account is in hedge mode and the order is not, or the other way round: switch it on Bitget',
+  '40014': "The API key lacks a permission this needs: on Bitget's API page give it UTA management read-write",
   '25232': 'Reduce only, and there is no position for it to reduce',
   '25212': 'That order id is in use',
   '22046': "Past Bitget's lowest price for now",
@@ -492,13 +493,17 @@ export class BitgetConn implements Conn {
   private async snapshot(all: boolean) {
     if (this.ref.mode !== 'trade') return;
     const get = (path: string, q: Record<string, string>) => this.rest('GET', path, q).catch(() => ({ error: 'locked', data: null }));
-    const [orders, exits, fills, positions, assets] = await Promise.all([
+    const [orders, exits, fills, positions, assets, settings] = await Promise.all([
       get('/api/v3/trade/unfilled-orders', { category: CATEGORY, limit: '100' }),
       get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY }),
       get('/api/v3/trade/fills', { category: CATEGORY, limit: '100' }),
       all ? get('/api/v3/position/current-position', { category: CATEGORY }) : Promise.resolve(null),
       all ? get('/api/v3/account/assets', {}) : Promise.resolve(null),
+      all ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
     ]);
+    // The account's position mode, so an order is right with no position open to tell it.
+    const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
+    if (typeof mode === 'string') this.state.twoSided = this.hedge = /hedge/i.test(mode);
     if (!orders.error) this.readOrders(orders.data?.list ?? [], true);
     if (!exits.error) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
     if (!fills.error) this.readFills(fills.data?.list ?? []);
@@ -814,6 +819,13 @@ export class BitgetConn implements Conn {
     if (req.tp) order.takeprofit = this.px(m, req.tp);
     if (req.sl) order.stoploss = this.px(m, req.sl);
     const what = `${req.buy ? 'Buy' : 'Sell'} ${size} ${req.coin} ${req.kind === 'market' ? 'at market' : `@ ${req.price}`}${req.tp ? `, TP ${req.tp}` : ''}${req.sl ? `, SL ${req.sl}` : ''}`;
+    const sent = await this.run(what, 'place-order', [order], true);
+    if (sent !== WORDS['40774']) return sent;
+    // Refused for the position mode, so nothing was placed: the account is in the other mode, and the order goes once more in it.
+    this.state.twoSided = this.hedge = !this.hedge;
+    delete order.posSide;
+    delete order.reduceOnly;
+    Object.assign(order, this.sideOf(req.buy, !!req.reduceOnly), { clientOid: clientOid() });
     return this.run(what, 'place-order', [order], true);
   }
 

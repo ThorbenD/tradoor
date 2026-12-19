@@ -262,3 +262,20 @@ test('watching only: nothing is sent', async () => {
   assert(/Watching only/.test(await c.place(order({}))));
   assertEquals(sent, []);
 });
+
+test('an order refused for the position mode goes once more in the other mode, and the mode is kept', async () => {
+  const { c, sent, state } = conn((m) => ({ event: 'trade', id: m.id, code: '0', args: m.args.map((a: any) => ({ code: a.posSide ? '0' : '40774' })) }));
+  assertEquals(await c.place(order({ kind: 'market', price: undefined })), null);
+  assertEquals(sent.length, 2);
+  assertEquals(sent[0].args[0].posSide, undefined);
+  assertEquals(sent[1].args[0].posSide, 'long');
+  assert(sent[0].args[0].clientOid !== sent[1].args[0].clientOid);
+  assertEquals(state().twoSided, true);
+});
+
+test('the position mode is read from the account settings, with no position open', async () => {
+  const { c, state } = conn();
+  c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? { holdMode: 'hedge_mode' } : { list: [] } });
+  await c.snapshot(true);
+  assertEquals(state().twoSided, true);
+});

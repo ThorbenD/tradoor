@@ -112,7 +112,8 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
 /** The network the form will add to, told to Settings' heading: real money (live) or a test one, by its name. */
 export type NetTag = { live: boolean; name: string };
 
-export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => void } = {}) {
+/** onDone: called once an account is added, so the page can go back to the list. */
+export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => void; onDone?: () => void } = {}) {
   const [venue, setVenue] = createSignal<Venue>(props.venue ?? 'hyperliquid');
   const network = (): Network => NETWORKS[0] ?? 'testnet';
   const [label, setLabel] = createSignal('');
@@ -138,7 +139,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
     const no = await f();
     setBusy(false);
     if (no) setError(no);
-    else (setDone(ok), setKey(''), setLabel(''));
+    else (setDone(ok), setKey(''), setLabel(''), props.onDone?.());
   };
   const app = () => (venue() === 'hyperliquid' ? API[network()].app : LIGHTER[network()].app);
   createEffect(() => VENUE_INFO[venue()].connect === 'wallet' && props.onNetwork?.({ live: network() === 'mainnet', name: network() === 'mainnet' ? tl('Live') : 'Testnet' }));
@@ -163,7 +164,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
           </For>
         </div>
       </Show>
-      <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} onNetwork={props.onNetwork} />}>
+      <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} onNetwork={props.onNetwork} onDone={props.onDone} />}>
       <label class="om-field">
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
@@ -286,12 +287,12 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
 
 /** Where each API-key exchange makes its keys, and what the key must be allowed. */
 const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
-  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with Futures orders and holdings read-write and withdrawals off.' },
+  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with Futures orders, holdings and UTA management read-write, and withdrawals off.' },
   gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals.' },
 };
 
 /** An account added with an exchange's own API key, its secret and (Bitget's) passphrase. */
-function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void }) {
+function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; onDone?: () => void }) {
   const info = () => VENUE_INFO[props.venue];
   const [network, setNetwork] = createSignal<Network>(info().networks[0] ?? 'testnet');
   createEffect(() => props.onNetwork?.({ live: network() !== 'testnet', name: network() === 'testnet' ? tl(info().test) : tl('Live') }));
@@ -316,6 +317,7 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void })
     setPassphrase('');
     setApiKey('');
     setLabel('');
+    props.onDone?.();
   };
   return (
     <>
