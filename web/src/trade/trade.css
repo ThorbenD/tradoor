@@ -55,7 +55,9 @@
 .om-check input { position: relative; top: -2px; margin: 0; accent-color: var(--primary); }
 
 .om-ticket { display: flex; flex-direction: column; gap: 7px; min-height: 0; padding: 8px; overflow: auto; background: var(--surface); font-size: .6875rem; }
-.om-quote { display: flex; align-items: center; gap: 8px; }
+.om-quote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; white-space: nowrap; }
+/* Wrapped onto a line of its own, the leverage keeps to the right. */
+.om-quote > .tb:last-child { margin-left: auto; }
 .om-coin { font-weight: 700; color: var(--text); }
 .om-coinlink { padding: 0; font: inherit; color: inherit; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; cursor: pointer; }
 .om-coinlink:hover { color: var(--primary); }
@@ -64,7 +66,7 @@
 .om-coin.om-long { --side: var(--bull); }
 .om-coin.om-short { --side: var(--bear); }
 .om-lev { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
-.om-lev input[type=range] { flex: 1; accent-color: var(--primary); }
+.om-lev .om-slide { flex: 1; min-width: 0; margin: 16px 10px 0 8px; }
 .om-shares { display: flex; align-items: center; gap: 2px; }
 .om-shares .tb { border: 1px solid var(--border); }
 /* A kept basket: its name, and a cross that forgets it, as one chip. */
@@ -157,6 +159,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-pick { max-width: 190px; height: 18px; }
 .om-total { padding: 0 6px; }
 .om-acctline { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.om-acctline.inline { flex: none; margin-right: 4px; }
 .om-accounts { display: flex; flex-direction: column; border: 1px solid var(--border); }
 .om-acc { display: flex; align-items: center; gap: 12px; padding: 11px 12px; }
 .om-acc + .om-acc { border-top: 1px solid var(--border); }

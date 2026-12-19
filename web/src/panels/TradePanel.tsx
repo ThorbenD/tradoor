@@ -33,7 +33,7 @@ import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
-import { netName, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
@@ -169,15 +169,19 @@ export function AccountPicker(props: { value: string; onPick: (id: string) => vo
   return <AccountSwitcher all={props.all} tip="Which account's positions and orders show" value={trade.accounts().find((a) => a.id === props.value)} onPick={props.onPick} />;
 }
 
-/** Where the account stands: its exchange, the line to it, and whether it only watches. */
-function AccountLine(props: { account: AccountRef }) {
+/** Where the account stands: its exchange, the line to it, and whether it only watches. In the quote's row
+ * (`inline`) the exchange, network and wallet are left to the panel's title and account picker. An API key's
+ * id is never shown. */
+function AccountLine(props: { account: AccountRef; inline?: boolean }) {
   const a = () => props.account;
   const link = () => trade.links()[placeOf(a())] ?? 'closed';
   return (
-    <div class="om-acctline">
+    <div class="om-acctline" classList={{ inline: props.inline }}>
       <span class={`om-dot ${link()}`} data-tip={tlf('The line to {0}: {1}', VENUE_NAME[a().venue], tl(link()))} />
-      <span>{VENUE_NAME[a().venue]}</span>
-      <Show when={a().network === 'testnet'}>
+      <Show when={!props.inline}>
+        <span>{VENUE_NAME[a().venue]}</span>
+      </Show>
+      <Show when={!props.inline && a().network === 'testnet'}>
         <span class="om-testnet">{netName(a().venue, a().network)}</span>
       </Show>
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
@@ -187,7 +191,9 @@ function AccountLine(props: { account: AccountRef }) {
           </span>
         )}
       </Show>
-      <span class="num dim">{short(a().owner)}</span>
+      <Show when={!props.inline && VENUE_INFO[a().venue].connect === 'wallet'}>
+        <span class="num dim">{short(a().owner)}</span>
+      </Show>
       <Show when={a().mode === 'watch'}>
         <span class="badge">{tl('watch')}</span>
       </Show>
@@ -467,17 +473,22 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   };
 
   const watching = () => a().mode !== 'trade';
+  /** The most leverage this coin takes: the leverage slider's far end. */
+  const levTop = () => Math.max(2, info()?.maxLeverage ?? 20);
   const locked = () => !watching() && trade.vault().locked;
 
   return (
     <div class="om-ticket">
       <div class="om-form">
-      <AccountLine account={a()} />
+      <Show when={!coin()}>
+        <AccountLine account={a()} />
+      </Show>
       <Show when={locked()}>
         <Unlock />
       </Show>
       <Show when={coin()} fallback={<p class="empty">{known() ? tlf('{0} has no {1} perpetual to trade.', VENUE_NAME[a().venue], symbolOf(props.market)) : trade.down()[placeOf(a())] ? tlf('{0} is not answering ({1}). Trying again every 15 seconds…', `${VENUE_NAME[a().venue]}${a().network === 'testnet' ? ' testnet' : ''}`, trade.down()[placeOf(a())]) : tlf("Reading {0}'s markets…", VENUE_NAME[a().venue])}</p>}>
         <div class="om-quote">
+          <AccountLine account={a()} inline />
           <span class="om-coin">{coin()}-PERP</span>
           <span class="num bull" data-tip="Best bid">
             {price(book()?.bid)}
@@ -496,8 +507,15 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         <Funding venue={a().venue} network={a().network} coin={coin()!} />
         <Show when={levOpen()}>
           <div class="om-lev">
-            <input type="range" min="1" max={info()?.maxLeverage ?? 20} value={levValue()} onInput={(e) => setLevValue(Number(e.currentTarget.value))} />
-            <span class="num">{levValue()}×</span>
+            <Slider
+              value={(levValue() - 1) / (levTop() - 1)}
+              set={(f) => setLevValue(Math.round(1 + f * (levTop() - 1)))}
+              step={(dir, big) => setLevValue(Math.min(levTop(), Math.max(1, levValue() + dir * (big ? 5 : 1))))}
+              text={`${levValue()}×`}
+              marks
+              always
+              tip="Leverage: drag, click, or the mouse wheel, 1× a notch (Shift 5×)"
+            />
             <select value={levCross() ? 'cross' : 'isolated'} onChange={(e) => setLevCross(e.currentTarget.value === 'cross')}>
               <option value="cross">{tl('Cross')}</option>
               <option value="isolated">{tl('Isolated')}</option>

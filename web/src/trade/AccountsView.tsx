@@ -74,10 +74,12 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
         </div>
         <div class="om-acc-sub">
           <span>{VENUE_NAME[a().venue]}</span>
-          <span class="num">
-            {short(a().owner)}
-            {a().accountIndex ? ` #${a().accountIndex}` : ''}
-          </span>
+          <Show when={VENUE_INFO[a().venue].connect === 'wallet'}>
+            <span class="num">
+              {short(a().owner)}
+              {a().accountIndex ? ` #${a().accountIndex}` : ''}
+            </span>
+          </Show>
           <span>{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : expires() ? tlf('key until {0}', expires()) : tl('API key')}</span>
         </div>
       </div>
