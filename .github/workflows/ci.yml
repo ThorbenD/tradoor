@@ -24,12 +24,11 @@ jobs:
     name: Test
     uses: ./.github/workflows/test.yml
 
-  deploy:
-    name: Deploy
+  image:
+    name: Build image
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
     permissions:
       contents: read
       packages: write
@@ -63,28 +62,17 @@ jobs:
           build-args: |
             SITE_URL=${{ vars.SITE_URL }}
 
-      - name: SSH key
-        env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-
-      - name: Switch the server to this commit
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SITE_URL: ${{ vars.SITE_URL }}
-        # The key may run one thing there, /usr/local/bin/tradoor-deploy (deploy/tradoor-deploy,
-        # installed by hand): it takes compose.yml and the image from this commit, and the
-        # job's token on stdin, which can pull only while the job runs.
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "/usr/local/bin/tradoor-deploy $GITHUB_SHA $GHCR_USER $SITE_URL"
+  # Switching the server is deploy.yml's job, shared with the rollback. While a rollback
+  # holds the server, the image is still built but the server stays where it is.
+  deploy:
+    name: Deploy
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      sha: ${{ github.sha }}
+      respect_hold: true
+    secrets: inherit

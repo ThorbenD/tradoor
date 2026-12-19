@@ -450,7 +450,9 @@ gh secret set VPS_SSH_KEY < ~/.ssh/tradoor_deploy
 ssh-keyscan -p <port> <server> | gh secret set VPS_KNOWN_HOSTS
 ```
 
-To roll back to a published release, open **Actions → Roll back → Run workflow** and enter its version, for example `0.14.1`. It takes the commit the tag `v0.14.1` points to, checks that the deploy job built an image for it, and switches the server to it. The next push to `main` ships forward again. By hand, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
+The pipeline, in order: every push runs the checks; a push to `main` builds the image and switches the server to it (`deploy.yml`, shared by all three ways of switching); a push to `release/<major>.<minor>` publishes the GitHub release; **Roll back** and **Resume** are run by hand.
+
+To roll back to a published release, open **Actions → Roll back → Run workflow** and enter its version, for example `0.14.1`. It takes the commit the tag `v0.14.1` points to, checks that the deploy job built an image for it, and switches the server to it. The server then **stays there**: the tag `production-hold` marks the held commit, and pushes to `main` still build their image but leave the server alone. If the rollback fails, the hold goes back to what it was before. To lift the hold, open **Actions → Resume → Run workflow**; it deploys the head of `main` right away unless you untick `deploy`. A deploy started by hand on the server ignores the hold. By hand, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
 
 </details>
 
