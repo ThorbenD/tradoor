@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Tests the release choice and the download checks of tradoor-update with a stub curl and ldd:
+#   bash deploy/pi/tradoor-update.test.sh
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo_root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sha=0123456789abcdef0123456789abcdef01234567
+other=fedcba9876543210fedcba9876543210fedcba98
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok $*"; }
+
+# ---- stubs: curl answers from $FIX, ldd from LDD_BAD ----
+mkdir -p "$work/stub" "$work/fix"
+cat > "$work/stub/curl" <<'STUB'
+#!/usr/bin/env bash
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift 2 ;;
+    -m|-H) shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+case $url in
+  *api.github.com/repos/*/releases\?*) src=$FIX/releases.json ;;
+  *api.github.com/repos/*/commits/*) src=$FIX/commits-${url##*/}.json ;;
+  *) src=$FIX/${url##*/} ;;
+esac
+[ -f "$src" ] || exit 22
+if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi
+STUB
+cat > "$work/stub/ldd" <<'STUB'
+#!/usr/bin/env bash
+echo "	libc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x1)"
+if [ -n "${LDD_BAD:-}" ]; then echo "	libgone.so.1 => not found"; fi
+STUB
+printf '#!/bin/sh\necho "rustc 1.95.0 (stub)"\n' > "$work/stub/rustc"
+chmod +x "$work/stub/curl" "$work/stub/ldd" "$work/stub/rustc"
+export PATH="$work/stub:$PATH" FIX="$work/fix"
+
+# ---- load the script without running it ----
+export CONF=/nonexistent APP_DIR="$work/app" STATE="$work/state" OUT="$work/out" BUILD_HOME="$work/home" \
+       BUILD_USER="$(id -un)" REPO=owner/repo COOLDOWN_HOURS=24
+mkdir -p "$APP_DIR/releases" "$STATE" "$OUT"
+# shellcheck disable=SC1091
+source "$here/tradoor-update"
+set +e
+trap - EXIT ERR
+
+now=$(date +%s)
+iso() { python3 -c "import sys,time; print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(sys.argv[1]))))" "$1"; }
+old=$(iso $((now - 5 * 86400)))
+fresh=$(iso $((now - 3600)))
+
+install_current() {  # tag: pretend it is installed
+  rm -rf "$APP_DIR/releases"/* "$APP_DIR/current"
+  mkdir -p "$APP_DIR/releases/$1"
+  printf 'tag=%s\nsha=%s\n' "$1" "$other" > "$APP_DIR/releases/$1/RELEASE"
+  ln -s "releases/$1" "$APP_DIR/current"
+}
+release_json() {  # tag published complete(1|0)
+  local assets='[]'
+  [ "$3" = 1 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\"},{\"name\":\"SHA256SUMS\"}]"
+  printf '{"tag_name":"%s","published_at":"%s","draft":false,"prerelease":false,"assets":%s}' "$1" "$2" "$assets"
+}
+set_releases() { local IFS=,; echo "[$*]" > "$FIX/releases.json"; }
+echo "{\"sha\":\"$sha\"}" > "$FIX/commits-v0.14.2.json"
+echo "{\"sha\":\"$sha\"}" > "$FIX/commits-v0.14.3.json"
+: > "$STATE/skip"
+
+# ---- ver_gt ----
+ver_gt v0.14.2 v0.14.1 || fail 'v0.14.2 is newer than v0.14.1'
+ver_gt v0.14.1 v0.14.2 && fail 'v0.14.1 is not newer than v0.14.2'
+ver_gt v0.14.2 v0.14.2 && fail 'equal tags are not newer'
+ver_gt v0.12.0 v0.9.0 || fail 'v0.12.0 is newer than v0.9.0'
+ver_gt v0.9.0 v0.12.0 && fail 'v0.9.0 is not newer than v0.12.0'
+ver_gt v1.0.0 v0.99.99 || fail 'v1.0.0 is newer than v0.99.99'
+ver_gt v0.14.2 main-0123456789ab || fail 'any release is newer than a name that is no tag'
+ver_gt main-0123456789ab v0.14.2 && fail 'a name that is no tag is not newer'
+ok 'ver_gt'
+
+# ---- list_releases ----
+set_releases "$(release_json v0.14.2 "$old" 1)" "$(release_json v0.14.1 "$old" 0)" \
+  '{"tag_name":"v0.15.0","published_at":"'"$old"'","draft":true,"prerelease":false,"assets":[]}' \
+  '{"tag_name":"v0.16.0-rc1","published_at":"'"$old"'","draft":false,"prerelease":true,"assets":[]}'
+listing=$(list_releases)
+grep -qE "^v0.14.2 [0-9]+ 1$" <<<"$listing" || fail "complete release not marked 1: $listing"
+grep -qE "^v0.14.1 [0-9]+ 0$" <<<"$listing" || fail "release without assets not marked 0: $listing"
+grep -q 'v0.15.0\|v0.16.0' <<<"$listing" && fail "draft or prerelease listed: $listing"
+ok 'list_releases marks complete releases and drops drafts and prereleases'
+
+# ---- decide ----
+CAND=""
+try_decide() { CAND=""; CAND_SHA=""; decide 2>/dev/null; }
+
+install_current v0.12.105
+set_releases "$(release_json v0.14.2 "$old" 1)"
+try_decide || fail 'decide found no candidate for a complete newer release'
+[ "$CAND" = v0.14.2 ] && [ "$CAND_SHA" = "$sha" ] || fail "wrong candidate: $CAND $CAND_SHA"
+ok 'decide picks a complete newer release and its commit'
+
+set_releases "$(release_json v0.14.2 "$old" 0)"
+try_decide && fail 'a release without assets was chosen'
+ok 'decide waits for a release without assets'
+
+set_releases "$(release_json v0.14.2 "$fresh" 1)"
+try_decide && fail 'a release inside the cooldown was chosen'
+ok 'decide keeps the cooldown'
+
+set_releases "$(release_json v0.14.2 "$old" 1)"
+echo v0.14.2 > "$STATE/skip"
+try_decide && fail 'a skipped release was chosen'
+: > "$STATE/skip"
+ok 'decide honours the skip list'
+
+install_current v0.14.2
+set_releases "$(release_json v0.14.2 "$old" 1)"
+try_decide && fail 'the installed release was chosen'
+ok 'decide does nothing when the newest is installed'
+
+set_releases "$(release_json v0.14.1 "$old" 1)"
+try_decide && fail 'a downgrade was chosen'
+ok 'decide never downgrades'
+
+install_current v0.12.105
+set_releases "$(release_json v0.14.3 "$old" 0)" "$(release_json v0.14.2 "$old" 1)"
+try_decide && [ "$CAND" = v0.14.2 ] || fail "the newest release has no build, expected v0.14.2, got '$CAND'"
+ok 'decide passes over a newest release that has no build yet'
+
+install_current main-0123456789ab
+set_releases "$(release_json v0.14.2 "$old" 1)"
+try_decide && [ "$CAND" = v0.14.2 ] || fail 'an adopted install (main-<sha>) was not upgraded'
+ok 'decide upgrades an adopted install'
+
+# ---- the archive checks ----
+mkdir -p "$work/bin_x" "$work/in/bin" "$work/in/web"
+elf() {  # file machine-bytes (octal escapes): a 64-bit little-endian ELF header, 24 bytes
+  printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000%b\000\000\000\000\000' "$2" > "$1"
+  chmod +x "$1"
+}
+make_inputs() {  # machine for the binaries
+  rm -rf "$work/in"; mkdir -p "$work/in/bin" "$work/in/web"
+  for b in tradoor-server tradoor-recorder tradoor-backfill; do elf "$work/in/bin/$b" "$1"; done
+  echo '<html></html>' > "$work/in/web/index.html"
+}
+AARCH64='\267\000'; X86='\076\000'
+arch_name=tradoor-v0.14.2-linux-aarch64.tar.gz
+
+publish() {  # archive dir with the archive and its SHA256SUMS in $FIX
+  rm -f "$FIX/$arch_name" "$FIX/SHA256SUMS"
+  BIN_DIR="$work/in/bin" WEB_DIR="$work/in/web" bash "$repo_root/scripts/package-release.sh" v0.14.2 "$sha" "$FIX" >/dev/null
+}
+fetch() { rm -rf "$OUT/v0.14.2"; ( cmd__fetch v0.14.2 "${1:-$sha}" ) >"$work/fetch.log" 2>&1; }
+# reject PATTERN MESSAGE [sha]: the fetch must fail, and for the reason the pattern names
+reject() {
+  local pat=$1 msg=$2; shift 2
+  if fetch "$@"; then fail "$msg"; fi
+  grep -q -- "$pat" "$work/fetch.log" || fail "$msg: rejected for another reason: $(cat "$work/fetch.log")"
+}
+raw_publish() {  # an archive made by hand, whatever the packaging script would refuse
+  rm -f "$FIX/$arch_name" "$FIX/SHA256SUMS"
+  printf 'tag=v0.14.2\nsha=%s\nbuilt=x\nrust=x\n' "$sha" > "$work/in/RELEASE"
+  tar -czf "$FIX/$arch_name" -C "$work/in" bin web RELEASE
+  (cd "$FIX" && sha256sum "$arch_name" > SHA256SUMS)
+}
+
+make_inputs "$AARCH64"; publish
+fetch || fail 'a good archive was rejected'
+[ -f "$OUT/v0.14.2/RELEASE" ] && [ -x "$OUT/v0.14.2/bin/tradoor-server" ] && [ -f "$OUT/v0.14.2/web/index.html" ] || fail 'the good archive was not extracted'
+[ ! -e "$OUT/v0.14.2/dl" ] || fail 'the download directory was left behind'
+ok 'cmd__fetch installs a good archive'
+
+reject 'RELEASE-Commit passt nicht' 'an archive for another commit was accepted' "$other"
+ok 'cmd__fetch rejects a RELEASE whose commit is not the tag'
+
+publish; printf 'tampered' >> "$FIX/$arch_name"
+reject 'Prüfsumme falsch' 'an archive with a wrong sum was accepted'
+ok 'cmd__fetch rejects a wrong checksum'
+
+publish; : > "$FIX/SHA256SUMS"
+reject 'SHA256SUMS nennt' 'an empty SHA256SUMS was accepted'
+publish; sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$FIX/SHA256SUMS" > "$FIX/s" && mv "$FIX/s" "$FIX/SHA256SUMS"
+reject 'Prüfsumme falsch' 'a wrong sum line was accepted'
+ok 'cmd__fetch rejects an empty or wrong SHA256SUMS'
+
+evil_archive() {  # name-in-archive [link-target]
+  python3 - "$FIX/$arch_name" "$1" "${2:-}" <<'PY'
+import io, sys, tarfile
+path, name, link = sys.argv[1:4]
+with tarfile.open(path, 'w:gz') as t:
+    info = tarfile.TarInfo(name)
+    if link:
+        info.type = tarfile.SYMTYPE; info.linkname = link; t.addfile(info)
+    else:
+        data = b'x'; info.size = 1; t.addfile(info, io.BytesIO(data))
+PY
+  (cd "$FIX" && sha256sum "$arch_name" > SHA256SUMS)
+}
+evil_archive '../escaped'; reject 'unzulässige Pfade' 'a ../ member was accepted'
+[ ! -e "$OUT/escaped" ] && [ ! -e "$work/escaped" ] || fail 'a ../ member was extracted'
+evil_archive '/tmp/tradoor-test-escaped'; reject 'unzulässige Pfade' 'an absolute member was accepted'
+[ ! -e /tmp/tradoor-test-escaped ] || fail 'an absolute member was extracted'
+evil_archive 'bin/link' '/etc/passwd'; reject 'enthält Links' 'a symlink member was accepted'
+ok 'cmd__fetch rejects ../, absolute and link members before extracting'
+
+make_inputs "$X86"; publish
+reject 'kein aarch64-Binary' 'an x86 binary was accepted'
+ok 'cmd__fetch rejects a binary of another architecture'
+
+make_inputs "$AARCH64"; echo 'not an ELF file' > "$work/in/bin/tradoor-recorder"; chmod +x "$work/in/bin/tradoor-recorder"; publish
+reject 'kein aarch64-Binary' 'a text file as binary was accepted'
+ok 'cmd__fetch rejects a file that is no ELF binary'
+
+make_inputs "$AARCH64"; rm "$work/in/web/index.html"; echo x > "$work/in/web/other.txt"; raw_publish
+reject 'index.html fehlt' 'a build without index.html was accepted'
+ok 'cmd__fetch rejects a build without web/index.html'
+
+make_inputs "$AARCH64"; publish
+LDD_BAD=1 reject 'Bibliotheken fehlen' 'a binary with a missing library was accepted'
+ok 'cmd__fetch rejects a binary with a missing library'
