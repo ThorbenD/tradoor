@@ -1,5 +1,7 @@
 # One deploy path and a holding rollback: Implementation Plan
 
+> **Status:** not in use. The hold and the deploy workflows described here were removed again: production is a Raspberry Pi that updates itself with `tradoor-update` (see `docs/superpowers/specs/2026-12-19-prebuilt-releases-design.md`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every server switch goes through one reusable workflow, and a rollback holds the server until a Resume workflow lifts it.

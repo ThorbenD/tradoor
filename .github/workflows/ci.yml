@@ -1,7 +1,7 @@
-# Every push and pull request: Rust tests, the WASM engine, and the web app's
-# type check, build and size budget. A push to main then ships: the image goes to
-# GitHub Container Registry tagged with the commit, and the server switches to it.
-name: CI and deploy
+# Every push and pull request: Rust tests, the WASM engine, the web app's type check, build and
+# size budget, and the script tests (test.yml). This fork does not deploy from CI: a release is cut
+# by release.yml, and the Raspberry Pi installs it itself (deploy/pi/tradoor-update).
+name: CI
 
 on:
   push:
@@ -11,11 +11,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Never cancel a deploy halfway; superseded branch runs can go.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
-# Actions are pinned to commits, so a moved tag cannot change what runs here.
-# Each job gets only what it needs; the default is read-only.
 permissions:
   contents: read
 
@@ -23,56 +20,3 @@ jobs:
   test:
     name: Test
     uses: ./.github/workflows/test.yml
-
-  image:
-    name: Build image
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Image name
-        # Registry paths must be lowercase.
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          # The repository variable SITE_URL (https://your-domain), for SEO tags and the
-          # sitemap; unset is none.
-          build-args: |
-            SITE_URL=${{ vars.SITE_URL }}
-
-  # Switching the server is deploy.yml's job, shared with the rollback. While a rollback
-  # holds the server, the image is still built but the server stays where it is.
-  deploy:
-    name: Deploy
-    needs: image
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/deploy.yml
-    with:
-      sha: ${{ github.sha }}
-      respect_hold: true
-    secrets: inherit

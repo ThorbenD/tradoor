@@ -445,25 +445,11 @@ The web app bakes in the site's public address (canonical URL, sitemap). Set it 
 </details>
 
 <details>
-<summary><b>CI and deploy</b></summary>
+<summary><b>CI and releases</b></summary>
 
 <br>
 
-Every push runs the Rust tests, the WASM build, and the web app's type check, build and size budget. A push to `main` then builds the image, pushes it to `ghcr.io/<owner>/tradoor:<commit>`, points the server at it and waits for `/api/health`.
-
-```sh
-ssh-keygen -t ed25519 -N '' -C tradoor-github-actions -f ~/.ssh/tradoor_deploy
-ssh -p <port> root@<server> 'cat >> ~/.ssh/authorized_keys' < ~/.ssh/tradoor_deploy.pub
-gh secret set VPS_HOST --body <server>
-gh secret set VPS_PORT --body <port>
-gh secret set VPS_USER --body root
-gh secret set VPS_SSH_KEY < ~/.ssh/tradoor_deploy
-ssh-keyscan -p <port> <server> | gh secret set VPS_KNOWN_HOSTS
-```
-
-The pipeline, in order: every push runs the checks; a push to `main` builds the image and switches the server to it (`deploy.yml`, shared by all three ways of switching); a push to `release/<major>.<minor>` publishes the GitHub release; **Roll back** and **Resume** are run by hand.
-
-To roll back to a published release, open **Actions → Roll back → Run workflow** and enter its version, for example `0.14.1`. It takes the commit the tag `v0.14.1` points to, checks that the deploy job built an image for it, and switches the server to it. The server then **stays there**: the tag `production-hold` marks the held commit, and pushes to `main` still build their image but leave the server alone. If the rollback fails, the hold goes back to what it was before. To lift the hold, open **Actions → Resume → Run workflow**; it deploys the head of `main` right away unless you untick `deploy`. A deploy started by hand on the server ignores the hold. By hand, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
+Every push runs the Rust tests, the WASM build, the web app's type check, build and size budget, and the script tests. Nothing deploys from CI in this fork. A push to a `release/<major>.<minor>` branch cuts a GitHub release with its ready `aarch64` build (see [Publishing a GitHub release](#publishing-a-github-release)), and the Raspberry Pi installs it itself, with a database snapshot and a rollback if it does not come up healthy (see above). The upstream project's Docker deploy to a server over SSH lives in `tradoor-terminal/tradoor`.
 
 </details>
 
