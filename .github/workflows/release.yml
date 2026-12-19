@@ -41,15 +41,88 @@ jobs:
     if: needs.prepare.outputs.pending == 'true'
     uses: ./.github/workflows/test.yml
 
+  # The build the Pi installs (tradoor-update): aarch64, from the commit the checks ran on.
+  # It is built here once instead of compiled on the Pi. The release step attaches it.
+  package:
+    name: Build the aarch64 release
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    env:
+      WASM_BINDGEN: "0.2.128"
+      BINARYEN: version_132
+      # Checked before extracting; a new version needs its new sums (sha256sum of each tarball).
+      WASM_BINDGEN_AARCH64_SHA256: 2f61267bbef279c2d6357b199649468b073223febde4ae108d30ac3d6b5540af
+      BINARYEN_AARCH64_SHA256: c58562417836c5d0493d89bdefc434933bdc097db641b483df86bcfa557a107f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-13
+        with:
+          toolchain: "1.95"
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: "2.9.8"
+
+      - name: Install wasm-bindgen and wasm-opt
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          wb="wasm-bindgen-${WASM_BINDGEN}-aarch64-unknown-linux-gnu"
+          curl -fsSL -o wb.tar.gz "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN}/${wb}.tar.gz"
+          curl -fsSL -o bn.tar.gz "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN}/binaryen-${BINARYEN}-aarch64-linux.tar.gz"
+          printf '%s  wb.tar.gz\n%s  bn.tar.gz\n' "$WASM_BINDGEN_AARCH64_SHA256" "$BINARYEN_AARCH64_SHA256" | sha256sum -c -
+          sudo tar -xzf wb.tar.gz -C /usr/local/bin --strip-components=1 "$wb/wasm-bindgen"
+          sudo tar -xzf bn.tar.gz -C /usr/local/bin --strip-components=2 "binaryen-${BINARYEN}/bin/wasm-opt"
+
+      - name: Server and recorder
+        run: cargo build --release --locked -p tradoor-server -p tradoor-recorder -p tradoor-backfill
+
+      - name: Chart engine (WASM)
+        run: ./scripts/build-wasm.sh
+
+      - name: Web app
+        working-directory: web
+        env:
+          # The site's public address, for its canonical URL and sitemap; unset is none.
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          deno install
+          deno task build
+
+      - name: Pack
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
+          bash scripts/package-release.sh "v$version" "$GITHUB_SHA" release-assets
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
   release:
     name: Create GitHub release
-    needs: test
+    needs: [test, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+
       - env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
+          RELEASE_ASSETS_DIR: release-assets
         run: bash scripts/github-release.sh "$RELEASE_MODE"
