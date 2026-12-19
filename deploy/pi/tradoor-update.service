@@ -1,11 +1,10 @@
 [Unit]
-Description=Tradoor: neue Releases bauen, installieren, bei Fehlern zurückrollen
+Description=Tradoor: neue Releases holen, installieren, bei Fehlern zurückrollen
 Wants=network-online.target
 After=network-online.target postgresql.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/tradoor-update run
-# Erster Build inkl. Toolchains kann auf dem Pi > 1 h dauern
-TimeoutStartSec=5h
+TimeoutStartSec=1h
 Nice=5

@@ -10,25 +10,13 @@ BUILD_HOME=/var/lib/tradoor-build
 
 echo "== Pakete"
 apt-get update -q
-apt-get install -y -q --no-install-recommends git curl ca-certificates jq unzip perl cmake g++ make pkg-config
+apt-get install -y -q --no-install-recommends curl ca-certificates jq
 
-echo "== Build-Benutzer $BUILD_USER"
+echo "== Benutzer $BUILD_USER (holt und entpackt Releases in einer Sandbox)"
 if ! id "$BUILD_USER" >/dev/null 2>&1; then
   useradd --system --user-group --home-dir "$BUILD_HOME" --create-home --shell /usr/sbin/nologin "$BUILD_USER"
 fi
 chmod 750 "$BUILD_HOME"
-
-echo "== rustup für $BUILD_USER (geprüfter Download von static.rust-lang.org)"
-if [ ! -x "$BUILD_HOME/.cargo/bin/rustup" ]; then
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  base=https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu
-  curl -fsSL -o "$tmp/rustup-init" "$base/rustup-init"
-  echo "$(curl -fsSL "$base/rustup-init.sha256" | awk '{print $1}')  $tmp/rustup-init" | sha256sum -c --quiet -
-  install -m 0755 -o "$BUILD_USER" "$tmp/rustup-init" "$BUILD_HOME/rustup-init"
-  runuser -u "$BUILD_USER" -- env -i HOME="$BUILD_HOME" PATH=/usr/bin:/bin \
-    "$BUILD_HOME/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain none
-  rm -f "$BUILD_HOME/rustup-init"
-fi
 
 echo "== Skript, Konfiguration, Units"
 install -m 0755 tradoor-update /usr/local/sbin/tradoor-update
@@ -48,7 +36,8 @@ Fertig. Nächste Schritte:
   1. Telegram-Daten eintragen:          sudo nano /etc/tradoor-update.conf
   2. Laufende Installation übernehmen:  sudo tradoor-update adopt <commit-sha-des-laufenden-builds>
   3. Trockenlauf:                       sudo tradoor-update check
-  4. Erst-Build (füllt Caches, ~1 h):   sudo tradoor-update build v0.11.0
+  4. Einen Release holen, ohne ihn zu installieren:  sudo tradoor-update build <vX.Y.Z>
   5. Timer scharf schalten:             sudo systemctl enable --now tradoor-update.timer
+     (MODE=stage holt nur und meldet; MODE=auto in /etc/tradoor-update.conf installiert auch)
 Logs:  journalctl -u tradoor-update -f
 EOF

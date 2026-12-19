@@ -25,7 +25,6 @@ cd /
 # ---------- Konfiguration (überschreibbar in /etc/tradoor-update.conf) ----------
 REPO=${REPO:-ThorbenD/tradoor}   # die Sandbox liest die Conf nicht, REPO kommt dort per --setenv
 APP_DIR=${APP_DIR:-/var/www/tradoor}
-SITE_URL=${SITE_URL:-https://trading.dreier.world}
 BUILD_USER=${BUILD_USER:-tradoor-build}
 BUILD_HOME=${BUILD_HOME:-/var/lib/tradoor-build}
 MODE=auto                 # auto = bauen + installieren, stage = nur bauen + melden, off = nichts
