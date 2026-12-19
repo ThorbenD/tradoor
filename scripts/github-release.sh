@@ -62,6 +62,19 @@ if [[ "$mode" == check ]]; then
   exit 0
 fi
 
+# The build for the Pi (scripts/package-release.sh), attached to the release in the same step
+# that creates or publishes it, so a release never exists without it. Unset: nothing attached.
+assets=()
+if [[ -n "${RELEASE_ASSETS_DIR:-}" ]]; then
+  shopt -s nullglob
+  assets=("$RELEASE_ASSETS_DIR"/*)
+  shopt -u nullglob
+  if [[ ${#assets[@]} -eq 0 ]]; then
+    echo "No release files in $RELEASE_ASSETS_DIR." >&2
+    exit 1
+  fi
+fi
+
 release_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
 if [[ "$release_head" != "$GITHUB_SHA" ]]; then
   echo 'The release branch advanced during the checks. The new head has its own run.'
@@ -77,8 +90,9 @@ fi
 
 if [[ "$mode" == draft ]]; then
   if [[ "$release" == null ]]; then
-    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --generate-notes --draft
+    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --generate-notes --draft ${assets[@]+"${assets[@]}"}
   else
+    if [[ ${#assets[@]} -gt 0 ]]; then gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"; fi
     gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
   fi
   exit 0
@@ -89,7 +103,8 @@ if [[ -z "$tag_sha" ]]; then
   gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
 fi
 if [[ "$release" == null ]]; then
-  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --generate-notes --verify-tag --latest
+  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --generate-notes --verify-tag --latest ${assets[@]+"${assets[@]}"}
 else
+  if [[ ${#assets[@]} -gt 0 ]]; then gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"; fi
   gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft=false --latest
 fi

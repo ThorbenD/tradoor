@@ -431,6 +431,17 @@ sudo certbot --nginx -d tradoor.example.com
 
 Migrations run when the server starts. To update, load a new image and run `docker compose up -d`. Without Docker, `deploy/systemd` runs the binaries directly.
 
+**On a Raspberry Pi, without containers:** `deploy/pi/` holds the updater the Pi runs, `tradoor-update`, with its unit, timer, example configuration and `install.sh`. A published GitHub release carries a ready `aarch64` build (`tradoor-v<version>-linux-aarch64.tar.gz` and `SHA256SUMS`), which the release workflow builds once. Each night the Pi looks for a newer release that has its build and is at least 24 hours old, downloads it, checks the sum and that the build belongs to the tag's commit, takes a database snapshot, switches `/var/www/tradoor/current` to it, and rolls back by itself if the health check fails. Nothing is compiled on the Pi.
+
+```sh
+sudo tradoor-update status                 # installed and previous release, snapshots, hold
+sudo tradoor-update deploy v0.14.2         # install a release that is already downloaded
+sudo tradoor-update rollback [--with-db]   # back to the previous release, optionally with its database
+sudo tradoor-update hold "reason"          # pause the nightly updates; `unhold` resumes them
+```
+
+The web app bakes in the site's public address (canonical URL, sitemap). Set it as the repository variable `SITE_URL` before releasing, as for the Docker image. With `MODE=stage` in `/etc/tradoor-update.conf` the Pi only downloads and reports; `MODE=auto` installs as well.
+
 </details>
 
 <details>

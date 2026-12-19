@@ -1,0 +1,10 @@
+[Unit]
+Description=Tradoor: neue Releases holen, installieren, bei Fehlern zurückrollen
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tradoor-update run
+TimeoutStartSec=1h
+Nice=5
