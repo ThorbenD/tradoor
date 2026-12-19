@@ -1114,18 +1114,10 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
         return Err(ApiError::bad_request("reduce only, and there is no position for it to reduce"));
     }
     let opens = if reduce_only { 0.0 } else { (qty - against).max(0.0) };
-    let leverage = held.as_ref().map_or_else(|| account.leverage_of(&symbol), |p| p.leverage);
-    // A take profit and stop loss go with what the order opens or adds to, the
-    // stop short of where that position would be liquidated.
+    // A take profit and stop loss go with what the order opens or adds to. A stop past where the position
+    // would be liquidated is taken, as the exchanges take it: the liquidation simply comes first.
     if opens > 0.0 && (tp.is_some() || sl.is_some()) {
         check_exits(Side::of_order(buy), fill_at, tp, sl)?;
-        let after = fill(held.clone(), buy, qty, fill_at, 0.0, leverage, tp, sl, 0).position;
-        if let (Some(sl), Some(p)) = (sl, after) {
-            let liquidation = p.liquidation(mmr(&symbol));
-            if (sl - liquidation) * p.side.dir() <= 0.0 {
-                return Err(ApiError::bad_request(format!("the stop loss is past the liquidation price, {liquidation:.2}: lower the leverage or bring the stop closer")));
-            }
-        }
     }
     let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
     let mut o = Resting {
