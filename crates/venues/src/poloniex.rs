@@ -221,3 +221,47 @@ mod tests {
         assert!((LIQUIDATIONS.subscribe)(&[], &lookup)[0].contains("\"BTC_USDT_PERP\""));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 500;
+
+/// The bars of `symbol` (`BTC_USDT`, `BTC_USDT_PERP`) opening in `[from, to]`.
+pub fn klines_url(venue: Venue, symbol: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let name = match interval {
+        I::M1 => "MINUTE_1",
+        I::M5 => "MINUTE_5",
+        I::M15 => "MINUTE_15",
+        I::M30 => "MINUTE_30",
+        I::H1 => "HOUR_1",
+        I::H4 => "HOUR_4",
+        I::D1 => "DAY_1",
+        _ => return None,
+    };
+    Some(if venue == Venue::PoloniexPerp {
+        format!("https://api.poloniex.com/v3/market/candles?symbol={symbol}&interval={name}&limit={MAX_CANDLES}&sTime={from}&eTime={to}")
+    } else {
+        format!("https://api.poloniex.com/markets/{symbol}/candles?interval={name}&limit={MAX_CANDLES}&startTime={from}&endTime={to}")
+    })
+}
+
+/// Spot `[[low, high, open, close, turnover, coins, .., start(12)]]`; perpetuals
+/// `{code, data: [[low, high, open, close, turnover, contracts, trades, start, end]]}`,
+/// whose coins are the turnover over the close.
+pub fn parse_klines(venue: Venue, body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, coins_of, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if venue == Venue::PoloniexPerp {
+        if v["code"].as_i64() != Some(200) {
+            return Err(refused(v["msg"].as_str().unwrap_or("Poloniex refused the candle request")));
+        }
+        return read_rows(v["data"].as_array(), "poloniex futures candles", |k| bar(int(&k[7])?, &k[2], &k[1], &k[0], &k[3], coins_of(&k[4], &k[3])));
+    }
+    if !v.is_array() {
+        return Err(refused(v["message"].as_str().unwrap_or("Poloniex refused the candle request")));
+    }
+    read_rows(v.as_array(), "poloniex candles", |k| bar(int(&k[12])?, &k[2], &k[1], &k[0], &k[3], coins(&k[5])))
+}

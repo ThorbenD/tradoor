@@ -351,11 +351,26 @@ Deno.test('BingX: a perpetual bar in a list, a spot bar as K; spot asked by its 
 Deno.test('BingX candles: newest first, put oldest first; an old spot minute page is empty', async () => {
   const perp = answering({ code: 0, msg: '', data: [{ open: '64052.1', close: '64040.3', high: '64068.2', low: '64020.0', volume: '51.6417', time: 1795006800000 }, { open: '64207.6', close: '64052.1', high: '64364.5', low: '63939.7', volume: '919.4619', time: 1795003200000 }] });
   assertEquals(await rows(ref('bingx-perp:BTCUSDT'), 'BTC-USDT', '1h', { end: 1795010400000 }, 999, perp.getJson, 3_600_000), [[1795003200000, 64207.6, 64364.5, 63939.7, 64052.1, 919.4619], [1795006800000, 64052.1, 64068.2, 64020, 64040.3, 51.6417]]);
-  assert(perp.asked[0]!.startsWith('https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=BTC-USDT&interval=1h&limit=999&endTime=1795010400000'));
+  assert(perp.asked[0]!.startsWith('https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=BTC-USDT&interval=1h&limit=1001&endTime=1795010400000'), 'two more than the page: asked to now, it answers short');
   const spot = answering({ code: 0, timestamp: 1795007227322, data: [[1795006800000, 64088.46, 64099.99, 64038.19, 64049.76, 9.698609, 1795010399999, 621406.52]] });
   assertEquals(await rows(ref('bingx-spot:BTCUSDT'), 'BTC-USDT', '1h', { start: 1795006800000, end: 1795010400000 }, 999, spot.getJson, 3_600_000), [[1795006800000, 64088.46, 64099.99, 64038.19, 64049.76, 9.698609]]);
   const gone = answering({ code: 100204, msg: 'The maximum query range for BTC_USDT K-lines is 7 days and 0 hours.' });
   assertEquals(await rows(ref('bingx-spot:BTCUSDT'), 'BTC-USDT', '1m', { start: 1700000000000 - 999 * MINUTE, end: 1700000000000 }, 999, gone.getJson, MINUTE), []);
+});
+
+Deno.test('BingX perpetuals: "try again later" is asked again, and past their own 5m bars are built from minutes', async () => {
+  const bar = (time: number, close: string) => ({ open: close, close, high: close, low: close, volume: '1', time });
+  const answers: unknown[] = [{ code: 100410, msg: '请稍后重试' }, { code: 0, msg: '', data: [bar(10 * MINUTE, '2')] }];
+  const asked: string[] = [];
+  const getJson = (url: string) => (asked.push(url), Promise.resolve(answers.shift() ?? { code: 0, msg: '', data: [] }));
+  const got = await rows(ref('bingx-perp:BTCUSDT'), 'BTC-USDT', '1m', { start: 10 * MINUTE, end: 10 * MINUTE }, 999, getJson, MINUTE);
+  assertEquals(got, [[10 * MINUTE, 2, 2, 2, 2, 1]]);
+  assertEquals(asked.length, 2);
+  // No 5m bars this far back: the minutes are, folded.
+  const minutes = [bar(0, '1'), bar(MINUTE, '3'), bar(5 * MINUTE, '2')];
+  const pages: unknown[] = [{ code: 0, msg: '', data: [] }, { code: 0, msg: '', data: minutes.reverse() }];
+  const old = (url: string) => Promise.resolve(pages.shift() ?? { code: 0, msg: '', data: [] });
+  assertEquals(await rows(ref('bingx-perp:BTCUSDT'), 'BTC-USDT', '5m', { start: 0, end: 5 * MINUTE }, 999, old, 5 * MINUTE), [[0, 1, 3, 1, 3, 2], [5 * MINUTE, 2, 2, 2, 2, 1]]);
 });
 
 // Frames and answers as BloFin sent them on 2026-11-27.

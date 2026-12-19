@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070907" />
+    <title>Crypto order flow: CVD, DOM, tape and liquidations · Tradoor Terminal</title>
+    <meta name="description" content="Crypto order flow in the browser: CVD per exchange or aggregated, DOM, tape, liquidations and net taker flow from 26 exchanges. Free and open source." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta property="og:site_name" content="Tradoor Terminal" />
+    <meta property="og:title" content="Crypto order flow: CVD, DOM, tape and liquidations · Tradoor Terminal" />
+    <meta property="og:description" content="Crypto order flow in the browser: CVD per exchange or aggregated, DOM, tape, liquidations and net taker flow from 26 exchanges. Free and open source." />
+    <meta property="og:image" content="/og.png?v=3" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg?v=4" type="image/svg+xml" />
+    <link rel="stylesheet" href="../learn.css" />
+    <script src="/moved.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="home" href="/"><b>tradoor</b></a>
+      <span>learn</span>
+      <span class="spacer"></span>
+      <a class="doc" href="/doc.html">Docs</a>
+      <a href="/" class="open">Open the terminal</a>
+    </header>
+    <main>
+      <article>
+        <section class="hero">
+          <h1>Crypto order flow, live from 26 exchanges</h1>
+          <p class="lede">Order flow is the record of who traded and how: market orders against the book, buyers against sellers, and the liquidations that force both.</p>
+        </section>
+        <figure>
+          <img src="../../../docs/screenshots/dom-tape.webp" alt="The DOM for BTCUSDT on Binance, centred on the last price: volume, bids, sold, bought, asks and pull/stack at each price, beside the tape with its big trades lit" width="1696" height="1056" fetchpriority="high" />
+          <figcaption>The DOM for BTCUSDT on Binance, centred on the last price, beside the tape with its big trades lit.</figcaption>
+        </figure>
+        <h2>What order flow means</h2>
+        <p>Every trade has an aggressor: a market order that took liquidity from the book. Counting those orders by side gives <strong>volume delta</strong>, and adding it up over time gives <strong>cumulative volume delta</strong> (CVD). When price rises with CVD, buyers are pushing it; when price rises while CVD falls, passive sellers are absorbing the buying. Order flow tools show that story trade by trade.</p>
+        <h2>Order flow in Tradoor Terminal</h2>
+        <ul>
+          <li><strong>CVD and volume delta</strong> per exchange, or <strong>CVD aggregated</strong> across exchanges, spot and perpetual.</li>
+          <li><strong>A DOM on every exchange:</strong> bids, asks, what traded at each price, a volume profile and Pull/Stack.</li>
+          <li><strong>The tape</strong> prints every trade and lights the big ones, and can fold in the same coin's trades from other exchanges, each row with its exchange's mark.</li>
+          <li><strong>Liquidations</strong> from every perpetual exchange that publishes them, as a tape, totals and marks on the chart, plus a <strong>liquidation map</strong> of where leveraged positions are estimated to sit.</li>
+          <li><strong>Net taker flow</strong> per exchange, spot and perpetual, and open interest.</li>
+          <li><strong>Straight from the source:</strong> trades and books stream from the exchanges to your browser, from one-second bars to a year.</li>
+        </ul>
+        <h2>From the flow to your own tools</h2>
+        <p>Alerts on price, indicators or a script of your own watch one market or a whole watchlist and reach you on Telegram, Discord or a browser notification. Frost Script, Tradoor's own indicator language, can read CVD, liquidations and other markets' data to build studies of your own, and the strategy tester backtests them with each exchange's fees, slippage and funding.</p>
+        <p>For the volume inside each candle, open a <a href="/learn/footprint-chart/">footprint chart</a>; for the liquidity waiting in the book, the <a href="/learn/order-book-heatmap/">order book heatmap</a>.</p>
+
+        <div class="cta">
+          <p>Free, open source and in the browser: no install, no account needed to look.</p>
+          <a class="open" href="/">Open Tradoor Terminal</a>
+        </div>
+        <p class="more">More: <a href="/learn/footprint-chart/">Footprint charts</a> <a href="/learn/tpo-chart/">TPO and market profile</a> <a href="/learn/order-book-heatmap/">Order book heatmap</a> <a href="/doc.html">Docs</a> <a href="https://github.com/tradoor-terminal/tradoor">Source on GitHub</a></p>
+      </article>
+    </main>
+    <footer>Tradoor Terminal is a high-performance, open-source trading terminal, AGPL-3.0. It charts market data and is not financial advice.</footer>
+  </body>
+</html>

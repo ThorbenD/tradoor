@@ -1,5 +1,6 @@
 /** Number and time formatting. Prices span 0.00000285 to 100,000 in one list,
  *  so precision comes from the value or the instrument, never a constant. */
+import { inBillions } from './markets';
 
 export const MAX_PRICE_DECIMALS = 8;
 
@@ -46,6 +47,12 @@ export function formatPrice(v: number | null | undefined, digits?: number): stri
     formatters.set(d, f);
   }
   return f.format(v);
+}
+
+/** A market's price as its chart's axis writes it. */
+export function marketPrice(market: string, v: number | null | undefined, digits?: number): string {
+  if (v === null || v === undefined || !Number.isFinite(v) || !inBillions(market)) return formatPrice(v, digits);
+  return Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(2)}T` : `${v.toFixed(2)}B`;
 }
 
 /** A band a short figure is written in: the least size it holds, the unit it

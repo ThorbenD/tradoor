@@ -7,7 +7,7 @@ import { createEffect, createMemo, createResource, createSignal, For, on, onClea
 import { call } from '../engine/client';
 import { catalog, errorText, type Product } from '../lib/api';
 import { lastOf, watchDay } from '../lib/day-feed';
-import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
+import { formatPct, formatPrice, formatTurnover, marketPrice, priceDecimals } from '../lib/format';
 import { ExchangeLogo, exchangeOfVenue, LIVE_EXCHANGES, type ExchangeId } from '../lib/exchanges';
 import { isChartMarket, isMarket, ratioOf, symbolOf, venueLabel } from '../lib/markets';
 import { categoriesOf, inCategory, popularity, rank, type Category, type Kind, type Sort } from '../lib/symbol-rank';
@@ -66,6 +66,17 @@ const PAGE = 50;
 /** How long a result stays highlighted before its candles are fetched. */
 const WARM_MS = 200;
 
+const LOCK_KEY = 'tradoor:searchExchange';
+
+function lockedExchange(): ExchangeId | null {
+  try {
+    const id = localStorage.getItem(LOCK_KEY) as ExchangeId | null;
+    return id && EXCHANGE_IDS.includes(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 export function SymbolSearch(props: {
   initial: string;
   title?: string;
@@ -75,12 +86,25 @@ export function SymbolSearch(props: {
   timeframe?: string;
   /** The exchange it opens filtered to. */
   exchange?: string;
+  /** Opens on perpetuals: what an order trades. */
+  perp?: boolean;
   onSelect(market: string): void;
   onClose(): void;
 }) {
   const [query, setQuery] = createSignal(props.initial);
-  const [kind, setKind] = createSignal<Kind>('all');
-  const [exchange, setExchange] = createSignal<ExchangeId | null>(props.exchange && EXCHANGE_IDS.includes(props.exchange as ExchangeId) ? (props.exchange as ExchangeId) : null);
+  const [kind, setKind] = createSignal<Kind>(props.perp ? 'perp' : 'all');
+  // A locked exchange is where every search opens, until All exchanges is picked.
+  const [locked, setLocked] = createSignal(lockedExchange());
+  const [exchange, setExchange] = createSignal<ExchangeId | null>(props.exchange && EXCHANGE_IDS.includes(props.exchange as ExchangeId) ? (props.exchange as ExchangeId) : locked());
+  const lock = (id: ExchangeId | null) => {
+    setLocked(id);
+    try {
+      if (id) localStorage.setItem(LOCK_KEY, id);
+      else localStorage.removeItem(LOCK_KEY);
+    } catch {
+      // Private browsing: locked for this search only.
+    }
+  };
   const [sort, setSort] = createSignal<Sort>('popular');
   const [category, setCategory] = createSignal<Category>('all');
   const [venuesOpen, setVenuesOpen] = createSignal(false);
@@ -253,21 +277,40 @@ export function SymbolSearch(props: {
               {(x) => <ExchangeLogo exchange={x()} size={15} />}
             </Show>
             <span>{picked()?.name ?? tl('All exchanges')}</span>
+            <Show when={locked() && locked() === exchange()}>
+              <Icon name="lock" size={11} />
+            </Show>
             <Icon name="chevron" size={10} />
           </button>
         </nav>
         <Show when={venuesOpen()}>
           <div class="ss-venues">
-            <button classList={{ on: !exchange() }} onClick={() => (setExchange(null), setVenuesOpen(false))}>
+            <button classList={{ on: !exchange() }} onClick={() => (setExchange(null), lock(null), setVenuesOpen(false))}>
               <span class="ss-all">∗</span>
               <span class="grow">{tl('All exchanges')}</span>
             </button>
             <For each={LIVE_EXCHANGES}>
               {(x) => (
-                <button classList={{ on: exchange() === x.id, none: !counts().get(x.id) }} onClick={() => (setExchange((e) => (e === x.id ? null : x.id)), setVenuesOpen(false))}>
+                <button classList={{ on: exchange() === x.id, none: !counts().get(x.id) }} onClick={() => (setExchange((e) => (e === x.id ? null : x.id)), locked() !== x.id && lock(null), setVenuesOpen(false))}>
                   <ExchangeLogo exchange={x} size={18} />
                   <span class="grow">{x.name}</span>
                   <span class="dim num">{counts().get(x.id) ?? 0}</span>
+                  <span
+                    class="ss-lock"
+                    classList={{ on: locked() === x.id }}
+                    role="button"
+                    aria-label={locked() === x.id ? tl('Unlock exchange') : tl('Lock exchange')}
+                    data-tip={locked() === x.id ? tl('Locked: every search opens here. Pick All exchanges to unlock.') : tl('Lock: every search opens on this exchange')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const on = locked() !== x.id;
+                      lock(on ? x.id : null);
+                      if (on) setExchange(x.id);
+                      setVenuesOpen(false);
+                    }}
+                  >
+                    <Icon name={locked() === x.id ? 'lock' : 'unlock'} size={12} />
+                  </span>
                 </button>
               )}
             </For>
@@ -315,7 +358,7 @@ export function SymbolSearch(props: {
                       <span class="badge" classList={{ bull: p.kind === 'perp' }}>
                         {p.kind.toUpperCase()}
                       </span>
-                      <span class="col num muted">{formatPrice(priceOf(p), p.priceDecimals ?? priceDecimals(priceOf(p)))}</span>
+                      <span class="col num muted">{marketPrice(p.market, priceOf(p), p.priceDecimals ?? priceDecimals(priceOf(p)))}</span>
                       <span class="col s num" classList={{ bull: (p.changePct ?? 0) > 0, bear: (p.changePct ?? 0) < 0 }}>
                         {formatPct(p.changePct)}
                       </span>

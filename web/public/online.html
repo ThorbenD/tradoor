@@ -67,6 +67,11 @@
   .list .pub { color: #8fd3ff; font-size: 11px; }
   .list .about { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; white-space: pre-line; max-width: 80ch; }
   .list .gone { color: var(--bear); font-size: 11px; }
+  .list .flags { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; }
+  .list .flag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); border-radius: 3px; background: color-mix(in oklab, var(--warn) 8%, transparent); font-size: 11px; line-height: 1; }
+  .list .flag b, .list .flag span { text-box: trim-both cap alphabetic; }
+  .list .flag b { color: var(--warn); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+  .list .flag span { min-width: 0; color: var(--muted); overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; }
   .list .acts { display: flex; gap: 6px; margin-left: auto; }
   .list .acts button { padding: 3px 9px; font-size: 11px; }
   .list .acts .danger { color: var(--bear); }
@@ -130,6 +135,37 @@
     table.days th, table.days td { padding: 4px 6px; }
     #pr-preview { max-width: 120px; max-height: 120px; }
   }
+  /* The order system: real money beside test money, then each exchange, then each day. */
+  .tc-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+  .tc-range button { padding: 3px 10px; font-size: 11px; }
+  .tc-range button.on { border-color: var(--bull); color: var(--bull); }
+  .tc-range label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .tc-range input[type=date] { font: inherit; font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--border); padding: 2px 6px; color-scheme: dark; }
+  .tc-span { color: var(--dim); font-size: 11px; margin-left: 6px; }
+  .tc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tc-side { padding: 12px 14px; border: 1px solid var(--border); background: var(--bg); }
+  .tc-side.real { border-color: color-mix(in oklab, var(--bull) 30%, var(--border)); }
+  .tc-side h3 { margin: 0 0 12px; font-size: 11px; font-weight: 400; }
+  .tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+  .tc-stats span { display: block; color: var(--muted); font-size: 11px; }
+  .tc-stats b { display: block; margin-top: 2px; font-size: 22px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tc-side.real .tc-stats b { color: var(--bull); }
+  .tc-side.test .tc-stats b { color: var(--text); }
+  .tc-stats b.none { color: var(--dim) !important; }
+  .tc-stats small { display: block; color: var(--dim); font-size: 11px; min-height: 1.5em; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+  .tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .tag.real { color: var(--bull); border-color: color-mix(in oklab, var(--bull) 40%, transparent); background: color-mix(in oklab, var(--bull) 10%, transparent); }
+  .tag.test { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
+  .tc-table td, .tc-table th { padding-top: 8px; padding-bottom: 8px; white-space: nowrap; }
+  .tc-table .ex { display: inline-flex; align-items: center; gap: 8px; }
+  .tc-table td.left, .tc-table th.left { text-align: left; }
+  .tc-table .tag { font-size: 9px; padding: 1px 6px; }
+  .tc-table .sub { color: var(--dim); font-size: 11px; }
+  .tc-bar { width: 120px; padding-left: 12px !important; }
+  .tc-bar i { display: block; height: 8px; min-width: 2px; background: color-mix(in oklab, var(--bull) 55%, transparent); }
+  .tc-bar i.test { background: color-mix(in oklab, var(--warn) 50%, transparent); }
+  @media (max-width: 620px) { .tc-split { grid-template-columns: 1fr; } .tc-bar { width: 60px; } .tc-stats b { font-size: 20px; } }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -142,14 +178,14 @@
     <button type="button" id="lock" hidden>Lock</button>
   </header>
 
-  <div class="card" id="gate">
+  <div class="card" id="gate" hidden>
     <h2>Admin key</h2>
-    <form id="form" autocomplete="on">
+    <form id="form" autocomplete="on" hidden>
       <input type="text" name="username" value="tradoor-admin" autocomplete="username" hidden>
       <input type="password" id="key" name="password" autocomplete="current-password" placeholder="TRADOOR_ADMIN_KEY" spellcheck="false" required>
       <button type="submit">Open</button>
     </form>
-    <p class="note" id="gate-note">Kept in this tab only, until it is closed.</p>
+    <p class="note" id="gate-note">Checking this browser's account…</p>
   </div>
 
   <section id="view" hidden>
@@ -159,6 +195,7 @@
       <button type="button" role="tab" data-tab="alerts">Alerts</button>
       <button type="button" role="tab" data-tab="messenger">Messenger</button>
       <button type="button" role="tab" data-tab="sponsors">Sponsors</button>
+      <button type="button" role="tab" data-tab="trading">Trading</button>
     </nav>
     <div class="tab" id="tab-dashboard">
     <div class="card">
@@ -268,10 +305,12 @@
       <div class="bar">
         <button type="button" data-show="all" class="on">All</button>
         <button type="button" data-show="removed">Removed</button>
+        <button type="button" data-show="flagged" title="A link, a wallet, a handle or a scammer's phrase in what it shows, or many other markets read">Flagged</button>
         <input id="fx-find" type="search" placeholder="Find by name or author" spellcheck="false" autocomplete="off" aria-label="Find a script">
         <button type="button" id="fx-refresh">Refresh</button>
       </div>
       <div id="fx-list" class="list"></div>
+      <p class="note">Flagged: a link, a wallet, a @handle or a scammer's phrase in its name, description, texts or comments, or more than 12 other markets read from each reader's browser. A flag asks for a read, not a removal.</p>
       <p class="note">Remove hides a script and runs it for no one: it is kept, its author sees why, and Restore brings it back. Delete is for good.</p>
     </div>
     </div>
@@ -362,6 +401,54 @@
       <h2 id="pr-summary">Sponsor cards</h2>
       <div id="pr-list" class="list"></div>
       <p class="note">Views count each time a card is shown; clicks, each time its button is used. Written once a minute.</p>
+    </div>
+    </div>
+    <div class="tab" id="tab-trading" hidden>
+    <div class="card">
+      <h2>Order system <span id="tc-state"></span></h2>
+      <div class="tc-range" role="group" aria-label="Days counted, UTC">
+        <button type="button" data-days="1">Today</button><button type="button" data-days="7">7 d</button><button type="button" data-days="30" class="on">30 d</button><button type="button" data-days="0">All</button>
+        <label>from <input type="date" id="tc-from"></label>
+        <label>to <input type="date" id="tc-to"></label>
+        <span class="tc-span" id="tc-span"></span>
+      </div>
+      <div class="tc-split">
+        <div class="tc-side real">
+          <h3><span class="tag real">Real money</span></h3>
+          <div class="tc-stats">
+            <div><span>Accounts</span><b id="tc-r-accounts">–</b><small id="tc-r-accounts-sub"></small></div>
+            <div><span>Fills</span><b id="tc-r-fills">–</b><small id="tc-r-fills-sub"></small></div>
+            <div><span>Volume</span><b id="tc-r-volume">–</b><small id="tc-r-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-r-fees">–</b><small id="tc-r-fees-sub"></small></div>
+          </div>
+        </div>
+        <div class="tc-side test">
+          <h3><span class="tag test">Test money</span></h3>
+          <div class="tc-stats">
+            <div><span>Accounts</span><b id="tc-t-accounts">–</b><small id="tc-t-accounts-sub"></small></div>
+            <div><span>Fills</span><b id="tc-t-fills">–</b><small id="tc-t-fills-sub"></small></div>
+            <div><span>Volume</span><b id="tc-t-volume">–</b><small id="tc-t-volume-sub"></small></div>
+            <div><span>Fees paid</span><b id="tc-t-fees">–</b><small id="tc-t-fees-sub"></small></div>
+          </div>
+        </div>
+      </div>
+      <p class="note" id="tc-users"></p>
+    </div>
+    <div class="card">
+      <h2>By exchange</h2>
+      <table class="days tc-table">
+        <thead><tr><th>exchange</th><th>accounts</th><th>active</th><th>fills</th><th>volume</th><th>fees</th><th>taker</th><th>first fill</th></tr></thead>
+        <tbody id="tc-rows"><tr><td colspan="8" class="zero">–</td></tr></tbody>
+      </table>
+      <p class="note">Active, fills, volume, fees and taker: in the days chosen above. Active: placed an order through tradoor in those days. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
+    </div>
+    <div class="card">
+      <h2>Volume a day, UTC</h2>
+      <table class="days tc-table">
+        <thead><tr><th>day</th><th class="left">exchange</th><th>fills</th><th>volume</th><th class="tc-barh"></th></tr></thead>
+        <tbody id="tc-days"><tr><td colspan="5" class="zero">–</td></tr></tbody>
+      </table>
+      <p class="note">Only orders tradoor placed are counted (its mark is in each order's id); other trades on the same account are not. Volume is price × size in US dollars. An account is kept as a hash, never its address or key.</p>
     </div>
     </div>
   </section>

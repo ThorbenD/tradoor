@@ -244,6 +244,11 @@ impl ChartEngine {
         self.chart.set_price_decimals(usize::try_from(decimals).ok());
     }
 
+    /// Prices counted in billions, written `1.75T` and `761.80B`: the market-cap indices.
+    pub fn set_price_billions(&mut self, billions: bool) {
+        self.chart.set_price_billions(billions);
+    }
+
     pub fn set_pane_weights(&mut self, raw: &str) {
         self.chart.set_pane_weights(raw);
     }
@@ -258,6 +263,7 @@ impl ChartEngine {
         // Bold text is wider: the layout's character width is measured again either way.
         if ok && (key == "fontPx" || key == "fontBold") {
             self.text.bold = self.chart.theme().font_bold;
+            self.feed.bold = self.text.bold;
             let width = self.text.char_width(self.chart.theme().font_px);
             self.chart.set_char_width(width);
         }

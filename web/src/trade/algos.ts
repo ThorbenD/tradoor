@@ -353,6 +353,8 @@ class Twap extends Algo {
     this.state.lotsDone = this.lot;
     const iv = this.interval();
     this.next = this.state.started + this.lot * iv + s.jitter * iv * (Math.random() * 2 - 1);
+    this.state.sliceAt = Date.now();
+    this.state.nextAt = this.lot < s.lots ? Math.max(this.next, Date.now()) : undefined;
     this.state.detail = `Slice ${this.lot} of ${s.lots}${this.lot < s.lots ? `, next in ${Math.max(0, Math.round((this.next - Date.now()) / 1000))} s` : ''}`;
   }
 

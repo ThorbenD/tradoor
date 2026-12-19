@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070907" />
+    <title>Free footprint chart for crypto: bid, ask and delta · Tradoor Terminal</title>
+    <meta name="description" content="Free footprint chart in the browser: bid and ask volume at every price, delta and clusters on every market of 26 crypto exchanges. Open source." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta property="og:site_name" content="Tradoor Terminal" />
+    <meta property="og:title" content="Free footprint chart for crypto: bid, ask and delta · Tradoor Terminal" />
+    <meta property="og:description" content="Free footprint chart in the browser: bid and ask volume at every price, delta and clusters on every market of 26 crypto exchanges. Open source." />
+    <meta property="og:image" content="/og.png?v=3" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg?v=4" type="image/svg+xml" />
+    <link rel="stylesheet" href="../learn.css" />
+    <script src="/moved.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="home" href="/"><b>tradoor</b></a>
+      <span>learn</span>
+      <span class="spacer"></span>
+      <a class="doc" href="/doc.html">Docs</a>
+      <a href="/" class="open">Open the terminal</a>
+    </header>
+    <main>
+      <article>
+        <section class="hero">
+          <h1>Footprint charts for crypto, free in the browser</h1>
+          <p class="lede">A footprint chart opens each candle and shows what traded inside it: how much was sold and bought at every price, and which side won.</p>
+        </section>
+        <figure>
+          <img src="../../../docs/screenshots/footprint.webp" alt="A 15-minute BTCUSDT footprint chart: sold and bought at every price side by side, a volume profile at the right, and a table of each bar's volume, delta and delta percent" width="2000" height="1111" fetchpriority="high" />
+          <figcaption>A 15-minute BTCUSDT footprint: sold and bought at each price, a volume profile at the right, and each bar's volume, delta and delta percent under it.</figcaption>
+        </figure>
+        <h2>What a footprint chart shows</h2>
+        <p>A candle tells you four prices. A footprint, also called a cluster chart or a bid/ask chart, tells you the volume behind them. Each bar is split into price rows, and each row shows the volume sold into the bid on one side and bought from the ask on the other. The difference is the <strong>delta</strong>: positive when buyers lifting the offer outweighed sellers hitting the bid.</p>
+        <p>Read row by row, a footprint shows where the volume actually sat in a bar, where one side was absorbed, and where the move ran out of buyers or sellers. Read bar by bar, it shows whether delta agrees with the direction of price or quietly disagrees with it.</p>
+        <h2>Footprints in Tradoor Terminal</h2>
+        <ul>
+          <li><strong>Five ways to draw it:</strong> delta, bid and ask, volume, cluster or ladder, on any timeframe.</li>
+          <li><strong>A per-bar table</strong> under the chart with each bar's volume, delta and delta percent.</li>
+          <li><strong>Every market of 26 exchanges</strong>, spot and perpetual, built from the exchanges' own trade streams, live in your browser.</li>
+          <li><strong>History:</strong> kept on the server for BTC and ETH; any other coin is recorded in your own browser while it is open, and a right-click fills an empty bar from Binance's trade history.</li>
+          <li><strong>Bar replay</strong> works on footprints too: hide everything after a bar and play the order flow forward a step at a time.</li>
+          <li><strong>Drawn fast:</strong> a Rust engine in WebAssembly draws the cells with WebGL2 in a worker, so the page stays smooth with many charts open.</li>
+        </ul>
+        <h2>How traders read it</h2>
+        <p>A few patterns come up again and again. <strong>Imbalances</strong>: a price where one side traded several times the other's volume one row over. <strong>Absorption</strong>: heavy selling at a low that fails to push price lower, often with positive delta on the next bars. <strong>Delta divergence</strong>: a new high made on negative delta. A footprint does not predict anything on its own, but it shows who did the trading behind each move, which a candle hides.</p>
+        <p>Footprints pair well with a <a href="/learn/tpo-chart/">TPO profile</a> for where value sits, and with <a href="/learn/order-flow/">CVD and the tape</a> for the flow across exchanges.</p>
+
+        <div class="cta">
+          <p>Free, open source and in the browser: no install, no account needed to look.</p>
+          <a class="open" href="/">Open Tradoor Terminal</a>
+        </div>
+        <p class="more">More: <a href="/learn/tpo-chart/">TPO and market profile</a> <a href="/learn/order-book-heatmap/">Order book heatmap</a> <a href="/learn/order-flow/">Order flow</a> <a href="/doc.html">Docs</a> <a href="https://github.com/tradoor-terminal/tradoor">Source on GitHub</a></p>
+      </article>
+    </main>
+    <footer>Tradoor Terminal is a high-performance, open-source trading terminal, AGPL-3.0. It charts market data and is not financial advice.</footer>
+  </body>
+</html>

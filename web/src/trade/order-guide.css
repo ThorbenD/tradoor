@@ -1,0 +1,67 @@
+/* The order types guide: kinds as tabs, a drawn scene, its steps lit in time, a note each on use and risk. */
+.dialog.og { max-width: 620px; max-height: 90vh; outline: 0; }
+.og-kinds { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.og-kinds button { flex: 1 0 auto; padding: 8px 10px; color: var(--dim); font-size: .6875rem; }
+.og-kinds button:hover { color: var(--text); }
+.og-kinds button.on { color: var(--text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--primary); }
+.og-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 14px; }
+.og-stage { display: block; width: 100%; height: auto; aspect-ratio: 360 / 170; border: 1px solid var(--border); background: var(--surface-2); font-family: var(--font); }
+.og-what { margin: 12px 0 8px; color: var(--text); font-size: .8125rem; line-height: 1.45; }
+.og-steps { margin: 0 0 10px; padding: 0; list-style: none; counter-reset: og; }
+.og-steps li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; font-size: .75rem; line-height: 1.4; counter-increment: og; }
+.og-steps li::before { content: counter(og); flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--primary); color: var(--bg); color: oklch(from var(--primary) clamp(0, (0.62 - l) * 1000, 1) 0 0); font-size: .625rem; font-weight: 700; text-align: center; line-height: 16px; }
+.og-notes { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: .6875rem; line-height: 1.4; }
+.og-notes dt { color: var(--dim); }
+.og-notes dd { margin: 0; color: var(--muted); }
+.og-ctl { display: flex; gap: 4px; }
+
+/* The scene's parts. */
+.og-t { fill: var(--muted); font-size: 9px; }
+.og-t.b { font-weight: 700; }
+.og-t.on { fill: var(--bg); fill: oklch(from var(--bull) clamp(0, (0.62 - l) * 1000, 1) 0 0); font-weight: 700; }
+.og-t.avg { fill: var(--info); }
+.og-order.avg { stroke: var(--info); stroke-dasharray: 2 2; stroke-width: 1.5; }
+.og-t.bull { fill: var(--bull); }
+.og-t.bear { fill: var(--bear); }
+.og-price { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+.og-dot { fill: var(--text); }
+/* The owl at the price line's tip: four frames a wingbeat, stepped, still when the scene is paused. */
+.og-owl-strip { animation: og-flap .45s steps(4) infinite; }
+.og-still .og-owl-strip { animation-play-state: paused; }
+@keyframes og-flap { from { transform: translateX(0); } to { transform: translateX(-2760px); } }
+.og-order { stroke-width: 1.2; stroke-dasharray: 4 3; }
+.og-order.bull { stroke: var(--bull); }
+.og-order.bear { stroke: var(--bear); }
+.og-order.dim { stroke: var(--dim); }
+.og-ring { fill: none; stroke-width: 2; }
+.og-ring.bull { stroke: var(--bull); }
+.og-ring.bear { stroke: var(--bear); }
+.og-chip.bull { fill: var(--bull); }
+.og-chip.bear { fill: var(--bear); }
+.og-bar { transform-box: fill-box; transform-origin: left center; }
+.og-bar.bear { fill: color-mix(in oklab, var(--bear) 45%, transparent); }
+.og-bar.bull { fill: color-mix(in oklab, var(--bull) 35%, transparent); }
+.og-axis { stroke: var(--border); }
+.og-progress { fill: var(--primary); transform-box: fill-box; transform-origin: left center; }
+@media (max-width: 640px) { .dialog.og { max-height: none; height: 100%; } }
+/* Branches, nests and eggs: a warm wood that reads on every theme, eggs in the sides' colours. */
+.og-branch { fill: none; stroke: color-mix(in oklab, #9a7448 70%, var(--muted)); stroke-width: 2.2; stroke-linecap: round; }
+.og-nest { fill: color-mix(in oklab, #8a6238 75%, var(--surface-2)); stroke: color-mix(in oklab, #c49a63 70%, var(--muted)); stroke-width: 1; stroke-linejoin: round; }
+.og-nest.big { vector-effect: non-scaling-stroke; }
+.og-egg { stroke: color-mix(in oklab, var(--text) 25%, transparent); stroke-width: .6; transform-box: fill-box; transform-origin: center; }
+.og-egg.bull { fill: color-mix(in oklab, var(--bull) 82%, var(--text)); }
+.og-egg.bear { fill: color-mix(in oklab, var(--bear) 82%, var(--text)); }
+/* The watermark: the owl and the name, faint behind the scene; nothing on it moves. */
+.og-wm { pointer-events: none; }
+/* The owl's own dark green fades into a dark stage sooner than the name does. */
+.og-wm image { opacity: .14; }
+.og-wm text { fill: var(--text); font-weight: 700; opacity: .06; }
+.og-wm-big { font-size: 22px; }
+.og-wm-sub { font-size: 9px; }
+/* Where a Trade panel has no account: every order type in turn (GuideCarousel). */
+.og-carousel { width: 100%; max-width: 560px; margin: 6px auto 0; text-align: left; border: 1px solid var(--border); background: var(--surface); }
+.og-carousel-head { display: flex; justify-content: space-between; padding: 8px 12px; font-size: .625rem; color: var(--muted); border-bottom: 1px solid var(--border); }
+.og-carousel-body { padding: 12px 14px 10px; }
+.og-carousel-dots { display: flex; justify-content: center; gap: 5px; padding: 0 0 10px; }
+.og-carousel-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--border); }
+.og-carousel-dots i.on { width: 18px; border-radius: 3px; background: var(--primary); }

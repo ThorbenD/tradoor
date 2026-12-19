@@ -82,7 +82,7 @@ export const TEXT_SCALE = { name: 'ui.textScale', value: '1' };
 /** What a chart's legend writes, each `0` when the reader turned it off: the bar's
  *  open, high, low, close, change and volume, the market and timeframe beside the
  *  symbol, an indicator's settings after its name, and its figures. */
-export const LEGEND = { bar: 'ui.legendBar', inputs: 'ui.legendInputs', values: 'ui.legendValues' } as const;
+export const LEGEND = { bar: 'ui.legendBar', inputs: 'ui.legendInputs', values: 'ui.legendValues', buttonsFirst: 'ui.legendBtnsFirst' } as const;
 
 /** A faint mark behind every chart: `on` is `1` when shown, `at` where (see WATERMARK_PLACES), `text` the reader's own line. */
 export const WATERMARK = { on: 'ui.wm', at: 'ui.wmAt', text: 'ui.wmText', parts: 'ui.wmParts', color: 'ui.wmColor', alpha: 'ui.wmAlpha' } as const;

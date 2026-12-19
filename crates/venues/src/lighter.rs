@@ -129,3 +129,28 @@ mod tests {
         assert_eq!((p[0].market.as_str(), p[0].native.as_deref(), p[0].change_pct), ("lighter-perp:BTCUSD", Some("1"), Some(1.2)));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 500;
+
+/// The bars of market number `id` opening in `[from, to]`.
+pub fn klines_url(id: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    if !matches!(interval, I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 | I::D1) {
+        return None;
+    }
+    Some(format!("https://mainnet.zklighter.elliot.ai/api/v1/candles?market_id={id}&resolution={}&start_timestamp={from}&end_timestamp={}&count_back={MAX_CANDLES}", interval.as_str(), to + 1))
+}
+
+/// `{code, c: [{t, o, h, l, c, v}]}`, volume in coins.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v["code"].as_i64() != Some(200) {
+        return Err(refused(v["message"].as_str().unwrap_or("Lighter refused the candle request")));
+    }
+    read_rows(v["c"].as_array(), "lighter candles", |k| bar(int(&k["t"])?, &k["o"], &k["h"], &k["l"], &k["c"], coins(&k["v"])))
+}

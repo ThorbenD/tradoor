@@ -10,11 +10,12 @@
 //! written out, is refused.
 use std::rc::Rc;
 use tradoor_core::num::Within;
+use tradoor_core::studies::{DRAWING_KINDS, MAX_DRAWING_POINTS};
 
 use crate::syntax::{At, Default as Given, Expr, Input, Line, Node, Op, Stmt};
 use tradoor_core::{ChartTimeframe, Interval};
 use crate::{
-    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FRAME_CALLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_TIMEFRAMES, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
+    Error, InputKind, InputSpec, PlotKind, PlotStyle, MAX_BACKGROUNDS, MAX_CHOICES, MAX_FILLS, MAX_FRAME_CALLS, MAX_FUNCTIONS, MAX_INPUTS, MAX_KEPT, MAX_LENGTH, MAX_LEVEL, MAX_LISTS, MAX_LOOKBACK, MAX_MARKS, MAX_NODES, MAX_PLOTS, MAX_PROFILE_ROWS, MAX_TIMEFRAMES, MAX_TITLE, MAX_VARS, TABLE_COLUMNS, TABLE_ROWS,
 };
 
 /// A value every bar has.
@@ -43,6 +44,8 @@ pub enum Series {
     IsFirst,
     IsLast,
     LastBar,
+    /// The plot's right edge as a place: `tradoor_core::studies::RIGHT_EDGE`.
+    RightEdge,
     Interval,
     Tick,
     Decimals,
@@ -54,7 +57,7 @@ pub enum Series {
     BarsHeld,
 }
 
-const SERIES: [(&str, Series); 30] = [
+const SERIES: [(&str, Series); 31] = [
     ("open", Series::Open),
     ("high", Series::High),
     ("low", Series::Low),
@@ -78,6 +81,7 @@ const SERIES: [(&str, Series); 30] = [
     ("isfirst", Series::IsFirst),
     ("islast", Series::IsLast),
     ("lastbar", Series::LastBar),
+    ("rightedge", Series::RightEdge),
     ("interval", Series::Interval),
     ("tick", Series::Tick),
     ("decimals", Series::Decimals),
@@ -187,6 +191,9 @@ pub enum Keep {
     Cvd,
     /// Another market's CVD: its condition, then that market's delta.
     CvdOf,
+    /// `profile(length, rows)`: the volume profile of the last `length` bars, read as
+    /// its point of control (0), value area high (1) or low (2).
+    Profile(usize, usize, u8),
     /// `cum(x, c)`: the sum since `c` was last true, na until `x` has had a value.
     CumSince,
 }
@@ -199,6 +206,7 @@ impl Keep {
             Keep::Vwma(n) | Keep::Hma(n) | Keep::Mfi(n) | Keep::Stoch(n) | Keep::Correlation(n) => 2 * n,
             Keep::Change(n) | Keep::Roc(n) | Keep::PercentRank(n) | Keep::Rising(n) | Keep::Falling(n) => n + 1,
             Keep::PivotHigh(l, r) | Keep::PivotLow(l, r) => l + r + 1,
+            Keep::Profile(n, ..) => n,
             _ => 1,
         }
     }
@@ -300,8 +308,8 @@ const ALERT_COLOUR: u32 = 0xff98_00ff;
 /// What a script draws along the bars, at its top level.
 const DRAWS: [&str; 12] = ["plot", "candles", "ohlc", "histogram", "hline", "fill", "mark", "alert", "background", "barcolor", "overlay", "title"];
 /// Shapes it keeps and moves, anywhere.
-const SHAPES: [&str; 22] = [
-    "line", "label", "box", "delete", "set_x1", "set_y1", "set_x2", "set_y2", "set_xy1", "set_xy2", "set_x", "set_y", "set_xy", "set_text", "set_color", "set_textcolor", "set_width", "get_x1", "get_y1", "get_x2", "get_y2",
+const SHAPES: [&str; 23] = [
+    "line", "label", "box", "drawing", "delete", "set_x1", "set_y1", "set_x2", "set_y2", "set_xy1", "set_xy2", "set_x", "set_y", "set_xy", "set_text", "set_color", "set_textcolor", "set_width", "get_x1", "get_y1", "get_x2", "get_y2",
     "get_text",
 ];
 const OTHERS: [&str; 7] = ["list", "cell", "table", "str", "duration", "barat", "intrapoc"];
@@ -393,6 +401,8 @@ pub enum ShapeOp {
     Line,
     Label,
     Box,
+    /// One of the chart's drawing tools: its kind, colour, width, style and how many points, then the points.
+    Drawing,
     Delete,
     SetX1,
     SetY1,
@@ -441,8 +451,9 @@ pub enum Ex {
     IntraPoc(Box<Ex>),
     /// The value a `timeframe(…)` call gives on this bar: which call, and which of its values.
     Frame(usize, usize),
-    /// Another market's value on this bar, the market named by the text: `close("bybit-perp")`.
-    Of(Field, Box<Tx>),
+    /// Another market's value on this bar, the market named by the text: `close("bybit-perp")`;
+    /// or, the text a timeframe, the chart's own bars as that timeframe's candle `back` before this one: `high("1D", 1)`.
+    Of(Field, Box<Tx>, Box<Ex>),
     /// A function of the script's, written out here: its lines, then the slot it gives back in.
     Call(Box<(Vec<Run>, usize)>),
 }
@@ -1204,6 +1215,20 @@ impl<'a> Compiler<'a> {
                         for (k, name) in names.iter().enumerate() {
                             let slot = self.num_slot(name, line.at)?;
                             out.push(Run::Set(slot, Ex::Frame(call, k)));
+                        }
+                        continue;
+                    }
+                    if f == "profile" {
+                        if names.len() != 3 {
+                            return Err(Error::at(line.at, "poc, vah, val = profile(length, rows): three names take it"));
+                        }
+                        if !top {
+                            return Err(Error::at(line.at, "profile(…) remembers past bars and so runs on every bar: call it outside if, for and while (work it out above, use it inside)"));
+                        }
+                        for (part, name) in names.iter().enumerate() {
+                            let level = self.profile(value, args, part as u8)?;
+                            let slot = self.num_slot(name, line.at)?;
+                            out.push(Run::Set(slot, level));
                         }
                         continue;
                     }
@@ -2137,12 +2162,22 @@ impl<'a> Compiler<'a> {
                 let x = self.num(x, top)?;
                 return Ok(Any::T(Tx::Num(Box::new(x), Fmt::Duration)));
             }
-            _ if args.len() == 1 && FIELDS.iter().any(|(n, _)| *n == name) => {
+            _ if (1..=2).contains(&args.len()) && FIELDS.iter().any(|(n, _)| *n == name) => {
                 let field = FIELDS.iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or(Field::Close);
-                return match self.any(&args[0], top)? {
-                    Any::T(market) => Ok(Any::N(Ex::Of(field, Box::new(market)))),
-                    _ => Err(Error::at(args[0].at, format!("{name}(market) reads another market, named as \"bybit-perp\" or \"okx-spot:ETHUSDT\""))),
+                let back = match args.get(1) {
+                    Some(b) => self.num(b, top)?,
+                    None => Ex::Num(0.0),
                 };
+                return match self.any(&args[0], top)? {
+                    Any::T(market) => Ok(Any::N(Ex::Of(field, Box::new(market), Box::new(back)))),
+                    _ => Err(Error::at(args[0].at, format!("{name}(market) reads another market, named as \"bybit-perp\"; {name}(\"1D\", back) a higher timeframe of this one"))),
+                };
+            }
+            "profile" => {
+                if !top {
+                    return Err(Error::at(node.at, "profile(…) remembers past bars and so runs on every bar: call it outside if, for and while (work it out above, use it inside)"));
+                }
+                return Ok(Any::N(self.profile(node, args, 0)?));
             }
             "barat" => {
                 let [t] = args else { return Err(Error::at(node.at, "barat(time)")) };
@@ -2207,7 +2242,7 @@ impl<'a> Compiler<'a> {
                     };
                     self.hold(1, node.at)?;
                     self.program.sites.push(Keep::CvdOf);
-                    return Ok(Any::N(Ex::Keep(self.program.sites.len() - 1, vec![reset, Ex::Of(Field::Delta, Box::new(market))])));
+                    return Ok(Any::N(Ex::Keep(self.program.sites.len() - 1, vec![reset, Ex::Of(Field::Delta, Box::new(market), Box::new(Ex::Num(0.0)))])));
                 }
                 _ => return Err(Error::at(node.at, "cvd(), cvd(condition), cvd(market) or cvd(market, condition)")),
             }
@@ -2280,6 +2315,25 @@ impl<'a> Compiler<'a> {
         self.hold(keep.held(), node.at)?;
         self.program.sites.push(keep);
         Ok(Any::N(Ex::Keep(self.program.sites.len() - 1, values)))
+    }
+
+    /// `profile(length, rows)`: the last `length` bars' volume spread over `rows` rows, read as `part`.
+    fn profile(&mut self, node: &Node, args: &[Node], part: u8) -> Result<Ex, Error> {
+        let [length, rows] = args else {
+            return Err(Error::at(node.at, "profile(length, rows), or poc, vah, val = profile(length, rows)"));
+        };
+        let mut fixed = [0; 2];
+        for (k, (a, most)) in [(length, MAX_LENGTH), (rows, MAX_PROFILE_ROWS)].into_iter().enumerate() {
+            let e = self.num(a, true)?;
+            let v = constant(&e).ok_or_else(|| Error::at(a.at, "a length is a number or a setting, the same on every bar"))?;
+            if !(1.0..=most as f64).contains(&v.round()) {
+                return Err(Error::at(a.at, format!("{} is from 1 to {most}", if k == 0 { "a length" } else { "a profile's rows" })));
+            }
+            fixed[k] = v.round() as usize;
+        }
+        self.hold(fixed[0], node.at)?;
+        self.program.sites.push(Keep::Profile(fixed[0], fixed[1], part));
+        Ok(Ex::Keep(self.program.sites.len() - 1, vec![Ex::Bar(Series::High), Ex::Bar(Series::Low)]))
     }
 
     fn list_op(&mut self, node: &Node, method: &str, args: &[Node]) -> Result<Any, Error> {
@@ -2355,6 +2409,7 @@ impl<'a> Compiler<'a> {
                 v.push(self.word(a[7], &YES_NO, 0.0)?);
                 return Ok(Any::N(Ex::Shape(ShapeOp::Box, v, None, at)));
             }
+            "drawing" => return self.drawing(node, args, named),
             "get_text" => {
                 let [id] = args else { return Err(Error::at(at, "get_text(label)")) };
                 return Ok(Any::T(Tx::Of(Box::new(self.num(id, false)?))));
@@ -2402,6 +2457,41 @@ impl<'a> Compiler<'a> {
         }
         Ok(Any::N(Ex::Shape(op, v, None, at)))
     }
+
+    /// `drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)`: one of the chart's
+    /// drawing tools, its kind written out and its points as many as the kind takes.
+    fn drawing(&mut self, node: &Node, args: &[Node], named: &[(String, Node)]) -> Result<Any, Error> {
+        let at = node.at;
+        let usage = "drawing(kind, x1, y1, x2, y2, …, text, color, width, style, options)";
+        let Some(Node { expr: Expr::Text(kind), .. }) = args.first() else { return Err(Error::at(at, format!("{usage}: its kind first, written out, as \"fib\""))) };
+        let Some(index) = DRAWING_KINDS.iter().position(|(k, _)| k == kind) else {
+            return Err(Error::at(args[0].at, format!("no drawing is called {kind}: the kinds are listed under Drawing tools in the docs")));
+        };
+        let wants = usize::from(DRAWING_KINDS[index].1);
+        let given = args.len() - 1;
+        let fits = if wants == 0 { given % 2 == 0 && (4..=MAX_DRAWING_POINTS * 2).contains(&given) } else { given == wants * 2 };
+        if !fits {
+            let takes = if wants == 0 { format!("2 to {MAX_DRAWING_POINTS} points") } else if wants == 1 { "1 point: x, y".to_string() } else { format!("{wants} points, an x and a y each") };
+            return Err(Error::at(at, format!("a {kind} drawing takes {takes}")));
+        }
+        let spec = ["text", "color", "width", "style", "options"];
+        let mut a: [Option<&Node>; 5] = [None; 5];
+        for (key, value) in named {
+            let key = if key == "colour" { "color" } else { key.as_str() };
+            let Some(i) = spec.iter().position(|s| *s == key) else { return Err(Error::at(value.at, format!("drawing(…) has no {key}: {usage}"))) };
+            if a[i].is_some() {
+                return Err(Error::at(value.at, format!("{key} is given twice")));
+            }
+            a[i] = Some(value);
+        }
+        let mut v = vec![Ex::Num(index as f64), self.opt_num(a[1], 0.0)?, self.opt_num(a[2], 0.0)?, self.word(a[3], &LINE_STYLES, 0.0)?, Ex::Num((given / 2) as f64)];
+        for n in &args[1..] {
+            v.push(self.num(n, false)?);
+        }
+        let mut text = |n: Option<&Node>| -> Result<Tx, Error> { n.map_or_else(|| Ok(Tx::Lit(Rc::from(""))), |n| self.text(n, false)) };
+        let words = Tx::Join(vec![text(a[0])?, Tx::Lit(Rc::from("\u{1e}")), text(a[4])?]);
+        Ok(Any::N(Ex::Shape(ShapeOp::Drawing, v, Some(Box::new(words)), at)))
+    }
 }
 
 /// A number the same on every bar, written as a text once: `str(length)` of a setting.
@@ -2436,7 +2526,7 @@ fn join(a: Tx, b: Tx) -> Tx {
 fn has_keep(e: &Ex) -> bool {
     match e {
         Ex::Keep(..) | Ex::Call(..) => true,
-        Ex::Back(_, a, _) | Ex::Neg(a) | Ex::Not(a) | Ex::BarAt(a) | Ex::IntraPoc(a) => has_keep(a),
+        Ex::Back(_, a, _) | Ex::Neg(a) | Ex::Not(a) | Ex::BarAt(a) | Ex::IntraPoc(a) | Ex::Of(_, _, a) => has_keep(a),
         Ex::Bin(_, a, b) => has_keep(a) || has_keep(b),
         Ex::Pick(c, a, b) => has_keep(c) || has_keep(a) || has_keep(b),
         Ex::Math(_, args) | Ex::List(_, _, args, _) | Ex::Shape(_, args, _, _) => args.iter().any(has_keep),

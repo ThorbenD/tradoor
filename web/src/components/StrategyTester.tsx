@@ -23,6 +23,7 @@ import { BacktestSetup } from './BacktestSetup';
 import './strategy-tester.css';
 import { tl, tlf } from '../lib/i18n';
 import { Tabs } from './controls';
+import { tradingOpen } from '../trade/present';
 
 export interface TesterProps {
   sid: string;
@@ -148,9 +149,11 @@ export function StrategyTester(props: TesterProps) {
         <button class="iconbtn" classList={{ on: props.state.alerts }} aria-label={tl('Notify on the strategy\'s orders')} data-tip={props.state.alerts ? 'A notice whenever a bar closes with an order, while tradoor is open · click to stop' : 'Tell me when a bar closes with an order, while tradoor is open'} onClick={() => void toggleAlerts(props)}>
           <Icon name="alarm" size={13} />
         </button>
-        <button class="tb bt-live" classList={{ on: liveOpen() }} data-tip="Trade this strategy on an account as its bars close" onClick={() => setLiveOpen(!liveOpen())}>
-          {tl('Live')}
-        </button>
+        <Show when={tradingOpen()}>
+          <button class="tb bt-live" classList={{ on: liveOpen() }} data-tip="Trade this strategy on an account as its bars close" onClick={() => setLiveOpen(!liveOpen())}>
+            {tl('Live')}
+          </button>
+        </Show>
         <Show when={!mobile()}>
           <button class="iconbtn" aria-label={props.beside ? tl('Put the tester under the chart') : tl('Put the tester beside the chart')} data-tip={props.beside ? 'Under the chart' : 'Beside the chart: the chart and the settings side by side'} onClick={() => props.onChange({ dock: props.beside ? 'bottom' : 'right' })}>
             <Icon name={props.beside ? 'splitDown' : 'splitRight'} size={13} />
@@ -163,7 +166,7 @@ export function StrategyTester(props: TesterProps) {
           <Icon name="close" size={13} />
         </button>
       </header>
-      <Show when={liveOpen()}>
+      <Show when={liveOpen() && tradingOpen()}>
         <StrategyLive market={props.market} timeframe={props.timeframe} onOn={() => !props.state.alerts && props.onChange({ alerts: true })} />
       </Show>
       <Tabs class="bt-tabs" items={TABS.map((t) => ({ id: t.id, label: tl(t.label) }))} value={props.state.tab} onChange={(tab) => props.onChange({ tab })} />

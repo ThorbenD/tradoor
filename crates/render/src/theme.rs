@@ -55,7 +55,7 @@ impl Default for Theme {
             border: Color::hex(0x232823),
             bull: Color::hex(0xa4c588),
             bear: Color::hex(0xd97161),
-            candle_alpha: 0xcc,
+            candle_alpha: 0xff,
             volume_alpha: 0x40,
             ribbon_fast: Color::hex(0xaafd35),
             ribbon_slow: Color::hex(0xff293a),

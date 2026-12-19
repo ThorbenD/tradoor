@@ -122,3 +122,30 @@ mod tests {
         assert_eq!((TRADES.reply)(Venue::CryptocomPerp, r#"{"id":1796727602,"method":"public/heartbeat","code":0}"#).as_deref(), Some(r#"{"id":1796727602,"method":"public/respond-heartbeat"}"#));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 300;
+
+/// The bars of `instrument` (`BTCUSD-PERP`, `BTC_USD`) opening in `[from, to]`.
+pub fn klines_url(instrument: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let name = match interval {
+        I::M1 | I::M5 | I::M15 | I::M30 | I::H1 | I::H4 => interval.as_str(),
+        I::D1 => "1D",
+        _ => return None,
+    };
+    Some(format!("https://api.crypto.com/exchange/v1/public/get-candlestick?instrument_name={instrument}&timeframe={name}&start_ts={from}&end_ts={}&count={MAX_CANDLES}", to + 1))
+}
+
+/// `{code, result: {data: [{t, o, h, l, c, v}]}}`, volume in coins.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v["code"].as_i64() != Some(0) {
+        return Err(refused(v["message"].as_str().unwrap_or("Crypto.com refused the candle request")));
+    }
+    read_rows(v["result"]["data"].as_array(), "cryptocom candles", |k| bar(int(&k["t"])?, &k["o"], &k["h"], &k["l"], &k["c"], coins(&k["v"])))
+}

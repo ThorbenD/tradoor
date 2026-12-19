@@ -3,7 +3,8 @@ import { defineConfig } from 'vite';
 import solid from 'vite-plugin-solid';
 import { compress } from './compress.ts';
 import { preload } from './preload.ts';
-import { site } from './site.ts';
+import { scriptVersions } from './script-versions.ts';
+import { LEARN, site } from './site.ts';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -16,7 +17,7 @@ const version = /^version = "(.+)"$/m.exec(new TextDecoder().decode(readFileSync
 
 export default defineConfig({
   define: { 'import.meta.env.VERSION': JSON.stringify(version) },
-  plugins: [solid(), site(), preload(), compress()],
+  plugins: [solid(), site(), preload(), compress(), scriptVersions()],
   server: {
     port: 5173,
     // ws: the exchange stream relay for networks that block the exchanges.
@@ -37,7 +38,8 @@ export default defineConfig({
     target: 'es2022',
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
-    // The app, and the Community's showcase: a page of its own that draws scripts with the same engine.
-    rolldownOptions: { input: { index: 'index.html', community: 'community.html' } },
+    // The app, the Community's showcase (a page of its own that draws scripts with the same engine),
+    // and the learn pages: plain HTML for search engines, no script.
+    rolldownOptions: { input: { index: 'index.html', community: 'community.html', ...Object.fromEntries(LEARN.map((page) => [`learn-${page}`, `learn/${page}/index.html`])) } },
   },
 });

@@ -2,7 +2,7 @@
 // hyperliquid-python-sdk's own signing tests (tests/signing_test.py), run through
 // tradoor's MessagePack, wire format and the signer module as the browser loads it.
 import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1';
-import { actions, approveAgent, Nonces, orderWire, roundPrice, roundSize, signAction, splitSignature, toWire, type Asset } from './hyperliquid.ts';
+import { actions, approveAgent, isMarketCloid, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, splitSignature, toWire, type Asset } from './hyperliquid.ts';
 import { pack } from './msgpack.ts';
 import { fromHex, loadSigner, toHex } from './signer.ts';
 
@@ -76,4 +76,18 @@ Deno.test('the approval the wallet signs names the key, the network and the expi
   assertEquals(action.signatureChainId, '0xa4b1');
   const sig = splitSignature(`0x${'11'.repeat(32)}${'22'.repeat(32)}01`);
   assertEquals(sig.v, 28);
+});
+
+Deno.test('a trading key Hyperliquid no longer knows is said plainly', () => {
+  const no = refusal({ status: 'err', response: 'User or API Wallet 0xaf0a40447c06e7fe1145a8c8419ee0675871db10 does not exist.' });
+  assertEquals(/connect the wallet again/.test(no ?? ''), true);
+});
+
+Deno.test("a market order's id says so, and no other order's does", () => {
+  for (let i = 0; i < 2000; i++) {
+    const m = newCloid(true), l = newCloid();
+    assert(isMarketCloid(m) && m.startsWith('0x7d0a') && m.length === 34);
+    assert(!isMarketCloid(l) && l.startsWith('0x7d0a'));
+  }
+  assert(!isMarketCloid(null) && !isMarketCloid('0x4d0a7d00'));
 });

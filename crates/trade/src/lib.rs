@@ -14,6 +14,7 @@ use k256::ecdsa::SigningKey;
 use sha3::{Digest, Keccak256};
 
 pub mod hyperliquid;
+pub mod lighter;
 
 /// Keccak-256, the hash Ethereum and Hyperliquid sign with.
 pub fn keccak(data: &[u8]) -> [u8; 32] {

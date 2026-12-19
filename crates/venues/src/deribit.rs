@@ -159,3 +159,37 @@ mod tests {
         assert_eq!((p[1].native.as_deref(), p[1].price_decimals, p[1].quote_volume_24h), (Some("SOL_USDC-PERPETUAL"), Some(3), Some(688685020.82)));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 5000;
+
+/// The bars of `instrument` (`BTC-PERPETUAL`) opening in `[from, to]`. Deribit
+/// has no 4-hour bars, and its days open at 08:00 UTC: both are rolled up from
+/// its hours and minutes instead.
+pub fn klines_url(instrument: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let resolution = match interval {
+        I::M1 => "1",
+        I::M5 => "5",
+        I::M15 => "15",
+        I::M30 => "30",
+        I::H1 => "60",
+        _ => return None,
+    };
+    Some(format!("https://www.deribit.com/api/v2/public/get_tradingview_chart_data?instrument_name={instrument}&start_timestamp={from}&end_timestamp={to}&resolution={resolution}"))
+}
+
+/// `{result: {ticks, open, high, low, close, volume}}`, a column each, volume in coins.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    let r = &v["result"];
+    let Some(ticks) = r["ticks"].as_array() else {
+        return Err(refused(v["error"]["message"].as_str().unwrap_or("Deribit refused the candle request")));
+    };
+    let rows: Vec<Value> = (0..ticks.len()).map(|i| Value::Array(vec![ticks[i].clone(), r["open"][i].clone(), r["high"][i].clone(), r["low"][i].clone(), r["close"][i].clone(), r["volume"][i].clone()])).collect();
+    read_rows(Some(&rows), "deribit candles", |r| bar(int(&r[0])?, &r[1], &r[2], &r[3], &r[4], coins(&r[5])))
+}

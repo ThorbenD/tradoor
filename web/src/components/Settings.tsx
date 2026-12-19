@@ -16,12 +16,15 @@ import { AccountCard, Brand, clock, localServer } from './Account';
 import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from '../lib/fp-recorder';
 import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
+import { CAPTURE_NAME, username } from '../lib/username';
+import { readPref, writePref } from '../lib/prefs';
 import { tl, tlf } from '../lib/i18n';
 import { LANGS, useLang } from '../lib/i18n-load';
 import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, type SizedUse, type SoundPrefs, type SoundUse } from '../lib/sound-logic';
 import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
 import { playSound, SOUND_NAMES } from '../lib/sounds';
 import { pointerDrag } from '../lib/drag';
+import { tradingOpen } from '../trade/present';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -777,6 +780,7 @@ const LEGEND_PARTS = [
   { key: LEGEND.bar, label: 'Bar', tip: 'Beside the symbol: the timeframe and exchange, then the bar\'s open, high, low, close, change and volume', on: 'Timeframe, exchange, open, high, low, close', off: 'The symbol alone' },
   { key: LEGEND.inputs, label: 'Indicator settings', tip: 'The figures an indicator is set with, after its name: Stochastics 14 3 3', on: 'Name and settings', off: 'Name alone' },
   { key: LEGEND.values, label: 'Indicator values', tip: 'Each indicator\'s figures at the crosshair, or at the last bar', on: 'Figures beside the name', off: 'No figures' },
+  { key: LEGEND.buttonsFirst, label: 'Buttons first', tip: 'The eye, gear and bin before an indicator\'s name, where a long name cannot push them away', on: 'Before the name', off: 'After the name and figures' },
 ];
 
 /** What every chart's legend writes, each part on or off; the eye, gear and bin stay. */
@@ -885,6 +889,11 @@ function NumberRow(props: { label: string; tip: string; name: string; fallback: 
 /** The charts' room around the bars, the lines between panes, and the crosshair. */
 function ChartCard() {
   const sepOff = () => doc.theme.separatorOff === '1';
+  const [signed, setSigned] = createSignal(readPref(CAPTURE_NAME) === '1');
+  const sign = (on: boolean) => {
+    setSigned(on);
+    writePref(CAPTURE_NAME, on ? '1' : '0');
+  };
   return (
     <>
       <h3 class="set-sub">{tl('Chart')}</h3>
@@ -904,6 +913,12 @@ function ChartCard() {
         </Row>
         <Row label="Crosshair" tip="The crosshair's lines; the theme's colour unless you pick one">
           <input type="color" value={doc.theme.crosshair ?? '#7c847d'} onInput={(e) => setThemeValue('crosshair', e.currentTarget.value)} />
+        </Row>
+        <Row label="Username on pictures" tip="Chart pictures carry your @username in the line over the chart, in this browser">
+          <label class="set-check">
+            <input type="checkbox" disabled={!username()} checked={signed() && !!username()} onChange={(e) => sign(e.currentTarget.checked)} />
+            <span>{username() ? `@${username()}` : tl('Choose a username in Account first')}</span>
+          </label>
         </Row>
       </div>
     </>
@@ -1040,7 +1055,7 @@ function SoundCard(props: { place: SoundPlace; title: string; hint: string }) {
               <For each={SOUND_MIN_USD}>
                 {(v) => (
                   <option value={v} selected={u().minUsd === v}>
-                    {`≥ $${v >= 1e6 ? `${v / 1e6}M` : `${v / 1e3}K`}`}
+                    {`≥ $${v >= 1e6 ? `${v / 1e6}M` : v >= 1e3 ? `${v / 1e3}K` : v}`}
                   </option>
                 )}
               </For>
@@ -1061,7 +1076,7 @@ function SoundsSection() {
       <SoundCard place="liquidations" title="Liquidations" hint="Each liquidation of the Liquidations panel's ticker, a long closed out lower than a short" />
       <SoundCard place="trades" title="Big trades" hint="Each order of the Tape panel's market, buys higher than sells" />
       <div class="set-card">
-        <Row label="At most" tip="In a burst, the biggest play and the rest stay quiet. Alerts always sound.">
+        <Row label="At most" tip="In a burst, sounds play one after another at this pace, biggest first; only those over two seconds behind stay quiet. Alerts always sound.">
           <select class="box wide" onChange={(e) => setSoundPrefs({ perSecond: Number(e.currentTarget.value) })}>
             <For each={PER_SECOND}>
               {(n) => (
@@ -1434,8 +1449,6 @@ const section = settingsSection;
 const setSection = setSettingsSection;
 /** The trading accounts, loaded with the order system the first time they are opened. */
 const TradingSettings = lazy(() => import('../trade/TradingSettings'));
-/** Trading accounts are for those signed in with Telegram; a local build, with no bot to sign in through, opens them as is. */
-const tradingOpen = () => import.meta.env.DEV || !!session();
 
 /** Where the dialog was dragged to, from its place: kept while the page is open, so it opens there again. */
 const [moved, setMoved] = createSignal({ x: 0, y: 0 });
@@ -1504,7 +1517,7 @@ export function Settings(props: { onClose(): void }) {
               <SoundsSection />
             </Show>
             <Show when={section() === 'trading'}>
-              <Show when={tradingOpen()} fallback={<p class="dim">{tl('Sign in (Account, above) to add trading accounts.')}</p>}>
+              <Show when={tradingOpen()} fallback={<p class="dim">{tl('Trading is not open yet.')}</p>}>
                 <TradingSettings />
               </Show>
             </Show>

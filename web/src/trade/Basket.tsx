@@ -1,16 +1,27 @@
 /**
  * Baskets: several coins at once, long and short, each with its share of one
- * size in dollars and each on any account — opened together at the market,
- * closed together, kept by name in this browser. And hedging: a position
- * covered by the other side of another coin, as a share of its value.
+ * size in dollars and each on any account. Each leg is checked before anything
+ * is sent; the legs go together at the market, and if one is refused the ones
+ * that filled are sent back, as a half-open basket is no hedge. An open basket
+ * is one position, kept in this browser with what it has made, closed together.
+ * Baskets are kept by name too. And hedging: a position covered by the other
+ * side of another coin, as a share of its value.
  */
-import { createEffect, createSignal, For, Index, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import { setDraft } from './chart-live';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { order, placeOf, trade } from './client';
-import { coins, usd } from './format';
-import type { AccountRef, Position } from './protocol';
+import { coinOfMarket, follow, order, placeOf, trade, type Place } from './client';
+import { setOverlay } from '../app/ui';
+import { Icon } from '../lib/icons';
+import { coins, price, usd } from './format';
+import { VENUE_INFO, type AccountRef, type Position } from './protocol';
+import { catalog } from '../lib/api';
+import { symbolOf } from '../lib/markets';
+import { guard } from './venues/common';
+import { basketPnl, closeOrder, roundDown, topWorth, type OpenLeg } from './basket-plan';
+import { planHedge } from './hedge';
+import { Slider } from './Slider';
 import { tl, tlf } from '../lib/i18n';
 
 interface Leg {
@@ -19,6 +30,8 @@ interface Leg {
   long: boolean;
   /** Its share of the size, in per cent. */
   weight: number;
+  /** The market picked for it in symbol search (`hyperliquid-perp:BTCUSD`): its ticker on the button. */
+  market?: string;
 }
 
 interface Saved {
@@ -26,12 +39,12 @@ interface Saved {
   legs: Leg[];
 }
 
-/** A leg as an order: its account, coin, side and size in coins. */
-interface Sized {
-  account: string;
-  coin: string;
-  buy: boolean;
-  size: number;
+/** A basket sent and not yet closed: one position, whatever panel or reload it outlives. */
+interface OpenBasket {
+  id: string;
+  name: string;
+  at: number;
+  legs: OpenLeg[];
 }
 
 const KEY = 'tradeBaskets';
@@ -40,12 +53,48 @@ const savedBaskets = (): Saved[] => {
   return Array.isArray(v) ? (v as Saved[]).filter((b) => b && typeof b.name === 'string' && Array.isArray(b.legs)) : [];
 };
 
+const OPEN_KEY = 'tradeBasketsOpen';
+const readOpen = (): OpenBasket[] => {
+  const v = readJson(OPEN_KEY);
+  return Array.isArray(v) ? (v as OpenBasket[]).filter((b) => b && typeof b.id === 'string' && Array.isArray(b.legs)) : [];
+};
+// Shared by every Trade panel: a basket opened in one is closed from any.
+const [openBaskets, setOpenList] = createSignal(readOpen());
+const setOpen = (list: OpenBasket[]) => (setOpenList(list), writePref(OPEN_KEY, JSON.stringify(list)));
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+const acct = (id: string) => trade.accounts().find((a) => a.id === id);
+const bookOf = (a: AccountRef, coin: string) => trade.books()[placeOf(a)]?.[coin];
 const mid = (a: AccountRef, coin: string) => {
-  const b = trade.books()[placeOf(a)]?.[coin];
+  const b = bookOf(a, coin);
   return b && b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : 0;
 };
+/** Whether the account holds a long and a short of one coin apart: else an order nets into the position. */
+const twoSided = (account: string) => !!trade.states()[account]?.twoSided;
+/** The coin held, signed. On a two-sided account only the side asked for (`long`), as the other is a position of its own. */
+const heldOf = (account: string, coin: string, long?: boolean) => {
+  const all = (trade.states()[account]?.positions ?? []).filter((p) => p.coin === coin);
+  return (twoSided(account) && long !== undefined ? all.filter((p) => p.size > 0 === long) : all).reduce((s, p) => s + p.size, 0);
+};
+
+/** A leg as it would go: its price (the side of the book it takes), size, value and margin, and what stops it or is worth knowing. */
+interface Row {
+  leg: Leg;
+  account: AccountRef | undefined;
+  px: number;
+  pxDec: number;
+  size: number;
+  dec: number;
+  worth: number;
+  margin: number;
+  problem: string | null;
+  note: string | null;
+}
+
+let baskets = 0;
 
 export function Basket(props: { account: AccountRef; coin: string }) {
+  const owner = `basket${++baskets}`;
   const trading = () => trade.accounts().filter((a) => a.mode === 'trade');
   const [legs, setLegs] = createSignal<Leg[]>([{ account: props.account.id, coin: props.coin, long: true, weight: 50 }, { account: props.account.id, coin: props.coin === 'BTC' ? 'ETH' : 'BTC', long: false, weight: 50 }]);
   const [size, setSize] = createSignal('1000');
@@ -54,77 +103,180 @@ export function Basket(props: { account: AccountRef; coin: string }) {
   const [busy, setBusy] = createSignal(false);
   const set = (i: number, patch: Partial<Leg>) => setLegs(legs().map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const total = () => legs().reduce((s, l) => s + l.weight, 0);
-  const acct = (id: string) => trade.accounts().find((a) => a.id === id);
+  // A leg's ticker as the exchange lists it (BTCUSD, BTCUSDT): the market picked, or the account's own for its coin.
+  const [listed] = createResource(() => catalog());
+  const tickerOf = (l: Leg) => {
+    if (l.market) return symbolOf(l.market);
+    const a = acct(l.account);
+    const known = a && trade.markets()[placeOf(a)];
+    const p = a && listed()?.products.find((x) => x.kind === 'perp' && x.venue === VENUE_INFO[a.venue].chart && coinOfMarket(x.market, known) === l.coin);
+    return p ? p.symbol : l.coin;
+  };
+  /** A leg's leverage as set on its account, 1× until known: the margin it takes is its value over that. */
+  const lev = (account: string, coin: string) => trade.states()[account]?.assetData[coin]?.leverage || 1;
+
+  const rows = createMemo((): Row[] => {
+    const money = Number(size());
+    const t = total();
+    const list = legs().map((l): Row => {
+      const a = acct(l.account);
+      const info = a ? trade.markets()[placeOf(a)]?.get(l.coin) : undefined;
+      const b = a ? bookOf(a, l.coin) : undefined;
+      const px = b && b.bid > 0 && b.ask > 0 ? (l.long ? b.ask : b.bid) : 0;
+      const dec = info?.szDecimals ?? 4;
+      const sz = px > 0 && money > 0 && t > 0 ? roundDown((money * l.weight) / t / px, dec) : 0;
+      const worth = sz * px;
+      const held = a ? heldOf(a.id, l.coin, l.long) : 0;
+      const side = tl(held > 0 ? 'long' : 'short');
+      // One position a coin: a leg against one held would only make it smaller, no leg of its own.
+      const nets = held !== 0 && held > 0 !== l.long;
+      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0, ...(a.venue === 'paper' ? { maxUsd: 0 } : {}) }, false);
+      const note = held !== 0 && !nets ? tlf('Adds to your {0} {1}: closing the basket takes back only its part', l.coin, side) : null;
+      return { leg: l, account: a, px, pxDec: info?.pxDecimals ?? 4, size: sz, dec, worth, margin: a ? worth / lev(a.id, l.coin) : 0, problem, note };
+    });
+    // Each account's legs against its margin free: refused on the exchange anyway, said here first.
+    const need = new Map<string, number>();
+    for (const r of list) if (r.account) need.set(r.account.id, (need.get(r.account.id) ?? 0) + r.margin);
+    for (const r of list) if (!r.problem && r.account && (need.get(r.account.id) ?? 0) > (trade.states()[r.account.id]?.withdrawable ?? 0)) r.problem = tlf('More margin than {0} has free', r.account.label);
+    return list;
+  });
+  const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s size, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
+  const sendable = () => rows().filter((r) => r.leg.weight > 0 && r.size > 0);
+
   // Each leg previewed on its own coin's chart, at today's price: what opening the basket would take on.
   let shown: string[] = [];
   createEffect(() => {
-    const money = Number(size());
     const keys: string[] = [];
-    legs().forEach((l, i) => {
-      const a = acct(l.account);
-      const px = a ? mid(a, l.coin) : 0;
-      if (!a || !(px > 0) || !(money > 0) || !(total() > 0)) return;
-      const worth = (money * l.weight) / total();
-      const key = `basket:${i}`;
+    rows().forEach((r, i) => {
+      if (!r.account || !(r.px > 0) || !(r.size > 0)) return;
+      const key = `basket:${owner}:${i}`;
       keys.push(key);
-      setDraft(key, { account: a, coin: l.coin, lines: [{ price: px, label: `Basket · ${l.long ? 'Long' : 'Short'} ${coins(worth / px, 4)} ${l.coin} · ${usd(worth)}`, tone: l.long ? 'buy' : 'sell' }] });
+      setDraft(key, { account: r.account, coin: r.leg.coin, lines: [{ price: r.px, label: `Basket · ${r.leg.long ? 'Long' : 'Short'} ${coins(r.size, r.dec)} ${r.leg.coin} · ${usd(r.worth)}`, tone: r.leg.long ? 'buy' : 'sell' }] });
     });
     for (const k of shown) if (!keys.includes(k)) setDraft(k, null);
     shown = keys;
   });
   onCleanup(() => shown.forEach((k) => setDraft(k, null)));
-  const coinsOf = (id: string) => {
-    const a = acct(id);
-    return a ? [...(trade.markets()[placeOf(a)]?.keys() ?? [])].sort() : [];
-  };
 
-  /** What the basket opened here, leg by leg: closing undoes that and no more. */
-  const [opened, setOpened] = createSignal<Sized[]>([]);
-  /** Each leg's size for the basket's dollars at today's prices. */
-  const sized = (errors: string[]): Sized[] => {
-    const money = Number(size());
-    return legs().flatMap((l) => {
-      const a = acct(l.account);
-      const px = a ? mid(a, l.coin) : 0;
-      if (!a || !(px > 0)) return (errors.push(`${l.coin}: no price yet`), []);
-      return [{ account: a.id, coin: l.coin, buy: l.long, size: (money * l.weight) / total() / px }];
+  // Each leg's book and leverage followed, as a ticket follows its coin, and the open baskets' books for
+  // what they have made: one follow per exchange.
+  let followed: string[] = [];
+  createEffect(() => {
+    const by = new Map<Place, { coins: Set<string>; tickets: { account: string; coin: string }[] }>();
+    const add = (account: string, coin: string) => {
+      const a = acct(account);
+      if (!a) return;
+      const p = placeOf(a);
+      const f = by.get(p) ?? { coins: new Set(), tickets: [] };
+      f.coins.add(coin);
+      if (!f.tickets.some((t) => t.account === account && t.coin === coin)) f.tickets.push({ account, coin });
+      by.set(p, f);
+    };
+    for (const l of legs()) add(l.account, l.coin);
+    for (const b of openBaskets()) for (const l of b.legs) add(l.account, l.coin);
+    const keys = [...by].map(([p, f]) => (follow(`${owner}:${p}`, { place: p, coins: [...f.coins], tickets: f.tickets }), `${owner}:${p}`));
+    for (const k of followed) if (!keys.includes(k)) follow(k, null);
+    followed = keys;
+  });
+  onCleanup(() => followed.forEach((k) => follow(k, null)));
+
+  const top = () => topWorth(legs().map((l) => ({ account: l.account, weight: l.weight, leverage: lev(l.account, l.coin) })), (id) => trade.states()[id]?.withdrawable ?? 0);
+  const shareNow = () => (top() > 0 ? Math.min(1, Number(size()) / top()) : 0);
+  const share = (f: number) => {
+    const t = top();
+    if (t > 0) setSize(String(Math.floor(t * f * 100) / 100));
+  };
+  const value = () => rows().reduce((s, r) => s + r.worth, 0);
+  const margin = () => rows().reduce((s, r) => s + r.margin, 0);
+
+  // A leg's coin from symbol search, opened on its account's exchange and perpetuals: any market
+  // it picks (ETHUSDT, ETHUSDC, ETH-PERP) is the one coin the account trades, or it is refused.
+  const pickCoin = (i: number) => {
+    const leg = legs()[i];
+    const a = leg && acct(leg.account);
+    if (!a) return;
+    setOverlay({
+      kind: 'symbol',
+      panelId: null,
+      initial: '',
+      exchange: a.venue,
+      perp: true,
+      title: tl('Basket leg'),
+      pick: (market) => {
+        const coin = coinOfMarket(market, trade.markets()[placeOf(a)]);
+        if (coin) set(i, { coin, market });
+        else toast({ tone: 'warn', title: tl('Not on this account'), body: tlf('{0} has no perpetual for it', a.label) });
+      },
     });
   };
 
   const open = async () => {
-    const money = Number(size());
-    if (!(money > 0)) return toast({ tone: 'warn', title: 'No size', body: 'The basket’s size, in dollars' });
+    const stop = blocker();
+    if (stop) return toast({ tone: 'warn', title: tl('Not sent'), body: stop });
+    const list: OpenLeg[] = sendable().map((r) => ({ account: r.account!.id, coin: r.leg.coin, buy: r.leg.long, size: r.size, entry: r.px }));
+    if (!list.length) return;
     setBusy(true);
-    const errors: string[] = [];
-    const done: Sized[] = [];
+    const failed: string[] = [];
+    const done: OpenLeg[] = [];
     // Every leg at once: a basket is opened together, not one coin after another.
     await Promise.all(
-      sized(errors).map(async (l) => {
+      list.map(async (l) => {
         const no = await order(l.account, { coin: l.coin, buy: l.buy, size: l.size, kind: 'market' });
-        if (no) errors.push(`${l.coin}: ${no}`);
+        if (no) failed.push(`${l.coin}: ${no}`);
         else done.push(l);
       }),
     );
-    setOpened([...opened(), ...done]);
-    setBusy(false);
-    toast({ tone: errors.length ? 'warn' : 'info', title: errors.length ? 'Basket opened in part' : 'Basket opened', body: errors.length ? errors.join('; ') : tlf('{0} legs, {1}', legs().length, usd(money)) });
-  };
-
-  // Not the coins' whole positions (it closed a long the basket never opened): what it opened,
-  // reduce-only so it never turns a leg around. Opened before a reload, it is the basket's dollars now.
-  const close = async () => {
-    setBusy(true);
-    const errors: string[] = [];
-    const list = opened().length ? opened() : sized(errors);
+    const label = name().trim() || list.map((l) => `${l.buy ? 'Long' : 'Short'} ${l.coin}`).join(' · ');
+    if (!failed.length) {
+      setOpen([...openBaskets(), { id: newId(), name: label, at: Date.now(), legs: done }]);
+      setBusy(false);
+      return toast({ tone: 'info', title: tl('Basket opened'), body: tlf('{0} legs, {1}', done.length, usd(value())) });
+    }
+    // A basket half open is no hedge: the legs that filled are taken back, reduce-only (on a two-sided account a plain order the other way would open a position of its own). One that
+    // cannot is kept as an open basket, to be closed from the list.
+    const stuck: OpenLeg[] = [];
     await Promise.all(
-      list.map(async (l) => {
+      done.map(async (l) => {
         const no = await order(l.account, { coin: l.coin, buy: !l.buy, size: l.size, kind: 'market', reduceOnly: true });
-        if (no) errors.push(`${l.coin}: ${no}`);
+        if (no) (stuck.push(l), failed.push(tlf('{0} not undone: {1}', l.coin, no)));
       }),
     );
-    setOpened([]);
+    if (stuck.length) setOpen([...openBaskets(), { id: newId(), name: label, at: Date.now(), legs: stuck }]);
     setBusy(false);
-    toast({ tone: errors.length ? 'warn' : 'info', title: errors.length ? 'Closed in part' : 'Basket closed', body: errors.join('; ') || 'Each leg at the market, as much as the basket opened' });
+    toast({ tone: 'warn', title: !done.length ? tl('Basket refused') : stuck.length ? tl('Basket open in part: closing it failed') : tl('Basket undone'), body: (done.length && !stuck.length ? `${tl('The legs that filled were sent back.')} ` : '') + failed.join('; ') }, 12_000);
+  };
+
+  // Not the coins' whole positions: what the basket sent, and no more (basket-plan's closeOrder).
+  const closeBasket = async (b: OpenBasket) => {
+    setBusy(true);
+    const errors: string[] = [];
+    const left: OpenLeg[] = [];
+    await Promise.all(
+      b.legs.map(async (l) => {
+        if (!trade.states()[l.account]) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', l.coin)));
+        const o = closeOrder(l, heldOf(l.account, l.coin, l.buy));
+        if (!o) return;
+        const no = await order(l.account, { coin: l.coin, buy: o.buy, size: o.size, kind: 'market', reduceOnly: o.reduceOnly });
+        if (no) (left.push(l), errors.push(`${l.coin}: ${no}`));
+      }),
+    );
+    setOpen(openBaskets().flatMap((x) => (x.id !== b.id ? [x] : left.length ? [{ ...x, legs: left }] : [])));
+    setBusy(false);
+    toast({ tone: errors.length ? 'warn' : 'info', title: errors.length ? tl('Closed in part') : tl('Basket closed'), body: errors.join('; ') || b.name });
+  };
+  const closeAll = async () => {
+    for (const b of openBaskets()) await closeBasket(b);
+  };
+  const pnlOf = (b: OpenBasket) =>
+    basketPnl(b.legs, (l) => {
+      const a = acct(l.account);
+      return a ? mid(a, l.coin) : 0;
+    });
+
+  const forget = (n: string) => {
+    const list = saved().filter((b) => b.name !== n);
+    writePref(KEY, JSON.stringify(list));
+    setSaved(list);
   };
 
   const save = () => {
@@ -143,9 +295,14 @@ export function Basket(props: { account: AccountRef; coin: string }) {
           <span class="dim">{tl('Kept')}</span>
           <For each={saved()}>
             {(b) => (
-              <button class="tb" onClick={() => (setLegs(b.legs), setName(b.name))}>
-                {b.name}
-              </button>
+              <span class="om-kept">
+                <button class="tb" data-tip="Its legs and weights, back in the form" onClick={() => (setLegs(b.legs), setName(b.name))}>
+                  <span>{b.name}</span>
+                </button>
+                <button class="tb om-kept-x" aria-label={tlf('Forget {0}', b.name)} data-tip="Forget this kept basket" onClick={() => forget(b.name)}>
+                  <Icon name="close" size={9} />
+                </button>
+              </span>
             )}
           </For>
         </div>
@@ -158,13 +315,14 @@ export function Basket(props: { account: AccountRef; coin: string }) {
               <option value="long">{tl('Long')}</option>
               <option value="short">{tl('Short')}</option>
             </select>
-            <select value={l().coin} onChange={(e) => set(i, { coin: e.currentTarget.value })}>
-              <For each={coinsOf(l().account)}>{(c) => <option value={c}>{c}</option>}</For>
-            </select>
+            <button class="om-leg-coin" data-tip="This leg's coin: symbol search on its account's exchange" onClick={() => pickCoin(i)}>
+              <span>{tickerOf(l())}</span>
+              <Icon name="chevron" size={10} />
+            </button>
             <input class="om-input num" type="number" min="1" value={l().weight} onInput={(e) => set(i, { weight: Math.max(0, Number(e.currentTarget.value) || 0) })} />
             <span class="dim">%</span>
             <Show when={trading().length > 1}>
-              <select value={l().account} onChange={(e) => set(i, { account: e.currentTarget.value })} data-tip="The account this leg trades on">
+              <select value={l().account} onChange={(e) => set(i, { account: e.currentTarget.value, market: undefined })} data-tip="The account this leg trades on">
                 <For each={trading()}>{(a) => <option value={a.id}>{a.label}</option>}</For>
               </select>
             </Show>
@@ -188,14 +346,76 @@ export function Basket(props: { account: AccountRef; coin: string }) {
         <input class="om-input num" inputmode="decimal" value={size()} onInput={(e) => setSize(e.currentTarget.value)} />
         <span class="dim">{tl('USD in all')}</span>
       </label>
+      <div class="om-sizing">
+        <Slider value={shareNow()} set={share} disabled={!(top() > 0)} marks always tip="Of the margin available, times each leg's leverage: drag, click, or the mouse wheel (Shift 5%)" />
+        <dl class="om-sized num">
+          <dt>{tl('Value')}</dt>
+          <dd>{value() > 0 ? usd(value()) : '—'}</dd>
+          <dt data-tip="What the basket holds of your accounts: each leg's value over its leverage">{tl('Margin')}</dt>
+          <dd>{margin() > 0 ? usd(margin()) : '—'}</dd>
+          <dt>{tl('Legs')}</dt>
+          <dd>{legs().length}</dd>
+        </dl>
+      </div>
+      {/* Each leg as it would go, checked: what the exchange would refuse is said before anything is sent. */}
+      <div class="om-bk-sum num">
+        <span class="h l">{tl('Leg')}</span>
+        <span class="h">{tl('Price')}</span>
+        <span class="h">{tl('Qty')}</span>
+        <span class="h">{tl('Value')}</span>
+        <For each={rows()}>
+          {(r) => (
+            <>
+              <span class="l" classList={{ bull: r.leg.long, bear: !r.leg.long }}>
+                {tl(r.leg.long ? 'Long' : 'Short')} {r.leg.coin}
+              </span>
+              <span>{r.px > 0 ? price(r.px) : '—'}</span>
+              <span>{r.size > 0 ? coins(r.size, r.dec) : '—'}</span>
+              <span>{r.worth > 0 ? usd(r.worth) : '—'}</span>
+              <Show when={(r.problem && r.leg.weight > 0) || r.note}>
+                <span class="om-bk-say" classList={{ bad: !!r.problem }}>
+                  {r.problem ?? r.note}
+                </span>
+              </Show>
+            </>
+          )}
+        </For>
+      </div>
       <div class="om-sides">
-        <button class="om-buy" disabled={busy() || !trading().length} onClick={() => void open()}>
+        <button class="om-buy" disabled={busy() || !trading().length || !!blocker()} data-tip={blocker() ?? undefined} onClick={() => void open()}>
           {tl('Open the basket')}
         </button>
-        <button class="om-sell" disabled={busy() || !trading().length} onClick={() => void close()}>
-          {tl('Close the basket')}
+        <button class="om-sell" disabled={busy() || !openBaskets().length} onClick={() => void closeAll()} data-tip="Every open basket, each leg as much as it sent">
+          {openBaskets().length > 1 ? tlf('Close all {0}', openBaskets().length) : tl('Close the basket')}
         </button>
       </div>
+      <Show when={openBaskets().length}>
+        <div class="om-bk-open">
+          <div class="om-bk-cap">
+            <span>{tl('Open baskets')}</span>
+          </div>
+          <For each={openBaskets()}>
+            {(b) => {
+              const p = () => pnlOf(b);
+              return (
+                <div class="om-bk-row">
+                  <div class="om-bk-name">
+                    <span>{b.name}</span>
+                    <span class="dim">{b.legs.map((l) => `${l.buy ? '+' : '−'}${coins(l.size, 6)} ${l.coin}`).join('  ')}</span>
+                  </div>
+                  <span class="num dim">{p().value > 0 ? usd(p().value) : '—'}</span>
+                  <b class="num" classList={{ bull: p().known && p().pnl > 0, bear: p().known && p().pnl < 0 }} data-tip="Since it was sent, at the prices it took then: an estimate, as a market order fills a little away from them">
+                    {p().known ? usd(p().pnl, true) : '—'}
+                  </b>
+                  <button class="tb" disabled={busy()} onClick={() => void closeBasket(b)}>
+                    <span>{tl('Close')}</span>
+                  </button>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </Show>
       <div class="om-row">
         <input class="om-input" placeholder={tl('Name it to keep it')} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         <button class="dbtn" disabled={!name().trim()} onClick={save}>
@@ -206,33 +426,52 @@ export function Basket(props: { account: AccountRef; coin: string }) {
   );
 }
 
-/** A position covered by the other side of another coin, as a share of its value. */
+/**
+ * A position covered by the other side of another coin, as a share of its value: one sentence says the
+ * order, the order system's own slider sets the share, and the button sends it at the market.
+ */
 export function Hedge(props: { account: AccountRef; position: Position }) {
-  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
-  const [coin, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
-  const [share, setShare] = createSignal(100);
+  const long = () => props.position.size < 0;
+  // Only coins it really hedges with: one held on the other side would only be made smaller (one position a
+  // coin), so it is not offered. On a two-sided account the hedge is a position of its own, and every coin is.
+  const nets = (c: string) => {
+    const h = heldOf(props.account.id, c, long());
+    return h !== 0 && h > 0 !== long();
+  };
+  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin && !nets(c)).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
+  const [picked, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
+  const coin = () => (coins().includes(picked()) ? picked() : (coins()[0] ?? picked()));
+  const [share, setShare] = createSignal(0.5);
   const [busy, setBusy] = createSignal(false);
-  const worth = () => Math.abs(props.position.value) * (share() / 100);
+  const held = () => heldOf(props.account.id, coin(), long());
+  const plan = () => planHedge(props.position, share(), mid(props.account, coin()), held());
+  const usdNow = () => Math.abs(props.position.value) * share();
   const go = async () => {
-    const px = mid(props.account, coin());
-    if (!(px > 0)) return toast({ tone: 'warn', title: 'No price yet', body: coin() });
+    const p = plan();
+    if (!p) return;
     setBusy(true);
-    const no = await order(props.account.id, { coin: coin(), buy: props.position.size < 0, size: worth() / px, kind: 'market' });
+    const no = await order(props.account.id, { coin: coin(), buy: p.buy, size: p.size, kind: 'market' });
     setBusy(false);
-    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? tlf('{0} {1} of {2} against the {3} {4}', tl(props.position.size < 0 ? 'Long' : 'Short'), usd(worth()), coin(), props.position.coin, tl(props.position.size > 0 ? 'long' : 'short')) });
+    toast({ tone: no ? 'warn' : 'info', title: no ? 'Hedge refused' : 'Hedged', body: no ?? tlf('{0} {1} of {2} against the {3} {4}', tl(p.buy ? 'Long' : 'Short'), usd(p.usd), coin(), props.position.coin, tl(props.position.size > 0 ? 'long' : 'short')) });
   };
   return (
     <div class="om-hedge">
-      <span class="dim">{tl('Hedge with')}</span>
-      <select value={coin()} onChange={(e) => setCoin(e.currentTarget.value)}>
-        <For each={coins()}>{(c) => <option value={c}>{c}</option>}</For>
-      </select>
-      <input type="range" min="10" max="150" step="5" value={share()} onInput={(e) => setShare(Number(e.currentTarget.value))} data-tip="The hedge's size as a share of the position's value" />
-      <span class="num">{share()}%</span>
-      <span class="num dim">{usd(worth())}</span>
-      <button class="dbtn" disabled={busy()} onClick={() => void go()}>
-        {tl(props.position.size > 0 ? 'Short it' : 'Long it')}
+      <p class="om-hedge-say">
+        {tlf('Covers {0}% of your {1} {2} with a {3} of', Math.round(share() * 100), props.position.coin, tl(long() ? 'short' : 'long'), tl(long() ? 'long' : 'short'))}{' '}
+        <select value={coin()} onChange={(e) => setCoin(e.currentTarget.value)}>
+          <For each={coins()}>{(c) => <option value={c}>{c}</option>}</For>
+        </select>
+      </p>
+      <div class="om-hedge-slide">
+        <Slider value={share()} set={(f) => setShare(f)} marks always tip="The hedge's size as a share of the position's value" />
+      </div>
+      <Show when={plan()?.effect === 'adds'}>
+        <p class="om-hedge-note">{tlf('You already hold a {0} {1}: this adds to it.', coin(), tl(long() ? 'long' : 'short'))}</p>
+      </Show>
+      <button class={long() ? 'om-buy' : 'om-sell'} disabled={busy() || !plan()} onClick={() => void go()}>
+        {plan() ? tlf('{0} {1} of {2} at market', tl(long() ? 'Long' : 'Short'), usd(usdNow()), coin()) : usdNow() < 10 ? tl('Under the $10 minimum') : tl('No price yet')}
       </button>
+      <p class="om-hedge-note dim">{tl('Its own position: no TP or SL, and it stays open when this one closes.')}</p>
     </div>
   );
 }

@@ -29,14 +29,15 @@ export interface SoundPrefs {
   perSecond: number;
 }
 
-export const SOUND_MIN_USD = [1_000, 10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000] as const;
+/** Smallest sizes that sound, down to a dollar: a small coin's liquidations are small. */
+export const SOUND_MIN_USD = [1, 10, 100, 1_000, 10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000] as const;
 export const PER_SECOND = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30] as const;
 
 export const SOUND_DEFAULTS: SoundPrefs = {
   alerts: { on: true, sound: 'chime', volume: 0.6 },
-  liquidations: { on: false, sound: 'thud', volume: 0.5, minUsd: 10_000 },
-  trades: { on: false, sound: 'click', volume: 0.4, minUsd: 100_000 },
-  perSecond: 4,
+  liquidations: { on: false, sound: 'double', volume: 0.5, minUsd: 10 },
+  trades: { on: false, sound: 'click', volume: 0.4, minUsd: 10_000 },
+  perSecond: 15,
 };
 
 const isSound = (v: unknown): v is SoundId => SOUND_IDS.includes(v as SoundId);
@@ -77,32 +78,52 @@ export interface Shape {
   pitch: number;
 }
 
-/** A liquidation: louder and longer the bigger, a long closed out a little lower than a short. */
-export function liquidationShape(usd: number, minUsd: number, long: boolean): Shape {
-  const r = sizeReach(usd, minUsd);
-  return { gain: 0.45 + 0.55 * r, length: 1 + 1.2 * r, pitch: (long ? 0.89 : 1.12) * (1 - 0.15 * r) };
+/** Semitones of a major pentatonic over an octave and a half: any of them sound well together. */
+const PENTATONIC = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21] as const;
+
+/**
+ * A note of the scale: the upper side on its top five, the lower an octave
+ * under, the bigger the lower. A burst then plays as a run of notes in one key.
+ */
+export function scaleNote(reach: number, up: boolean): number {
+  const step = Math.round(Math.min(1, Math.max(0, reach)) * 4);
+  return 2 ** ((PENTATONIC[(up ? 9 : 4) - step] ?? 0) / 12) / 2;
 }
 
-/** A trade: buys a fourth up, sells a fourth down; louder and a touch longer the bigger. */
+/** A liquidation: louder, longer and lower the bigger, a long closed out an octave under a short. */
+export function liquidationShape(usd: number, minUsd: number, long: boolean): Shape {
+  const r = sizeReach(usd, minUsd);
+  return { gain: 0.45 + 0.55 * r, length: 1 + 1.2 * r, pitch: scaleNote(r, !long) };
+}
+
+/** A trade: buys up the scale, sells an octave under; louder and a touch longer the bigger. */
 export function tradeShape(usd: number, minUsd: number, buy: boolean): Shape {
   const r = sizeReach(usd, minUsd);
-  return { gain: 0.4 + 0.6 * r, length: 1 + 0.5 * r, pitch: buy ? 1.335 : 0.749 };
+  return { gain: 0.4 + 0.6 * r, length: 1 + 0.5 * r, pitch: scaleNote(r, buy) };
+}
+
+/** A sound let through, and how long after now it plays (ms). */
+export interface Slot<T> {
+  item: T;
+  delay: number;
 }
 
 /**
  * The gate for bursts. Sounds asked for within `batchMs` of each other wait
- * together; when the batch is let go, the biggest of them play, as many as the
- * last second leaves room for, and the rest are dropped. With no room left the
- * biggest still plays if it outweighs everything heard that second, so a large
- * hit late in a burst of small ones is not lost. A key heard once is
- * not heard again for a minute, so two panels on the same feed sound once.
+ * together; when the batch is let go they play one after another, biggest
+ * first, `1000 / perSecond` apart, so a burst is a run of notes rather than
+ * a wall or a few survivors. Only a sound that would wait past `backlogMs`
+ * stays quiet, and the biggest of a batch still plays at once if it outweighs
+ * everything heard in the last second. A key heard once is not heard again for
+ * a minute, so two panels on the same feed sound once.
  */
 export class SoundGate<T> {
   private waiting: { item: T; weight: number }[] = [];
   private played: { at: number; weight: number }[] = [];
   private heard = new Map<string, number>();
+  private nextAt = 0;
 
-  constructor(public perSecond: number, readonly batchMs = 60) {}
+  constructor(public perSecond: number, readonly batchMs = 60, readonly backlogMs = 2_000) {}
 
   /** Asks for a sound; false when its key was heard already. */
   offer(key: string, item: T, weight: number, now: number): boolean {
@@ -117,15 +138,26 @@ export class SoundGate<T> {
     return this.waiting.length > 0;
   }
 
-  /** The batch let go: what plays now, biggest first. */
-  take(now: number): T[] {
+  /** The batch let go: what plays and when, biggest first. */
+  take(now: number): Slot<T>[] {
     this.played = this.played.filter((p) => now - p.at < 1_000);
-    const room = Math.max(0, this.perSecond - this.played.length);
+    const gap = 1_000 / Math.max(1, this.perSecond);
     const sorted = this.waiting.sort((a, b) => b.weight - a.weight);
     this.waiting = [];
+    const out: Slot<T>[] = [];
+    let at = Math.max(now, this.nextAt);
+    for (const w of sorted) {
+      if (at - now > this.backlogMs) break;
+      out.push({ item: w.item, delay: at - now });
+      this.played.push({ at, weight: w.weight });
+      at += gap;
+    }
+    this.nextAt = at;
     const top = sorted[0];
-    const chosen = room > 0 ? sorted.slice(0, room) : top && this.played.every((p) => top.weight > p.weight) ? [top] : [];
-    for (const c of chosen) this.played.push({ at: now, weight: c.weight });
-    return chosen.map((c) => c.item);
+    if (top && !out.length && this.played.every((p) => top.weight > p.weight)) {
+      out.push({ item: top.item, delay: 0 });
+      this.played.push({ at: now, weight: top.weight });
+    }
+    return out;
   }
 }

@@ -135,7 +135,7 @@ impl TextLayer {
         let ctx = &self.ctx;
         let mut clip: Option<Rect> = None;
         // What the canvas holds now; none where a restore may have put back another.
-        let mut size: Option<f32> = None;
+        let mut size: Option<(f32, bool)> = None;
         let mut align: Option<Align> = None;
         let mut baseline: Option<Baseline> = None;
         let mut color: Option<Color> = None;
@@ -153,9 +153,9 @@ impl TextLayer {
                 }
                 clip = t.clip;
             }
-            if size != Some(t.size) {
-                ctx.set_font(&font(t.size, self.bold));
-                size = Some(t.size);
+            if size != Some((t.size, t.bold)) {
+                ctx.set_font(&font(t.size, self.bold || t.bold));
+                size = Some((t.size, t.bold));
             }
             if align != Some(t.align) {
                 ctx.set_text_align(match t.align {
@@ -173,7 +173,10 @@ impl TextLayer {
                 });
                 baseline = Some(t.baseline);
             }
-            let (x, y) = (f64::from(t.x), f64::from(t.y));
+            // On whole device pixels: a line's height on the price scale is seldom whole, and words set between
+            // two rows of pixels come out soft, smeared over both.
+            let snap = |v: f32| f64::from((v * frame.dpr).round() / frame.dpr);
+            let (x, y) = (snap(t.x), snap(t.y));
             if let Some(bg) = t.background {
                 let width = ctx.measure_text(&t.text).map_or(0.0, |m| m.width());
                 let left = match t.align {
@@ -187,8 +190,16 @@ impl TextLayer {
                     Baseline::Middle => y - height / 2.0,
                     Baseline::Bottom => y - height + 2.0,
                 };
+                // A soft box (a position's) has more room and soft corners: drawn as two crossed
+                // rectangles, a corner's pixels short. A plain one is a rectangle.
                 ctx.set_fill_style_str(&bg.css());
-                ctx.fill_rect(left - 3.0, top, width + 6.0, height);
+                if t.soft {
+                    let (l, tp, w, h) = (left - 7.0, top - 2.0, width + 14.0, height + 4.0);
+                    ctx.fill_rect(l + 2.0, tp, w - 4.0, h);
+                    ctx.fill_rect(l, tp + 2.0, w, h - 4.0);
+                } else {
+                    ctx.fill_rect(left - 3.0, top, width + 6.0, height);
+                }
                 color = Some(bg);
             }
             if color != Some(t.color) {

@@ -8,6 +8,9 @@
 .om-dot.open { background: var(--bull); }
 .om-dot.connecting { background: var(--warn); }
 .om-dot.closed { background: var(--bear); }
+.om-ping { color: var(--bull); }
+.om-ping.slow { color: var(--warn); }
+.om-ping.bad { color: var(--bear); }
 .om-menu { position: absolute; top: 22px; right: 0; z-index: 30; width: 260px; padding-bottom: 6px; }
 .om-menu .om-field { padding: 2px 10px; }
 .om-menu .om-field span:first-child { flex: 0 0 72px; }
@@ -34,20 +37,27 @@
 .om-primary:disabled { opacity: 0.5; }
 
 .om-seg { display: flex; border: 1px solid var(--border); }
-.om-seg button { flex: 1; padding: 4px 0; color: var(--muted); font-size: .6875rem; }
+.om-seg button { flex: 1; padding: 8px 0; color: var(--muted); font-size: .6875rem; text-box: trim-both cap alphabetic; }
 .om-seg button + button { border-left: 1px solid var(--border); }
 .om-seg button.on { background: var(--surface-3); color: var(--text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--primary); }
 
 .om-input { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--border); background: var(--surface-2); padding: 0 6px; color: var(--text); font-size: .75rem; }
 .om-input:focus { outline: none; border-color: var(--primary); }
 .om-field { display: flex; align-items: center; gap: 6px; }
-.om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; }
+.om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-field select { height: 24px; }
+/* Centred by eye, not by box: this font draws its letters about 2px high in their line, so a checkbox,
+   a badge's border or a button's middle looked low beside them. Labels and badges are trimmed to the
+   capitals (text-box), a checkbox lifted, a text button's padding moved up (it lays out with flex,
+   which trimming does not reach). */
+.om-ticket .tb:not(:has(> svg)) { padding-top: 4px; padding-bottom: 0; }
 .om-check { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.om-check input { margin: 0; accent-color: var(--primary); }
+.om-check input { position: relative; top: -2px; margin: 0; accent-color: var(--primary); }
 
 .om-ticket { display: flex; flex-direction: column; gap: 7px; min-height: 0; padding: 8px; overflow: auto; background: var(--surface); font-size: .6875rem; }
-.om-quote { display: flex; align-items: center; gap: 8px; }
+.om-quote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; white-space: nowrap; }
+/* Wrapped onto a line of its own, the leverage keeps to the right. */
+.om-quote > .tb:last-child { margin-left: auto; }
 .om-coin { font-weight: 700; color: var(--text); }
 .om-coinlink { padding: 0; font: inherit; color: inherit; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; cursor: pointer; }
 .om-coinlink:hover { color: var(--primary); }
@@ -56,9 +66,47 @@
 .om-coin.om-long { --side: var(--bull); }
 .om-coin.om-short { --side: var(--bear); }
 .om-lev { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
-.om-lev input[type=range] { flex: 1; accent-color: var(--primary); }
+.om-lev .om-slide { flex: 1; min-width: 0; margin: 16px 10px 0 8px; }
 .om-shares { display: flex; align-items: center; gap: 2px; }
 .om-shares .tb { border: 1px solid var(--border); }
+/* A kept basket: its name, and a cross that forgets it, as one chip. */
+.om-kept { display: inline-flex; align-items: stretch; margin-right: 2px; }
+.om-kept .tb { display: inline-flex; align-items: center; height: 20px; }
+.om-kept .tb > span { text-box: trim-both cap alphabetic; }
+.om-kept .om-kept-x { padding: 0 5px; border-left: 0; color: var(--muted); }
+.om-kept .om-kept-x:hover { color: var(--bear); }
+/* A field with its slider (TWAP, Swarm), laid out as the Scale tab's: a small label over a box with its
+   unit inside, the slider under it. Two side by side keep a gap, so their sliders do not run together. */
+.om-two:has(.om-field.slid) { gap: 10px 16px; align-items: start; }
+.om-field.slid { flex-direction: column; align-items: stretch; gap: 3px; }
+label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-field.slid .om-in { position: relative; display: flex; }
+.om-field.slid .om-input { height: 27px; padding-right: 34px; font-size: .8125rem; }
+.om-field.slid .om-in i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--dim); pointer-events: none; text-box: trim-both cap alphabetic; }
+.om-field.slid .om-slide { flex: none; min-width: 0; margin: 6px 8px 0; }
+.om-sized dd.om-liq { color: var(--warn); }
+/* The size: the slider in one half, what it comes to in the other, label beside value. */
+.om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
+.om-sizing .om-slide { min-width: 0; margin: 16px 10px 0 8px; }
+.om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
+.om-sized dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
+/* The size's share: a line with a ring at each quarter, the theme's colour up to the handle, its share in a
+   bubble over it. Only the theme's own colours, so it follows every theme. The whole height takes the pointer. */
+.om-slide { position: relative; flex: 1; min-width: 120px; height: 20px; margin: 6px 8px 0; cursor: pointer; touch-action: none; outline: none; user-select: none; }
+.om-slide::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: 1px; background: var(--border); }
+.om-slide-fill { position: absolute; left: 0; top: 9px; height: 2px; border-radius: 1px; background: var(--primary); }
+.om-slide i { position: absolute; top: 7px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--border); pointer-events: none; }
+.om-slide i.on { background: var(--primary); }
+.om-slide b { position: absolute; top: 4px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; transition: transform .08s; }
+.om-slide:hover b, .om-slide.held b { transform: scale(1.2); }
+.om-slide:focus-visible b { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary); }
+/* The value over the handle while it is in use; a share's (the Limit size) always. */
+.om-slide em { display: none; position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 1px 5px; border-radius: 3px; background: var(--primary); color: var(--bg); font-style: normal; font-size: .625rem; font-weight: 600; white-space: nowrap; }
+.om-slide:hover em, .om-slide.held em, .om-slide:focus-visible em, .om-slide.always em { display: block; }
+.om-slide.off { opacity: 0.45; pointer-events: none; }
+.om-funding { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; white-space: nowrap; }
+.om-funding .dim { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .om-opts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .om-exits { display: flex; flex-direction: column; gap: 5px; }
 .om-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -90,22 +138,20 @@
 .om-parts-wrap { position: relative; display: inline-flex; gap: 2px; margin-left: 2px; }
 .om-part-btn.on { color: var(--text); border-color: var(--primary); }
 .om-close-btn { color: var(--bear); }
-.om-parts { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 30; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .35); }
-.om-parts button { min-width: 44px; padding: 6px 8px; border-radius: 4px; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--text); }
-.om-parts button:hover { background: color-mix(in oklab, var(--bear) 16%, transparent); color: var(--bear); }
 .om-ask { display: inline-flex; align-items: center; gap: 4px; font-size: .71875rem; white-space: nowrap; }
 .om-ask .om-yes { color: var(--bear); border-color: color-mix(in oklab, var(--bear) 50%, transparent); }
 .om-closing { display: flex; flex-direction: column; gap: 12px; max-width: 460px; }
 .om-closing .om-check { display: flex; align-items: center; gap: 8px; font-size: .8125rem; }
-.om-closing .om-pcts { display: flex; gap: 6px; }
-.om-closing .om-pcts input { width: 56px; text-align: right; }
+.om-pcts { display: flex; align-items: center; gap: 4px; }
+.om-pcts input { width: 44px; text-align: right; }
 .om-cell { padding: 0; font: inherit; }
 .om-cell:hover:not(:disabled) { text-decoration: underline; }
 .om-inline { display: inline-flex; gap: 2px; }
 .om-inline .box { width: 64px; }
 
 /* Testnet only for now: said on every trading panel. */
-.om-testnet { display: inline-flex; align-items: center; padding: 0 5px; border: 1px solid var(--warn); color: var(--warn); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.om-testnet { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--warn); color: var(--warn); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.om-livetag { display: inline-block; padding: 3px 5px; text-box: trim-both cap alphabetic; border: 1px solid var(--bear); color: var(--bear); font-size: .59375rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
 .om-connect h3 .om-testnet { margin-left: 6px; vertical-align: 2px; }
 .om-testnote { margin: 0; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); color: var(--muted); line-height: 1.45; }
 
@@ -113,10 +159,20 @@
 .om-pick { max-width: 190px; height: 18px; }
 .om-total { padding: 0 6px; }
 .om-acctline { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.om-acctline.inline { flex: none; margin-right: 4px; }
 .om-accounts { display: flex; flex-direction: column; border: 1px solid var(--border); }
-.om-acc { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.om-acc:last-child { border-bottom: 0; }
-.om-acc-name { font-weight: 700; color: var(--text); font-size: .71875rem; }
+.om-acc { display: flex; align-items: center; gap: 12px; padding: 11px 12px; }
+.om-acc + .om-acc { border-top: 1px solid var(--border); }
+.om-accounts .om-acc { padding: 6px 8px; }
+.om-acc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.om-acc-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.om-acc-sub { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--dim); font-size: .6875rem; }
+.om-acc-sub span + span::before { content: '·'; margin-right: 10px; }
+.om-acc-val { color: var(--text); font-size: .8125rem; font-weight: 600; }
+.om-acc-acts { display: flex; gap: 4px; }
+.om-acc-acts .tb { border: 1px solid var(--border); }
+.om-acc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--text); font-size: .8125rem; }
+.om-add-acc { height: 24px; padding: 0 10px; font-size: .6875rem; }
 .om-acc-name:hover { color: var(--primary); }
 .om-acc .om-input { max-width: 180px; }
 .om-add { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--border); }
@@ -124,20 +180,46 @@
 .om-unlock { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
 .om-who { color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .om-refresh { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--border); font-size: .6875rem; }
+.om-more { margin: 0; padding: 4px 6px; font-size: .6875rem; }
 
 /* Algorithms. */
 .om-kinds { flex-wrap: wrap; }
-.om-kinds button { flex: 1 0 auto; padding: 4px 6px; }
+.om-kinds button { flex: 1 0 auto; padding: 8px 6px; }
 .om-kinds button.algo:not(.on) { color: var(--dim); }
-.om-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; }
+/* Too narrow for one row: two even rows of four, never one left alone on a row of its own. */
+.om-ticket { container-type: inline-size; }
+@container (max-width: 360px) {
+  .om-kinds:has(> :nth-child(5)) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .om-kinds:has(> :nth-child(5)) button { padding: 8px 0; }
+  .om-kinds:has(> :nth-child(5)) button:nth-child(4n + 1) { border-left: 0; }
+  .om-kinds:has(> :nth-child(5)) button:nth-child(n + 5) { border-top: 1px solid var(--border); }
+}
+.om-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
 .om-two .om-field > span:first-child { flex-basis: 38px; }
 .om-field input[type=range] { flex: 1; accent-color: var(--primary); }
-.om-algos { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-algos { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .om-algo { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; }
 .om-algo:not(.live) { opacity: 0.65; }
 .om-bar { flex: 0 0 60px; height: 4px; background: var(--surface-3); }
 .om-bar > span { display: block; height: 100%; background: var(--primary); }
 .om-algo-detail { flex: 1 1 100%; font-size: .65625rem; }
+/* A running algorithm's card: what, which way, Stop; its progress; what it has done, label beside value. */
+.om-algo { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; padding: 8px 9px; border: 1px solid var(--border); background: var(--bg); }
+.om-algo-head { display: flex; align-items: center; gap: 6px; }
+.om-algo-head b { font-weight: 700; }
+.om-algo-progress { display: flex; align-items: center; gap: 8px; }
+.om-algo-progress .om-bar { flex: 1; height: 5px; }
+.om-algo-progress .num { width: 34px; text-align: right; color: var(--text); }
+.om-algo-facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 0; }
+.om-algo-facts dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-algo-facts dd { margin: 0; text-align: right; color: var(--text); text-box: trim-both cap alphabetic; }
+.om-algo-facts .om-next { display: flex; align-items: center; justify-content: flex-end; gap: 6px; text-box: none; }
+.om-algo .om-algo-detail { margin: 0; flex: none; }
+/* A TWAP's time to its next slice: a ring emptying round. */
+.om-slice-ring { width: 14px; height: 14px; transform: rotate(-90deg); fill: none; stroke-width: 2.4; }
+.om-slice-ring .track { stroke: var(--border); }
+.om-slice-ring .run { stroke: var(--primary); stroke-dasharray: 53.4; animation: om-slice-ring linear forwards; }
+@keyframes om-slice-ring { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 53.4; } }
 .om-algos-tab { padding: 6px 8px; }
 
 .om-form { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
@@ -172,15 +254,24 @@
 .om-basket { display: flex; flex-direction: column; gap: 6px; }
 .om-leg { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .om-leg select { height: 22px; }
+.om-leg-coin { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 74px; height: 22px; padding: 0 6px; background: var(--surface-2); border: 1px solid var(--border); font-size: .6875rem; font-weight: 600; color: var(--text); }
+.om-leg-coin:hover { border-color: var(--primary); }
+.om-leg-coin > svg { color: var(--muted); }
 .om-leg .om-input { flex: 0 0 64px; height: 22px; }
-.om-hedge { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 0; }
-.om-hedge input[type=range] { flex: 1 1 80px; accent-color: var(--primary); }
+.om-hedge { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+.om-hedge-say { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.om-hedge-slide { display: flex; padding: 4px 0 2px; }
+.om-hedge-slide .om-slide { margin: 12px 8px 0; }
+.om-hedge-note { margin: 0; font-size: .6875rem; color: var(--warn, #e0a030); }
+.om-hedge-note.dim { color: var(--muted); }
 .om-pos .spacer { flex: 1; }
 
 /* Which wallet: each as it names itself, with its own icon. */
 .om-wallets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--border); background: var(--surface-2); }
 .om-wallets > .dim { flex: 1 0 100%; }
 .om-wallet { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: .75rem; }
+a.om-wallet { text-decoration: none; }
+.om-wallet > span { text-box: trim-both cap alphabetic; }
 .om-wallet:hover:not(:disabled) { border-color: var(--primary); }
 .om-wallet img, .om-wallet-blank { width: 20px; height: 20px; border-radius: 4px; }
 .om-wallet-blank { background: var(--surface-3); }
@@ -190,18 +281,79 @@
 .om-switch-btn { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: .6875rem; }
 .om-switch-btn:hover { border-color: var(--primary); }
 .om-switch-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.om-switch-menu { right: 0; top: 26px; min-width: 230px; }
+.om-switch-menu { min-width: 230px; }
 .om-switch-group .cap { display: flex; align-items: center; gap: 6px; padding: 7px 10px 3px; color: var(--dim); font-size: .625rem; letter-spacing: 0.12em; text-transform: uppercase; }
 .om-switch-menu button { justify-content: flex-start; gap: 10px; padding: 6px 10px 6px 28px; }
 .om-switch-menu button .grow { flex: 1; }
 .om-switch-menu > button { padding-left: 10px; }
-.om-start { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 16px; color: var(--muted); text-align: center; }
+.om-start { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 12px; color: var(--muted); text-align: center; }
 /* Settings' trading accounts. */
 .om-settings { display: flex; flex-direction: column; gap: 12px; }
+/* The trading settings' layout (trade/rows): groups of cards, a row's words at its left and its control at its right. */
+.om-set { display: flex; flex-direction: column; gap: 18px; max-width: 640px; }
+.om-grp-h { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-bottom: 6px; }
+.om-grp-h h4 { flex: 1; margin: 0; color: var(--dim); font-size: .625rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.om-card { border: 1px solid var(--border); border-radius: 6px; }
+.om-line { display: flex; align-items: center; gap: 16px; padding: 11px 12px; }
+.om-line + .om-line { border-top: 1px solid var(--border); }
+.om-line.stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.om-line.off .om-line-c { opacity: .45; }
+.om-line-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.om-line-t b { color: var(--text); font-size: .75rem; font-weight: 600; }
+.om-line-t span { color: var(--dim); font-size: .6875rem; line-height: 1.45; }
+.om-line-c { flex: none; display: flex; align-items: center; gap: 6px; }
+.om-line.stack .om-line-c { flex-wrap: wrap; }
+.om-line-c .om-seg { min-width: 0; }
+.om-line-c .om-seg button { flex: none; padding: 7px 12px; }
+.om-line.stack .om-line-c .om-seg { flex: 1; }
+.om-line.stack .om-line-c .om-seg button { flex: 1; }
+.om-line-c .om-input { width: 96px; text-align: right; }
+.om-line-c .unit { min-width: 26px; color: var(--dim); font-size: .6875rem; }
+.om-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.om-foot .tb, .om-line-c .tb { border: 1px solid var(--border); }
+.om-line-c .tb.danger { border-color: var(--bear); color: var(--bear); }
 .om-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--border); }
 .om-tabs button { padding: 7px 14px; color: var(--muted); font-size: .75rem; border-bottom: 2px solid transparent; }
 .om-tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
 .om-tabs .om-testnet { margin-left: auto; }
+/* Settings' trading forms: fields and buttons a hand's size, spaced, corners eased. */
+.om-settings .om-add { gap: 12px; padding-top: 0; border-top: 0; }
+.om-settings .om-input { height: 36px; padding: 0 11px; border-radius: 4px; font-size: .8125rem; }
+.om-settings .om-input::placeholder { color: var(--dim); }
+.om-settings .om-field { gap: 12px; }
+.om-settings .om-field > span:first-child { flex-basis: 64px; }
+.om-settings .om-primary, .om-settings .om-step .dbtn, .om-settings .om-pass .dbtn { height: 36px; padding: 0 18px; border-radius: 4px; font-size: .75rem; font-weight: 700; }
+.om-settings .om-add > .om-primary { flex: none; margin-top: 2px; }
+/* Stacked in a column, a field's flex: 1 would squeeze it to nothing tall: each keeps its own height. */
+.om-settings .om-add > .om-input, .om-settings .om-add details > .om-input, .om-settings .om-pfield > .om-input { flex: none; }
+.om-settings .om-pactions .om-input { height: 36px; }
+.om-settings .om-pfield .om-input { height: 36px; }
+.om-settings .om-pfield { gap: 6px; }
+.om-settings .om-pass { gap: 14px; }
+.om-settings .om-seg { border-radius: 4px; overflow: hidden; }
+.om-settings .om-seg button { min-height: 36px; padding: 0 10px; }
+.om-settings .om-step > .tb, .om-settings .om-step-head .tb { padding: 6px 10px; }
+.om-settings .om-step-head h3 { font-size: .9375rem; }
+.om-settings .om-add-acc { height: 30px; padding: 0 12px; border-radius: 4px; }
+/* By the exchange's name: the network the account goes on. Live is real money, in the losing colour; a test one, in the warning colour. */
+.om-nettag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px 0 8px; border: 1px solid; border-radius: 11px; font-size: .625rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+/* Its words cut to their capitals, so the flex box centres the letters themselves, not the font's line box. */
+.om-nettag > span { text-box: trim-both cap alphabetic; margin-right: -.1em; }
+.om-nettag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 25%, transparent); }
+.om-nettag.live { border-color: color-mix(in oklab, var(--bear) 45%, transparent); background: color-mix(in oklab, var(--bear) 12%, transparent); color: var(--bear); }
+.om-nettag.test { border-color: color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 12%, transparent); color: var(--warn); }
+/* On a phone the seven tabs do not fit: the row scrolls across on its own, the page under it stays the screen's width. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .om-settings, .om-set { min-width: 0; }
+  .om-tabs { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .om-tabs::-webkit-scrollbar { display: none; }
+  .om-tabs button, .om-tabs .om-testnet { flex: none; }
+  .om-tabs button { padding: 9px 11px; }
+  /* The ticket scrolls down only: a finger dragging it never slides it sideways. */
+  .om-ticket { overflow-x: hidden; overscroll-behavior: contain; }
+  /* A phone zooms into a field whose text is under 16px when it is tapped. */
+  .om-settings .om-input { font-size: 1rem; }
+}
 .om-addbtn { width: 100%; padding: 10px; border: 1px dashed var(--border); border-radius: 6px; color: var(--text); font-weight: 600; letter-spacing: 0.04em; }
 .om-addbtn:hover { border-color: var(--primary); color: var(--primary); }
 /* How the keys are kept: each layer, lit when it is on. */
@@ -226,6 +378,9 @@
 /* The passphrase, the keys' third layer: a card with its state, its fields, how soon it locks. */
 .om-pass { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 .om-pass.on { border-color: color-mix(in oklab, var(--bull) 45%, var(--border)); }
+.om-card > .om-pass { margin: 0; border: 0; border-radius: 6px; background: none; }
+.om-line .om-layers { margin: 0; }
+.om-grp-h .om-chip { flex: none; }
 .om-pass-head { display: flex; align-items: baseline; gap: 8px; }
 .om-pass-head b { font-size: .8125rem; }
 .om-chip { margin-left: auto; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--dim); font-size: .625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
@@ -254,3 +409,254 @@
 .om-est-side.warn, .om-est-side.warn .dim { color: var(--warn); }
 .om-closing > .tb { align-self: start; border: 1px solid var(--border); }
 .om-liq { color: var(--warn); }
+
+/* The Scaler: ladders set up with the wheel. */
+.om-scaler { display: flex; flex-direction: column; gap: 7px; }
+.om-sc-name { flex: 0 1 100px; }
+.om-sc-mode { flex: 0 0 auto; }
+.om-sc-mode button { padding: 4px 8px; }
+.om-sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 5px 8px; align-items: center; }
+.om-wheel { display: flex; align-items: center; gap: 5px; cursor: ns-resize; }
+.om-wheel > span { flex: 0 0 54px; color: var(--muted); white-space: nowrap; }
+.om-wheel .om-input { cursor: ns-resize; text-align: right; }
+.om-wheel .om-input:focus { cursor: text; }
+.om-wheel .om-in { position: relative; display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.om-wheel .om-in > i { font-style: normal; width: 10px; }
+.om-wheel.off { opacity: 0.45; }
+.om-sc-toggle { height: 24px; }
+.om-sc-sum { display: flex; flex-wrap: wrap; gap: 3px 12px; padding: 5px 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+.om-sc-sum b { color: var(--text); font-weight: 600; }
+.om-sc-sum b.bear { color: var(--bear); }
+.om-sc-sum.warn { border-color: var(--warn); }
+.om-sc-sum.bad { border-color: var(--bear); }
+.om-sc-sum .warn { color: var(--warn); }
+.om-sc-go { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.om-sc-go button { display: inline-flex; align-items: center; justify-content: center; min-width: 0; }
+.om-sc-go button > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-both { height: 32px; font-weight: 700; font-size: .75rem; --fill: var(--surface-3); background: var(--fill); color: var(--text); border: 1px solid var(--border); }
+.om-both:hover:not(:disabled) { border-color: var(--primary); }
+.om-both:disabled { opacity: 0.4; }
+.om-sc-pos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-sc-pos .om-wheel { flex: 0 1 150px; }
+.om-sc-pos .tb.bear { color: var(--bear); }
+.om-sc-pos .tb.bull { color: var(--bull); }
+.om-sc-pos + .om-sc-pos { border-top: 0; padding-top: 0; }
+.om-sc-mode button { white-space: nowrap; }
+.om-sc-gear { font-size: .8125rem; }
+.om-sc-gear.on { color: var(--primary); }
+.om-sc-more { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--border); background: var(--surface-2); }
+.om-sc-more select { height: 24px; max-width: 120px; }
+.om-sc-more .om-row { flex-wrap: wrap; row-gap: 4px; }
+.om-sc-stop { display: flex; align-items: center; gap: 4px; }
+.om-sc-stop input[type=checkbox] { margin: 0; accent-color: var(--primary); }
+.om-sc-stop .om-wheel { flex: 1; min-width: 0; }
+.om-sc-stop .om-wheel > span { flex-basis: 34px; }
+/* The size of the Buy and Sell buttons: in the tab's column, flex: 1 had shrunk it to its text. */
+.om-sc-place { flex: none; height: 32px; }
+/* Cancelling this coin's orders: each kind with its count, a click that asks, a second that sends. */
+.om-sc-cancel { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.om-sc-pos + .om-sc-cancel { border-top: 0; padding-top: 0; }
+.om-sc-cancel-cap { flex: 1; display: inline-flex; align-items: center; min-width: 0; color: var(--muted); font-size: .6875rem; }
+.om-sc-cancel-cap > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-sc-x { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .6875rem; white-space: nowrap; }
+.om-sc-x > span, .om-sc-x > b { text-box: trim-both cap alphabetic; }
+.om-sc-x > b { color: var(--muted); font-weight: 600; }
+.om-sc-x:hover:not(:disabled) { border-color: var(--bear); color: var(--bear); }
+.om-sc-x.armed { border-color: var(--bear); background: color-mix(in oklab, var(--bear) 16%, transparent); color: var(--bear); }
+.om-sc-x:disabled { opacity: .4; }
+.om-sc-pos .om-wheel > span { flex-basis: 30px; }
+
+/* The Scale tab, redrawn: labelled boxes, the ladder at a glance, three figures. */
+.om-scaler .om-sc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
+.om-scaler .om-sc-grid > * { min-width: 0; }
+.om-scaler .om-wheel { position: relative; flex-direction: column; align-items: stretch; gap: 3px; }
+.om-scaler .om-wheel > span { flex: none; font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-scaler .om-wheel .om-input { height: 27px; padding-right: 20px; font-size: .8125rem; }
+.om-scaler .om-wheel .om-in > i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); width: auto; color: var(--dim); pointer-events: none; text-box: trim-both cap alphabetic; }
+.om-scaler .om-wheel .om-slide { flex: none; min-width: 0; margin: 6px 8px 0; }
+.om-scaler .om-sc-stop { position: relative; display: block; }
+.om-scaler .om-sc-stop input[type=checkbox] { position: absolute; top: -2px; left: 0; z-index: 1; width: 12px; height: 12px; }
+.om-scaler .om-sc-stop .om-wheel > span { padding-left: 17px; }
+.om-scaler .om-sc-pos .om-wheel { flex-direction: row; align-items: center; }
+.om-scaler .om-sc-pos .om-wheel .om-input { height: 24px; }
+.om-sc-bars { display: flex; gap: 12px; padding: 6px 8px; border: 1px solid var(--border); border-bottom: 0; background: var(--surface-2); }
+.om-sc-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.om-sc-rungs { display: flex; align-items: flex-end; gap: 2px; height: 32px; }
+.om-sc-cap { color: var(--muted); line-height: 1.5; }
+.om-sc-cap b { color: var(--side); }
+.om-sc-rungs i { flex: 1; min-width: 2px; max-width: 14px; border-radius: 1px 1px 0 0; background: var(--side); opacity: .85; }
+.om-sc-rungs b { align-self: stretch; width: 0; margin-left: 4px; border-left: 2px dashed var(--bear); }
+.om-sc-side.buy { --side: var(--bull); }
+.om-sc-side.sell { --side: var(--bear); }
+.om-sc-tiles { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); }
+.om-sc-tiles > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 8px; }
+.om-sc-tiles > div + div { border-left: 1px solid var(--border); }
+.om-sc-tiles span { font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.om-sc-tiles b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; font-weight: 600; color: var(--text); }
+.om-sc-tiles b.bull { color: var(--bull); }
+.om-sc-tiles b.bear { color: var(--bear); }
+.om-sc-tiles i { font-style: normal; font-size: .65625rem; color: var(--muted); }
+.om-sc-tiles .warn { box-shadow: inset 0 -2px 0 var(--warn); }
+.om-sc-block { padding: 7px 9px; border: 1px solid var(--bear); color: var(--bear); background: color-mix(in srgb, var(--bear) 8%, transparent); }
+.om-protect-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 150px)); gap: 6px 10px; }
+.om-protect-grid.off, .om-protect .om-seg.off { opacity: .45; }
+.om-protect .om-seg { max-width: 360px; }
+.om-shield { display: inline-flex; align-items: center; gap: 2px; color: var(--bull); }
+.om-shield.om-sub { display: flex; justify-content: flex-end; }
+.om-shield.warn { color: var(--warn); }
+.om-shield.bad { color: var(--bear); }
+.om-eye.hiding { color: var(--primary); background: var(--surface-3); }
+.om-breaker { color: var(--bear); }
+.om-breaker.on, .om-breaker:hover { background: color-mix(in srgb, var(--bear) 14%, transparent); }
+.om-breaker-menu { position: absolute; top: 100%; right: 0; z-index: 40; width: 300px; padding-bottom: 6px; }
+.om-breaker-menu .cap { padding: 6px 10px 2px; color: var(--dim); font-size: .625rem; text-transform: uppercase; letter-spacing: .06em; }
+.om-breaker-menu button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; text-align: left; }
+.om-breaker-menu button.cur { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--bear); }
+.om-breaker-menu .om-breaker-go { justify-content: center; margin: 4px 10px 0; width: calc(100% - 20px); height: 30px; background: var(--bear); color: #000; font-weight: 700; }
+.om-breaker-menu .om-breaker-go:disabled { opacity: .45; }
+
+/* A position's TP and SL: what is set, each with what it makes or loses; a card to set them, under it. */
+.om-tpsl-cell { text-align: right; }
+.om-tpsl { display: inline-grid; grid-template-columns: auto auto auto; align-items: baseline; gap: 3px 6px; padding: 2px 4px; text-align: right; white-space: nowrap; }
+.om-tpsl b { justify-self: start; }
+.om-tpsl:not(:disabled):hover { background: var(--surface-3); }
+.om-tpsl b { font-size: .59375rem; letter-spacing: .06em; }
+
+/* Positions: two lines a cell, the figure on top and what explains it under. */
+.om-positions td { padding-top: 5px; padding-bottom: 5px; vertical-align: middle; white-space: nowrap; }
+.om-coin .om-lev-x { margin-left: 6px; color: var(--side, var(--muted)); font-weight: 700; }
+.om-liqline { display: inline-flex; align-items: center; gap: 4px; }
+.om-liqline > span { text-box: trim-both cap alphabetic; }
+.om-sub { display: block; margin-top: 2px; color: var(--muted); font-size: .625rem; font-weight: 400; }
+.om-pnl b { font-size: .75rem; }
+/* The coin's line: every part on one centre, its words trimmed to their capitals. */
+.om-coinline { display: inline-flex; align-items: center; vertical-align: middle; }
+.om-coinline > .om-coinlink { display: inline-flex; align-items: center; }
+.om-coinline > .om-coinlink > span, .om-side-pill > span, .om-lev-x, .om-coinline .om-owner > span { text-box: trim-both cap alphabetic; }
+.om-noliq { color: var(--bull); font-weight: 700; }
+.om-side-pill { display: inline-flex; align-items: center; height: 16px; margin: 0 6px 0 8px; padding: 0 6px; border-radius: 3px; background: color-mix(in srgb, var(--side) 20%, transparent); color: var(--side); font-size: .6875rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.om-owner { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; max-width: 140px; color: var(--muted); font-weight: 400; font-size: .6875rem; white-space: nowrap; vertical-align: bottom; }
+.om-owner > span { min-width: 0; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
+.om-owner svg, .om-owner img { flex: none; border-radius: 2px; }
+.om-liq { color: var(--text); }
+.om-table tr.om-lit td { background: color-mix(in srgb, var(--primary) 18%, transparent); transition: background .4s; }
+.om-fillrow, .om-posrow { cursor: pointer; }
+.om-posrow:hover td { background: var(--hover, #ffffff0a); }
+.om-fillrow:hover td { background: var(--hover, #ffffff0a); }
+
+/* A position's dialogs (TP/SL, Close by…): a card over the page, the position's facts, tabs, labelled boxes,
+   a sentence saying what will happen, Cancel and the action. Only the theme's colours. */
+.om-dlg { position: fixed; z-index: 1000; width: min(340px, calc(100vw - 16px)); overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 12px 32px #000a; font-size: .6875rem; }
+.om-dlg-head { display: flex; align-items: center; justify-content: space-between; }
+.om-dlg-head b { font-size: .8125rem; }
+.om-dlg-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.om-dlg-facts span { display: flex; flex-direction: column; gap: 2px; }
+.om-dlg-facts span:last-child { text-align: right; }
+.om-dlg-facts i { font-style: normal; color: var(--dim); }
+.om-dlg-facts b { font-size: .75rem; font-weight: 600; }
+.om-dlg-tabs { display: flex; gap: 2px; padding: 2px; background: var(--surface-2); }
+.om-dlg-tabs button { flex: 1; padding: 4px 0; color: var(--muted); }
+.om-dlg-tabs button.on { background: var(--surface-3); color: var(--text); font-weight: 700; }
+.om-dlg-box { position: relative; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.om-dlg-box:focus-within { border-color: var(--primary); }
+.om-dlg-box > span { flex: none; color: var(--dim); }
+.om-dlg-box input { flex: 1; min-width: 0; height: 24px; border: 0; background: none; color: var(--text); font-size: .8125rem; text-align: right; outline: none; }
+.om-dlg-box i { font-style: normal; color: var(--dim); }
+.om-dlg-qty { display: flex; flex-direction: column; gap: 6px; }
+.om-dlg-chips { display: flex; gap: 4px; }
+.om-dlg-chips button { flex: 1; padding: 3px 0; border: 1px solid var(--border); color: var(--muted); }
+.om-dlg-chips button.on { border-color: var(--primary); color: var(--text); }
+.om-dlg-say { margin: 0; padding: 4px 8px; background: var(--surface-2); color: var(--muted); line-height: 1.45; }
+.om-dlg-say.bad { color: var(--bear); }
+.om-dlg-say.est { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.om-dlg-say b { font-weight: 700; }
+.om-dlg-say b.hi { color: var(--text); }
+.om-dlg-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.om-dlg-go { padding: 5px 16px; background: var(--primary); color: var(--bg); font-weight: 700; }
+.om-dlg-go.danger { background: var(--bear); color: #fff; }
+.om-dlg-go:disabled { opacity: .4; }
+.om-dlg-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 6px; }
+.om-dlg-side { display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--border); }
+.om-dlg-row { display: flex; align-items: center; gap: 4px; }
+.om-dlg-side h4 { margin: 0 auto 0 0; font-size: .75rem; }
+.om-dlg-mini { padding: 1px 8px; border: 1px solid var(--border); color: var(--muted); }
+.om-dlg-mini:hover { border-color: var(--primary); color: var(--text); }
+.om-dlg-side.tp h4 { color: var(--bull); }
+.om-dlg-side.sl h4 { color: var(--bear); }
+.om-dlg-side .om-slide { flex: none; margin: 2px 6px; }
+.om-dlg-hint { margin: 0; }
+.om-dlg-part { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.om-dlg-part .tb { margin-left: auto; }
+/* A kind tab's corner "?" (the order types guide): a triangle into the top right corner, on hover; on touch, on the chosen tab. */
+.om-kinds button { position: relative; }
+.om-q { position: absolute; top: 0; right: 0; width: 17px; height: 17px; padding: 1px 2px 0 0; clip-path: polygon(0 0, 100% 0, 100% 100%); background: color-mix(in oklab, var(--text) 22%, var(--surface)); color: var(--text); font-size: 9px; font-weight: 700; line-height: 1; text-align: right; opacity: 0; cursor: help; transition: opacity .12s; }
+.om-kinds button:hover .om-q, .om-kinds button:focus-visible .om-q { opacity: 1; }
+.om-q:hover { background: var(--primary); color: var(--bg); color: oklch(from var(--primary) clamp(0, (0.62 - l) * 1000, 1) 0 0); }
+@media (hover: none) { .om-kinds button.on .om-q { opacity: 1; } }
+/* The basket: each leg as it would go, and the baskets open. */
+.om-bk-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px 12px; padding: 8px 9px; border: 1px solid var(--border); font-size: .6875rem; }
+.om-bk-sum > span { text-align: right; white-space: nowrap; color: var(--text); text-box: trim-both cap alphabetic; }
+.om-bk-sum > .l { text-align: left; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
+.om-bk-sum > .h { font-size: .5625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.om-bk-sum > .bull { color: var(--bull); }
+.om-bk-sum > .bear { color: var(--bear); }
+.om-bk-sum > .om-bk-say { grid-column: 1 / -1; text-align: left; white-space: normal; color: var(--muted); text-box: none; line-height: 1.35; }
+.om-bk-sum > .om-bk-say.bad { color: var(--warn, #e0a030); }
+.om-bk-open { display: flex; flex-direction: column; border: 1px solid var(--border); }
+.om-bk-cap { display: flex; align-items: center; height: 22px; padding: 0 8px; background: var(--surface-2); font-size: .5625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.om-bk-cap > span { text-box: trim-both cap alphabetic; }
+.om-bk-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 6px 8px; border-top: 1px solid var(--border); font-size: .6875rem; }
+.om-bk-name { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.om-bk-name > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-bk-name > .dim { font-size: .625rem; }
+.om-bk-row > .num { text-box: trim-both cap alphabetic; }
+.om-bk-row b.bull { color: var(--bull); }
+.om-bk-row b.bear { color: var(--bear); }
+.om-bk-row .tb { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1px solid var(--border); }
+.om-bk-row .tb > span { text-box: trim-both cap alphabetic; }
+/* The Trades tab's two views, and the share icon by a closed PnL. */
+.om-fillview { display: inline-flex; margin: 6px 8px 4px; border: 1px solid var(--border); }
+.om-fillview button { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; font-size: .6875rem; color: var(--muted); }
+.om-fillview button + button { border-left: 1px solid var(--border); }
+.om-fillview button.on { background: var(--surface-2); color: var(--text); }
+.om-fillview button > span { text-box: trim-both cap alphabetic; }
+/* The figure trimmed to its cap height and the icon's box centred on it, so the two share one middle. */
+.om-pnlcell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; vertical-align: middle; }
+.om-pnlcell > b, .om-pnlcell > span { text-box: trim-both cap alphabetic; }
+.om-share { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 18px; margin: -4px 0; color: var(--muted); border: 1px solid transparent; }
+.om-share > svg { display: block; }
+.om-share:hover { color: var(--primary); border-color: var(--border); }
+/* While an algo runs in this tab: what closing it does. */
+.algo-leave { position: fixed; left: 50%; bottom: 30px; z-index: 60; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 24px)); padding: 8px 12px; background: var(--surface); border: 1px solid var(--warn, #e0a030); box-shadow: 0 4px 18px #0008; font-size: .6875rem; color: var(--text); pointer-events: none; }
+.algo-leave-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn, #e0a030); animation: algo-leave-pulse 1.6s ease-in-out infinite; }
+.algo-leave-text { line-height: 1.4; }
+@keyframes algo-leave-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .algo-leave-dot { animation: none; } }
+/* Trading settings square like the rest of Settings: no rounded boxes, fields or buttons (dots and slider knobs stay round). */
+.om-settings :is(input, select, textarea, button:not(.switch), .om-seg, .om-card, .om-pass, .om-venue, .om-addbtn, .om-verify, .om-chip, .om-nettag, .om-switch-btn) { border-radius: 0 !important; }
+
+/* A phone: the ticket's kinds in one row that scrolls, Buy and Sell held at the bottom, fields at 16px
+   (smaller, and iPhone Safari zooms the page at every tap in one), positions and orders as cards. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .om-kinds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .om-kinds::-webkit-scrollbar { display: none; }
+  .om-kinds button { flex: 0 0 auto; padding: 11px 13px; font-size: .75rem; }
+  .om-ticket .om-sides { position: sticky; bottom: -8px; z-index: 2; margin: 0 -8px -8px; padding: 8px; border-top: 1px solid var(--border); background: var(--surface); }
+  .om-sides > button { min-height: 44px; font-size: .8125rem; }
+  :is(.om-ticket, .om-dlg) :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) { font-size: 16px; }
+
+  .om-positions, .om-orders { display: block; }
+  .om-positions thead, .om-orders thead { display: none; }
+  .om-positions tbody, .om-orders tbody { display: block; }
+  .om-positions tr, .om-orders tr { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .om-positions td, .om-orders td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0; border: 0; text-align: right; }
+  .om-positions td[data-l]::before, .om-orders td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .625rem; font-weight: 400; text-align: left; text-box: trim-both cap alphabetic; }
+  .om-positions td.om-coin, .om-orders td.om-coin { order: -2; justify-content: flex-start; padding-left: 8px; }
+  .om-positions td.om-pnl { order: -1; justify-content: flex-end; font-size: .75rem; }
+  .om-orders td.om-time { order: -1; justify-content: flex-end; }
+  .om-orders td.om-time::before { content: none; }
+  .om-positions td.om-tpsl-cell { grid-column: 1 / -1; justify-content: stretch; }
+  .om-positions td.om-tpsl-cell > .om-tpsl { width: 100%; }
+  .om-positions td.om-acts, .om-orders td.om-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .om-positions td.om-acts .tb, .om-orders td.om-acts .tb { min-height: 34px; padding: 0 14px; }
+}

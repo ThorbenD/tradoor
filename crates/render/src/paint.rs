@@ -57,6 +57,10 @@ pub struct TextCmd {
     pub size: f32,
     /// A filled box behind the text, the way an axis badge is drawn.
     pub background: Option<Color>,
+    /// A box with soft corners and more room: a position's label.
+    pub soft: bool,
+    /// In bold whatever the theme says: a fill badge's B or S.
+    pub bold: bool,
     pub clip: Option<Rect>,
 }
 
@@ -459,7 +463,13 @@ impl Frame {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, x: f32, y: f32, text: impl Into<String>, color: Color, align: Align, baseline: Baseline, size: f32, background: Option<Color>, clip: Option<Rect>) {
-        self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background, clip });
+        self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background, soft: false, bold: false, clip });
+    }
+
+    /// Text in a box of its own, with soft corners: a position's label.
+    #[allow(clippy::too_many_arguments)]
+    pub fn boxed(&mut self, x: f32, y: f32, text: impl Into<String>, color: Color, align: Align, baseline: Baseline, size: f32, background: Color, clip: Option<Rect>) {
+        self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background: Some(background), soft: true, bold: false, clip });
     }
 
     pub fn icon(&mut self, x: f32, y: f32, size: f32, alpha: u8, mark: u8, clip: Option<Rect>) {

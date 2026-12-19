@@ -15,8 +15,8 @@
 import { parseMarket, type MarketRef } from '../lib/markets';
 import { isBinance, listen, quietUntil, throttled } from '../lib/binance-quiet';
 import { intervalEnd, intervalMs, pageLimit, RELAYED, rowsIn, type Row } from './exchange-rest';
-import { allHeld, forget, held, keep, keyOf, mark, monthAfter, monthOf, STORABLE, type Held } from './candle-store';
-import { encodeTdc, gzip } from './tdc-write';
+import { held, keyOf, mark, monthAfter, monthOf, STORABLE, type Held } from './candle-store';
+import { makeRoom as room, storeMonth as store, storeSettings } from './candle-keep';
 import { FillLimits, weightOf } from './fill-limits';
 
 export type FillState =
@@ -154,28 +154,8 @@ async function fetchMonth(ref: MarketRef, interval: string, month: number, ask: 
   return [...rows.values()].sort((a, b) => a[0]! - b[0]!);
 }
 
-/** A month's bars written and counted. False when the browser would not keep them. */
-async function store(h: Held, month: number, rows: Row[]): Promise<{ held: Held; ok: boolean }> {
-  const col = (k: number, missing = Number.NaN) => Float64Array.from(rows, (r) => r[k] ?? missing);
-  const bytes = encodeTdc(h.interval, { time: col(0), open: col(1), high: col(2), low: col(3), close: col(4), volume: col(5), buy: col(6, -1) });
-  if (!bytes) return { held: h, ok: true };
-  const data = await gzip(bytes);
-  const next: Held = { ...h, from: Math.min(h.from, month), to: Math.max(h.to, monthAfter(month)), bytes: h.bytes + data.length };
-  return { held: next, ok: await keep({ key: h.key, month, data }, next) };
-}
-
-/** Room for `need` more bytes: the markets read longest ago let go, never `key`. */
-async function makeRoom(key: string, need: number): Promise<boolean> {
-  const all = (await allHeld()).sort((a, b) => a.usedAt - b.usedAt);
-  let total = all.reduce((sum, h) => sum + h.bytes, 0) + need;
-  for (const h of all) {
-    if (total <= cap) break;
-    if (h.key === key) continue;
-    await forget(h.market);
-    total -= (await allHeld()).length === all.length ? 0 : h.bytes;
-  }
-  return total <= cap;
-}
+/** Room for `need` more bytes, under the cap set. */
+const makeRoom = (key: string, need: number) => room(key, need, cap);
 
 async function hasServerFiles(ref: MarketRef): Promise<boolean> {
   try {
@@ -198,6 +178,7 @@ async function fill(job: NonNullable<typeof target>): Promise<void> {
   const open = monthOf(Date.now());
   const save = async (month: number, rows: Row[]) => {
     if (!(await makeRoom(key, rows.length * 10))) throw new Stop('full');
+    h = (await held(key)) ?? h;
     const out = await store(h, month, rows);
     if (!out.ok) throw new Stop('full');
     h = out.held;
@@ -211,6 +192,9 @@ async function fill(job: NonNullable<typeof target>): Promise<void> {
   }
   // Then back, newest first, until a month comes back empty.
   while (!h.listed) {
+    // A chart may have kept months meanwhile (fromChart).
+    h = (await held(key)) ?? h;
+    if (h.listed) break;
     const m = Number.isFinite(h.from) ? monthAfter(h.from, -1) : monthAfter(open, -1);
     status('filling');
     const rows = await fetchMonth(ref, interval, m, ask);
@@ -256,7 +240,11 @@ onmessage = (e: MessageEvent<FillMessage>) => {
     if (target?.market !== m.market || target.interval !== m.interval) target = { market: m.market, interval: m.interval };
   } else if (m.t === 'drop') target = null;
   else if (m.t === 'visible') visible = m.on;
-  else if (m.t === 'settings') ({ on, cap } = m);
+  else if (m.t === 'settings') {
+    ({ on, cap } = m);
+    // For the charts, which keep what they fetch (kept.ts).
+    void storeSettings(on, cap);
+  }
   else if (m.t === 'forgot') target = target && { ...target };
   rouse();
 };

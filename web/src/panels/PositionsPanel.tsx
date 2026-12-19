@@ -6,66 +6,147 @@
  * with a click; and the kill switch cancels every order and closes every
  * position of every account that trades.
  */
-import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { cancel, closePrefs, exits, liqOf, flatten, history, order, placeOf, start, trade } from '../trade/client';
+import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, order, placeOf, protectPrefs, start, trade } from '../trade/client';
+import { distance, exitPnl, markOf } from '../trade/liq';
+import { waitingExits } from '../trade/waiting-exits';
+import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, type AccountRef, type Fill, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
-import { AccountPicker, useAccount, venueMarket } from './TradePanel';
+import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
+import { AccountPicker, isTrainingPanel, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { pickPrice } from '../app/ui';
+import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
+import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
+import { VenueLogo } from '../trade/venue-logo';
+import { moveOf, roundTrips, type Trip } from '../trade/round-trips';
+import type { Shot } from '../trade/PnlCard';
 
-/** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
+/** A coin shown on the chart last used, as the account's own exchange lists it: its lines are on that one. */
+async function showCoin(a: AccountRef, coin: string): Promise<void> {
+  const chart = targetChart();
+  const m = await venueMarket(a, coin);
+  if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
+  if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', coin), body: tlf('tradoor has no market for {0} on this exchange', coin) });
+  setPanelMarket(chart.id, m);
+}
+
+/** A coin in a row: a click shows it on the chart. */
 function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
-  const show = async () => {
-    const chart = targetChart();
-    const m = await venueMarket(props.a, props.coin);
-    if (!chart) return toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
-    if (!m) return toast({ tone: 'warn', title: tlf('No {0} chart', props.coin), body: tlf('tradoor has no market for {0} on this exchange', props.coin) });
-    setPanelMarket(chart.id, m);
-  };
+  const show = () => showCoin(props.a, props.coin);
   return (
     <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
-      <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
-        {props.coin}
-      </button>
-      {props.children}
+      {/* One line, each part centred on it: the coin, then its side, leverage and owner. */}
+      <span class="om-coinline">
+        <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
+          <span>{props.coin}</span>
+        </button>
+        {props.children}
+      </span>
     </td>
   );
 }
 
-type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'algos' | 'activity';
+type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity' | 'extra';
 const PnlCard = lazy(() => import('../trade/PnlCard').then((m) => ({ default: m.PnlCard })));
 const TABS: { id: Tab; label: string }[] = [
   { id: 'positions', label: 'Positions' },
   { id: 'orders', label: 'Orders' },
   { id: 'history', label: 'Order history' },
   { id: 'fills', label: 'Trades' },
+  { id: 'funding', label: 'Funding' },
   { id: 'algos', label: 'Algos' },
   { id: 'activity', label: 'Activity' },
 ];
 
-export default function PositionsPanel(props: { panel: PositionsPanelState }) {
+/**
+ * `extra`: a tab of the page's own after the panel's (Training's statistics).
+ */
+export default function PositionsPanel(props: { panel: PositionsPanelState; extra?: { label: string; view: () => JSXElement } }) {
   onMount(start);
   // Kept in this browser: what loads first carries none of the order system.
   const tabKey = `positionsTab:${props.panel.id}`;
   const stored = readJson(tabKey) as Tab;
-  const [tab, setTab] = createSignal<Tab>(TABS.some((t) => t.id === stored) ? stored : 'positions');
+  const tabs = () => (props.extra ? [...TABS, { id: 'extra' as Tab, label: props.extra.label }] : TABS);
+  const [tab, setTab] = createSignal<Tab>(tabs().some((t) => t.id === stored) ? stored : 'positions');
   const pickTab = (t: Tab) => (setTab(t), writePref(tabKey, JSON.stringify(t)));
   const { chosen, pick } = useAccount(props.panel.id);
-  const shown = createMemo(() => trade.accounts().filter((a) => !chosen() || a.id === chosen()));
-  const many = () => !chosen() && trade.accounts().length > 1;
-  const rows = <T,>(get: (a: AccountRef) => T[]) => shown().flatMap((a) => get(a).map((item) => ({ a, item })));
-  const positions = createMemo(() => rows((a) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.size !== 0)));
-  const orders = createMemo(() => rows((a) => trade.states()[a.id]?.orders ?? []).sort((x, y) => y.item.time - x.item.time));
-  const fills = createMemo(() => rows((a) => trade.states()[a.id]?.fills ?? []).sort((x, y) => y.item.time - x.item.time).slice(0, 500));
+  // All accounts are the real ones: training's shows where it is picked, and in Training.
+  const shown = createMemo(() => trade.accounts().filter((a) => (chosen() ? a.id === chosen() : a.venue !== 'paper')));
+  const many = () => !chosen() && shown().length > 1;
+  const training = isTrainingPanel(props.panel.id);
+  // Each item keeps its row object while the account keeps the item (trade/settle.ts), so a table
+  // redraws only the rows that changed, not all of them on every price.
+  const wraps = new WeakMap<object, { a: AccountRef; item: unknown }>();
+  const same = <T,>(x: T[], y: T[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+  const lists = <K extends 'positions' | 'orders' | 'fills'>(k: K) => createMemo(() => shown().map((a) => trade.states()[a.id]?.[k] ?? []), undefined, { equals: same });
+  const rows = <T extends object>(each: T[][]) =>
+    shown().flatMap((a, i) =>
+      (each[i] ?? []).map((item) => {
+        let w = wraps.get(item) as { a: AccountRef; item: T } | undefined;
+        if (!w || w.a !== a) wraps.set(item, (w = { a, item }));
+        return w;
+      }),
+    );
+  const [posLists, orderLists, fillLists] = [lists('positions'), lists('orders'), lists('fills')];
+  const positions = createMemo(() => rows(posLists()).filter((r) => r.item.size !== 0), undefined, { equals: same });
+  const orders = createMemo(() => rows(orderLists()).sort((x, y) => y.item.time - x.item.time), undefined, { equals: same });
+  const fills = createMemo(() => rows(fillLists()).sort((x, y) => y.item.time - x.item.time).slice(0, 500), undefined, { equals: same });
+  // The Trades tab: a row a trade closed (its fills together), or every fill as the exchange gives it.
+  const viewKey = `fillView:${props.panel.id}`;
+  const [fillView, setFillViewSignal] = createSignal<'trades' | 'fills'>(readJson(viewKey) === 'fills' ? 'fills' : 'trades');
+  const setFillView = (v: 'trades' | 'fills') => (setFillViewSignal(v), writePref(viewKey, JSON.stringify(v)));
+  // Worked again only when the fills or a position's size change, not on every price.
+  const sizes = createMemo(() => shown().map((a) => (trade.states()[a.id]?.positions ?? []).map((p) => `${p.coin}:${p.size}`).join()).join('|'));
+  const trips = createMemo(() => {
+    const each = fillLists();
+    sizes();
+    return untrack(() =>
+      shown()
+        .flatMap((a, i) => {
+          const held = (coin: string) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.coin === coin).reduce((s, p) => s + p.size, 0);
+          return roundTrips(each[i] ?? [], held).map((t) => ({ a, t }));
+        })
+        .sort((x, y) => y.t.closed - x.t.closed)
+        .slice(0, 500),
+    );
+  });
+  // Funding, read from each exchange while the Trades or Funding tab is open: its own rows, and each closed
+  // trade's share of it. The last 30 days (Bitget keeps no longer a window).
+  const [funding, { refetch: refetchFunding }] = createResource(
+    () => (tab() === 'fills' || tab() === 'funding' ? shown().map((a) => a.id).join() || ' ' : null),
+    async () => {
+      const since = Date.now() - FUNDING_DAYS * 86_400_000;
+      const all = await Promise.all(shown().map(async (a) => (await fundingHistory(a.id, since)).map((f) => ({ a, f }))));
+      return all.flat().sort((x, y) => y.f.time - x.f.time);
+    },
+  );
+  // A fill's mark clicked on a chart: its trades, here, lit up a moment and brought into view.
+  setPositionsPanels((n) => n + 1);
+  onCleanup(() => setPositionsPanels((n) => n - 1));
+  const [lit, setLit] = createSignal<Set<string>>(new Set());
+  let unlight: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(fillFocus, (f) => {
+      if (!f) return;
+      if (chosen() && chosen() !== f.account) pick(f.account);
+      pickTab('fills');
+      setFillViewSignal('fills');
+      setLit(new Set(f.tids.map((t) => `${f.account}|${t}`)));
+      clearTimeout(unlight);
+      unlight = setTimeout(() => setLit(new Set<string>()), 4_000);
+      requestAnimationFrame(() => document.querySelector(`[data-panel="${props.panel.id}"] tr.om-lit, .om-fills tr.om-lit`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }, { defer: true }),
+  );
+  onCleanup(() => clearTimeout(unlight));
   const [confirm, setConfirm] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const trading = () => shown().some((a) => a.mode === 'trade');
@@ -75,10 +156,10 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   return (
     <div class="panelcol tradepanel">
       <div class="toolbar">
-        <For each={TABS}>
+        <For each={tabs()}>
           {(t) => (
             <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
-              {tl(t.label)}
+              <span>{tl(t.label)}</span>
               <Show when={t.id === 'positions' && positions().length > 0}>
                 <span class="om-n">{positions().length}</span>
               </Show>
@@ -92,7 +173,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
           )}
         </For>
         <span class="spacer" />
-        <Show when={trade.accounts().length}>
+        <Show when={trade.accounts().length && !training}>
           <span class="num dim om-total" data-tip="What the accounts shown are worth together">
             {usd(total())}
           </span>
@@ -139,10 +220,26 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
               <History accounts={shown()} many={many()} />
             </Show>
             <Show when={tab() === 'fills'}>
-              <Fills list={fills()} many={many()} />
+              <div class="om-fillview" role="tablist">
+                <button role="tab" aria-selected={fillView() === 'trades'} classList={{ on: fillView() === 'trades' }} data-tip="A row a trade: from the position opening to its closing, however many fills it took" onClick={() => setFillView('trades')}>
+                  <span>{tl('Closed trades')}</span>
+                </button>
+                <button role="tab" aria-selected={fillView() === 'fills'} classList={{ on: fillView() === 'fills' }} data-tip="Every fill, as the exchange gives it" onClick={() => setFillView('fills')}>
+                  <span>{tl('Every fill')}</span>
+                </button>
+              </div>
+              <Show when={fillView() === 'trades'} fallback={<Fills list={fills()} many={many()} lit={lit()} />}>
+                <Trips list={trips()} many={many()} funding={funding() ?? []} />
+              </Show>
+            </Show>
+            <Show when={tab() === 'funding'}>
+              <FundingList list={funding() ?? []} loading={funding.loading} many={many()} refetch={() => void refetchFunding()} />
             </Show>
             <Show when={tab() === 'activity'}>
               <Activity accounts={shown()} many={many()} />
+            </Show>
+            <Show when={tab() === 'extra' && props.extra}>
+              {(x) => x().view()}
             </Show>
             <Show when={tab() === 'algos'}>
               <Show when={trade.algos().some((x) => shown().some((a) => a.id === x.spec.account))} fallback={<p class="empty">{tl('Chases, TWAPs, scales and swarms started from a Trade panel show here while they run.')}</p>}>
@@ -168,7 +265,7 @@ const mark = (a: AccountRef, coin: string) => {
 function Who(props: { a: AccountRef; many: boolean }) {
   return (
     <Show when={props.many}>
-      <td class="om-who" data-tip={`${props.a.venue} · ${props.a.owner}`}>
+      <td class="om-who" data-l={tl('Account')} data-tip={`${props.a.venue} · ${props.a.owner}`}>
         {props.a.label}
       </td>
     </Show>
@@ -180,20 +277,19 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
   const keys = createMemo(() => [...byKey().keys()]);
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No open positions.')}</p>}>
-      <table>
+      <table class="om-positions">
         <thead>
           <tr>
-            <Show when={props.many}>
-              <th>{tl('Account')}</th>
-            </Show>
-            <th>{tl('Coin')}</th>
+            <th>{tl('Market')}</th>
             <th class="num">{tl('Size')}</th>
-            <th class="num">{tl('Value')}</th>
-            <th class="num">{tl('Entry')}</th>
-            <th class="num">{tl('Mark')}</th>
-            <th class="num">{tl('PnL')}</th>
-            <th class="num">{tl('Liq.')}</th>
+            <th class="num">{tl('Position value')}</th>
+            <th class="num">{tl('Entry price')}</th>
+            <th class="num">{tl('Mark price')}</th>
+            <th class="num">{tl('PnL (ROE %)')}</th>
+            <th class="num" data-tip={tl('What the position has made or lost so far: its partial closes, less every fee since it opened, with its funding')}>{tl('Realized PnL')}</th>
+            <th class="num">{tl('Liq. price')}</th>
             <th class="num">{tl('Margin')}</th>
+            <th class="num" data-tip={tl('Funding since the position opened: + taken, − paid')}>{tl('Funding')}</th>
             <th class="num">TP / SL</th>
             <th />
           </tr>
@@ -207,23 +303,87 @@ function Positions(props: { list: { a: AccountRef; item: Position }[]; many: boo
   );
 }
 
+/** The liquidation price, on one line; how far it is, and the guard, in its tip and a shield. */
+function Liq(props: { a: AccountRef; p: Position }) {
+  const liq = () => liqOf(props.a, props.p);
+  const guarded = () => protectPrefs().on && props.a.mode === 'trade';
+  const d = () => (liq() ? distance(markOf(props.p), liq()!) : null);
+  const tip = () => {
+    const how = props.p.liquidation ? tl('Liquidation, as the exchange gives it') : !props.p.cross ? tl('Liquidation, estimated from the leverage') : liq() ? tl('Liquidation, estimated from the whole account: cross margin') : tl('None: on cross margin the whole account holds it, and it covers this one all the way');
+    const away = d() === null ? '' : ` · ${tlf('{0}% away', (d()! * 100).toFixed(1))}`;
+    const guard = guarded() && d() !== null ? ` · ${tlf('Protected from liquidation: a guard stop {0}% before it, a warning at {1}%, action at {2}% (Settings › Trading › Protection)', protectPrefs().buffer, protectPrefs().warn, protectPrefs().act)}` : '';
+    return how + away + guard;
+  };
+  return (
+    <td class="num om-liq" data-l={tl('Liq. price')} data-tip={tip()}>
+      <span class="om-liqline">
+        <Show when={guarded() && d() !== null}>
+          <svg class="om-shield" classList={{ warn: d()! < protectPrefs().warn / 100, bad: d()! < protectPrefs().act / 100 }} viewBox="0 0 24 24" width="10" height="10" aria-hidden="true">
+            <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+        </Show>
+        {/* Cross margin the whole account covers all the way: no price liquidates it. */}
+        <span>{props.p.cross && !liq() ? <span class="om-noliq">∞</span> : `${props.p.liquidation || !liq() ? '' : '≈ '}${price(liq())}`}</span>
+      </span>
+    </td>
+  );
+}
+
 function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const p = () => props.p;
   const a = () => props.a;
   const trading = () => a().mode === 'trade';
-  const exitOrders = () => (trade.states()[a().id]?.orders ?? []).filter((o) => o.coin === p().coin && isExit(o));
-  const tpNow = () => exitOrders().find((o) => /take profit/i.test(o.kind))?.trigger ?? null;
-  const slNow = () => exitOrders().find((o) => /stop/i.test(o.kind))?.trigger ?? null;
-  const [editing, setEditing] = createSignal(false);
-  const [tp, setTp] = createSignal('');
-  const [sl, setSl] = createSignal('');
+  // A ladder's stops waiting on their buys are not the position's yet (trade/waiting-exits): left out here.
+  const exitOrders = () => {
+    const all = trade.states()[a().id]?.orders ?? [];
+    const waiting = waitingExits(all, p().coin);
+    return all.filter((o) => o.coin === p().coin && isExit(o) && !waiting.has(String(o.oid)));
+  };
+  /** A closing order for less than the position: one of several take profits or stops. */
+  const partial = (o: OpenOrder) => !o.positionTpsl && o.size < Math.abs(p().size) * 0.999;
+  const tpNow = () => exitOrders().find((o) => /take profit/i.test(o.kind) && !partial(o))?.trigger ?? null;
+  const slNow = () => exitOrders().find((o) => /stop/i.test(o.kind) && !partial(o))?.trigger ?? null;
+  /** The partial ones, each its own small line in the card with its share. */
+  const partials = (side: 'tp' | 'sl') => exitOrders().filter((o) => partial(o) && (side === 'tp') === /take profit/i.test(o.kind));
+  /** The TP / SL dialog and the Close by… one, each opened beside what opened it. */
+  const [editing, setEditing] = createSignal<Anchor | null>(null);
+  const [closing, setClosing] = createSignal<Anchor | null>(null);
+  const anchor = (el: HTMLElement): Anchor => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+  };
+  /** What the position makes or loses closed at a price, after the taker fee (Hyperliquid's base tier). */
+  const at = (px: number) => exitPnl({ entry: p().entry, size: p().size, margin: p().margin, price: px, fee: VENUE_INFO[a().venue].fee.taker });
+  /** The mark on the side the position gains (true) or loses (false); null at the entry or unknown. */
+  /** The book's middle; with no book followed, the mark the exchange valued the position at (from its PnL). */
+  // Worked again only when the fills or the position change, not on every price.
+  const real = createMemo(() => realizedOf(trade.states()[a().id]?.fills ?? [], p().coin, p().size, p().funding), undefined, {
+    equals: (x, y) => x.total === y.total && x.whole === y.whole,
+  });
+  const realTip = () => {
+    const r = real();
+    const sum = `${tl('closes')} ${usd(r.closes, true)} · ${tl('fees')} ${usd(-r.fees, true)} · ${tl('funding')} ${usd(r.funding, true)}`;
+    return r.whole ? sum : `${sum} · ${tl('older fills than the exchange gives are not counted')}`;
+  };
+  const markNow = () => mark(a(), p().coin) ?? (p().size ? markOf(p()) : null);
+  const gaining = () => {
+    const m = markNow();
+    return m === null || m === p().entry ? null : m > p().entry === p().size > 0;
+  };
+  /** An estimate, in the colour of what it does. */
+  const Est = (q: { at: number }) => {
+    const e = () => at(q.at);
+    return (
+      <span class="num" classList={{ bull: e().pnl >= 0, bear: e().pnl < 0 }}>
+        {usd(e().pnl, true)}
+      </span>
+    );
+  };
   const [busy, setBusy] = createSignal(false);
   const [card, setCard] = createSignal(false);
-  /** The part of it a click asks to close, waiting on a yes; the menu of parts open. */
+  /** Close at the market, waiting on a yes when asked to (Close by… has its own dialog). */
   const [asking, setAsking] = createSignal<number | null>(null);
-  const [parts, setParts] = createSignal(false);
   const want = (f: number) => {
-    setParts(false);
     if (closePrefs().confirm) setAsking(f);
     else void close(f);
   };
@@ -236,57 +396,68 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     if (no) toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
   };
   return (
-    <tr>
-      <Who a={a()} many={props.many} />
+    // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's.
+    <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest('button, input, a, select') && void showCoin(a(), p().coin)}>
+      {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
-        {' '}
-        <span class="dim">{p().leverage}×</span>
+        <span class="om-lev-x">{p().leverage}×</span>
+        {/* Whose it is, on every row: with several accounts a position says its own. */}
+        <span class="om-owner" data-tip={`${VENUE_NAME[a().venue] ?? a().venue} · ${a().label}`}>
+          <VenueLogo venue={a().venue} size={12} />
+          <span>{a().label}</span>
+        </span>
       </Coin>
-      <td class="num" classList={{ bull: p().size > 0, bear: p().size < 0 }}>
-        {p().size > 0 ? '' : '−'}
-        {coins(p().size, dec(a(), p().coin))}
+      {/* One line a cell, in the exchange's own order: size, value, entry, mark, PnL, liquidation, margin, funding. */}
+      <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
+        {p().size < 0 ? '−' : ''}
+        {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin}
       </td>
-      <td class="num">{usd(p().value)}</td>
-      <td class="num">{price(p().entry)}</td>
-      <td class="num">{price(mark(a(), p().coin))}</td>
-      <td class="num" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
-        {usd(p().pnl, true)} <span class="dim">{pct(p().roe)}</span>
+      <td class="num" data-l={tl('Position value')}>{usd(p().value)}</td>
+      <td class="num" data-l={tl('Entry price')}>{price(p().entry)}</td>
+      <td class="num" data-l={tl('Mark price')} classList={{ bull: gaining() === true, bear: gaining() === false }}>
+        {price(markNow())}
       </td>
-      <td class="num om-liq" data-tip={p().liquidation ? 'Liquidation, as the exchange gives it' : 'Liquidation, estimated from the leverage'}>
-        {p().liquidation ? '' : '≈ '}
-        {price(liqOf(a(), p()))}
+      <td class="num om-pnl" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
+        <span>
+          <b>{usd(p().pnl, true)}</b> ({pct(p().roe)})
+        </span>
       </td>
-      <td class="num">
-        {usd(p().margin)} <span class="dim">{p().cross ? tl('cross') : tl('iso')}</span>
+      <td class="num" data-l={tl('Realized PnL')} classList={{ bull: real().total >= 0.005, bear: real().total <= -0.005 }} data-tip={realTip()}>
+        {usd(Math.abs(real().total) < 0.005 ? 0 : real().total, true)}
       </td>
-      <td class="num">
-        <Show
-          when={editing()}
-          fallback={
-            <button class="om-cell" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={() => (setTp(tpNow() ? String(tpNow()) : ''), setSl(slNow() ? String(slNow()) : ''), setEditing(true))}>
-              <span class="bull">{price(tpNow())}</span> / <span class="bear">{price(slNow())}</span>
-            </button>
-          }
-        >
-          <span class="om-inline">
-            <input class="box num" placeholder="TP" data-tip="Type it, or click the chart for a price" value={tp()} onInput={(e) => setTp(e.currentTarget.value)} {...pickPrice((v) => setTp(String(Number(v.toPrecision(6)))))} />
-            <input class="box num" placeholder="SL" data-tip="Type it, or click the chart for a price" value={sl()} onInput={(e) => setSl(e.currentTarget.value)} {...pickPrice((v) => setSl(String(Number(v.toPrecision(6)))))} />
-            <button
-              class="tb"
-              disabled={busy()}
-              onClick={async () => {
-                setBusy(true);
-                await exits(a().id, p().coin, Number(tp()) > 0 ? Number(tp()) : null, Number(sl()) > 0 ? Number(sl()) : null);
-                setBusy(false);
-                setEditing(false);
-              }}
-            >
-              {tlx('button', 'Set')}
-            </button>
-            <button class="tb" onClick={() => setEditing(false)}>
-              ✕
-            </button>
+      <Liq a={a()} p={p()} />
+      <td class="num" data-l={tl('Margin')}>
+        <span>
+          {usd(p().margin)} <span class="dim">({p().cross ? tl('Cross') : tl('Isolated')})</span>
+        </span>
+      </td>
+      {/* Under a cent, nothing yet: no sign. */}
+      <td class="num" data-l={tl('Funding')} classList={{ bull: p().funding >= 0.005, bear: p().funding <= -0.005 }}>
+        {usd(Math.abs(p().funding) < 0.005 ? 0 : p().funding, true)}
+      </td>
+      <td class="om-tpsl-cell">
+        {/* What is set, each with what it makes or loses: clicked, a card to set them. */}
+        <button class="om-tpsl" disabled={!trading()} data-tip="Set the position's take profit and stop" onClick={(e) => setEditing(editing() ? null : anchor(e.currentTarget))}>
+          {/* A grid of three columns (name, price, estimate): TP and SL line up even when one is not set. */}
+          <b class="bull">TP</b>
+          <span class="num">
+            {tpNow() ? price(tpNow()) : '—'}
+            <Show when={partials('tp').length}>{(n) => <span class="dim"> +{n()}</span>}</Show>
           </span>
+          <Show when={tpNow()} fallback={<span />}>
+            {(x) => <Est at={x()} />}
+          </Show>
+          <b class="bear">SL</b>
+          <span class="num">
+            {slNow() ? price(slNow()) : '—'}
+            <Show when={partials('sl').length}>{(n) => <span class="dim"> +{n()}</span>}</Show>
+          </span>
+          <Show when={slNow()} fallback={<span />}>
+            {(x) => <Est at={x()} />}
+          </Show>
+        </button>
+        <Show when={editing()}>
+          {(at) => <TpslDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} orders={exitOrders()} at={at()} onClose={() => setEditing(null)} />}
         </Show>
       </td>
       <td class="om-acts">
@@ -295,7 +466,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         </button>
         <Show when={card()}>
           <Portal>
-            <PnlCard account={a()} position={p()} mark={mark(a(), p().coin)} onClose={() => setCard(false)} />
+            <PnlCard shot={{ coin: p().coin, long: p().size > 0, leverage: p().leverage || null, pct: p().roe, pnl: p().pnl, entry: p().entry, last: mark(a(), p().coin), closed: false, venue: a().venue }} onClose={() => setCard(false)} />
           </Portal>
         </Show>
         <Show when={trading()}>
@@ -303,13 +474,11 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
             when={asking()}
             fallback={
               <span class="om-parts-wrap">
-                <button class="tb om-part-btn" classList={{ on: parts() }} disabled={busy()} data-tip="Close part of it at the market" onClick={() => setParts(!parts())}>
-                  {tl('Close %')}
+                <button class="tb om-part-btn" classList={{ on: !!closing() }} disabled={busy()} data-tip="Close all or part of it, at the market or a limit price" onClick={(e) => setClosing(closing() ? null : anchor(e.currentTarget))}>
+                  {tl('Close by…')}
                 </button>
-                <Show when={parts()}>
-                  <div class="om-parts" onPointerLeave={() => setParts(false)}>
-                    <For each={closePrefs().parts.filter((x) => x < 100)}>{(x) => <button onClick={() => want(x / 100)}>{x}%</button>}</For>
-                  </div>
+                <Show when={closing()}>
+                  {(at) => <CloseDialog a={a()} p={p()} mark={mark(a(), p().coin) ?? 0} liq={liqOf(a(), p())} dec={dec(a(), p().coin)} at={at()} onClose={() => setClosing(null)} />}
                 </Show>
                 <button class="tb om-close-btn" disabled={busy()} data-tip="Close at the market, and cancel this coin's orders" onClick={() => want(1)}>
                   {tlx('position', 'Close')}
@@ -342,15 +511,15 @@ function OrderCells(props: { a: AccountRef; o: OpenOrder }) {
   return (
     <>
       <Coin a={props.a} coin={o().coin} />
-      <td>
+      <td data-l={tl('Kind')}>
         {o().kind}
         {o().reduceOnly ? <span class="dim"> · {tl('reduce')}</span> : ''}
         {o().tif === 'Alo' ? <span class="dim"> · {tl('post')}</span> : ''}
       </td>
-      <td classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
-      <td class="num">{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>
-      <td class="num">{o().trigger ? `${/above/i.test(o().triggerCondition) ? '≥ ' : /below/i.test(o().triggerCondition) ? '≤ ' : ''}${price(o().trigger)}` : '—'}</td>
-      <td class="num">{coins(o().origSize || o().size, dec(props.a, o().coin))}</td>
+      <td data-l={tl('Side')} classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
+      <td class="num" data-l={tl('Price')}>{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>
+      <td class="num" data-l={tlx('order', 'Trigger')}>{o().trigger ? `${/above/i.test(o().triggerCondition) ? '≥ ' : /below/i.test(o().triggerCondition) ? '≤ ' : ''}${price(o().trigger)}` : '—'}</td>
+      <td class="num" data-l={tl('Size')}>{coins(o().origSize || o().size, dec(props.a, o().coin))}</td>
     </>
   );
 }
@@ -367,7 +536,7 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
   };
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No open orders.')}</p>}>
-      <table>
+      <table class="om-orders">
         <thead>
           <tr>
             <th class="num">{tl('Time')}</th>
@@ -394,10 +563,10 @@ function Orders(props: { list: { a: AccountRef; item: OpenOrder }[]; many: boole
           <For each={props.list}>
             {(r) => (
               <tr>
-                <td class="num dim">{formatClock(r.item.time)}</td>
+                <td class="num dim om-time" data-l={tl('Time')}>{formatClock(r.item.time)}</td>
                 <Who a={r.a} many={props.many} />
                 <OrderCells a={r.a} o={r.item} />
-                <td class="num dim">{r.item.origSize > 0 ? pct((r.item.origSize - r.item.size) / r.item.origSize, false) : '—'}</td>
+                <td class="num dim" data-l={tl('Filled')}>{r.item.origSize > 0 ? pct((r.item.origSize - r.item.size) / r.item.origSize, false) : '—'}</td>
                 <td class="om-acts">
                   <Show when={r.a.mode === 'trade'}>
                     <button class="tb" data-tip="Cancel this order" onClick={() => void cancel(r.a.id, [{ coin: r.item.coin, oid: r.item.oid }]).then((no) => no && toast({ tone: 'warn', title: 'Not cancelled', body: no }, 10_000))}>
@@ -470,10 +639,194 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
   );
 }
 
-function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) {
+/** A trade's fill on the chart: its market on the chart last used, its bar brought into view and marked. */
+async function showFill(a: AccountRef, f: Fill): Promise<void> {
+  const chart = targetChart();
+  const m = await venueMarket(a, f.coin);
+  if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
+  if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', f.coin), body: tlf('tradoor has no market for {0} on this exchange', f.coin) });
+  setPanelMarket(chart.id, m);
+  setFillOnChart({ chart: chart.id, market: m, time: f.time, tid: String(f.tid) });
+}
+
+/** A position's leverage as the account last said it: none once a trade is closed and its coin not followed. */
+const levOf = (a: AccountRef, coin: string): number | null => trade.states()[a.id]?.assetData[coin]?.leverage || trade.states()[a.id]?.positions.find((p) => p.coin === coin)?.leverage || null;
+
+/** A trade closed, as the share card shows it: its return on the margin where the leverage is known, else its price's move. */
+function tripShot(a: AccountRef, t: { coin: string; long: boolean; entry: number; exit: number; pnl: number; closed: number }): Shot {
+  const lev = levOf(a, t.coin);
+  return { coin: t.coin, long: t.long, leverage: lev, pct: moveOf(t) * (lev ?? 1), pnl: t.pnl, entry: t.entry, last: t.exit, closed: true, venue: a.venue, at: t.closed };
+}
+
+/** A fill's closed PnL, shared: the trade it closed, its entry worked from what it made. */
+function fillShot(a: AccountRef, f: Fill): Shot {
+  const long = !f.buy;
+  const entry = f.size > 0 ? (long ? f.price - f.pnl / f.size : f.price + f.pnl / f.size) : f.price;
+  return tripShot(a, { coin: f.coin, long, entry, exit: f.price, pnl: f.pnl, closed: f.time });
+}
+
+/** The share icon by a closed PnL, and the card it opens. */
+function ShareTrade(props: { shot: () => Shot }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <button class="om-share" aria-label={tl('Share')} data-tip="A picture of the trade, to share" onClick={() => setOpen(true)}>
+        {/* Drawn here, not in the icon set: that set loads with the page, this only with trading. */}
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 13v7h14v-7" />
+        </svg>
+      </button>
+      <Show when={open()}>
+        <Portal>
+          <PnlCard shot={props.shot()} onClose={() => setOpen(false)} />
+        </Portal>
+      </Show>
+    </>
+  );
+}
+
+/** How long a trade was held: 40 s, 12 min, 3 h 5 min, 2 d 4 h. */
+const heldFor = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`;
+};
+
+const FUNDING_DAYS = 30;
+const FUNDING_ROWS = 500;
+type FundingRow = { a: AccountRef; f: FundingPay };
+
+/** Funding paid and taken, a row a payment, newest first, with the total over the rows. */
+function FundingList(props: { list: FundingRow[]; loading: boolean; many: boolean; refetch: () => void }) {
+  const total = () => props.list.reduce((s, r) => s + r.f.amount, 0);
+  // An account holding many coins pays thousands a day: the exchange is read back only so far, and the newest
+  // rows are drawn. The note says from when the total runs.
+  const oldest = () => props.list[props.list.length - 1]?.f.time ?? 0;
+  const shownRows = () => props.list.slice(0, FUNDING_ROWS);
+  return (
+    <>
+      <div class="om-refresh">
+        <button class="tb" onClick={props.refetch}>
+          <span>{tl('Refresh')}</span>
+        </button>
+        <span class="dim">{props.loading ? tl('Reading…') : props.list.length ? tlf('{0} payments since {1}', props.list.length, formatDateTime(oldest())) : tlf('The last {0} days', FUNDING_DAYS)}</span>
+        <Show when={props.list.length}>
+          <span class="dim">·</span>
+          <b class="num" classList={{ bull: total() >= 0.005, bear: total() <= -0.005 }}>{usd(total(), true)}</b>
+        </Show>
+      </div>
+      <Show when={props.list.length} fallback={<p class="empty">{props.loading ? '' : tl('No funding in these days.')}</p>}>
+        <Show when={props.list.length > FUNDING_ROWS}>
+          <p class="dim om-more">{tlf('The newest {0} shown; the total counts all {1}.', FUNDING_ROWS, props.list.length)}</p>
+        </Show>
+        <table class="om-fills om-fundings">
+          <thead>
+            <tr>
+              <th class="num">{tl('Time')}</th>
+              <Show when={props.many}>
+                <th>{tl('Account')}</th>
+              </Show>
+              <th>{tl('Coin')}</th>
+              <th class="num">{tl('Position')}</th>
+              <th class="num">{tl('Rate')}</th>
+              <th class="num">{tl('Funding')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={shownRows()}>
+              {(r) => (
+                <tr>
+                  <td class="num dim">{formatDateTime(r.f.time)}</td>
+                  <Who a={r.a} many={props.many} />
+                  <Coin a={r.a} coin={r.f.coin} long={r.f.size ? r.f.size > 0 : undefined} />
+                  <td class="num" classList={{ bull: r.f.size > 0, bear: r.f.size < 0 }}>
+                    {r.f.size ? `${r.f.size < 0 ? '−' : ''}${coins(Math.abs(r.f.size), dec(r.a, r.f.coin))}` : '—'}
+                  </td>
+                  <td class="num dim">{Number.isFinite(r.f.rate) ? `${(r.f.rate * 100).toFixed(4)}%` : '—'}</td>
+                  <td class="num" classList={{ bull: r.f.amount > 0, bear: r.f.amount < 0 }}>
+                    {usd(r.f.amount, true)}
+                  </td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </Show>
+    </>
+  );
+}
+
+/** A closed trade's funding, from its own account's payments. */
+const tripFunding = (rows: FundingRow[], a: AccountRef, t: Trip): number => fundingWhileOpen(rows.filter((r) => r.a.id === a.id).map((r) => r.f), t);
+
+function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean; funding: FundingRow[] }) {
+  return (
+    <Show when={props.list.length} fallback={<p class="empty">{tl('No trades closed yet.')}</p>}>
+      <table class="om-fills om-trips">
+        <thead>
+          <tr>
+            <th class="num">{tl('Closed')}</th>
+            <Show when={props.many}>
+              <th>{tl('Account')}</th>
+            </Show>
+            <th>{tl('Trade')}</th>
+            <th class="num">{tl('Size')}</th>
+            <th class="num">{tl('Entry')}</th>
+            <th class="num">{tl('Exit')}</th>
+            <th class="num">{tl('Held')}</th>
+            <th class="num">{tl('Fees')}</th>
+            <th class="num" data-tip={tl('Paid or taken while the trade was open (the last 30 days read)')}>{tl('Funding')}</th>
+            <th class="num" data-tip={tl('What the trade made: its PnL, less fees, with its funding')}>{tl('Net PnL')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.list}>
+            {(r) => (
+              <tr class="om-fillrow" data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.t.fills[r.t.fills.length - 1]!)}>
+                <td class="num dim">{formatDateTime(r.t.closed)}</td>
+                <Who a={r.a} many={props.many} />
+                <Coin a={r.a} coin={r.t.coin} long={r.t.long}>
+                  <span class="om-side-pill"><span>{tl(r.t.long ? 'Long' : 'Short')}</span></span>
+                </Coin>
+                <td class="num">
+                  {coins(r.t.size, dec(r.a, r.t.coin))} <span class="dim">{r.t.coin}</span>
+                </td>
+                <td class="num">{price(r.t.entry)}</td>
+                <td class="num">{price(r.t.exit)}</td>
+                <td class="num dim">{heldFor(r.t.closed - r.t.opened)}</td>
+                <td class="num dim">{usd(r.t.fee)}</td>
+                {(() => {
+                  const fund = () => tripFunding(props.funding, r.a, r.t);
+                  const net = () => r.t.pnl - r.t.fee + fund();
+                  return (
+                    <>
+                      <td class="num" classList={{ bull: fund() >= 0.005, bear: fund() <= -0.005 }}>{usd(Math.abs(fund()) < 0.005 ? 0 : fund(), true)}</td>
+                      <td class="num" data-tip={`${tl('PnL')} ${usd(r.t.pnl, true)} · ${tl('fees')} ${usd(-r.t.fee, true)} · ${tl('funding')} ${usd(fund(), true)}`}>
+                        <span class="om-pnlcell">
+                          <b classList={{ bull: net() > 0, bear: net() < 0 }}>{usd(net(), true)}</b>
+                          <ShareTrade shot={() => ({ ...tripShot(r.a, r.t), pnl: net() })} />
+                        </span>
+                      </td>
+                    </>
+                  );
+                })()}
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </Show>
+  );
+}
+
+function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string> }) {
   return (
     <Show when={props.list.length} fallback={<p class="empty">{tl('No trades yet.')}</p>}>
-      <table>
+      <table class="om-fills">
         <thead>
           <tr>
             <th class="num">{tl('Time')}</th>
@@ -492,7 +845,7 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) 
         <tbody>
           <For each={props.list}>
             {(r) => (
-              <tr>
+              <tr class="om-fillrow" classList={{ 'om-lit': props.lit.has(`${r.a.id}|${r.item.tid}`) }} data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.item)}>
                 <td class="num dim">{formatDateTime(r.item.time)}</td>
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.item.coin} />
@@ -503,8 +856,13 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean }) 
                 <td class="num">{coins(r.item.size, dec(r.a, r.item.coin))}</td>
                 <td class="num">{usd(r.item.size * r.item.price)}</td>
                 <td class="num dim">{usd(r.item.fee)}</td>
-                <td class="num" classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>
-                  {r.item.pnl ? usd(r.item.pnl, true) : '—'}
+                <td class="num">
+                  <span class="om-pnlcell">
+                    <span classList={{ bull: r.item.pnl > 0, bear: r.item.pnl < 0 }}>{r.item.pnl ? usd(r.item.pnl, true) : '—'}</span>
+                    <Show when={r.item.pnl}>
+                      <ShareTrade shot={() => fillShot(r.a, r.item)} />
+                    </Show>
+                  </span>
                 </td>
               </tr>
             )}

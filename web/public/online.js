@@ -1,6 +1,9 @@
 // The owner's status page: reads /api/admin/status with the admin key every
 // fifteen seconds while shown. The key stays in this tab (sessionStorage) and
 // goes only in the Authorization header. Everything is written as text.
+// Two locks: the server first wants this browser's tradoor session to be the
+// admin account's (signed in with Telegram), and only then the key. The key's
+// form is not even shown to another account.
 'use strict';
 (() => {
   const STORE = 'tradoor-admin-key';
@@ -22,6 +25,19 @@
   };
   let key = stored();
   let timer = 0;
+  /** This browser's tradoor session, as the app sends it: from the httpOnly cookie, or a token from before. */
+  const session = () => {
+    try {
+      const s = localStorage.getItem('tradoor:session') ?? '';
+      return /^[0-9a-f]{64}$/.test(s) ? s : /^[0-9a-f]{16}$/.test(s) ? 'cookie' : '';
+    } catch {
+      return '';
+    }
+  };
+  /** The headers every admin request carries: the session, and the key once given. */
+  const auth = () => ({ ...(session() ? { 'x-tradoor-session': session() } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) });
+  /** Whether the server knows this browser as the admin account: null when it could not say. */
+  let admitted = false;
 
   const remember = (value) => {
     key = value;
@@ -45,8 +61,41 @@
     $('gate').hidden = false;
     $('view').hidden = true;
     $('lock').hidden = true;
+    $('form').hidden = !admitted;
     set('gate-note', note, bad ? 'bad' : '');
-    $('key').focus();
+    if (admitted) $('key').focus();
+  }
+
+  /** Not the admin account: no key form, and the key this tab held let go. */
+  function refused(note) {
+    admitted = false;
+    remember('');
+    $('key').value = '';
+    locked(note, true);
+  }
+
+  /** No admin session here: off to the app's home, with nothing said. */
+  function away() {
+    admitted = false;
+    remember('');
+    location.replace('/');
+  }
+
+  /** The first lock: is this browser signed in as the admin account? */
+  async function gate() {
+    if (!session()) return away();
+    let res;
+    try {
+      res = await fetch('/api/admin/gate', { headers: auth(), cache: 'no-store' });
+    } catch {
+      res = null;
+    }
+    if (res?.status === 404) return refused('The status page is off on this server: set TRADOOR_ADMIN_KEY and restart it.');
+    if (res?.status === 429) return refused('Too many refused requests from here: wait a minute.');
+    if (res?.status === 403 || res?.status === 401) return away();
+    if (!res?.ok) return refused('No answer from the server.');
+    admitted = true;
+    return true;
   }
 
   function show(s) {
@@ -211,7 +260,7 @@
   let kind = 'private';
   let scriptsRead = 0;
   let scriptsAsked = 0;
-  const admin = (path, init = {}) => fetch(path, { ...init, cache: 'no-store', headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  const admin = (path, init = {}) => fetch(path, { ...init, cache: 'no-store', headers: { ...auth(), ...(init.body ? { 'content-type': 'application/json' } : {}) } });
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -225,7 +274,7 @@
     // Switched again before this answers: only the last asked is shown.
     const asked = ++scriptsAsked;
     const list = $('fx-list');
-    const q = `?public=${kind === 'public'}&removed=${showing === 'removed'}`;
+    const q = `?public=${kind === 'public'}${showing === 'flagged' ? '&flagged=true' : `&removed=${showing === 'removed'}`}`;
     let res;
     try {
       res = await admin(`/api/admin/scripts${q}`);
@@ -239,7 +288,7 @@
     }
     const { scripts: rows } = await res.json();
     if (asked !== scriptsAsked) return;
-    const which = `${showing === 'removed' ? 'removed ' : ''}${kind} scripts`;
+    const which = `${showing === 'all' ? '' : `${showing} `}${kind} scripts`;
     // The server gives the newest 300 at most.
     set('fx-summary', rows.length ? `${n(rows.length)} ${which}${rows.length >= 300 ? ', the newest 300' : ''}` : `No ${which}`);
     if (!rows.length) {
@@ -318,6 +367,16 @@
     acts.append(del);
     head.append(acts);
     box.append(head);
+    if (s.flags?.length) {
+      const flags = el('div', 'flags');
+      for (const f of s.flags) {
+        const tag = el('span', 'flag');
+        tag.title = f.text;
+        tag.append(el('b', '', f.kind), el('span', '', f.text));
+        flags.append(tag);
+      }
+      box.append(flags);
+    }
     if (s.about) box.append(el('p', 'about', s.about));
     return box;
   }
@@ -713,7 +772,7 @@
     const id = await save(editing, body);
     if (!id) return;
     if (file) {
-      const r = await fetch(`/api/admin/promos/${id}/image`, { method: 'PUT', cache: 'no-store', headers: { authorization: `Bearer ${key}`, 'content-type': file.type || 'application/octet-stream' }, body: file }).catch(() => null);
+      const r = await fetch(`/api/admin/promos/${id}/image`, { method: 'PUT', cache: 'no-store', headers: { ...auth(), 'content-type': file.type || 'application/octet-stream' }, body: file }).catch(() => null);
       if (!r?.ok) {
         set('pr-note', `Saved, but the picture was not: ${await why(r)}.`, 'bad');
         return void sponsors();
@@ -741,8 +800,93 @@
   $('fx-refresh').addEventListener('click', () => void scripts());
   $('fx-find').addEventListener('input', find);
 
+  // ---- the order system's use: accounts, and what tradoor's own orders filled.
+  let tradingRead = 0;
+  const NAMES = { hyperliquid: 'Hyperliquid', lighter: 'Lighter', bitget: 'Bitget', gate: 'Gate' };
+  const usd = (v) => (typeof v !== 'number' ? '–' : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${v.toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 2 : 0, minimumFractionDigits: v > 0 && v < 100 ? 2 : 0 })}`);
+  const live = (r) => r.network === 'mainnet';
+  const tag = (r) => el('span', `tag ${live(r) ? 'real' : 'test'}`, live(r) ? 'real' : r.venue === 'bitget' ? 'demo' : 'test');
+  const place = (r) => {
+    const s = el('span', 'ex');
+    s.append(el('span', '', NAMES[r.venue] ?? r.venue), tag(r));
+    return [s];
+  };
+  // The days counted: a preset (days back from today, 0 for all), or the two dates typed; UTC days, both ends counted.
+  let tcDays = 30;
+  const DAY = 86_400_000;
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const tcQuery = () => {
+    const today = Date.now() - (Date.now() % DAY);
+    if (tcDays > 0) return `?from=${today - (tcDays - 1) * DAY}&to=${today}`;
+    if (tcDays === 0) return `?from=0&to=${today}`;
+    const from = Date.parse($('tc-from').value);
+    const to = Date.parse($('tc-to').value);
+    return `?from=${Number.isFinite(from) ? from : 0}&to=${Number.isFinite(to) ? to : today}`;
+  };
+  const tcPick = (days) => {
+    tcDays = days;
+    for (const b of document.querySelectorAll('.tc-range [data-days]')) b.classList.toggle('on', Number(b.dataset.days) === days);
+    void trading();
+  };
+  for (const b of document.querySelectorAll('.tc-range [data-days]')) b.addEventListener('click', () => tcPick(Number(b.dataset.days)));
+  for (const id of ['tc-from', 'tc-to']) $(id).addEventListener('change', () => tcPick(-1));
+  async function trading() {
+    tradingRead = Date.now();
+    const res = await admin(`/api/admin/trade-counts${tcQuery()}`).catch(() => null);
+    const body = res?.ok ? await res.json().catch(() => null) : null;
+    if (!body) {
+      set('tc-state', res ? `● the server answered ${res.status}` : '● no answer', 'bad');
+      return;
+    }
+    set('tc-state', '');
+    const rows = body.exchanges ?? [];
+    // The dates shown are the range read: for All, from the first fill.
+    const first = Math.min(...rows.map((r) => r.since ?? Infinity));
+    const from = tcDays === 0 && Number.isFinite(first) ? first - (first % DAY) : body.from;
+    $('tc-from').value = ymd(from ?? Date.now());
+    $('tc-to').value = ymd(body.to ?? Date.now());
+    const span = Math.round(((body.to ?? 0) - (from ?? 0)) / DAY) + 1;
+    const inRange = tcDays === 1 ? 'today' : `in ${n(span)} ${span === 1 ? 'day' : 'days'}`;
+    set('tc-span', `${n(span)} ${span === 1 ? 'day' : 'days'}, UTC`);
+    // Today's part said only when the range reaches today.
+    const withToday = (body.to ?? 0) >= Date.now() - (Date.now() % DAY);
+    const plus = (text) => (withToday ? ` · ${text} today` : '');
+    const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
+    // Real money, then test money: the same four numbers each, one plain label each.
+    for (const [key, list] of [['r', rows.filter(live)], ['t', rows.filter((r) => !live(r))]]) {
+      const stat = (id, value, text, sub) => {
+        set(`tc-${key}-${id}`, text);
+        $(`tc-${key}-${id}`).classList.toggle('none', !value);
+        if (sub !== undefined) set(`tc-${key}-${id}-sub`, sub);
+      };
+      const accounts = sum(list, 'accounts');
+      stat('accounts', accounts, n(accounts), `${n(sum(list, 'tradedMonth'))} active · ${n(sum(list, 'newMonth'))} new ${inRange}`);
+      stat('fills', sum(list, 'fillsMonth'), n(sum(list, 'fillsMonth')), tcDays === 1 ? 'today' : `${inRange}${plus(n(sum(list, 'fillsToday')))}`);
+      stat('volume', sum(list, 'volumeMonth'), usd(sum(list, 'volumeMonth')), tcDays === 1 ? 'today' : `${inRange}${plus(usd(sum(list, 'volumeToday')))}`);
+      stat('fees', sum(list, 'feesRange'), usd(sum(list, 'feesRange')), `${inRange} · ${usd(sum(list, 'fees'))} since the start`);
+    }
+    const users = Math.max(0, ...rows.map((r) => r.users ?? 0));
+    set('tc-users', `${n(users)} tradoor ${users === 1 ? 'account has' : 'accounts have'} connected an exchange.`);
+    const date = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–');
+    const dim = (v, text) => [text ?? n(v), v ? '' : 'zero'];
+    $('tc-rows').replaceChildren(
+      ...(rows.length
+        ? rows.map((r) => tr([[place(r)], dim(r.accounts), dim(r.tradedMonth), dim(r.fillsMonth), dim(r.volumeMonth, usd(r.volumeMonth)), dim(r.feesRange, usd(r.feesRange)), [r.fillsMonth ? `${Math.round((100 * r.takerRange) / r.fillsMonth)}%` : '–', r.fillsMonth ? '' : 'zero'], [date(r.since), r.since ? 'sub' : 'zero']]))
+        : [tr([['No accounts connected yet.', 'zero', 8]])]),
+    );
+    const label = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
+    const days = body.days ?? [];
+    const top = Math.max(1, ...days.map((d) => d.volume));
+    const bar = (d) => {
+      const i = el('i', live(d) ? '' : 'test');
+      i.style.width = `${Math.round((100 * d.volume) / top)}%`;
+      return [[i], 'tc-bar'];
+    };
+    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d), 'left'], [n(d.fills)], [usd(d.volume)], bar(d)])) : [tr([['No fills in these days.', 'zero', 5]])]));
+  }
+
   // ---- the sections, one shown at a time, kept in the address's #.
-  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger', 'sponsors'];
+  const TABS = ['dashboard', 'scripts', 'alerts', 'messenger', 'sponsors', 'trading'];
   let tab = 'dashboard';
   function open(name) {
     tab = TABS.includes(name) ? name : 'dashboard';
@@ -755,6 +899,7 @@
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 5_000) void scripts();
     if (key && tab === 'alerts' && Date.now() - alertsRead > 5_000) void alerts();
     if (key && tab === 'sponsors' && Date.now() - sponsorsRead > 5_000) void sponsors();
+    if (key && tab === 'trading' && Date.now() - tradingRead > 5_000) void trading();
   }
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.addEventListener('click', () => {
@@ -766,13 +911,16 @@
 
   async function read() {
     clearTimeout(timer);
-    if (!key) return locked('Kept in this tab only, until it is closed.');
+    if (!admitted && !(await gate())) return;
+    if (!key) return locked('Admin account confirmed. The key is kept in this tab only, until it is closed.');
     let res;
     try {
-      res = await fetch('/api/admin/status', { headers: { authorization: `Bearer ${key}` }, cache: 'no-store' });
+      res = await fetch('/api/admin/status', { headers: auth(), cache: 'no-store' });
     } catch {
       res = null;
     }
+    if (res?.status === 403) return away();
+    if (res?.status === 401 && (await res.clone().json().catch(() => ({}))).signedOut) return away();
     if (res?.status === 401) {
       remember('');
       return locked('That key is not the one the server holds.', true);
@@ -788,6 +936,7 @@
     }
     if (key && tab === 'scripts' && Date.now() - scriptsRead > 60_000) void scripts();
     if (key && tab === 'alerts' && Date.now() - alertsRead > 60_000) void alerts();
+    if (key && tab === 'trading' && Date.now() - tradingRead > 60_000) void trading();
     if (key && $('ms-fold').open && Date.now() - messagesRead > 15_000) void messages();
     if (document.visibilityState === 'visible') timer = setTimeout(read, EVERY_MS);
   }
@@ -795,6 +944,7 @@
   $('form').addEventListener('submit', (e) => {
     e.preventDefault();
     // Left in the field, so a password manager can offer to keep it.
+    if (!admitted) return;
     remember($('key').value.trim());
     void read();
   });

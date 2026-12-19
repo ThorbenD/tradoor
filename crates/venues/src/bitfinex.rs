@@ -179,3 +179,31 @@ mod tests {
         assert!(pairs_url(Venue::BitfinexPerp).ends_with("futures") && pairs_url(Venue::BitfinexSpot).ends_with("exchange"));
     }
 }
+
+
+// ---------------------------------------------------------------- candles
+
+/// Bars one candle request returns at most.
+pub const MAX_CANDLES: u32 = 10_000;
+
+/// The bars of `native` (`tBTCUSD`, `tBTCF0:USTF0`) opening in `[from, to]`,
+/// oldest first. Bitfinex has no 4-hour bars: those are rolled up from hours.
+pub fn klines_url(native: &str, interval: tradoor_core::Interval, from: i64, to: i64) -> Option<String> {
+    use tradoor_core::Interval as I;
+    let name = match interval {
+        I::M1 | I::M5 | I::M15 | I::M30 | I::H1 => interval.as_str(),
+        I::D1 => "1D",
+        _ => return None,
+    };
+    Some(format!("https://api-pub.bitfinex.com/v2/candles/trade:{name}:{native}/hist?limit={MAX_CANDLES}&start={from}&end={to}&sort=1"))
+}
+
+/// `[[mts, open, close, high, low, volume]]`; a minute nobody traded in has no row.
+pub fn parse_klines(body: &str) -> Result<Vec<crate::OwnedKline>, VenueError> {
+    use crate::kline::{bar, coins, int, read_rows, refused};
+    let v: Value = serde_json::from_str(body)?;
+    if v.get(0).and_then(Value::as_str) == Some("error") {
+        return Err(refused(v.to_string()));
+    }
+    read_rows(v.as_array(), "bitfinex candles", |r| bar(int(&r[0])?, &r[1], &r[3], &r[4], &r[2], coins(&r[5])))
+}
