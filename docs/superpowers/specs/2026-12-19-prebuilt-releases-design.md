@@ -115,6 +115,23 @@ repository. So: no signing now. If wanted later, `minisign` with an offline key 
 - A `package` step after the tests builds the release on the same commit the checks ran on.
 - `rollback` and `hold` need no change: they act on `releases/` and the symlink.
 
+## Later, in theory only: Podman with Quadlet
+
+The owner likes this option and wants it kept as a thought, not built. It would replace the
+release directory by one container image per release, run as systemd units (Quadlet), updated
+by `podman auto-update`, which also rolls back when a start fails. Before it is more than a
+thought, the infrastructure needs a look:
+
+- Which registry holds the images: GHCR (not FOSS, but only hosting), Codeberg/Forgejo, or one on the Pi.
+- An arm64 image build in CI, and what it adds over the archive of this design.
+- Rootless Podman on Debian 13 (Podman 5 has Quadlet): users, ports (8080), the systemd user session.
+- Postgres: stays native, or moves into a container; where `/var/www/tradoor/data` and the `.env` live.
+- What replaces the DB snapshot, the settle check and `hold` of `tradoor-update`, or whether both run side by side.
+- Memory and start-up cost on a Pi 4 next to Postgres and the recorder.
+
+Nothing in this design blocks it: the archive's `RELEASE` file and the release layout are
+independent of how the files reach the Pi.
+
 ## Left to the builder
 
 Exact job wording and caching, the aarch64 pins, how the assets are attached in the single
