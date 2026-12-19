@@ -5,16 +5,20 @@
  * place for three wingbeats through the four frames of public/owl-fly.svg (one
  * picture, its frames side by side, set on the logo's face), a lift and a glide
  * back down, and the logo again, with nothing running between. A click opens the
- * partners' rewards. A picture of the chart gets the owl stamped in the same
+ * partners' rewards; dragged, it flies with the pointer, and can be thrown
+ * (owl-flight). A picture of the chart gets the owl stamped in the same
  * corner (lib/capture-title).
  */
-import { onCleanup, onMount } from 'solid-js';
+import { createSignal, onCleanup, onMount } from 'solid-js';
 import { setOverlay } from '../app/ui';
 import { tl } from '../lib/i18n';
+import { takeOff } from './owl-flight';
 
 /** How long it perches between flights: somewhere in this span, drawn afresh each time. */
 const [SOONEST_MS, LATEST_MS] = [10_000, 60_000];
 const PLAY_MS = 1_500;
+/** Pulled this far (px), it is a drag and not a click. */
+const DRAG_PX = 5;
 /** The frame it lands on, wings level, before the logo is back. */
 const REST = 1;
 /** Up, level, down, level: three beats from the perch and back to it. */
@@ -36,8 +40,39 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
   let fly: HTMLSpanElement | undefined;
   let owl: HTMLSpanElement | undefined;
   let perch: HTMLImageElement | undefined;
+  let button: HTMLButtonElement | undefined;
+  /** Off its perch: held, flying or away. */
+  const [out, setOut] = createSignal(false);
+  let end: (() => void) | undefined;
+  let dragged = false;
+  let letGo = () => {};
+  const press = (e: PointerEvent) => {
+    e.stopPropagation();
+    letGo();
+    dragged = false;
+    if (e.button !== 0 || out() || still()) return;
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < DRAG_PX || !button) return;
+      letGo();
+      dragged = true;
+      for (const el of [fly, owl, perch]) for (const a of el?.getAnimations() ?? []) a.cancel();
+      end = takeOff(button, m, () => {
+        end = undefined;
+        setOut(false);
+      });
+      setOut(true);
+    };
+    letGo = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', letGo);
+      removeEventListener('pointercancel', letGo);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', letGo);
+    addEventListener('pointercancel', letGo);
+  };
   const play = () => {
-    if (props.paused || document.hidden || still() || !fly || !owl || !perch) return;
+    if (out() || props.paused || document.hidden || still() || !fly || !owl || !perch) return;
     for (const el of [fly, owl, perch]) for (const a of el.getAnimations()) a.cancel();
     const flying = PLAY_MS * 0.8;
     // The sprite in the logo's place for the wingbeats, the logo back once it has landed.
@@ -69,6 +104,8 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
     marks.add(play);
     if (clock === undefined) next();
     onCleanup(() => {
+      letGo();
+      end?.();
       marks.delete(play);
       if (marks.size === 0) {
         clearTimeout(clock);
@@ -78,12 +115,17 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
   });
   return (
     <button
+      ref={button}
       class="chart-mark"
+      classList={{ out: out() }}
       style={{ left: `${props.x}px`, top: `${props.y}px` }}
       aria-label={tl('Support tradoor')}
       data-tip="Support tradoor"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={() => setOverlay({ kind: 'referrals' })}
+      onPointerDown={press}
+      onClick={(e) => {
+        // The click a drag ends in is not one; a key's always is (detail 0).
+        if (!dragged || e.detail === 0) setOverlay({ kind: 'referrals' });
+      }}
     >
       <span ref={fly} class="fly">
         <img ref={perch} class="perch" src="/mark.svg" alt="" draggable={false} />
