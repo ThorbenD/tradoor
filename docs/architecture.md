@@ -316,6 +316,18 @@ weekdays and again at 20:00, for a day that came late or was corrected; a read
 that fails is tried again in a quarter hour. Its bars are counted back in bars,
 not time.
 
+The Fed's target range and the two-year Treasury yield (`rates`; `index:DFEDTARU`
+and `index:US02Y`, which TradingView shows as `FRED:DFEDTARU` and `TVC:US02Y`)
+are kept as IHSG is — daily bars, in partition files a year to a file under
+`{data}/series/index/`, folded into weeks and months when asked for — and read
+every six hours. Not from FRED, whose terms forbid keeping what its API gives:
+the target range's upper limit from the New York Fed's rates answer
+(`targetRateTo`, from 16 December 2008, a year to a request), and the yield from
+the "2 Yr" column of the Treasury's daily par yield curve (a CSV a year, since
+1990). A start with nothing kept reads both whole; later reads cover the last
+45 days. A bar has one value, for open, high, low and close, on business days.
+A script takes the one from the other: `crates/frost-script/sources/fedspread.frost`.
+
 The S&P 500 and the Nasdaq-100 are trade.xyz's perpetuals on Hyperliquid
 (HIP-3) — `SP500USD`, `XYZ100USD`, beside its stocks, commodities and
 currencies — listed with Hyperliquid's coins and asked for by their own names

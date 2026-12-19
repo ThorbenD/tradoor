@@ -175,7 +175,9 @@ its net taker flow in dollars)  cvd() cvd(c) (their sum, from 0 again where c)
 OTHER MARKETS (a text names one; na where it has no bar; 32 at most)
 
 open high low close volume delta cvd ("bybit-perp"): the chart's coin there;
-("okx-spot:ETH") that coin; ("coinbase-spot:BTCUSD") that market. Pine's
+("okx-spot:ETH") that coin; ("coinbase-spot:BTCUSD") that market;
+("index:US02Y") one of the server's own series (TOTAL, BTC_D, VIX, IHSG, DFEDTARU,
+US02Y), daily bars, so on a daily or longer chart. Pine's
 request.security of another symbol on the chart's timeframe becomes this.
 
 HIGHER TIMEFRAMES (the chart's symbol or another; 8 at most)

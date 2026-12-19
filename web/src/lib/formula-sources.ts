@@ -18,6 +18,7 @@ import aggregatedliquidations from '../../../crates/frost-script/sources/aggrega
 import aggregatedvolume from '../../../crates/frost-script/sources/aggregatedvolume.frost?raw';
 import wavetrendmtf from '../../../crates/frost-script/sources/wavetrendmtf.frost?raw';
 import coinbasepremium from '../../../crates/frost-script/sources/coinbasepremium.frost?raw';
+import fedspread from '../../../crates/frost-script/sources/fedspread.frost?raw';
 import cvdaggregated from '../../../crates/frost-script/sources/cvdaggregated.frost?raw';
 import ichimoku from '../../../crates/frost-script/sources/ichimoku.frost?raw';
 import keltner from '../../../crates/frost-script/sources/keltner.frost?raw';
@@ -111,6 +112,12 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
     about: 'How far Coinbase’s dollar price sits above or below Binance’s tether price, in percent, each bar: buyers in the United States paying up, or selling harder. A Frost Script: close("coinbase-spot@USD") against close("binance-spot").',
     keywords: 'coinbase premium index gap spread usd usdt us demand binance frost script',
   },
+  'tradoor.fedspread': {
+    name: 'Fed Target less 2Y Yield',
+    where: 'own pane',
+    about: 'The upper limit of the Fed’s target range less the two-year Treasury yield, in percentage points, with a zero line: FRED’s DFEDTARU against TradingView’s TVC:US02Y. Above zero the market has priced rate cuts in. The daily closes of the New York Fed and the Treasury, so on daily and longer charts. A Frost Script: close("index:DFEDTARU") less close("index:US02Y").',
+    keywords: 'fed target rate federal funds dfedtaru 2 year yield us02y treasury spread cuts priced bottom macro fred frost script',
+  },
   'tradoor.flowmarks': {
     name: 'Net Taker Flow Marks',
     where: 'on candles',
@@ -155,7 +162,7 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.wavetrendmtf': wavetrendmtf, 'tradoor.aggregatedvolume': aggregatedvolume, 'tradoor.aggregatedliquidations': aggregatedliquidations, 'tradoor.aggregatedfunding': aggregatedfunding, 'tradoor.longshortratio': longshortratio, 'tradoor.coinbasepremium': coinbasepremium, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.anchorlevels': anchorlevels, 'tradoor.pvsra': pvsra, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
+export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.wavetrendmtf': wavetrendmtf, 'tradoor.aggregatedvolume': aggregatedvolume, 'tradoor.aggregatedliquidations': aggregatedliquidations, 'tradoor.aggregatedfunding': aggregatedfunding, 'tradoor.longshortratio': longshortratio, 'tradoor.coinbasepremium': coinbasepremium, 'tradoor.fedspread': fedspread, 'tradoor.flowmarks': flowmarks, 'tradoor.fvg': fvg, 'tradoor.anchorlevels': anchorlevels, 'tradoor.pvsra': pvsra, 'tradoor.obv': obv, 'tradoor.emacross': emacross, 'tradoor.smacross': smacross };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
@@ -174,7 +181,7 @@ export const UNWRITTEN: Record<string, string> = {
 };
 
 /** To start from in the editor: the built-ins, and tradoor's own scripts. */
-export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'WaveTrend MTF', source: wavetrendmtf }, { name: 'Aggregated Volume', source: aggregatedvolume }, { name: 'Aggregated Liquidations', source: aggregatedliquidations }, { name: 'Aggregated Funding', source: aggregatedfunding }, { name: 'Long/Short Ratio', source: longshortratio }, { name: 'Coinbase Premium', source: coinbasepremium }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'Anchor Levels', source: anchorlevels }, { name: 'PVSRA', source: pvsra }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
+export const EXAMPLES: { name: string; source: string }[] = [...Object.values(SOURCES), { name: 'CVD Aggregated', source: cvdaggregated }, { name: 'WaveTrend MTF', source: wavetrendmtf }, { name: 'Aggregated Volume', source: aggregatedvolume }, { name: 'Aggregated Liquidations', source: aggregatedliquidations }, { name: 'Aggregated Funding', source: aggregatedfunding }, { name: 'Long/Short Ratio', source: longshortratio }, { name: 'Coinbase Premium', source: coinbasepremium }, { name: 'Fed Target less 2Y Yield', source: fedspread }, { name: 'On-Balance Volume', source: obv }, { name: 'FVG Order Blocks', source: fvg }, { name: 'Anchor Levels', source: anchorlevels }, { name: 'PVSRA', source: pvsra }, { name: 'EMA Cross', source: emacross }, { name: 'SMA Cross', source: smacross }];
 
 export const NEW_FORMULA = `// My indicator
 // Lines that start with // are notes. Each line below is worked out on every bar.

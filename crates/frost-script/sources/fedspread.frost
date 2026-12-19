@@ -1,0 +1,12 @@
+// Fed Target less 2Y Yield
+// The upper limit of the Fed's target range less the two-year Treasury yield,
+// in percentage points: FRED's DFEDTARU against TradingView's TVC:US02Y. Below
+// the zero line the market yields more than the Fed pays; above it, the market
+// has priced cuts in. Both are the server's daily closes, so it draws on daily
+// and longer charts, a weekly bar reading the week's last day.
+pane own
+title("Fed Target - 2Y Yield")
+target = close("index:DFEDTARU")
+twoyear = close("index:US02Y")
+plot(target - twoyear, "Spread", yellow)
+hline(0, "Zero", red)
