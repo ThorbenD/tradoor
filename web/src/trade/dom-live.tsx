@@ -51,8 +51,8 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
   const state = () => trade.states()[id()];
   const trading = () => !!account() && !!coin();
   // Its rows are the account's own network's prices: mainnet's book, or testnet's where the DOM draws it.
-  // A testnet order at a row of mainnet's book would be at the wrong price.
-  const clicks = () => trading() && (account()!.network === 'mainnet' || (!!bound?.testnet && account()!.network === 'testnet'));
+  // A testnet order at a row of mainnet's book would be at the wrong price. Training trades at mainnet's prices.
+  const clicks = () => trading() && (account()!.network === 'mainnet' || account()!.venue === 'paper' || (!!bound?.testnet && account()!.network === 'testnet'));
   const dec = () => (account() && coin() ? (trade.markets()[placeOf(account()!)]?.get(coin()!)?.szDecimals ?? 4) : 4);
   const liveOrders = () => (state()?.orders ?? []).filter((o) => o.coin === coin() && o.trigger === null);
   const pos = () => state()?.positions.find((p) => p.coin === coin() && p.size !== 0);

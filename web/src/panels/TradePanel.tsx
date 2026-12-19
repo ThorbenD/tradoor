@@ -9,10 +9,11 @@
  * With no account yet, or from the toolbar's Accounts, it shows the accounts:
  * adding one, naming, removing, and how their keys are kept.
  */
-import { chartPrefs, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
+import { chartPrefs, mobile, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
 import { session } from '../lib/owner';
 import { useDismiss } from '../lib/dismiss';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
+import { VenueLogo } from '../trade/venue-logo';
 import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
@@ -33,7 +34,7 @@ import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
-import { netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { netName, PAPER_ID, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
@@ -45,13 +46,20 @@ import { tl, tlf, tlx } from '../lib/i18n';
 /** The ticket's "Only when…": off until the conditions wait on the server, not in an open tab. */
 const ONLY_WHEN = false;
 
+/** Training's panels: they trade its account and no other. */
+export const isTrainingPanel = (panelId: string): boolean => panelId.startsWith('training-');
+
 export function useAccount(panelId: string, onlyTrading = false) {
   const key = `tradePanel:${panelId}`;
-  const [chosen, setChosen] = createSignal<string>(String((readJson(key) as { account?: string } | null)?.account ?? ''));
-  const pick = (id: string) => (setChosen(id), writePref(key, JSON.stringify({ account: id })));
+  const fixed = isTrainingPanel(panelId) ? PAPER_ID : null;
+  const [chosen, setChosen] = createSignal<string>(fixed ?? String((readJson(key) as { account?: string } | null)?.account ?? ''));
+  const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })));
   const account = createMemo<AccountRef | undefined>(() => {
     const list = trade.accounts();
-    return list.find((a) => a.id === chosen()) ?? list.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : list[0]);
+    if (fixed) return list.find((a) => a.id === fixed);
+    // Training's account only where it is picked: a ticket opens on a real one.
+    const real = list.filter((a) => a.venue !== 'paper');
+    return list.find((a) => a.id === chosen()) ?? real.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : real[0]);
   });
   return { account, pick, chosen };
 }
@@ -60,16 +68,20 @@ export default function TradePanel(props: { panel: TradePanelState }) {
   onMount(start);
   const market = () => marketOf(props.panel);
   const { account, pick } = useAccount(props.panel.id);
+  // Training picks its coin on its chart, and has its one account.
+  const training = isTrainingPanel(props.panel.id);
   return (
     <div class="panelcol tradepanel">
-      <div class="toolbar">
-        {/* The account's own exchange: its search lists the markets it can trade. */}
-        <MarketButton panelId={props.panel.id} market={market()} exchange={account()?.venue} />
-        <span class="spacer" />
-        <Show when={trade.accounts().length}>
-          <AccountSwitcher value={account()} onPick={pick} />
-        </Show>
-      </div>
+      <Show when={!training}>
+        <div class="toolbar">
+          {/* The account's own exchange: its search lists the markets it can trade. */}
+          <MarketButton panelId={props.panel.id} market={market()} exchange={account()?.venue} />
+          <span class="spacer" />
+          <Show when={trade.accounts().length}>
+            <AccountSwitcher value={account()} onPick={pick} />
+          </Show>
+        </div>
+      </Show>
       <Show when={trade.ready()} fallback={<p class="empty">{tl('Opening the accounts…')}</p>}>
         <Show
           when={account()}
@@ -116,7 +128,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
         <Show when={props.value} fallback={<span class="om-switch-name">{tl('All accounts')}</span>}>
           {(a) => (
             <>
-              <ExchangeLogo exchange={EXCHANGES[a().venue]} size={15} />
+              <VenueLogo venue={a().venue} size={15} />
               <span class="om-switch-name">{a().label}</span>
               <Show when={a().network === 'testnet'}>
                 <span class="om-testnet">{netName(a().venue, a().network)}</span>
@@ -139,7 +151,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
                 {(v) => (
                   <div class="om-switch-group">
                     <div class="cap">
-                      <ExchangeLogo exchange={EXCHANGES[v]} size={12} />
+                      <VenueLogo venue={v} size={12} />
                       {VENUE_NAME[v]}
                     </div>
                     <For each={trade.accounts().filter((a) => a.venue === v)}>
@@ -181,7 +193,7 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
       <Show when={!props.inline}>
         <span>{VENUE_NAME[a().venue]}</span>
       </Show>
-      <Show when={!props.inline && a().network === 'testnet'}>
+      <Show when={(!props.inline || a().venue === 'paper') && a().network === 'testnet'}>
         <span class="om-testnet">{netName(a().venue, a().network)}</span>
       </Show>
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
@@ -191,7 +203,7 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
           </span>
         )}
       </Show>
-      <Show when={!props.inline && VENUE_INFO[a().venue].connect === 'wallet'}>
+      <Show when={!props.inline && a().venue !== 'paper' && VENUE_INFO[a().venue].connect === 'wallet'}>
         <span class="num dim">{short(a().owner)}</span>
       </Show>
       <Show when={a().mode === 'watch'}>
@@ -287,6 +299,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const pickAlgo = (k: AlgoKind) => (setAlgo(k), setBasket(false), setScaler(false), writePref(algoKey, JSON.stringify(k)));
   const pickBasket = () => (setAlgo(null), setBasket(true), setScaler(false), writePref(algoKey, JSON.stringify('basket')));
   const pickScaler = () => (setAlgo(null), setBasket(false), setScaler(true), writePref(algoKey, JSON.stringify('scaler')));
+  /** Training on a phone: market, limit and stop orders only, the algos left to a bigger screen. */
+  const simple = () => isTrainingPanel(props.panel.id) && mobile();
+  createEffect(() => simple() && (algo() || basket() || scaler()) && setKind('market'));
   const info = () => (coin() ? known()?.get(coin()!) : undefined);
   /** A price clicked on the chart, to the decimals the coin takes. */
   const picked = (set: (v: string) => void) => pickPrice((p) => set(String(Number(p.toFixed(info()?.pxDecimals ?? 4)))));
@@ -337,6 +352,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     return unit() === 'coin' ? n : refPrice() > 0 ? n / refPrice() : 0;
   };
   const worth = () => size() * refPrice();
+  /** The size as sent: down to the coin's decimals, as every venue rounds it. */
+  const sent = () => Math.floor(size() * 10 ** dec() + 1e-9) / 10 ** dec();
   const marketing = () => kind() === 'market' && !algo() && !basket() && !scaler();
   /** What a market order of this size would fill at, each way, from the book's top levels. */
   const estimate = createMemo(() => {
@@ -497,9 +514,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             {price(book()?.ask)}
           </span>
           <span class="spacer" />
-          <button class="tb" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
-            DOM
-          </button>
+          <Show when={!isTrainingPanel(props.panel.id)}>
+            <button class="tb" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
+              DOM
+            </button>
+          </Show>
           <button class="tb" disabled={watching()} data-tip="Leverage for this coin, and cross or isolated margin" onClick={() => (setLevValue(data()?.leverage || 10), setLevCross(data()?.cross ?? true), setLevOpen(!levOpen()))}>
             {data()?.leverage ? `${tl(data()!.cross ? 'Cross' : 'Isolated')} ${data()!.leverage}×` : tl('Leverage')}
           </button>
@@ -544,7 +563,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               </button>
             )}
           </For>
-          <For each={ALGO_KINDS}>
+          <For each={simple() ? [] : ALGO_KINDS}>
             {(k) =>
               k.id === 'scale' ? (
                 <button role="tab" aria-selected={scaler()} classList={{ on: scaler(), algo: true }} data-tip="Ladders of limit orders by mouse: click the chart for each order, Scaled fills in a ladder, every field turns with the wheel; each order with its stop, the risk worked out" onClick={pickScaler}>
@@ -559,10 +578,12 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               )
             }
           </For>
-          <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
-            {tl('Basket')}
-            <GuideCorner kind="basket" open={setGuide} />
-          </button>
+          <Show when={!simple()}>
+            <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
+              {tl('Basket')}
+              <GuideCorner kind="basket" open={setGuide} />
+            </button>
+          </Show>
         </div>
         <Show when={guide()}>
           {(k) => (
@@ -603,11 +624,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           <Slider value={shareNow()} set={share} disabled={!(state()?.withdrawable ?? 0)} marks always tip="Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)" />
           <dl class="om-sized num">
             <dt>{tl('Qty')}</dt>
-            <dd>{size() > 0 ? `${coins(size(), dec())} ${coin()}` : '—'}</dd>
+            <dd>{size() > 0 ? `${coins(sent(), dec())} ${coin()}` : '—'}</dd>
             <dt>{tl('Value')}</dt>
-            <dd>{size() > 0 ? usd(worth()) : '—'}</dd>
+            <dd>{size() > 0 ? usd(sent() * refPrice()) : '—'}</dd>
             <dt data-tip="What the order holds of your account: its value over the leverage">{tl('Margin')}</dt>
-            <dd>{size() > 0 && (data()?.leverage ?? 0) > 0 ? usd(worth() / data()!.leverage) : '—'}</dd>
+            <dd>{size() > 0 && (data()?.leverage ?? 0) > 0 ? usd((sent() * refPrice()) / data()!.leverage) : '—'}</dd>
             <dt data-tip="Where this order would be liquidated, opened alone at its price, with the margin mode and leverage set here. Your other positions on the account move it, so it is an estimate">
               {tl('Est. liq. long')}
             </dt>

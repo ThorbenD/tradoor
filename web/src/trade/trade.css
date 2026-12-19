@@ -186,7 +186,15 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-kinds { flex-wrap: wrap; }
 .om-kinds button { flex: 1 0 auto; padding: 8px 6px; }
 .om-kinds button.algo:not(.on) { color: var(--dim); }
-.om-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; }
+/* Too narrow for one row: two even rows of four, never one left alone on a row of its own. */
+.om-ticket { container-type: inline-size; }
+@container (max-width: 360px) {
+  .om-kinds:has(> :nth-child(5)) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .om-kinds:has(> :nth-child(5)) button { padding: 8px 0; }
+  .om-kinds:has(> :nth-child(5)) button:nth-child(4n + 1) { border-left: 0; }
+  .om-kinds:has(> :nth-child(5)) button:nth-child(n + 5) { border-top: 1px solid var(--border); }
+}
+.om-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
 .om-two .om-field > span:first-child { flex-basis: 38px; }
 .om-field input[type=range] { flex: 1; accent-color: var(--primary); }
 .om-algos { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }

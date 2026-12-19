@@ -7,7 +7,7 @@
  */
 import { createSignal } from 'solid-js';
 import { parseMarket } from '../lib/markets';
-import { authHeaders } from '../lib/owner';
+import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import lighterUrl from '../wasm/lighter/lighter.wasm?url';
@@ -58,6 +58,11 @@ function post(m: ToWorker) {
   start().postMessage(m);
 }
 
+/** Training's account on, once the browser has signed in (Training's own sign-in), or off. */
+export function setPaper(on: boolean): void {
+  post({ t: 'paper', on, auth: authHeaders() });
+}
+
 /** The worker, started the first time anything asks. */
 export function start(): Worker {
   if (worker) return worker;
@@ -74,14 +79,17 @@ export function start(): Worker {
   void import('./trade-counts').then((m) => m.startTradeCounts());
   const abs = (u: string) => new URL(u, location.href).href;
   worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, auth: authHeaders() } satisfies ToWorker);
+  // Training's account, for a browser signed in: tradoor's server keeps it.
+  if (session()) worker.postMessage({ t: 'paper', on: true, auth: authHeaders() } satisfies ToWorker);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const m = e.data;
     switch (m.t) {
       case 'accounts':
         setAccounts(m.accounts);
         setReady(true);
-        writePref(COUNT_KEY, String(m.accounts.length));
-        setTradeOn(m.accounts.length > 0);
+        // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
+        writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
+        setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
         sendFollow();
         return;
       case 'state':

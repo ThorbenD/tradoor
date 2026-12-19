@@ -29,7 +29,7 @@ import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
 import { coins, pct, price, usd } from './format';
-import { isExit, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
+import { isExit, VENUE_INFO, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
 
 type Shape = ShownTrades['parts'][number];
 
@@ -94,7 +94,7 @@ export function startChartLive(): void {
   createRoot(() => {
     // The catalog's markets of each exchange the order system trades (all of VENUE_LIST), by coin: where its shapes go.
     const [index, setIndex] = createSignal(new Map<string, string[]>());
-    const traded = new Set(VENUE_LIST.map((v) => `${v}-perp`));
+    const traded = new Set(VENUE_LIST.map((v) => VENUE_INFO[v].chart));
     void catalog().then((c) => {
       const m = new Map<string, string[]>();
       for (const p of c.products) {
@@ -341,7 +341,7 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   // placed, the position) draws over them, its line and its price on the axis.
   const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
   for (const [key, d] of Object.entries(drafts())) {
-    const markets = chartsOf(index, `${d.account.venue}-perp`, d.coin, d.account.network);
+    const markets = chartsOf(index, VENUE_INFO[d.account.venue].chart, d.coin, d.account.network);
     if (!markets.length) continue;
     // Each a tag like the position's, its words in a box of its colour at the line's start: the dashed line
     // says it is not placed yet.
@@ -357,10 +357,10 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   for (const a of accounts) {
     const s = trade.states()[a.id];
     if (!s) continue;
-    const venue = `${a.venue}-perp`;
+    const venue = VENUE_INFO[a.venue].chart;
     // The account named only where another on the same exchange could be meant.
     const who = accounts.filter((x) => x.venue === a.venue).length > 1 ? ` · ${a.label}` : '';
-    const net = a.network === 'testnet' ? ' · testnet' : '';
+    const net = a.venue === 'paper' ? ' · training' : a.network === 'testnet' ? ' · testnet' : '';
     const mine = algos.filter((x) => x.spec.account === a.id);
     // The last day's, and one picked in the Trades tab however old: it is looked for on the chart.
     const picked = fillOnChart();

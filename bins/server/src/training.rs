@@ -17,7 +17,7 @@
 //! look back on.
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -49,6 +49,10 @@ const MIN_NOTIONAL: f64 = 5.0;
 const MAX_ORDERS: i64 = 50;
 /// Closed trades one run lists.
 const MAX_TRADES: i64 = 5_000;
+/// Fills and funding payments one read lists.
+const MAX_FILLS: i64 = 500;
+/// Orders no longer open one read lists.
+const MAX_PAST: i64 = 200;
 /// Coins under this are none: what float arithmetic leaves of a whole close.
 const DUST: f64 = 1e-9;
 
@@ -80,17 +84,31 @@ pub struct Quote {
     pub at: i64,
 }
 
-/// The live side: the coins' prices, and a nudge for the engine when the API
-/// changes the orders and positions it watches.
-#[derive(Default)]
+/// The live side: the coins' prices, a nudge for the engine when the API
+/// changes the orders and positions it watches, and each account's count of
+/// changes, for a page to ask after without a read of the database.
 pub struct Live {
     quotes: RwLock<HashMap<String, Quote>>,
     changed: Notify,
+    versions: Mutex<HashMap<String, u64>>,
+    /// Where the counts start: another each time the server does, so a page never takes a fresh start for no change.
+    epoch: u64,
 }
 
 impl Live {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+        Arc::new(Self { quotes: RwLock::default(), changed: Notify::new(), versions: Mutex::default(), epoch: now_ms().max(0) as u64 })
+    }
+
+    /// Something of `owner`'s account changed.
+    fn bump(&self, owner: &str) {
+        if let Ok(mut v) = self.versions.lock() {
+            *v.entry(owner.to_owned()).or_default() += 1;
+        }
+    }
+
+    fn version(&self, owner: &str) -> u64 {
+        self.epoch + self.versions.lock().map_or(0, |v| v.get(owner).copied().unwrap_or(0))
     }
 
     fn quote(&self, symbol: &str) -> Option<Quote> {
@@ -201,6 +219,8 @@ pub struct Outcome {
     pub position: Option<Position>,
     pub closed: Option<Closed>,
     pub cash: f64,
+    /// What this fill's close made, before fees.
+    pub pnl: f64,
 }
 
 /// One fill of `qty` coins at `price` against the position there is, one-way:
@@ -228,7 +248,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
         funding: 0.0,
     };
     match pos {
-        None => Outcome { position: Some(open(qty)), closed: None, cash: -fee_of(qty) },
+        None => Outcome { position: Some(open(qty)), closed: None, cash: -fee_of(qty), pnl: 0.0 },
         Some(mut p) if p.side == side => {
             let held = p.qty + qty;
             p.entry = (p.entry * p.qty + price * qty) / held;
@@ -238,7 +258,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
             p.fees += fee_of(qty);
             p.tp = tp.or(p.tp);
             p.sl = sl.or(p.sl);
-            Outcome { position: Some(p), closed: None, cash: -fee_of(qty) }
+            Outcome { position: Some(p), closed: None, cash: -fee_of(qty), pnl: 0.0 }
         }
         Some(mut p) => {
             let off = qty.min(p.qty);
@@ -252,7 +272,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
             p.qty -= off;
             let cash = pnl - fee;
             if p.qty > DUST {
-                return Outcome { position: Some(p), closed: None, cash };
+                return Outcome { position: Some(p), closed: None, cash, pnl };
             }
             let closed = Closed {
                 side: p.side,
@@ -270,9 +290,9 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
             };
             let rest = qty - off;
             if rest > DUST {
-                Outcome { position: Some(open(rest)), closed: Some(closed), cash: cash - fee_of(rest) }
+                Outcome { position: Some(open(rest)), closed: Some(closed), cash: cash - fee_of(rest), pnl }
             } else {
-                Outcome { position: None, closed: Some(closed), cash }
+                Outcome { position: None, closed: Some(closed), cash, pnl }
             }
         }
     }
@@ -291,7 +311,32 @@ struct WatchedOrder {
     id: i64,
     symbol: String,
     buy: bool,
+    /// A limit's price.
     price: f64,
+    /// A stop's trigger, and whether it waits for the price to rise to it; none for a limit.
+    trigger: Option<(f64, bool)>,
+}
+
+impl WatchedOrder {
+    /// Whether a trade at `price` reaches it: a limit's price traded through, a stop's trigger crossed.
+    fn reached(&self, price: f64) -> bool {
+        match self.trigger {
+            Some((at, above)) => {
+                if above {
+                    price >= at
+                } else {
+                    price <= at
+                }
+            }
+            None => {
+                if self.buy {
+                    price <= self.price
+                } else {
+                    price >= self.price
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -307,8 +352,11 @@ struct WatchedPosition {
 /// Something the price has reached.
 #[derive(Clone, Debug, PartialEq)]
 enum Trigger {
-    Order(i64),
-    Exit { owner: String, symbol: String, price: f64, reason: &'static str },
+    /// An order, and the trade that reached it.
+    Order { id: i64, print: f64 },
+    /// A position's take profit or stop loss at `level`, filled at the trade that reached it (`fill`), past it
+    /// should the price jump; or its liquidation, at that price.
+    Exit { owner: String, symbol: String, level: f64, fill: f64, reason: &'static str },
 }
 
 /// The open orders and positions, as last read.
@@ -322,10 +370,15 @@ impl Watch {
     async fn load(pool: &deadpool_postgres::Pool) -> anyhow::Result<Self> {
         let client = pool.get().await?;
         let orders = client
-            .query("SELECT id, symbol, side, price FROM training_order", &[])
+            .query("SELECT id, symbol, side, price, kind, trig, above FROM training_order", &[])
             .await?
             .iter()
-            .map(|r| WatchedOrder { id: r.get(0), symbol: r.get(1), buy: r.get::<_, String>(2) == "buy", price: r.get(3) })
+            .map(|r| {
+                let kind: String = r.get(4);
+                let price: f64 = r.get(3);
+                let trigger = (kind != "limit").then(|| (r.get::<_, Option<f64>>(5).unwrap_or(price), r.get::<_, bool>(6)));
+                WatchedOrder { id: r.get(0), symbol: r.get(1), buy: r.get::<_, String>(2) == "buy", price, trigger }
+            })
             .collect();
         let positions = client
             .query("SELECT owner, symbol, side, qty, entry, margin, tp, sl FROM training_position", &[])
@@ -343,20 +396,20 @@ impl Watch {
         Ok(Self { orders, positions })
     }
 
-    /// What a trade at `price` reaches: limit orders it crosses, and take
+    /// What a trade at `price` reaches: orders it trades through or triggers, and take
     /// profits and stop losses — a stop first, should one price reach both.
     fn due(&self, symbol: &str, price: f64) -> Vec<Trigger> {
-        let orders = self.orders.iter().filter(|o| o.symbol == symbol && if o.buy { price <= o.price } else { price >= o.price }).map(|o| Trigger::Order(o.id));
+        let orders = self.orders.iter().filter(|o| o.symbol == symbol && o.reached(price)).map(|o| Trigger::Order { id: o.id, print: price });
         let exits = self.positions.iter().filter(|p| p.symbol == symbol).filter_map(|p| {
             let dir = p.side.dir();
-            let (reason, at) = if p.sl.is_some_and(|sl| (price - sl) * dir <= 0.0) {
+            let (reason, level) = if p.sl.is_some_and(|sl| (price - sl) * dir <= 0.0) {
                 ("sl", p.sl?)
             } else if p.tp.is_some_and(|tp| (price - tp) * dir >= 0.0) {
                 ("tp", p.tp?)
             } else {
                 return None;
             };
-            Some(Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), price: at, reason })
+            Some(Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), level, fill: price, reason })
         });
         orders.chain(exits).collect()
     }
@@ -366,7 +419,7 @@ impl Watch {
         self.positions
             .iter()
             .filter(|p| p.symbol == symbol && (mark - p.liquidation) * p.side.dir() <= 0.0)
-            .map(|p| Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), price: p.liquidation, reason: "liquidation" })
+            .map(|p| Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), level: p.liquidation, fill: p.liquidation, reason: "liquidation" })
             .collect()
     }
 }
@@ -374,7 +427,8 @@ impl Watch {
 // ---------------------------------------------------------------- the database
 
 /// An account's run, cash and leverages, locked for the transaction: the
-/// engine and the API never move one account at the same time.
+/// engine and the API never move one account at the same time. Whatever else
+/// a transaction locks, it locks this first.
 struct Account {
     run: i32,
     wallet: f64,
@@ -460,56 +514,204 @@ async fn record(tx: &tokio_postgres::Transaction<'_>, owner: &str, run: i32, sym
     Ok(())
 }
 
+/// The ids a position's own take profit and stop loss go by in the order
+/// system: below zero, a pair for each coin.
+pub fn exit_oid(symbol: &str, tp: bool) -> i64 {
+    let at = SYMBOLS.iter().position(|s| *s == symbol).unwrap_or(0) as i64;
+    -(at * 2 + if tp { 1 } else { 2 })
+}
+
+/// The coin and the exit (take profit: true) such an id names.
+fn exit_of_oid(oid: i64) -> Option<(&'static str, bool)> {
+    if oid >= 0 {
+        return None;
+    }
+    let n = -oid - 1;
+    Some((SYMBOLS.get(usize::try_from(n / 2).ok()?)?, n % 2 == 0))
+}
+
 /// What an account has free to put up: its cash, less the margin its
-/// positions hold and its limit orders would take — an order the other way
-/// only for what it would open past the position it closes.
+/// positions hold and its resting limits would take. A limit the other way
+/// takes none for what it closes: the position's coins, each closed by one
+/// order only, the oldest first — the rest of it puts up its own margin.
+/// A stop or a reduce-only order takes none until it fills.
 async fn available(tx: &tokio_postgres::Transaction<'_>, owner: &str, account: &Account) -> Result<f64, tokio_postgres::Error> {
     let positions = tx.query("SELECT symbol, side, qty, margin FROM training_position WHERE owner = $1", &[&owner]).await?;
-    let held: HashMap<String, (String, f64)> = positions.iter().map(|r| (r.get::<_, String>(0), (r.get::<_, String>(1), r.get::<_, f64>(2)))).collect();
+    let mut left: HashMap<String, (bool, f64)> = positions.iter().map(|r| (r.get::<_, String>(0), (r.get::<_, String>(1) == "long", r.get::<_, f64>(2)))).collect();
     let mut used: f64 = positions.iter().map(|r| r.get::<_, f64>(3)).sum();
-    for r in tx.query("SELECT symbol, side, price, qty FROM training_order WHERE owner = $1", &[&owner]).await? {
+    let orders = tx.query("SELECT symbol, side, price, qty FROM training_order WHERE owner = $1 AND kind = 'limit' AND NOT reduce_only ORDER BY id", &[&owner]).await?;
+    for r in orders {
         let (symbol, side, price, qty): (String, String, f64, f64) = (r.get(0), r.get(1), r.get(2), r.get(3));
-        let against = held.get(&symbol).filter(|(s, _)| (s == "long") != (side == "buy")).map_or(0.0, |(_, q)| *q);
-        used += (qty - against).max(0.0) * price / account.leverage_of(&symbol) as f64;
+        used += reserved(&mut left, &symbol, side == "buy", qty) * price / account.leverage_of(&symbol) as f64;
     }
     Ok(account.wallet - used)
 }
 
-/// One fill for an account, in one transaction: the position moved, the cash
-/// moved, and a trade written if it closed one. `reason` names how a close
-/// came about; `extra_fee` is what a liquidation takes besides.
-#[allow(clippy::too_many_arguments)]
-async fn execute(
-    tx: &tokio_postgres::Transaction<'_>,
-    owner: &str,
-    account: &Account,
-    symbol: &str,
+/// What of an order opens a position, past the coins of the one held that it
+/// closes — and those coins taken off what is `left` to close for the next.
+fn reserved(left: &mut HashMap<String, (bool, f64)>, symbol: &str, buy: bool, qty: f64) -> f64 {
+    let covered = match left.get_mut(symbol) {
+        Some((long, coins)) if *long != buy => {
+            let c = qty.min(*coins);
+            *coins -= c;
+            c
+        }
+        _ => 0.0,
+    };
+    qty - covered
+}
+
+/// One fill, as `execute` takes it.
+struct Deal<'a> {
     buy: bool,
     qty: f64,
     price: f64,
     fee_rate: f64,
     tp: Option<f64>,
     sl: Option<f64>,
-    reason: &str,
-) -> Result<Outcome, tokio_postgres::Error> {
+    /// How a close came about: close, tp, sl, liquidation.
+    reason: &'a str,
+    /// The order it fills; 0 for a liquidation.
+    oid: i64,
+    cloid: Option<&'a str>,
+    /// Taken from the book, not rested on it.
+    crossed: bool,
+}
+
+/// One fill for an account, in one transaction: the position moved, the cash
+/// moved, the fill written, and a trade written if it closed one; a position
+/// closed takes its reduce-only orders with it.
+async fn execute(tx: &tokio_postgres::Transaction<'_>, owner: &str, account: &Account, symbol: &str, d: &Deal<'_>) -> Result<Outcome, tokio_postgres::Error> {
     let now = now_ms();
     let before = position(tx, owner, symbol).await?;
     let leverage = before.as_ref().map_or_else(|| account.leverage_of(symbol), |p| p.leverage);
+    let dir = match &before {
+        Some(_) if d.reason == "liquidation" => "Liquidation".to_owned(),
+        Some(p) if p.side != Side::of_order(d.buy) => format!("Close {}", if p.side == Side::Long { "Long" } else { "Short" }),
+        _ => format!("Open {}", if d.buy { "Long" } else { "Short" }),
+    };
     // Liquidated, a position loses its whole margin: what the close at the
     // liquidation price leaves of it goes too, as Binance's clearance fee.
-    let clearance = before.as_ref().filter(|_| reason == "liquidation").map_or(0.0, |p| (p.margin + (price - p.entry) * p.side.dir() * p.qty).max(0.0));
-    let mut outcome = fill(before, buy, qty, price, fee_rate, leverage, tp, sl, now);
+    let clearance = before.as_ref().filter(|_| d.reason == "liquidation").map_or(0.0, |p| (p.margin + (d.price - p.entry) * p.side.dir() * p.qty).max(0.0));
+    let mut outcome = fill(before, d.buy, d.qty, d.price, d.fee_rate, leverage, d.tp, d.sl, now);
     if let Some(c) = outcome.closed.as_mut() {
         c.fees += clearance;
         outcome.cash -= clearance;
     }
     save(tx, owner, symbol, outcome.position.as_ref()).await?;
     if let Some(c) = &outcome.closed {
-        let reason = if outcome.position.is_some() { "reversed" } else { reason };
+        let reason = if outcome.position.is_some() { "reversed" } else { d.reason };
         record(tx, owner, account.run, symbol, c, reason, now).await?;
     }
     tx.execute("UPDATE training_account SET wallet = wallet + $2 WHERE owner = $1", &[&owner, &outcome.cash]).await?;
+    let fee = outcome.pnl - outcome.cash;
+    tx.execute(
+        "INSERT INTO training_fill (owner, run, symbol, buy, price, qty, fee, pnl, dir, oid, cloid, crossed, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        &[&owner, &account.run, &symbol, &d.buy, &d.price, &d.qty, &fee, &outcome.pnl, &dir, &d.oid, &d.cloid, &d.crossed, &now],
+    )
+    .await?;
+    if outcome.position.is_none() {
+        let gone = tx.query(&format!("DELETE FROM training_order WHERE owner = $1 AND symbol = $2 AND reduce_only RETURNING {ORDER_COLUMNS}"), &[&owner, &symbol]).await?;
+        for o in gone.iter().map(resting_of) {
+            past(tx, owner, account.run, &o, "cancelled: the position closed").await?;
+        }
+    }
     Ok(outcome)
+}
+
+/// An order as it rests, or as it is about to fill.
+#[derive(Clone, Debug)]
+struct Resting {
+    id: i64,
+    symbol: String,
+    buy: bool,
+    /// market, limit, stop, stop_limit.
+    kind: String,
+    /// A limit's price; a stop's, its trigger.
+    price: f64,
+    trig: Option<f64>,
+    above: bool,
+    qty: f64,
+    orig_qty: f64,
+    reduce_only: bool,
+    /// gtc, alo, ioc.
+    tif: String,
+    cloid: Option<String>,
+    tp: Option<f64>,
+    sl: Option<f64>,
+    created_at: i64,
+}
+
+const ORDER_COLUMNS: &str = "id, symbol, side, kind, price, trig, above, qty, orig_qty, reduce_only, tif, cloid, tp, sl, created_at";
+
+fn resting_of(r: &tokio_postgres::Row) -> Resting {
+    Resting {
+        id: r.get(0),
+        symbol: r.get(1),
+        buy: r.get::<_, String>(2) == "buy",
+        kind: r.get(3),
+        price: r.get(4),
+        trig: r.get(5),
+        above: r.get(6),
+        qty: r.get(7),
+        orig_qty: r.get(8),
+        reduce_only: r.get(9),
+        tif: r.get(10),
+        cloid: r.get(11),
+        tp: r.get(12),
+        sl: r.get(13),
+        created_at: r.get(14),
+    }
+}
+
+fn side_word(buy: bool) -> &'static str {
+    if buy { "buy" } else { "sell" }
+}
+
+async fn insert_order(tx: &tokio_postgres::Transaction<'_>, owner: &str, o: &Resting) -> Result<(), tokio_postgres::Error> {
+    tx.execute(
+        "INSERT INTO training_order (id, owner, symbol, side, kind, price, trig, above, qty, orig_qty, reduce_only, tif, cloid, tp, sl, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+        &[&o.id, &owner, &o.symbol, &side_word(o.buy), &o.kind, &o.price, &o.trig, &o.above, &o.qty, &o.orig_qty, &o.reduce_only, &o.tif, &o.cloid, &o.tp, &o.sl, &o.created_at],
+    )
+    .await?;
+    Ok(())
+}
+
+/// An order no longer open, kept with how it ended.
+async fn past(tx: &tokio_postgres::Transaction<'_>, owner: &str, run: i32, o: &Resting, status: &str) -> Result<(), tokio_postgres::Error> {
+    tx.execute(
+        "INSERT INTO training_past_order (id, owner, run, symbol, side, kind, price, trig, qty, orig_qty, reduce_only, tif, cloid, status, created_at, status_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+        &[&o.id, &owner, &run, &o.symbol, &side_word(o.buy), &o.kind, &o.price, &o.trig, &o.qty, &o.orig_qty, &o.reduce_only, &o.tif, &o.cloid, &status, &o.created_at, &now_ms()],
+    )
+    .await?;
+    Ok(())
+}
+
+/// An order filled now at `price`: reduce only, no more of it than the
+/// position it reduces; what it opens, only on the margin free for that,
+/// with what its close gives back. Err: why not, for its record.
+async fn take(tx: &tokio_postgres::Transaction<'_>, owner: &str, account: &Account, o: &Resting, price: f64, maker: bool) -> Result<Result<(Outcome, f64), String>, tokio_postgres::Error> {
+    let held = position(tx, owner, &o.symbol).await?;
+    let against = held.as_ref().filter(|p| p.side != Side::of_order(o.buy)).map_or(0.0, |p| p.qty);
+    let qty = if o.reduce_only { o.qty.min(against) } else { o.qty };
+    if qty <= DUST {
+        return Ok(Err("reduce only, and there is no position for it to reduce".into()));
+    }
+    let fee_rate = if maker { MAKER } else { TAKER };
+    let opens = qty - qty.min(against);
+    if opens > DUST {
+        let leverage = held.as_ref().map_or_else(|| account.leverage_of(&o.symbol), |p| p.leverage);
+        let freed = held.as_ref().filter(|_| against > 0.0).map_or(0.0, |p| p.margin + (price - p.entry) * p.side.dir() * p.qty);
+        let need = opens * price / leverage as f64 + qty * price * fee_rate;
+        let free = available(tx, owner, account).await? + freed;
+        if need > free + 1e-6 {
+            return Ok(Err(format!("not enough margin: this takes {need:.2} USDT, {free:.2} is free")));
+        }
+    }
+    let deal = Deal { buy: o.buy, qty, price, fee_rate, tp: o.tp, sl: o.sl, reason: "close", oid: o.id, cloid: o.cloid.as_deref(), crossed: !maker };
+    Ok(Ok((execute(tx, owner, account, &o.symbol, &deal).await?, qty)))
 }
 
 // ---------------------------------------------------------------- the engine
@@ -577,7 +779,7 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
                         q.at = now;
                     });
                     for trigger in watch.due(&symbol, price) {
-                        act(pool, &trigger).await;
+                        act(pool, live, &trigger).await;
                         acted = true;
                     }
                 }
@@ -595,13 +797,13 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
                     if before.next_funding > 0
                         && next > before.next_funding
                         && now >= before.next_funding
-                        && let Err(e) = settle(pool, &symbol, before.funding, mark, before.next_funding).await
+                        && let Err(e) = settle(pool, live, &symbol, before.funding, mark, before.next_funding).await
                     {
                         tracing::warn!(%symbol, error = %e, "settling training funding");
                     }
                     let due = watch.liquidations(&symbol, mark);
                     for trigger in &due {
-                        act(pool, trigger).await;
+                        act(pool, live, trigger).await;
                     }
                     if !due.is_empty() {
                         watch = Watch::load(pool).await?;
@@ -615,45 +817,79 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
     }
 }
 
-/// Fill what the price reached, if it is still there to fill.
-async fn act(pool: &deadpool_postgres::Pool, trigger: &Trigger) {
+/// Fill what the price reached, if it is still there to fill: the account
+/// locked first, as everywhere, then the order or the position.
+async fn act(pool: &deadpool_postgres::Pool, live: &Live, trigger: &Trigger) {
     let done = async {
         let mut client = pool.get().await?;
         let tx = client.transaction().await?;
-        match trigger {
-            Trigger::Order(id) => {
-                let Some(r) = tx.query_opt("DELETE FROM training_order WHERE id = $1 RETURNING owner, symbol, side, price, qty, tp, sl", &[id]).await? else { return Ok(()) };
-                let (owner, symbol, side, price, qty): (String, String, String, f64, f64) = (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
-                let Some(account) = lock(&tx, &owner).await? else { return Ok(()) };
-                execute(&tx, &owner, &account, &symbol, side == "buy", qty, price, MAKER, r.get(5), r.get(6), "close").await?;
+        let owner = match trigger {
+            Trigger::Order { id, print } => {
+                let Some(owner) = tx.query_opt("SELECT owner FROM training_order WHERE id = $1", &[id]).await?.map(|r| r.get::<_, String>(0)) else { return anyhow::Ok(None) };
+                let Some(account) = lock(&tx, &owner).await? else { return anyhow::Ok(None) };
+                let Some(o) = tx.query_opt(&format!("SELECT {ORDER_COLUMNS} FROM training_order WHERE id = $1 FOR UPDATE"), &[id]).await?.as_ref().map(resting_of) else { return anyhow::Ok(None) };
+                // Moved since the engine read it: the price may not reach it now.
+                let watched = WatchedOrder { id: o.id, symbol: o.symbol.clone(), buy: o.buy, price: o.price, trigger: (o.kind != "limit").then(|| (o.trig.unwrap_or(o.price), o.above)) };
+                if !watched.reached(*print) {
+                    return anyhow::Ok(None);
+                }
+                // A stop-limit triggered is a limit from then on — filled at once, should the trade be through its price already.
+                if o.kind == "stop_limit" && !(if o.buy { *print <= o.price } else { *print >= o.price }) {
+                    tx.execute("UPDATE training_order SET kind = 'limit', trig = NULL WHERE id = $1", &[id]).await?;
+                    tx.commit().await?;
+                    return anyhow::Ok(Some(owner));
+                }
+                tx.execute("DELETE FROM training_order WHERE id = $1", &[id]).await?;
+                // A limit rests on the book, a maker at its price; a stop goes at the market, at the trade that set it off.
+                let (price, maker) = if o.kind == "limit" { (o.price, true) } else { (*print, false) };
+                match take(&tx, &owner, &account, &o, price, maker).await? {
+                    Ok(_) => past(&tx, &owner, account.run, &o, "filled").await?,
+                    Err(why) => past(&tx, &owner, account.run, &o, &format!("rejected: {why}")).await?,
+                }
+                owner
             }
-            Trigger::Exit { owner, symbol, price, reason } => {
-                let Some(account) = lock(&tx, owner).await? else { return Ok(()) };
-                let Some(p) = position(&tx, owner, symbol).await? else { return Ok(()) };
+            Trigger::Exit { owner, symbol, level, fill, reason } => {
+                let Some(account) = lock(&tx, owner).await? else { return anyhow::Ok(None) };
+                let Some(p) = position(&tx, owner, symbol).await? else { return anyhow::Ok(None) };
                 // Still the level it was reached at: not moved, not closed meanwhile.
                 let still = match *reason {
-                    "tp" => p.tp == Some(*price),
-                    "sl" => p.sl == Some(*price),
-                    _ => (p.liquidation(mmr(symbol)) - price).abs() < 1e-9 * price.max(1.0),
+                    "tp" => p.tp == Some(*level),
+                    "sl" => p.sl == Some(*level),
+                    _ => (p.liquidation(mmr(symbol)) - level).abs() < 1e-9 * level.max(1.0),
                 };
                 if !still {
-                    return Ok(());
+                    return anyhow::Ok(None);
                 }
-                let fee = if *reason == "liquidation" { 0.0 } else { TAKER };
-                execute(&tx, owner, &account, symbol, p.side == Side::Short, p.qty, *price, fee, None, None, reason).await?;
+                let liquidated = *reason == "liquidation";
+                let deal = Deal {
+                    buy: p.side == Side::Short,
+                    qty: p.qty,
+                    price: *fill,
+                    fee_rate: if liquidated { 0.0 } else { TAKER },
+                    tp: None,
+                    sl: None,
+                    reason,
+                    oid: if liquidated { 0 } else { exit_oid(symbol, *reason == "tp") },
+                    cloid: None,
+                    crossed: true,
+                };
+                execute(&tx, owner, &account, symbol, &deal).await?;
+                owner.clone()
             }
-        }
+        };
         tx.commit().await?;
         tracing::debug!(?trigger, "training fill");
-        anyhow::Ok(())
+        anyhow::Ok(Some(owner))
     };
-    if let Err(e) = done.await {
-        tracing::warn!(?trigger, error = %e, "training fill");
+    match done.await {
+        Ok(Some(owner)) => live.bump(&owner),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(?trigger, error = %e, "training fill"),
     }
 }
 
 /// A funding time passed: every position held over it pays or takes it.
-async fn settle(pool: &deadpool_postgres::Pool, symbol: &str, rate: f64, mark: f64, at: i64) -> anyhow::Result<()> {
+async fn settle(pool: &deadpool_postgres::Pool, live: &Live, symbol: &str, rate: f64, mark: f64, at: i64) -> anyhow::Result<()> {
     let mut client = pool.get().await?;
     let owners: Vec<String> = client
         .query("SELECT owner FROM training_position WHERE symbol = $1 AND opened_at <= $2", &[&symbol, &at])
@@ -663,14 +899,20 @@ async fn settle(pool: &deadpool_postgres::Pool, symbol: &str, rate: f64, mark: f
         .collect();
     for owner in owners {
         let tx = client.transaction().await?;
-        if lock(&tx, &owner).await?.is_some()
+        if let Some(account) = lock(&tx, &owner).await?
             && let Some(p) = position(&tx, &owner, symbol).await?.filter(|p| p.opened_at <= at)
         {
             let paid = funding_of(p.side, p.qty, mark, rate);
             tx.execute("UPDATE training_position SET funding = funding + $3 WHERE owner = $1 AND symbol = $2", &[&owner, &symbol, &paid]).await?;
             tx.execute("UPDATE training_account SET wallet = wallet + $2 WHERE owner = $1", &[&owner, &paid]).await?;
+            let signed = p.qty * p.side.dir();
+            tx.execute("INSERT INTO training_funding (owner, run, symbol, at, amount, rate, qty) VALUES ($1, $2, $3, $4, $5, $6, $7)", &[&owner, &account.run, &symbol, &at, &paid, &rate, &signed])
+                .await?;
+            tx.commit().await?;
+            live.bump(&owner);
+        } else {
+            tx.commit().await?;
         }
-        tx.commit().await?;
     }
     Ok(())
 }
@@ -724,6 +966,25 @@ fn quotes_json(live: &Live) -> Value {
     )
 }
 
+fn last_of(live: &Live, symbol: &str) -> ApiResult<f64> {
+    live.quote(symbol).map(|q| q.last).ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "no live price yet — try again in a moment".into()))
+}
+
+fn order_json(o: &Resting) -> Value {
+    json!({
+        "id": o.id, "symbol": o.symbol, "side": side_word(o.buy), "kind": o.kind, "price": o.price, "trigger": o.trig, "qty": o.qty, "origQty": o.orig_qty,
+        "reduceOnly": o.reduce_only, "tif": o.tif, "cloid": o.cloid, "tp": o.tp, "sl": o.sl, "createdAt": o.created_at,
+    })
+}
+
+/// `GET /api/training/version`: a number that moves whenever the account
+/// does — an order, a fill, funding — for a page to read the rest only then.
+/// No database: asked every second by every page open on training.
+pub async fn version(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    Ok(Json(json!({ "v": state.training.version(&owner) })))
+}
+
 /// `GET /api/training`: the account as it stands — cash, leverages, positions
 /// with their liquidation prices, open orders — and the coins' live prices.
 pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -763,30 +1024,40 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
                 "symbol": symbol, "side": p.side.id(), "qty": p.qty, "entry": p.entry, "leverage": p.leverage, "margin": p.margin,
                 "tp": p.tp, "sl": p.sl, "liquidation": p.liquidation(mmr(&symbol)), "openedAt": p.opened_at,
                 "realized": p.realized, "fees": p.fees, "funding": p.funding,
+                "tpId": exit_oid(&symbol, true), "slId": exit_oid(&symbol, false),
             }))
         })
         .collect();
     let orders: Vec<Value> = client
-        .query("SELECT id, symbol, side, price, qty, tp, sl, created_at FROM training_order WHERE owner = $1 ORDER BY created_at", &[&owner])
+        .query(&format!("SELECT {ORDER_COLUMNS} FROM training_order WHERE owner = $1 ORDER BY created_at, id"), &[&owner])
         .await?
         .iter()
-        .map(|r| {
-            json!({ "id": r.get::<_, i64>(0), "symbol": r.get::<_, String>(1), "side": r.get::<_, String>(2), "price": r.get::<_, f64>(3), "qty": r.get::<_, f64>(4),
-                    "tp": r.get::<_, Option<f64>>(5), "sl": r.get::<_, Option<f64>>(6), "createdAt": r.get::<_, i64>(7) })
-        })
+        .map(|r| order_json(&resting_of(r)))
         .collect();
     let mmrs: Map<String, Value> = SYMBOLS.iter().map(|s| ((*s).to_owned(), json!(mmr(s)))).collect();
     Ok(Json(json!({
         "run": a.get::<_, i32>(0), "wallet": a.get::<_, f64>(1), "startedAt": a.get::<_, i64>(2), "start": START,
-        "leverage": leverage, "maxLeverage": MAX_LEVERAGE, "maker": MAKER, "taker": TAKER, "mmr": mmrs,
-        "positions": positions, "orders": orders, "quotes": quotes_json(&state.training),
+        "leverage": leverage, "maxLeverage": MAX_LEVERAGE, "maker": MAKER, "taker": TAKER, "mmr": mmrs, "minNotional": MIN_NOTIONAL,
+        "positions": positions, "orders": orders, "quotes": quotes_json(&state.training), "v": state.training.version(&owner),
     })))
 }
 
-/// `POST /api/training/orders` `{symbol, side: buy|sell, type: market|limit, qty, price?, tp?, sl?}`:
-/// a market order fills at the last trade, as a taker; a limit order rests
-/// until a trade reaches it, filling as a maker — or, priced through the
-/// market, fills at once as a market order would.
+/// An order's own id from the body: up to 64 letters, digits, `-`, `_`, `.`.
+fn cloid_field(b: &Map<String, Value>) -> ApiResult<Option<String>> {
+    match b.get("cloid") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(c)) if (1..=64).contains(&c.len()) && c.bytes().all(|x| x.is_ascii_alphanumeric() || b"-_.".contains(&x)) => Ok(Some(c.clone())),
+        _ => Err(ApiError::bad_request("cloid is up to 64 letters, digits, -, _ and .")),
+    }
+}
+
+/// `POST /api/training/orders` `{symbol, side: buy|sell, type: market|limit|stop|stop_limit, qty,
+/// price?, trigger?, tif?: gtc|alo|ioc, reduceOnly?, tp?, sl?, cloid?}`, as an exchange takes them:
+/// a market order fills at the last trade, as a taker; a limit rests until a
+/// trade reaches it and fills as a maker — or, priced through the market,
+/// fills at once as a market order would (post only: refused; immediate or
+/// cancel: cancelled when it is not through); a stop waits for a trade to
+/// cross its trigger, then goes at the market (stop_limit: rests at its price).
 pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<(StatusCode, Json<Value>)> {
     let owner = owner(&headers)?;
     let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
@@ -796,19 +1067,39 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
         Some("sell") => false,
         _ => return Err(ApiError::bad_request("side is buy or sell")),
     };
-    let limit = match b.get("type").and_then(Value::as_str) {
-        Some("market") => false,
-        Some("limit") => true,
-        _ => return Err(ApiError::bad_request("type is market or limit")),
+    let kind = match b.get("type").and_then(Value::as_str) {
+        Some(k @ ("market" | "limit" | "stop" | "stop_limit")) => k,
+        _ => return Err(ApiError::bad_request("type is market, limit, stop or stop_limit")),
     };
+    let tif = match b.get("tif").and_then(Value::as_str) {
+        None => "gtc",
+        Some(t @ ("gtc" | "alo" | "ioc")) => t,
+        _ => return Err(ApiError::bad_request("tif is gtc, alo or ioc")),
+    };
+    let reduce_only = b.get("reduceOnly").and_then(Value::as_bool).unwrap_or(false);
+    let cloid = cloid_field(b)?;
     let qty = price_field(b, "qty")?.ok_or_else(|| ApiError::bad_request("qty must be a positive number"))?;
     let (tp, sl) = (price_field(b, "tp")?, price_field(b, "sl")?);
-    let last = state.training.quote(&symbol).map(|q| q.last).ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "no live price yet — try again in a moment".into()))?;
-    let price = if limit { price_field(b, "price")?.ok_or_else(|| ApiError::bad_request("a limit order needs its price"))? } else { last };
-    // Priced through the market, a limit takes what is there now.
-    let resting = limit && if buy { price < last } else { price > last };
-    let fill_at = if resting { price } else { last };
-    if qty * fill_at < MIN_NOTIONAL {
+    let last = last_of(&state.training, &symbol)?;
+    let price = match kind {
+        "limit" | "stop_limit" => Some(price_field(b, "price")?.ok_or_else(|| ApiError::bad_request("a limit needs its price"))?),
+        _ => None,
+    };
+    let trigger = match kind {
+        "stop" | "stop_limit" => Some(price_field(b, "trigger")?.ok_or_else(|| ApiError::bad_request("a stop needs its trigger"))?),
+        _ => None,
+    };
+    if trigger.is_some_and(|t| t == last) {
+        return Err(ApiError::bad_request("the trigger is the price now: a market or limit order does that"));
+    }
+    let through = kind == "limit" && price.is_some_and(|p| if buy { p >= last } else { p <= last });
+    if through && tif == "alo" {
+        return Err(ApiError::bad_request("post only, and it would have crossed the book"));
+    }
+    let now_fill = kind == "market" || through;
+    let ioc_miss = kind == "limit" && tif == "ioc" && !through;
+    let fill_at = if now_fill { last } else { trigger.or(price).unwrap_or(last) };
+    if !reduce_only && qty * fill_at < MIN_NOTIONAL {
         return Err(ApiError::bad_request(format!("an order is worth at least {MIN_NOTIONAL} USDT")));
     }
 
@@ -819,11 +1110,14 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let held = position(&tx, &owner, &symbol).await?;
     let against = held.as_ref().filter(|p| p.side != Side::of_order(buy)).map_or(0.0, |p| p.qty);
-    let opens = (qty - against).max(0.0);
+    if reduce_only && against <= DUST {
+        return Err(ApiError::bad_request("reduce only, and there is no position for it to reduce"));
+    }
+    let opens = if reduce_only { 0.0 } else { (qty - against).max(0.0) };
     let leverage = held.as_ref().map_or_else(|| account.leverage_of(&symbol), |p| p.leverage);
     // A take profit and stop loss go with what the order opens or adds to, the
     // stop short of where that position would be liquidated.
-    if opens > 0.0 {
+    if opens > 0.0 && (tp.is_some() || sl.is_some()) {
         check_exits(Side::of_order(buy), fill_at, tp, sl)?;
         let after = fill(held.clone(), buy, qty, fill_at, 0.0, leverage, tp, sl, 0).position;
         if let (Some(sl), Some(p)) = (sl, after) {
@@ -833,43 +1127,165 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
             }
         }
     }
-    let need = opens * fill_at / leverage as f64 + qty * fill_at * if resting { 0.0 } else { TAKER };
-    let free = available(&tx, &owner, &account).await?;
-    if need > free + 1e-6 {
-        return Err(ApiError::bad_request(format!("not enough margin: this takes {need:.2} USDT, {free:.2} is free")));
-    }
-    let answer = if resting {
+    let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
+    let mut o = Resting {
+        id,
+        symbol: symbol.clone(),
+        buy,
+        kind: kind.to_owned(),
+        price: price.or(trigger).unwrap_or(last),
+        trig: trigger,
+        above: trigger.is_some_and(|t| t > last),
+        qty,
+        orig_qty: qty,
+        reduce_only,
+        tif: tif.to_owned(),
+        cloid,
+        tp: if opens > 0.0 { tp } else { None },
+        sl: if opens > 0.0 { sl } else { None },
+        created_at: now_ms(),
+    };
+    let answer = if ioc_miss {
+        past(&tx, &owner, account.run, &o, "cancelled: nothing filled at once").await?;
+        json!({ "order": id, "status": "cancelled" })
+    } else if now_fill {
+        let (outcome, filled) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
+        o.price = last;
+        past(&tx, &owner, account.run, &o, "filled").await?;
+        json!({ "order": id, "status": "filled", "filled": { "price": last, "qty": filled }, "closed": outcome.closed.is_some() })
+    } else {
         let count: i64 = tx.query_one("SELECT count(*) FROM training_order WHERE owner = $1", &[&owner]).await?.get(0);
         if count >= MAX_ORDERS {
             return Err(ApiError::bad_request(format!("at most {MAX_ORDERS} open orders")));
         }
-        let id: i64 = tx
-            .query_one(
-                "INSERT INTO training_order (owner, symbol, side, price, qty, tp, sl, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-                &[&owner, &symbol, &if buy { "buy" } else { "sell" }, &price, &qty, &tp, &sl, &now_ms()],
-            )
-            .await?
-            .get(0);
-        json!({ "order": id })
-    } else {
-        let outcome = execute(&tx, &owner, &account, &symbol, buy, qty, fill_at, TAKER, tp, sl, "close").await?;
-        json!({ "filled": { "price": fill_at, "qty": qty }, "closed": outcome.closed.is_some() })
+        insert_order(&tx, &owner, &o).await?;
+        let free = available(&tx, &owner, &account).await?;
+        if free < -1e-6 {
+            return Err(ApiError::bad_request(format!("not enough margin: this takes {:.2} USDT more than is free", -free)));
+        }
+        json!({ "order": id, "status": "open" })
     };
     tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok((StatusCode::CREATED, Json(answer)))
 }
 
-/// `DELETE /api/training/orders/{id}`: a limit order cancelled.
+/// `PATCH /api/training/orders/{id}` `{price?, trigger?, qty?}`: a resting
+/// order moved or resized. A limit moved through the market fills there, as a
+/// taker; a post only is refused instead.
+pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
+    let (price, trigger, qty) = (price_field(b, "price")?, price_field(b, "trigger")?, price_field(b, "qty")?);
+    if price.is_none() && trigger.is_none() && qty.is_none() {
+        return Err(ApiError::bad_request("give a price, a trigger or a qty"));
+    }
+    let mut client = state.pool.get().await?;
+    account_only(&client, &owner).await?;
+    let tx = client.transaction().await?;
+    let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
+    let mut o = tx
+        .query_opt(&format!("SELECT {ORDER_COLUMNS} FROM training_order WHERE id = $1 AND owner = $2 FOR UPDATE"), &[&id, &owner])
+        .await?
+        .as_ref()
+        .map(resting_of)
+        .ok_or_else(|| ApiError::not_found(format!("order {id} not found")))?;
+    let last = last_of(&state.training, &o.symbol)?;
+    if let Some(q) = qty {
+        o.orig_qty = o.orig_qty.max(q);
+        o.qty = q;
+    }
+    if let Some(t) = trigger {
+        if o.trig.is_none() {
+            return Err(ApiError::bad_request("a limit has no trigger: move its price"));
+        }
+        if t == last {
+            return Err(ApiError::bad_request("the trigger is the price now"));
+        }
+        o.trig = Some(t);
+        o.above = t > last;
+        if o.kind == "stop" {
+            o.price = t;
+        }
+    }
+    if let Some(p) = price {
+        if o.kind == "stop" {
+            return Err(ApiError::bad_request("a stop goes at the market: move its trigger"));
+        }
+        o.price = p;
+    }
+    if o.kind == "limit" && (if o.buy { o.price >= last } else { o.price <= last }) {
+        if o.tif == "alo" {
+            return Err(ApiError::bad_request("post only, and it would have crossed the book"));
+        }
+        tx.execute("DELETE FROM training_order WHERE id = $1", &[&id]).await?;
+        let (_, filled) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
+        o.price = last;
+        past(&tx, &owner, account.run, &o, "filled").await?;
+        tx.commit().await?;
+        state.training.bump(&owner);
+        state.training.changed.notify_one();
+        return Ok(Json(json!({ "id": id, "status": "filled", "filled": { "price": last, "qty": filled } })));
+    }
+    tx.execute("UPDATE training_order SET price = $2, trig = $3, above = $4, qty = $5, orig_qty = $6 WHERE id = $1", &[&id, &o.price, &o.trig, &o.above, &o.qty, &o.orig_qty]).await?;
+    if available(&tx, &owner, &account).await? < -1e-6 {
+        return Err(ApiError::bad_request("not enough margin for that"));
+    }
+    tx.commit().await?;
+    state.training.bump(&owner);
+    state.training.changed.notify_one();
+    Ok(Json(json!({ "id": id, "status": "open" })))
+}
+
+/// `DELETE /api/training/orders/{id}`: an order cancelled; a position's own
+/// take profit or stop loss (an id below zero) taken off it.
 pub async fn cancel(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    let client = state.pool.get().await?;
+    let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
-    if client.execute("DELETE FROM training_order WHERE id = $1 AND owner = $2", &[&id, &owner]).await? == 0 {
-        return Err(ApiError::not_found(format!("order {id} not found")));
+    let tx = client.transaction().await?;
+    let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
+    if let Some((symbol, tp)) = exit_of_oid(id) {
+        let column = if tp { "tp" } else { "sl" };
+        let n = tx.execute(&format!("UPDATE training_position SET {column} = NULL WHERE owner = $1 AND symbol = $2 AND {column} IS NOT NULL"), &[&owner, &symbol]).await?;
+        if n == 0 {
+            return Err(ApiError::not_found(format!("order {id} not found")));
+        }
+    } else {
+        let o = tx
+            .query_opt(&format!("DELETE FROM training_order WHERE id = $1 AND owner = $2 RETURNING {ORDER_COLUMNS}"), &[&id, &owner])
+            .await?
+            .as_ref()
+            .map(resting_of)
+            .ok_or_else(|| ApiError::not_found(format!("order {id} not found")))?;
+        past(&tx, &owner, account.run, &o, "cancelled").await?;
     }
+    tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok(Json(json!({ "id": id })))
+}
+
+/// A market order made here, for a close or a turn: kept in the history as the others are.
+fn market(id: i64, symbol: &str, buy: bool, qty: f64, reduce_only: bool) -> Resting {
+    Resting {
+        id,
+        symbol: symbol.to_owned(),
+        buy,
+        kind: "market".into(),
+        price: 0.0,
+        trig: None,
+        above: false,
+        qty,
+        orig_qty: qty,
+        reduce_only,
+        tif: "ioc".into(),
+        cloid: None,
+        tp: None,
+        sl: None,
+        created_at: now_ms(),
+    }
 }
 
 /// `POST /api/training/positions/{symbol}/close` `{qty?}`: closed at the last
@@ -879,15 +1295,20 @@ pub async fn close(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     let symbol = symbol_of(&symbol)?;
     let body = body.map_or(Value::Null, |Json(b)| b);
     let part = body.as_object().map(|b| price_field(b, "qty")).transpose()?.flatten();
-    let last = state.training.quote(&symbol).map(|q| q.last).ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "no live price yet — try again in a moment".into()))?;
+    let last = last_of(&state.training, &symbol)?;
     let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
     let qty = part.map_or(p.qty, |q| q.min(p.qty));
-    let outcome = execute(&tx, &owner, &account, &symbol, p.side == Side::Short, qty, last, TAKER, None, None, "close").await?;
+    let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
+    let mut o = market(id, &symbol, p.side == Side::Short, qty, true);
+    let (outcome, _) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
+    o.price = last;
+    past(&tx, &owner, account.run, &o, "filled").await?;
     tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok(Json(json!({ "price": last, "qty": qty, "closed": outcome.closed.is_some() })))
 }
@@ -907,7 +1328,7 @@ fn turn_cost(p: &Position, price: f64) -> (f64, f64) {
 pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let symbol = symbol_of(&symbol)?;
-    let last = state.training.quote(&symbol).map(|q| q.last).ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "no live price yet — try again in a moment".into()))?;
+    let last = last_of(&state.training, &symbol)?;
     let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     let tx = client.transaction().await?;
@@ -923,8 +1344,13 @@ pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(sym
     if need > free + 1e-6 {
         return Err(ApiError::bad_request(format!("not enough margin to reverse: this takes {need:.2} USDT, {free:.2} is free")));
     }
-    let outcome = execute(&tx, &owner, &account, &symbol, p.side == Side::Short, 2.0 * p.qty, last, TAKER, None, None, "reversed").await?;
+    let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
+    let mut o = market(id, &symbol, p.side == Side::Short, 2.0 * p.qty, false);
+    let (outcome, _) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
+    o.price = last;
+    past(&tx, &owner, account.run, &o, "filled").await?;
     tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok(Json(json!({ "price": last, "qty": p.qty, "side": outcome.position.map(|p| p.side.id()) })))
 }
@@ -953,32 +1379,57 @@ pub async fn exits(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     }
     save(&tx, &owner, &symbol, Some(&p)).await?;
     tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok(Json(json!({ "tp": p.tp, "sl": p.sl })))
 }
 
+/// `POST /api/training/positions/{symbol}/margin` `{usd}`: margin added to a
+/// position from what is free, which moves its liquidation away.
+pub async fn margin(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let symbol = symbol_of(&symbol)?;
+    let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
+    let usd = price_field(b, "usd")?.ok_or_else(|| ApiError::bad_request("usd must be a positive number"))?;
+    let mut client = state.pool.get().await?;
+    account_only(&client, &owner).await?;
+    let tx = client.transaction().await?;
+    let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
+    let mut p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
+    let free = available(&tx, &owner, &account).await?;
+    if usd > free + 1e-6 {
+        return Err(ApiError::bad_request(format!("{free:.2} USDT is free")));
+    }
+    p.margin += usd;
+    save(&tx, &owner, &symbol, Some(&p)).await?;
+    tx.commit().await?;
+    state.training.bump(&owner);
+    state.training.changed.notify_one();
+    Ok(Json(json!({ "margin": p.margin, "liquidation": p.liquidation(mmr(&symbol)) })))
+}
+
 /// `PUT /api/training/leverage/{symbol}` `{leverage}`: a coin's leverage, 1 to
-/// 100, set while it has no position and no order.
+/// 100, set while it has no position; its resting limits take margin at it.
 pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let symbol = symbol_of(&symbol)?;
     let lev = body.get("leverage").and_then(Value::as_i64).filter(|l| (1..=MAX_LEVERAGE).contains(l)).ok_or_else(|| ApiError::bad_request(format!("leverage is 1 to {MAX_LEVERAGE}")))?;
-    let client = state.pool.get().await?;
+    let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     ensure(&client, &owner).await?;
-    let busy: bool = client
-        .query_one(
-            "SELECT EXISTS (SELECT 1 FROM training_position WHERE owner = $1 AND symbol = $2) OR EXISTS (SELECT 1 FROM training_order WHERE owner = $1 AND symbol = $2)",
-            &[&owner, &symbol],
-        )
-        .await?
-        .get(0);
-    if busy {
-        return Err(ApiError::bad_request(format!("close the {symbol} position and cancel its orders to change its leverage")));
+    let tx = client.transaction().await?;
+    let mut account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
+    if position(&tx, &owner, &symbol).await?.is_some() {
+        return Err(ApiError::bad_request(format!("close the {symbol} position to change its leverage")));
     }
-    client
-        .execute("UPDATE training_account SET leverage = jsonb_set(leverage, ARRAY[$2], to_jsonb($3::int)) WHERE owner = $1", &[&owner, &symbol, &(lev as i32)])
+    account.leverage.insert(symbol.clone(), json!(lev));
+    if available(&tx, &owner, &account).await? < -1e-6 {
+        return Err(ApiError::bad_request("the resting orders would take more margin than is free at that leverage"));
+    }
+    tx.execute("UPDATE training_account SET leverage = jsonb_set(leverage, ARRAY[$2], to_jsonb($3::int)) WHERE owner = $1", &[&owner, &symbol, &(lev as i32)])
         .await?;
+    tx.commit().await?;
+    state.training.bump(&owner);
     Ok(Json(json!({ "symbol": symbol, "leverage": lev })))
 }
 
@@ -998,8 +1449,79 @@ pub async fn reset(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
         .await?
         .get(0);
     tx.commit().await?;
+    state.training.bump(&owner);
     state.training.changed.notify_one();
     Ok(Json(json!({ "run": run })))
+}
+
+async fn current_run(client: &tokio_postgres::Client, owner: &str) -> ApiResult<i32> {
+    account_only(client, owner).await?;
+    ensure(client, owner).await?;
+    Ok(client.query_one("SELECT run FROM training_account WHERE owner = $1", &[&owner]).await?.get(0))
+}
+
+/// `GET /api/training/fills`: the run's latest fills, newest first.
+pub async fn fills(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let client = state.pool.get().await?;
+    let run = current_run(&client, &owner).await?;
+    let fills: Vec<Value> = client
+        .query("SELECT id, symbol, buy, price, qty, fee, pnl, dir, oid, cloid, crossed, at FROM training_fill WHERE owner = $1 AND run = $2 ORDER BY id DESC LIMIT $3", &[&owner, &run, &MAX_FILLS])
+        .await?
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<_, i64>(0), "symbol": r.get::<_, String>(1), "buy": r.get::<_, bool>(2), "price": r.get::<_, f64>(3), "qty": r.get::<_, f64>(4),
+                "fee": r.get::<_, f64>(5), "pnl": r.get::<_, f64>(6), "dir": r.get::<_, String>(7), "oid": r.get::<_, i64>(8), "cloid": r.get::<_, Option<String>>(9),
+                "crossed": r.get::<_, bool>(10), "at": r.get::<_, i64>(11),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "fills": fills })))
+}
+
+/// `GET /api/training/orders/past`: the run's orders no longer open, latest first.
+pub async fn past_orders(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let client = state.pool.get().await?;
+    let run = current_run(&client, &owner).await?;
+    let orders: Vec<Value> = client
+        .query(
+            "SELECT id, symbol, side, kind, price, trig, qty, orig_qty, reduce_only, tif, cloid, status, created_at, status_at
+             FROM training_past_order WHERE owner = $1 AND run = $2 ORDER BY status_at DESC LIMIT $3",
+            &[&owner, &run, &MAX_PAST],
+        )
+        .await?
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<_, i64>(0), "symbol": r.get::<_, String>(1), "side": r.get::<_, String>(2), "kind": r.get::<_, String>(3), "price": r.get::<_, f64>(4),
+                "trigger": r.get::<_, Option<f64>>(5), "qty": r.get::<_, f64>(6), "origQty": r.get::<_, f64>(7), "reduceOnly": r.get::<_, bool>(8), "tif": r.get::<_, String>(9),
+                "cloid": r.get::<_, Option<String>>(10), "status": r.get::<_, String>(11), "createdAt": r.get::<_, i64>(12), "statusAt": r.get::<_, i64>(13),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "orders": orders })))
+}
+
+#[derive(Deserialize)]
+pub struct SinceQuery {
+    since: Option<i64>,
+}
+
+/// `GET /api/training/funding?since=`: the run's funding payments, newest first.
+pub async fn funding(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<SinceQuery>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let client = state.pool.get().await?;
+    let run = current_run(&client, &owner).await?;
+    let since = q.since.unwrap_or(0);
+    let rows: Vec<Value> = client
+        .query("SELECT symbol, at, amount, rate, qty FROM training_funding WHERE owner = $1 AND run = $2 AND at >= $3 ORDER BY at DESC LIMIT $4", &[&owner, &run, &since, &MAX_FILLS])
+        .await?
+        .iter()
+        .map(|r| json!({ "symbol": r.get::<_, String>(0), "at": r.get::<_, i64>(1), "amount": r.get::<_, f64>(2), "rate": r.get::<_, f64>(3), "qty": r.get::<_, f64>(4) }))
+        .collect();
+    Ok(Json(json!({ "funding": rows })))
 }
 
 #[derive(Deserialize)]
@@ -1115,17 +1637,46 @@ mod tests {
 
     #[test]
     fn the_price_reaches_orders_stops_and_targets() {
+        let order = |id, buy, price, trigger| WatchedOrder { id, symbol: "BTCUSDT".into(), buy, price, trigger };
         let w = Watch {
-            orders: vec![WatchedOrder { id: 1, symbol: "BTCUSDT".into(), buy: true, price: 95.0 }, WatchedOrder { id: 2, symbol: "BTCUSDT".into(), buy: false, price: 105.0 }],
+            orders: vec![order(1, true, 95.0, None), order(2, false, 105.0, None), order(3, true, 108.0, Some((108.0, true))), order(4, false, 93.0, Some((93.0, false)))],
             positions: vec![WatchedPosition { owner: "a".into(), symbol: "BTCUSDT".into(), side: Side::Long, tp: Some(110.0), sl: Some(90.0), liquidation: 80.0 }],
         };
+        let exit = |level, fill, reason| Trigger::Exit { owner: "a".into(), symbol: "BTCUSDT".into(), level, fill, reason };
         assert_eq!(w.due("BTCUSDT", 100.0), vec![]);
-        assert_eq!(w.due("BTCUSDT", 95.0), vec![Trigger::Order(1)]);
-        assert_eq!(w.due("BTCUSDT", 110.0), vec![Trigger::Order(2), Trigger::Exit { owner: "a".into(), symbol: "BTCUSDT".into(), price: 110.0, reason: "tp" }]);
-        assert_eq!(w.due("BTCUSDT", 89.0)[1], Trigger::Exit { owner: "a".into(), symbol: "BTCUSDT".into(), price: 90.0, reason: "sl" });
+        assert_eq!(w.due("BTCUSDT", 95.0), vec![Trigger::Order { id: 1, print: 95.0 }]);
+        assert_eq!(w.due("BTCUSDT", 110.0), vec![Trigger::Order { id: 2, print: 110.0 }, Trigger::Order { id: 3, print: 110.0 }, exit(110.0, 110.0, "tp")]);
+        // A stop that the price jumps past fills at the trade that set it off, not at its level.
+        assert_eq!(w.due("BTCUSDT", 89.0).last(), Some(&exit(90.0, 89.0, "sl")));
+        assert!(w.due("BTCUSDT", 92.5).contains(&Trigger::Order { id: 4, print: 92.5 }), "a sell stop under the price");
         assert_eq!(w.due("ETHUSDT", 89.0), vec![]);
         assert_eq!(w.liquidations("BTCUSDT", 81.0), vec![]);
         assert_eq!(w.liquidations("BTCUSDT", 80.0).len(), 1);
+    }
+
+    #[test]
+    fn limits_the_other_way_put_up_margin_past_what_the_position_closes() {
+        // A long of 1: two sells of 1 each. The first closes it and takes nothing; the second opens a short of 1.
+        let mut left = HashMap::from([("BTCUSDT".to_owned(), (true, 1.0))]);
+        assert_eq!(reserved(&mut left, "BTCUSDT", false, 1.0), 0.0);
+        assert_eq!(reserved(&mut left, "BTCUSDT", false, 1.0), 1.0);
+        // The position's way, all of it opens.
+        let mut left = HashMap::from([("BTCUSDT".to_owned(), (true, 1.0))]);
+        assert_eq!(reserved(&mut left, "BTCUSDT", true, 2.0), 2.0);
+        assert_eq!(reserved(&mut left, "BTCUSDT", false, 1.5), 0.5);
+        assert_eq!(reserved(&mut left, "ETHUSDT", false, 1.0), 1.0);
+    }
+
+    #[test]
+    fn a_positions_exits_have_ids_of_their_own() {
+        for s in SYMBOLS {
+            for tp in [true, false] {
+                assert!(exit_oid(s, tp) < 0);
+                assert_eq!(exit_of_oid(exit_oid(s, tp)), Some((s, tp)));
+            }
+        }
+        assert_eq!(exit_of_oid(5), None);
+        assert_eq!(exit_of_oid(-7), None);
     }
 
     #[test]

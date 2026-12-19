@@ -130,7 +130,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       const side = tl(held > 0 ? 'long' : 'short');
       // One position a coin: a leg against one held would only make it smaller, no leg of its own.
       const nets = held !== 0 && held > 0 !== l.long;
-      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0 }, false);
+      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0, ...(a.venue === 'paper' ? { maxUsd: 0 } : {}) }, false);
       const note = held !== 0 && !nets ? tlf('Adds to your {0} {1}: closing the basket takes back only its part', l.coin, side) : null;
       return { leg: l, account: a, px, pxDec: info?.pxDecimals ?? 4, size: sz, dec, worth, margin: a ? worth / lev(a.id, l.coin) : 0, problem, note };
     });

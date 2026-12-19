@@ -19,6 +19,9 @@ export function ours(venue: Venue, cloid: string | undefined): boolean {
       return cloid.startsWith('td');
     case 'gate':
       return cloid.startsWith('t-td');
+    // Training's are paper: never counted as trading.
+    case 'paper':
+      return false;
     case 'lighter': {
       const n = Number(cloid);
       return Number.isSafeInteger(n) && Math.floor(n / 2 ** 40) === LIGHTER_TAG;

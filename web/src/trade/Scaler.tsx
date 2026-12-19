@@ -278,7 +278,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     if (!ls.length || !ls.some((l) => l.rungs.length)) return { no: 'Nothing to send yet', over: [] as string[] };
     const s = sum(ls);
     const min = props.info?.minUsd ?? 0;
-    const maxUsd = trade.guards().maxUsd;
+    // Training's money is pretend: no cap there.
+    const maxUsd = a().venue === 'paper' ? 0 : trade.guards().maxUsd;
     for (const l of ls)
       for (const [i, r] of l.rungs.entries()) {
         if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Size', i + 1, usd(r.usd)), over: [] };

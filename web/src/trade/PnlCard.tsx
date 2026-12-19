@@ -86,11 +86,30 @@ function draw(c: HTMLCanvasElement, p: Shot, showMoney: boolean, showPrices: boo
   ctx.fillStyle = muted;
   ctx.font = `400 20px ${font}`;
   ctx.textAlign = 'right';
-  // The exchange by its name and its own mark, the mark to the name's left. Test or real money is not said.
-  ctx.fillText(VENUE_NAME[p.venue], W - 64, 92);
-  // The mark's middle on the name's capitals' middle, not on its line box.
-  const cap = ctx.measureText('H').actualBoundingBoxAscent;
-  if (mark) drawMark(ctx, mark, W - 64 - ctx.measureText(VENUE_NAME[p.venue]).width - 44, 92 - cap / 2 - 17, 34);
+  if (p.venue === 'paper') {
+    // Training's: a stamp that says so, its letters' capitals in the box's exact middle, and where its prices came from.
+    ctx.font = `700 22px ${font}`;
+    const word = 'TRAINING';
+    const cap = ctx.measureText('H').actualBoundingBoxAscent;
+    const tw = ctx.measureText(word).width;
+    const bw = tw + 32;
+    const bh = 44;
+    const mid = 84;
+    ctx.strokeStyle = bull;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(W - 64 - bw + 1, mid - bh / 2, bw - 2, bh);
+    ctx.fillStyle = bull;
+    ctx.fillText(word, W - 64 - 16, mid + cap / 2);
+    ctx.fillStyle = muted;
+    ctx.font = `400 18px ${font}`;
+    ctx.fillText("Paper trade at Binance's prices", W - 64, mid + bh / 2 + 30);
+  } else {
+    // The exchange by its name and its own mark, the mark to the name's left. Test or real money is not said.
+    ctx.fillText(VENUE_NAME[p.venue], W - 64, 92);
+    // The mark's middle on the name's capitals' middle, not on its line box.
+    const cap = ctx.measureText('H').actualBoundingBoxAscent;
+    if (mark) drawMark(ctx, mark, W - 64 - ctx.measureText(VENUE_NAME[p.venue]).width - 44, 92 - cap / 2 - 17, 34);
+  }
   ctx.textAlign = 'left';
   // The coin, the side, the leverage.
   ctx.fillStyle = text;
@@ -147,7 +166,7 @@ export function PnlCard(props: { shot: Shot; onClose: () => void }) {
     img.onload = () => setLogo(img);
     img.src = '/logo.svg';
     // Trade venues are named as the exchanges are: hyperliquid, lighter, bitget, gate.
-    void import('../lib/exchange-marks').then((m) => setMark(m.MARKS[props.shot.venue] ?? null));
+    void import('../lib/exchange-marks').then((m) => setMark((m.MARKS as Record<string, (typeof m.MARKS)[keyof typeof m.MARKS]>)[props.shot.venue] ?? null));
   });
   createEffect(() => draw(canvas, props.shot, money(), prices(), logo(), mark()));
   const blob = () => new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));

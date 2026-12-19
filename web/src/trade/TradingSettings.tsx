@@ -5,12 +5,13 @@
  */
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
+import { VenueLogo } from './venue-logo';
 import { AccountRow, AddAccount, GuardsBox, Vault, type NetTag } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
 import { Group, Line } from './rows';
 import { Switch } from '../components/controls';
-import { VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
+import { ADDABLE, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import './trade.css';
@@ -30,6 +31,7 @@ const ABOUT: Record<Venue, string> = {
   lighter: 'An API key on your Lighter account, made here. Orders only, never a withdrawal.',
   bitget: 'An API key made on Bitget, with trading on and withdrawals off. Live only.',
   gate: 'An API key made on Gate, with perpetual futures trading on and withdrawals off. Live only.',
+  paper: 'Training: paper money on Binance prices, kept by tradoor.',
 };
 
 export default function TradingSettings() {
@@ -80,10 +82,10 @@ export default function TradingSettings() {
                 <div class="om-step">
                   <h3>{tl('Which exchange?')}</h3>
                   <div class="om-venues">
-                    <For each={VENUE_LIST}>
+                    <For each={ADDABLE}>
                       {(v) => (
                         <button class="om-venue" onClick={() => setAdding(v)}>
-                          <ExchangeLogo exchange={EXCHANGES[v]} size={30} />
+                          <VenueLogo venue={v} size={30} />
                           <span class="om-venue-name">{VENUE_NAME[v]}</span>
                           <span class="dim">{tl(ABOUT[v])}</span>
                         </button>
@@ -99,7 +101,7 @@ export default function TradingSettings() {
               {(v) => (
                 <div class="om-step">
                   <div class="om-step-head">
-                    <ExchangeLogo exchange={EXCHANGES[v()]} size={26} />
+                    <VenueLogo venue={v()} size={26} />
                     <h3>{VENUE_NAME[v()]}</h3>
                     <Show when={net()}>{(n) => <span class={`om-nettag ${n().live ? 'live' : 'test'}`}><span>{n().name}</span></span>}</Show>
                     <span class="spacer" />

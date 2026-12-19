@@ -16,16 +16,17 @@ import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
-import { AccountPicker, useAccount, venueMarket } from './TradePanel';
+import { AccountPicker, isTrainingPanel, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
+import { VenueLogo } from '../trade/venue-logo';
 import { moveOf, roundTrips, type Trip } from '../trade/round-trips';
 import type { Shot } from '../trade/PnlCard';
 
@@ -54,7 +55,7 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
   );
 }
 
-type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity';
+type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity' | 'extra';
 const PnlCard = lazy(() => import('../trade/PnlCard').then((m) => ({ default: m.PnlCard })));
 const TABS: { id: Tab; label: string }[] = [
   { id: 'positions', label: 'Positions' },
@@ -66,16 +67,22 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'activity', label: 'Activity' },
 ];
 
-export default function PositionsPanel(props: { panel: PositionsPanelState }) {
+/**
+ * `extra`: a tab of the page's own after the panel's (Training's statistics).
+ */
+export default function PositionsPanel(props: { panel: PositionsPanelState; extra?: { label: string; view: () => JSXElement } }) {
   onMount(start);
   // Kept in this browser: what loads first carries none of the order system.
   const tabKey = `positionsTab:${props.panel.id}`;
   const stored = readJson(tabKey) as Tab;
-  const [tab, setTab] = createSignal<Tab>(TABS.some((t) => t.id === stored) ? stored : 'positions');
+  const tabs = () => (props.extra ? [...TABS, { id: 'extra' as Tab, label: props.extra.label }] : TABS);
+  const [tab, setTab] = createSignal<Tab>(tabs().some((t) => t.id === stored) ? stored : 'positions');
   const pickTab = (t: Tab) => (setTab(t), writePref(tabKey, JSON.stringify(t)));
   const { chosen, pick } = useAccount(props.panel.id);
-  const shown = createMemo(() => trade.accounts().filter((a) => !chosen() || a.id === chosen()));
-  const many = () => !chosen() && trade.accounts().length > 1;
+  // All accounts are the real ones: training's shows where it is picked, and in Training.
+  const shown = createMemo(() => trade.accounts().filter((a) => (chosen() ? a.id === chosen() : a.venue !== 'paper')));
+  const many = () => !chosen() && shown().length > 1;
+  const training = isTrainingPanel(props.panel.id);
   // Each item keeps its row object while the account keeps the item (trade/settle.ts), so a table
   // redraws only the rows that changed, not all of them on every price.
   const wraps = new WeakMap<object, { a: AccountRef; item: unknown }>();
@@ -149,7 +156,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   return (
     <div class="panelcol tradepanel">
       <div class="toolbar">
-        <For each={TABS}>
+        <For each={tabs()}>
           {(t) => (
             <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
               <span>{tl(t.label)}</span>
@@ -166,7 +173,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
           )}
         </For>
         <span class="spacer" />
-        <Show when={trade.accounts().length}>
+        <Show when={trade.accounts().length && !training}>
           <span class="num dim om-total" data-tip="What the accounts shown are worth together">
             {usd(total())}
           </span>
@@ -230,6 +237,9 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
             </Show>
             <Show when={tab() === 'activity'}>
               <Activity accounts={shown()} many={many()} />
+            </Show>
+            <Show when={tab() === 'extra' && props.extra}>
+              {(x) => x().view()}
             </Show>
             <Show when={tab() === 'algos'}>
               <Show when={trade.algos().some((x) => shown().some((a) => a.id === x.spec.account))} fallback={<p class="empty">{tl('Chases, TWAPs, scales and swarms started from a Trade panel show here while they run.')}</p>}>
@@ -392,8 +402,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
         <span class="om-lev-x">{p().leverage}×</span>
         {/* Whose it is, on every row: with several accounts a position says its own. */}
-        <span class="om-owner" data-tip={`${EXCHANGES[a().venue]?.name ?? a().venue} · ${a().label}`}>
-          <ExchangeLogo exchange={EXCHANGES[a().venue] ?? exchangeOfVenue(a().venue)} size={12} />
+        <span class="om-owner" data-tip={`${VENUE_NAME[a().venue] ?? a().venue} · ${a().label}`}>
+          <VenueLogo venue={a().venue} size={12} />
           <span>{a().label}</span>
         </span>
       </Coin>

@@ -2104,37 +2104,17 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
   .jr-weeks button .dim { display: none; }
 }
 
-/* Training: the chart, the order ticket beside it and the account's tabs under it; stacked on a phone. */
+/* Training: the chart, the order system's ticket beside it and its positions under it; stacked on a phone. */
 .training .tr-worth { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-left: 8px; font-size: .6875rem; }
 .training .tr-worth .dim { margin-right: 4px; font-size: .625rem; }
-.tr-body { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: minmax(0, 1fr) minmax(150px, 32%); grid-template-areas: 'chart ticket' 'tabs ticket'; }
+.tr-body { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 440px; grid-template-rows: minmax(0, 1fr) minmax(170px, 34%); grid-template-areas: 'chart ticket' 'tabs ticket'; }
 .tr-chart { grid-area: chart; display: flex; min-width: 0; min-height: 0; border-bottom: 1px solid var(--border); }
-.tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(300px, 26%) 280px; grid-template-areas: 'chart dom ticket' 'tabs dom ticket'; }
-.tr-dom { grid-area: dom; display: flex; min-width: 0; min-height: 0; border-left: 1px solid var(--border); }
+.tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(280px, 24%) 440px; grid-template-areas: 'chart dom ticket' 'tabs dom ticket'; }
+.tr-dom { grid-area: dom; display: flex; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border); }
 .dom-coin { padding: 0 4px; font-weight: 700; }
-.tr-ticket { grid-area: ticket; display: flex; flex-direction: column; gap: 9px; min-height: 0; padding: 10px; overflow-y: auto; border-left: 1px solid var(--border); background: var(--surface); font-size: .6875rem; }
-.tr-price { display: flex; align-items: baseline; justify-content: space-between; font-size: .9375rem; font-weight: 600; }
-.tr-price .tr-coin { color: var(--muted); font-size: .6875rem; font-weight: 500; }
-.tr-types, .tr-steps { padding: 0; }
-.tr-types button { flex: 1; padding: 4px 0; font-size: .6875rem; }
-.tr-steps button { flex: 1; padding: 2px 0; border: 1px solid var(--border); }
-.tr-ticket input[type='range'] { width: 100%; }
-.tr-ticket .dinput { width: 100%; }
-.tr-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
-.tr-sides button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px; color: #fff; font-size: .75rem; font-weight: 600; }
-.tr-sides button .num { font-size: .59375rem; font-weight: 400; opacity: 0.8; }
-.tr-sides button:disabled { opacity: 0.45; }
-.tr-buy { background: var(--bull); }
-.tr-sell { background: var(--bear); }
-.tr-tabs { grid-area: tabs; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.tr-tab { flex: 1; min-height: 0; overflow: auto; }
-.tr-tab .jr-empty { margin: 20px auto; }
-.tr-table { min-width: 0; }
-.tr-coin-pick, .tr-exits { display: inline-flex; align-items: center; gap: 4px; font: inherit; }
-.tr-coin-pick:hover b, .tr-exits:hover { text-decoration: underline; }
-.tr-actions { display: flex; justify-content: flex-end; gap: 4px; }
-.tr-edit td { text-align: left; }
-.tr-edit .dinput { width: 110px; height: 22px; margin: 0 8px 0 4px; }
+.tr-ticket { grid-area: ticket; display: flex; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border); }
+.tr-tabs { grid-area: tabs; display: flex; min-width: 0; min-height: 0; }
+.tr-ticket > .tradepanel, .tr-tabs > .tradepanel { flex: 1; min-width: 0; }
 .tr-stats { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
 .tr-runs { display: flex; align-items: center; gap: 8px; font-size: .6875rem; }
 .tr-runs .dinput { width: auto; }
@@ -2150,16 +2130,15 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-curve .tr-zero { stroke: var(--border); stroke-dasharray: 3 3; }
 .tr-venue { padding: 0 6px; font-size: .625rem; }
 .tr-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+/* Training's mark where the order system shows its account. */
+.venue-owl { flex: none; border-radius: 50%; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .tr-body { display: flex; flex-direction: column; overflow-y: auto; }
   .tr-chart { flex: none; height: 52dvh; }
   /* A phone has no room beside the chart for the book. */
   .tr-dom, .tr-dom-toggle { display: none; }
   .tr-ticket { flex: none; border-left: 0; border-bottom: 1px solid var(--border); }
-  .tr-ticket .dinput { height: 34px; font-size: 1rem; }
-  .tr-sides button { padding: 10px 4px; }
-  .tr-tabs { flex: none; min-height: 260px; }
-  .tr-tab { overflow-x: auto; }
+  .tr-tabs { flex: none; min-height: 300px; }
   .training .tr-worth { display: none; }
 }
 

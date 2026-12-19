@@ -38,7 +38,8 @@ export function startJournalSync(): void {
       const plain = coin.replace(/^k(?=[A-Z])/, '');
       return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
     };
-    for (const a of trade.accounts()) {
+    // Training's trades are its own statistics, never the journal's.
+    for (const a of trade.accounts().filter((x) => x.venue !== 'paper')) {
       const s = trade.states()[a.id];
       if (!s) continue;
       const coins = new Set([...s.fills.map((f) => f.coin), ...s.positions.filter((p) => p.size !== 0).map((p) => p.coin)]);

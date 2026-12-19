@@ -280,7 +280,7 @@ export interface ChartPrefs {
 }
 const readChart = (): ChartPrefs => {
   const j = readJson(CHART_KEY) as Partial<ChartPrefs> | null;
-  return { fills: j?.fills === 'badges' || j?.fills === 'quote' || j?.fills === 'triangles' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'right' ? 'right' : 'left', stackFills: j?.stackFills === true, marketLines: j?.marketLines === true };
+  return { fills: j?.fills === 'badges' || j?.fills === 'quote' || j?.fills === 'triangles' ? j.fills : 'arrows', hide: j?.hide === true, noFills: j?.noFills === true, band: j?.band === 'half' || j?.band === 'quarter' ? j.band : 'full', bandSide: j?.bandSide === 'left' ? 'left' : 'right', stackFills: j?.stackFills === true, marketLines: j?.marketLines === true };
 };
 const [chartLook, setChartLook] = createSignal<ChartPrefs>(readChart());
 /** How the order system draws on the chart. */

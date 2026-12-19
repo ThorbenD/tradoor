@@ -1147,8 +1147,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         ...(view.hidePositions ? [] : (traded()?.parts ?? [])).map((d, i) => ({ id: -3_000_000 - i, ...d, style: { ...d.style, locked: true } })),
         // The order system's lines that a drag acts on stay unlocked (`live`), and its fills' marks (`tid`), which a
         // hover reads and a click shows in Trades; the rest the pointer passes through.
-        ...(props.training?.overlay()?.map((d, i) => ({ id: -2_000_000 - i, ...d, style: { ...d.style, locked: !d.style.live } })) ??
-          (view.hidePositions ? [] : liveList().map(({ id, shape: d }) => ({ id, ...d, style: { ...d.style, locked: !d.style.live && !d.style.tid } })))),
+        ...(view.hidePositions ? [] : liveList().map(({ id, shape: d }) => ({ id, ...d, style: { ...d.style, locked: !d.style.live && !d.style.tid } }))),
+        // Training's closed trades, beside the order system's lines of its account.
+        ...(props.training?.overlay() ?? []).map((d, i) => ({ id: -4_000_000 - i, ...d, style: { ...d.style, locked: true } })),
       ],
     });
   });
@@ -1630,7 +1631,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         break;
       }
       case 'drawingChanged':
-        if (e.id <= -2_000_000 && e.id > -3_000_000 && !props.training) void liveDrag(e.id, e.points[0]?.price);
+        if (e.id <= -2_000_000 && e.id > -3_000_000) void liveDrag(e.id, e.points[0]?.price);
         else void changeDrawing(e.id, { points: e.points });
         break;
       case 'editRequested':

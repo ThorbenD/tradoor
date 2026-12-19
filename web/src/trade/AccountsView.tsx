@@ -10,8 +10,9 @@ import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLi
 import { walletChoices, type WalletChoice } from './wallet';
 import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
+import { VenueLogo } from './venue-logo';
 import { API } from './hyperliquid';
-import { netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
+import { ADDABLE, netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
 import { LIGHTER, TRADOOR_KEY_INDEX } from './venues/lighter';
 import { tl, tlf } from '../lib/i18n';
 import { Group, Line } from './rows';
@@ -53,7 +54,7 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
   return (
     <div class="om-acc">
       <span class="om-acc-logo">
-        <ExchangeLogo exchange={EXCHANGES[a().venue]} size={28} />
+        <VenueLogo venue={a().venue} size={28} />
       </span>
       <div class="om-acc-main">
         <div class="om-acc-top">
@@ -157,7 +158,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
       </Show>
       <Show when={!props.venue}>
         <div class="om-seg" role="radiogroup" aria-label={tl('Exchange')}>
-          <For each={VENUE_LIST}>
+          <For each={ADDABLE}>
             {(v) => (
               <button classList={{ on: venue() === v }} onClick={() => setVenue(v)}>
                 {VENUE_NAME[v]}

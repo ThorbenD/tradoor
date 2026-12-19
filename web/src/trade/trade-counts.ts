@@ -33,7 +33,8 @@ export function startTradeCounts(): void {
 
   async function push(): Promise<void> {
     if (Date.now() < restUntil) return;
-    const list = trade.accounts();
+    // Training's paper account is no trading account to count.
+    const list = trade.accounts().filter((a) => a.venue !== 'paper');
     const accounts = list.map((a) => ({ venue: a.venue, network: a.network, account: accountKey(a) })).slice(0, 50);
     const fills = list.flatMap((a) => fillRows(a, trade.states()[a.id]?.fills ?? [])).filter((f) => !sent.has(`${f.venue}:${f.network}:${f.account}:${f.tid}`));
     const shown = JSON.stringify(accounts);

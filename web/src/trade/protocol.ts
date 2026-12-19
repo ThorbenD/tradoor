@@ -7,7 +7,7 @@
  * key, or none when it is only watched. They are named by an id of tradoor's
  * own, never by their key.
  */
-export type Venue = 'hyperliquid' | 'lighter' | 'bitget' | 'gate';
+export type Venue = 'hyperliquid' | 'lighter' | 'bitget' | 'gate' | 'paper';
 export type Network = 'mainnet' | 'testnet';
 export type Mode = 'trade' | 'watch';
 export type Tif = 'Gtc' | 'Alo' | 'Ioc';
@@ -25,7 +25,8 @@ export interface VenueInfo {
   networks: readonly Network[];
   /** Its test network in words: Testnet, Demo. */
   test: string;
-  connect: 'wallet' | 'apiKey';
+  /** `none`: no account to add, tradoor's own (training). */
+  connect: 'wallet' | 'apiKey' | 'none';
   /** An API key that comes with a passphrase of the account's choosing (Bitget's). */
   passphrase?: boolean;
   /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
@@ -38,9 +39,17 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
   bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
   gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
+  // Training: paper trading on Binance's prices, the account kept by tradoor's server (venues/paper.ts).
+  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 } },
 };
 
+/** The exchanges an account can be added for: training's is there for every signed-in browser on its own. */
+export const ADDABLE = (Object.keys(VENUE_INFO) as Venue[]).filter((v) => VENUE_INFO[v].connect !== 'none');
+
 export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
+
+/** Training's one account, kept by tradoor's server for a signed-in browser: its id in the order system. */
+export const PAPER_ID = 'paper';
 export const VENUE_NAME = Object.fromEntries(VENUE_LIST.map((v) => [v, VENUE_INFO[v].name])) as Record<Venue, string>;
 /** A network in words for a venue: Testnet, Demo, or nothing for the real one. */
 export const netName = (venue: Venue, network: Network): string => (network === 'testnet' ? VENUE_INFO[venue].test : '');
@@ -325,6 +334,8 @@ export type Books = Record<string, { bid: number; ask: number }>;
 export type ToWorker =
   /** `auth`: the headers tradoor's server knows this browser by, for the order system's relay. */
   | { t: 'start'; signers: { hyperliquid: string; lighter: string }; auth: Record<string, string> }
+  /** The training account on or off: on for a browser signed in, where training or the order system is open. */
+  | { t: 'paper'; on: boolean; auth: Record<string, string> }
   | { t: 'addWatch'; id: number; venue: Venue; network: Network; owner: string; label: string; accountIndex?: number }
   | { t: 'newAgent'; id: number; network: Network; owner: string; validUntil: number }
   | { t: 'approveAgent'; id: number; network: Network; owner: string; label: string; agent: string; action: unknown; nonce: number; signature: { r: string; s: string; v: number } }
