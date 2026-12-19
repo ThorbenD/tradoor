@@ -1,5 +1,7 @@
 # One deploy path, and a rollback that holds until it is lifted
 
+> **Status:** not in use. The hold and the deploy workflows described here were removed again: production is a Raspberry Pi that updates itself with `tradoor-update` (see `docs/superpowers/specs/2026-12-19-prebuilt-releases-design.md`).
+
 ## Why
 
 The server follows `main`: every push builds an image and deploys it. The rollback
