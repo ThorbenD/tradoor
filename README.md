@@ -294,11 +294,11 @@ Tests: `cargo test`, then in `web/`: `deno task check`, `deno task test`, and `d
 
 ### Publishing a GitHub release
 
-Choose a commit from `main` with the intended workspace version in `Cargo.toml` and `Cargo.lock`, then fast-forward the `release` branch to it. A push to `release` runs the Rust and web checks for that commit and publishes its version as a stable GitHub release. Pushes to `main` follow the regular development workflow.
+Choose a commit from `main` with the intended workspace version in `Cargo.toml` and `Cargo.lock`, then fast-forward the release branch of its line to it: `release/0.14` for 0.14.x (create it from that commit the first time). A push to a `release/<major>.<minor>` branch runs the Rust and web checks for that commit and publishes its version as a stable GitHub release. Pushes to `main` follow the regular development workflow.
 
-To run it manually, open **Actions → GitHub Release → Run workflow**, select the `release` branch, and choose `draft` or `publish`. The workflow reuses the version from the selected commit and skips versions that are already published. Publishing a draft keeps its release notes.
+To run it manually, open **Actions → GitHub Release → Run workflow**, select the `release/<major>.<minor>` branch, and choose `draft` or `publish`. The workflow reuses the version from the selected commit and skips versions that are already published. Publishing a draft keeps its release notes.
 
-For a manual-only release cycle, set the repository Actions variable `RELEASE_ON_PUSH` to `false` before updating the `release` branch.
+For a manual-only release cycle, set the repository Actions variable `RELEASE_ON_PUSH` to `false` before updating a release branch.
 
 Keys: `a–z` symbol · `← →` timeframe · `/` or `Ctrl K` commands · `?` help · `Esc` cancel · `Delete` remove a drawing.
 

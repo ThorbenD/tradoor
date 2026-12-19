@@ -7,10 +7,13 @@ case "$mode" in
   *) echo 'Expected check, draft, or publish.' >&2; exit 1 ;;
 esac
 
-if [[ "$GITHUB_REF" != refs/heads/release ]]; then
-  echo 'Select the release branch before running this workflow.' >&2
+# One branch per release line, release/<major>.<minor> (release/0.14): its commits release 0.14.x.
+if [[ ! "$GITHUB_REF" =~ ^refs/heads/release/([0-9]+\.[0-9]+)$ ]]; then
+  echo 'Select a release/<major>.<minor> branch, such as release/0.14, before running this workflow.' >&2
   exit 1
 fi
+branch=${GITHUB_REF#refs/heads/}
+line=${BASH_REMATCH[1]}
 if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
   echo 'The checked-out commit does not match the workflow run.' >&2
   exit 1
@@ -27,6 +30,10 @@ if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', versio
 print(version)
 PY
 )
+if [[ "$version" != "$line".* ]]; then
+  echo "Cargo.toml says $version, which does not belong to $branch ($line.x)." >&2
+  exit 1
+fi
 tag="v$version"
 
 # Listing releases also finds drafts, whose tag can be absent from Git.
@@ -55,7 +62,7 @@ if [[ "$mode" == check ]]; then
   exit 0
 fi
 
-release_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --jq .object.sha)
+release_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
 if [[ "$release_head" != "$GITHUB_SHA" ]]; then
   echo 'The release branch advanced during the checks. The new head has its own run.'
   exit 0
