@@ -382,6 +382,14 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const at = orderLiq({ entry: refPrice(), size: size(), long, leverage: lev, maxLeverage: info()?.maxLeverage ?? 0, cross: data()?.cross ?? true, free: state()?.withdrawable ?? 0 });
     return at === null ? (long && (info()?.maxLeverage ?? 0) > 0 ? tl('none') : '—') : price(at);
   };
+  /** The other unit, the same order: 100 USD becomes its coins at the price, and back, rather than nothing. */
+  const switchUnit = (to: Unit) => {
+    const n = Number(amount());
+    const px = refPrice();
+    setUnit(to);
+    if (!(n > 0) || !(px > 0)) return setAmount('');
+    setAmount(to === 'coin' ? String(Math.floor((n / px) * 10 ** dec() + 1e-9) / 10 ** dec()) : String(Math.round(n * px * 100) / 100));
+  };
   const share = (f: number) => {
     const px = refPrice();
     const top = topWorth();
@@ -612,9 +620,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           </label>
         </Show>
         <label class="om-field">
-          <span>{tl('Size')}</span>
+          <span>{unit() === 'usd' ? tl('Order value') : tl('Qty')}</span>
           <input class="om-input num" inputmode="decimal" placeholder="0" value={amount()} onInput={(e) => setAmount(e.currentTarget.value)} />
-          <select value={unit()} onChange={(e) => (setUnit(e.currentTarget.value as Unit), setAmount(''))}>
+          <select value={unit()} onChange={(e) => switchUnit(e.currentTarget.value as Unit)}>
             <option value="usd">USD</option>
             <option value="coin">{coin()}</option>
           </select>
