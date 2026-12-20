@@ -85,6 +85,15 @@ ver_gt v0.9.0 v0.12.0 && fail 'v0.9.0 is not newer than v0.12.0'
 ver_gt v1.0.0 v0.99.99 || fail 'v1.0.0 is newer than v0.99.99'
 ver_gt v0.14.2 main-0123456789ab || fail 'any release is newer than a name that is no tag'
 ver_gt main-0123456789ab v0.14.2 && fail 'a name that is no tag is not newer'
+ver_gt v0.14.1.1 v0.14.1 || fail 'v0.14.1.1 is newer than v0.14.1'
+ver_gt v0.14.1 v0.14.1.1 && fail 'v0.14.1 is not newer than v0.14.1.1'
+ver_gt v0.14.1.2 v0.14.1.1 || fail 'v0.14.1.2 is newer than v0.14.1.1'
+ver_gt v0.14.1.1 v0.14.1.1 && fail 'equal fork tags are not newer'
+ver_gt v0.14.2 v0.14.1.9 || fail 'v0.14.2 is newer than any v0.14.1.x'
+ver_gt v0.14.1.9 v0.14.2 && fail 'v0.14.1.9 is not newer than v0.14.2'
+ver_gt v0.14.1.1 v0.14.1.0 || fail 'a missing fourth number counts as 0 (v0.14.1.0 is no tag we publish, but must compare)'
+ver_gt v0.14.1 v0.14.1.0 && fail 'v0.14.1 equals v0.14.1.0'
+ver_gt v0.14.1.1.1 v0.14.1 && fail 'a five-number tag is no tag'
 ok 'ver_gt'
 
 # ---- list_releases ----
@@ -133,6 +142,15 @@ ok 'decide does nothing when the newest is installed'
 set_releases "$(release_json v0.14.1 "$old" 1)"
 try_decide && fail 'a downgrade was chosen'
 ok 'decide never downgrades'
+
+echo "{\"sha\":\"$sha\"}" > "$FIX/commits-v0.14.1.1.json"
+install_current v0.14.1
+set_releases "$(release_json v0.14.1.1 "$newer" 1)" "$(release_json v0.14.1 "$old" 1)"
+try_decide || fail 'decide did not take the fork revision of the installed version'
+[ "$CAND" = v0.14.1.1 ] && [ "$CAND_SHA" = "$sha" ] || fail "wrong candidate: $CAND $CAND_SHA"
+install_current v0.14.1.1
+try_decide && fail 'the installed fork release was chosen again'
+ok 'decide follows a fork revision (v0.14.1 -> v0.14.1.1) and stops there'
 
 install_current v0.12.105
 set_releases "$(release_json v0.14.3 "$newer" 1)" "$(release_json v0.14.2 "$old" 1)"

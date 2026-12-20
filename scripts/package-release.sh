@@ -10,7 +10,7 @@ set -euo pipefail
 die() { echo "package-release: $*" >&2; exit 1; }
 
 tag=${1:-}; sha=${2:-}; out=${3:-}
-[[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "expected a tag such as v0.14.2, got '$tag'"
+[[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.[1-9][0-9]*)?$ ]] || die "expected a tag such as v0.14.1 or v0.14.1.1, got '$tag'"
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "expected the 40-hex commit of the tag, got '$sha'"
 [[ -n $out ]] || die 'usage: package-release.sh <tag> <sha> <out-dir>'
 
