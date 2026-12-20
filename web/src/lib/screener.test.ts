@@ -22,7 +22,8 @@ Deno.test('rows read from the wire', () => {
 });
 
 Deno.test('the line skips its gaps and says which way it went', () => {
-  assertEquals(linePoints('A._', 10, 10), { points: '0.0,9.0 10.0,1.0', up: true });
-  assertEquals(linePoints('_A', 10, 10)?.up, false);
-  assertEquals(linePoints('..A', 10, 10), null, 'one point is no line');
+  assertEquals(linePoints('AAAAA._', 12, 10)?.points, '0.0,9.0 2.0,9.0 4.0,9.0 6.0,9.0 8.0,9.0 12.0,1.0');
+  assertEquals(linePoints('AAAAA._', 12, 10)?.up, true);
+  assertEquals(linePoints('______A', 12, 10)?.up, false);
+  assertEquals(linePoints('....A_A', 12, 10), null, 'three hours before a line is drawn');
 });

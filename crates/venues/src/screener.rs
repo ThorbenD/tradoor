@@ -10,9 +10,11 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use tradoor_core::Interval;
+
 use crate::catalog::{canonical, change, num};
 use crate::hyperliquid::base_of;
-use crate::{shape, VenueError};
+use crate::{binance, bitget, bybit, hyperliquid, okx, shape, MarketRef, Venue, VenueError};
 
 pub const BINANCE_TICKERS: &str = "https://fapi.binance.com/fapi/v1/ticker/24hr";
 pub const BINANCE_PREMIUM: &str = "https://fapi.binance.com/fapi/v1/premiumIndex";
@@ -44,6 +46,8 @@ pub struct Stat {
     pub open_interest: Option<f64>,
     /// Percent per eight hours.
     pub funding: Option<f64>,
+    /// The exchange's own name, where it is not `symbol`: OKX's `BTC-USDT-SWAP`, Hyperliquid's `kPEPE`.
+    pub native: Option<String>,
 }
 
 /// A rate for `hours` hours, as a fraction, in percent per eight hours.
@@ -53,7 +57,7 @@ fn eight_hours(rate: Option<f64>, hours: f64) -> Option<f64> {
 
 fn stat(symbol: String, last: Option<f64>, change_pct: Option<f64>, turnover: Option<f64>) -> Option<Stat> {
     let last = last.filter(|l| *l > 0.0)?;
-    Some(Stat { symbol, last, change_pct, turnover, open_interest: None, funding: None })
+    Some(Stat { symbol, last, change_pct, turnover, open_interest: None, funding: None, native: None })
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, VenueError> {
@@ -139,9 +143,11 @@ pub fn okx_tickers(body: &str) -> Result<Vec<Stat>, VenueError> {
     Ok(list(&v, "data")?
         .iter()
         .filter_map(|r| {
-            let symbol = okx_symbol(text(r, "instId")?)?;
+            let inst = text(r, "instId")?;
             let last = num(r.get("last"));
-            stat(symbol, last, change(num(r.get("open24h")), last), num(r.get("volCcy24h")).zip(last).map(|(v, l)| v * l))
+            let mut s = stat(okx_symbol(inst)?, last, change(num(r.get("open24h")), last), num(r.get("volCcy24h")).zip(last).map(|(v, l)| v * l))?;
+            s.native = Some(inst.to_string());
+            Some(s)
         })
         .collect())
 }
@@ -202,9 +208,38 @@ pub fn hyperliquid(body: &str) -> Result<Vec<Stat>, VenueError> {
             let mut s = stat(canonical(&base_of(name), "USD"), last, change(num(c.get("prevDayPx")), last), num(c.get("dayNtlVlm")))?;
             s.open_interest = num(c.get("openInterest"));
             s.funding = eight_hours(num(c.get("funding")), 1.0);
+            s.native = Some(name.to_string());
             Some(s)
         })
         .collect())
+}
+
+/// A day's half-hour candles of one market: its URL and, for Hyperliquid, the
+/// body to post. `native` is the exchange's own name, where `Stat` gave one.
+pub fn line_request(venue: &str, symbol: &str, native: Option<&str>, now: i64) -> Option<(String, Option<String>)> {
+    const BARS: u32 = 48;
+    let get = |url: String| Some((url, None));
+    match venue {
+        "binance-perp" => get(binance::klines_url(binance::default_rest(Venue::BinancePerp), &MarketRef::new(Venue::BinancePerp, symbol)?, Interval::M30, None, None, BARS)),
+        "bybit-perp" => get(bybit::klines_url(bybit::REST, &MarketRef::new(Venue::BybitPerp, symbol)?, Interval::M30, None, None, BARS)),
+        "okx-perp" => get(okx::klines_url(native?, Interval::M30, None, BARS)?),
+        "bitget-perp" => get(bitget::klines_url(Venue::BitgetPerp, symbol, Interval::M30, None, BARS)?),
+        "hyperliquid-perp" => Some((hyperliquid::INFO.to_string(), Some(hyperliquid::candles_body(native.unwrap_or(symbol.strip_suffix("USD")?), Interval::M30, now, BARS)?))),
+        _ => None,
+    }
+}
+
+/// The candles of `line_request`, as each half-hour's open time and close.
+pub fn line_closes(venue: &str, body: &str) -> Result<Vec<(i64, f64)>, VenueError> {
+    let bars = match venue {
+        "binance-perp" => binance::parse_klines(body)?,
+        "bybit-perp" => bybit::parse_klines(body)?,
+        "okx-perp" => okx::parse_klines(Venue::OkxPerp, body)?,
+        "bitget-perp" => bitget::parse_klines(body)?,
+        "hyperliquid-perp" => hyperliquid::parse_klines(body)?,
+        other => return Err(VenueError::Unsupported(other.to_string())),
+    };
+    Ok(bars.iter().filter_map(|k| Some((k.open_time, k.close.parse::<f64>().ok().filter(|c| c.is_finite() && *c > 0.0)?))).collect())
 }
 
 #[cfg(test)]
@@ -283,7 +318,25 @@ mod tests {
         assert_eq!(s.iter().map(|s| s.symbol.as_str()).collect::<Vec<_>>(), ["BTCUSD", "1000PEPEUSD"]);
         assert_eq!(s[0].last, 46464.5);
         assert_eq!(s[1].last, 0.011, "the mark where there is no mid");
+        assert_eq!((s[0].native.as_deref(), s[1].native.as_deref()), (Some("BTC"), Some("kPEPE")), "its own coin name, which candles are asked by");
         assert!(close(s[0].funding, 0.01));
+    }
+
+    #[test]
+    fn a_day_of_half_hours_asked_of_each_exchange() {
+        let now = 1_797_750_000_000;
+        let url = |v: &str, s: &str, n: Option<&str>| line_request(v, s, n, now).map(|r| r.0);
+        assert_eq!(url("binance-perp", "BTCUSDT", None).unwrap(), "https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=30m&limit=48");
+        assert!(url("bybit-perp", "BTCUSDT", None).unwrap().contains("category=linear&symbol=BTCUSDT&interval=30&limit=48"));
+        assert!(url("okx-perp", "BTCUSDT", Some("BTC-USDT-SWAP")).unwrap().contains("instId=BTC-USDT-SWAP&bar=30m&limit=48"));
+        assert_eq!(url("okx-perp", "BTCUSDT", None), None, "OKX is asked by its own name alone");
+        assert!(url("bitget-perp", "BTCUSDT", None).unwrap().contains("symbol=BTCUSDT&granularity=30m&limit=48"));
+        let (url, body) = line_request("hyperliquid-perp", "1000PEPEUSD", Some("kPEPE"), now).unwrap();
+        assert_eq!(url, hyperliquid::INFO);
+        assert!(body.unwrap().contains(r#""coin":"kPEPE""#));
+        assert!(line_request("hyperliquid-perp", "BTCUSD", None, now).unwrap().1.unwrap().contains(r#""coin":"BTC""#));
+        let closes = line_closes("binance-perp", r#"[[1797748200000,"1","2","0.5","1.5","10",1797749999999,"15",3,"5","7","0"]]"#).unwrap();
+        assert_eq!(closes, [(1_797_748_200_000, 1.5)]);
     }
 
     #[test]

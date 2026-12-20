@@ -9,6 +9,7 @@
  * than shown beside a newer one, as the order may have moved between them.
  */
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { WatchlistToggle } from '../components/WatchlistToggle';
 import { catalog, json, type Catalog } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
@@ -24,6 +25,8 @@ const ROW_H = 24;
 /** Rows drawn above and below the window, so a short scroll shows no gap. */
 const OVERSCAN = 8;
 const REFRESH_MS = 15_000;
+/** How long a changed price stays lit before it fades back. */
+const MOVE_MS = 1_200;
 const LINE_W = 56;
 const LINE_H = 14;
 
@@ -65,6 +68,10 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   const [height, setHeight] = createSignal(400);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
+  /** Prices that changed on the last refresh: 1 up, -1 down, by market. */
+  const [moves, setMoves] = createSignal(new Map<string, 1 | -1>());
+  let moveTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(moveTimer));
   const [products, setProducts] = createSignal<Catalog | null>(null);
   catalog().then(setProducts, () => {});
   /** The market's own tick, where the catalogue has it. */
@@ -104,7 +111,23 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
       const got = await Promise.all(missing.map(async (p) => [p, readPage(await json(pagePath(v, p)))] as const));
       if (ask !== asking) return;
       const newest = Math.max(...got.map(([, g]) => g.at));
+      // Each price against the one shown before it, for a moment's colour.
+      const before = new Map<string, number>();
+      for (const rows of held.values()) for (const r of rows) before.set(r.market, r.last);
+      const moved = new Map<string, 1 | -1>();
+      for (const [, g] of got) {
+        if (g.at !== newest) continue;
+        for (const r of g.rows) {
+          const was = before.get(r.market);
+          if (was !== undefined && was !== r.last) moved.set(r.market, r.last > was ? 1 : -1);
+        }
+      }
       batch(() => {
+        if (moved.size) {
+          setMoves(moved);
+          clearTimeout(moveTimer);
+          moveTimer = setTimeout(() => setMoves(new Map()), MOVE_MS);
+        }
         // Pages from an older read go: the order may have moved since.
         const keep = newest === at() && !fresh ? new Map(held) : new Map<number, ScreenerRow[]>();
         for (const [p, g] of got) if (g.at === newest) keep.set(p, g.rows);
@@ -256,11 +279,15 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
                     return (
                       <div class="scr-row" classList={{ active: r().market === current() }} style={{ transform: `translateY(${s.i * ROW_H}px)` }} data-tip={`${symbolOf(r().market)} · ${venueLabel(r().market)}`} onClick={() => open(r().market)}>
                         <span class="sym">
+                          {/* Into the watchlist without opening the chart; shown on hover, and kept lit once in. */}
+                          <span class="star" onClick={(e) => e.stopPropagation()}>
+                            <WatchlistToggle market={r().market} />
+                          </span>
                           <ExchangeLogo exchange={exchangeOfVenue(r().market.split(':')[0]!)} size={13} />
                           <span class="name">{symbolOf(r().market)}</span>
                         </span>
                         <span class="line">
-                          <Show when={line()}>
+                          <Show when={line()} fallback={<span class="dim">—</span>}>
                             {(l) => (
                               <svg width={LINE_W} height={LINE_H} viewBox={`0 0 ${LINE_W} ${LINE_H}`}>
                                 <polyline points={l().points} classList={{ up: l().up, down: !l().up }} />
@@ -268,7 +295,9 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
                             )}
                           </Show>
                         </span>
-                        <span class="num r">{formatPrice(r().last, digits(r().market, r().last))}</span>
+                        <span class="num r last" classList={{ up: moves().get(r().market) === 1, down: moves().get(r().market) === -1 }}>
+                          {formatPrice(r().last, digits(r().market, r().last))}
+                        </span>
                         <span class="num r" classList={sign(r().c5)}>{formatPct(r().c5)}</span>
                         <span class="num r" classList={sign(r().c60)}>{formatPct(r().c60)}</span>
                         <span class="num r" classList={sign(r().c24)}>{formatPct(r().c24)}</span>

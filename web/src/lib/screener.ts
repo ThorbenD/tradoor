@@ -72,8 +72,11 @@ export function pagesFor(first: number, last: number, total: number): number[] {
 }
 
 const LEVELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Half-hours a line needs before it is drawn: fewer is a tick at the right edge that says nothing. */
+export const LINE_MIN = 6;
 
-/** The line as points in a `w` by `h` box, gaps skipped; and whether it ends above where it starts. */
+/** The line as points in a `w` by `h` box, gaps skipped; and whether it ends above where it starts.
+ *  None until it holds `LINE_MIN` points (three hours, after the server starts recording a market). */
 export function linePoints(line: string, w: number, h: number): { points: string; up: boolean } | null {
   const pts: [number, number][] = [];
   const step = line.length > 1 ? w / (line.length - 1) : 0;
@@ -82,6 +85,6 @@ export function linePoints(line: string, w: number, h: number): { points: string
     if (level < 0) continue;
     pts.push([i * step, h - 1 - (level / 63) * (h - 2)]);
   }
-  if (pts.length < 2) return null;
+  if (pts.length < LINE_MIN) return null;
   return { points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '), up: pts[pts.length - 1]![1] <= pts[0]![1] };
 }

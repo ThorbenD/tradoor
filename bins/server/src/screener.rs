@@ -12,6 +12,11 @@
 //! half-hours for a day, written to disk every few minutes so a restart does
 //! not blank them.
 //!
+//! A market that comes into the list without a day of half-hours (the first
+//! start, or one new to the top) has its line filled from its exchange's
+//! half-hour candles: a request per market, once, each exchange paced by its
+//! own budget.
+//!
 //! A browser asks for a window of rows, sorted and filtered here, so it gets
 //! the fifty it shows rather than the thousand.
 
@@ -53,6 +58,11 @@ const HALVES: usize = 48;
 const PAGE_MAX: usize = 100;
 /// How often the history is written to disk.
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often markets short of a day's line are looked for, the half-hours that count
+/// as a day (a few may be missing), and how long before a market is asked again.
+const LINE_CHECK: Duration = Duration::from_secs(60);
+const LINE_FULL: usize = HALVES - 4;
+const LINE_RETRY_MS: i64 = 6 * 3_600_000;
 /// Binance's open interest, a market at a time: two a second while watched, one every two otherwise.
 const OI_WATCHED: Duration = Duration::from_millis(500);
 const OI_IDLE: Duration = Duration::from_secs(2);
@@ -80,6 +90,10 @@ struct Market {
     minute_oi: [f32; MINUTES],
     half_at: [u32; HALVES],
     half_price: [f32; HALVES],
+    /// The exchange's own name, where its candles are asked by it.
+    native: Option<String>,
+    /// When its line was last asked of the exchange's candles.
+    line_tried: i64,
 }
 
 impl Market {
@@ -96,6 +110,30 @@ impl Market {
             minute_oi: [f32::NAN; MINUTES],
             half_at: [0; HALVES],
             half_price: [f32::NAN; HALVES],
+            native: None,
+            line_tried: 0,
+        }
+    }
+
+    /// Half-hours of the last day that hold a price.
+    fn halves(&self, now: i64) -> usize {
+        let half = (now / HALF_MS) as u32;
+        (0..HALVES).filter(|&i| half.saturating_sub(self.half_at[i]) < HALVES as u32 && self.half_price[i].is_finite()).count()
+    }
+
+    /// The day's half-hours from candles, where none was recorded; the one now running stays live.
+    fn fill(&mut self, closes: &[(i64, f64)], now: i64) {
+        let half = (now / HALF_MS) as u32;
+        for &(open, close) in closes {
+            let h = (open / HALF_MS) as u32;
+            if h >= half || half - h >= HALVES as u32 {
+                continue;
+            }
+            let i = h as usize % HALVES;
+            if self.half_at[i] != h || !self.half_price[i].is_finite() {
+                self.half_at[i] = h;
+                self.half_price[i] = close as f32;
+            }
         }
     }
 
@@ -109,6 +147,9 @@ impl Market {
         }
         if s.funding.is_some() {
             self.funding = s.funding;
+        }
+        if s.native.is_some() {
+            self.native.clone_from(&s.native);
         }
         self.seen = now;
         self.record(now);
@@ -256,6 +297,7 @@ impl Screener {
         tokio::spawn(s.clone().poll());
         tokio::spawn(s.clone().binance_open_interest());
         tokio::spawn(s.clone().keep());
+        tokio::spawn(s.clone().fill_lines());
         Ok(s)
     }
 
@@ -299,7 +341,11 @@ impl Screener {
     }
 
     async fn hyperliquid(&self) -> Result<String, String> {
-        let resp = self.http.post(lists::HYPERLIQUID_INFO).header("content-type", "application/json").body(lists::HYPERLIQUID_BODY).send_limited().await.map_err(|e| e.to_string())?;
+        self.post(lists::HYPERLIQUID_INFO, lists::HYPERLIQUID_BODY.to_string()).await
+    }
+
+    async fn post(&self, url: &str, body: String) -> Result<String, String> {
+        let resp = self.http.post(url).header("content-type", "application/json").body(body).send_limited().await.map_err(|e| e.to_string())?;
         let status = resp.status();
         let body = resp.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
@@ -432,6 +478,64 @@ impl Screener {
                 }
                 Err(e) => self.said("binance open interest", Err(e)),
             }
+        }
+    }
+
+    /// Markets in the list without a day's line, filled from their exchange's
+    /// half-hour candles: each exchange apart, a request at a time.
+    async fn fill_lines(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(LINE_CHECK).await;
+            let now = now_ms();
+            let snapshot = self.snapshot.read().expect("snapshot").clone();
+            let mut by_venue: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+            {
+                let mut markets = self.markets.lock().expect("markets");
+                for r in &snapshot.rows {
+                    let Some(m) = markets.get_mut(&r.market) else { continue };
+                    if m.halves(now) >= LINE_FULL || now - m.line_tried < LINE_RETRY_MS {
+                        continue;
+                    }
+                    m.line_tried = now;
+                    let Some((venue, symbol)) = r.market.split_once(':') else { continue };
+                    by_venue.entry(venue.to_string()).or_default().push((symbol.to_string(), m.native.clone()));
+                }
+            }
+            let mut tasks = tokio::task::JoinSet::new();
+            for (venue, list) in by_venue {
+                let s = self.clone();
+                tasks.spawn(async move {
+                    for (k, (symbol, native)) in list.iter().enumerate() {
+                        let now = now_ms();
+                        let Some((url, body)) = lists::line_request(&venue, symbol, native.as_deref(), now) else { continue };
+                        let answer = match body {
+                            Some(body) => s.post(&url, body).await,
+                            None => s.get(&url).await,
+                        };
+                        match answer.and_then(|b| lists::line_closes(&venue, &b).map_err(|e| e.to_string())) {
+                            Ok(closes) => {
+                                if let Some(m) = s.markets.lock().expect("markets").get_mut(&format!("{venue}:{symbol}")) {
+                                    m.fill(&closes, now);
+                                }
+                                s.said("candles", Ok(()));
+                            }
+                            Err(e) => {
+                                // Held back by the budget, or a failure: this one and the rest of
+                                // the exchange's list wait for the next look, a minute on.
+                                s.said("candles", Err(format!("{venue} {symbol}: {e}")));
+                                let mut markets = s.markets.lock().expect("markets");
+                                for (symbol, _) in &list[k..] {
+                                    if let Some(m) = markets.get_mut(&format!("{venue}:{symbol}")) {
+                                        m.line_tried = 0;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+            while tasks.join_next().await.is_some() {}
         }
     }
 
@@ -633,7 +737,22 @@ mod tests {
     const T: i64 = 1_797_750_000_000;
 
     fn stat(symbol: &str, last: f64, turnover: f64) -> Stat {
-        Stat { symbol: symbol.into(), last, change_pct: Some(1.0), turnover: Some(turnover), open_interest: Some(10.0), funding: Some(0.01) }
+        Stat { symbol: symbol.into(), last, change_pct: Some(1.0), turnover: Some(turnover), open_interest: Some(10.0), funding: Some(0.01), native: None }
+    }
+
+    #[test]
+    fn candles_fill_the_line_where_nothing_was_recorded() {
+        let mut m = Market::new();
+        m.read(&stat("X", 50.0, 1.0), T);
+        assert_eq!(m.halves(T), 1);
+        let half = T / HALF_MS * HALF_MS;
+        // A day of candles, the one now running among them, and one too old.
+        let closes: Vec<(i64, f64)> = (0..=48).map(|k| (half - k * HALF_MS, 10.0 + k as f64)).collect();
+        m.fill(&closes, T);
+        assert_eq!(m.halves(T), HALVES, "a full day");
+        assert_eq!(m.line(T).len(), HALVES);
+        assert!(!m.line(T).contains('.'));
+        assert_eq!(m.half_price[(T / HALF_MS) as usize % HALVES], 50.0, "the half-hour now running keeps its live price");
     }
 
     #[test]

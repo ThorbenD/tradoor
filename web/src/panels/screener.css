@@ -35,11 +35,24 @@
 .scr-row .r, .scr-head .r { text-align: right; }
 .scr-row .sym { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .scr-row .sym .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-row .sym { margin-left: -6px; }
+.scr-row .star { display: inline-flex; flex: none; }
+.scr-row .star .tb { padding: 2px; color: var(--dim); visibility: hidden; }
+.scr-row:hover .star .tb, .scr-row .star .tb.in { visibility: visible; }
+.scr-row .star .tb:hover { color: var(--primary); }
+.scr-row .star .tb.in { color: var(--warn); }
+/* A phone has no hover: the star stays. */
+@media (hover: none) { .scr-row .star .tb { visibility: visible; } }
 .scr-row .line { display: flex; align-items: center; }
 .scr-row .line polyline { fill: none; stroke-width: 1.2; stroke-linejoin: round; }
 .scr-row .line polyline.up { stroke: var(--bull); }
 .scr-row .line polyline.down { stroke: var(--bear); }
 .scr-row .muted { color: var(--muted); }
+/* A price that changed on the refresh: its direction's colour at once, then back slowly. */
+.scr-row .last { transition: color .9s ease-out; }
+.scr-row .last.up { color: var(--bull); transition-duration: .15s; }
+.scr-row .last.down { color: var(--bear); transition-duration: .15s; }
+@media (prefers-reduced-motion: reduce) { .scr-row .last { transition: none; } }
 .scr-body > .empty { position: absolute; inset: 0 0 auto; }
 /* A narrow panel or a phone keeps every control: the bar scrolls sideways. */
 @container (max-width: 560px) { .scr-bar { overflow-x: auto; scrollbar-width: none; } .scr-bar > * { flex-shrink: 0; } .scr-search { flex-basis: 110px; } .scr-bar .spacer { display: none; } }
