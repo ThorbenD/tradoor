@@ -674,3 +674,6 @@ a.om-wallet { text-decoration: none; }
   .om-positions td.om-acts, .om-orders td.om-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
   .om-positions td.om-acts .tb, .om-orders td.om-acts .tb { min-height: 34px; padding: 0 14px; }
 }
+.om-remind { display: flex; gap: 6px; }
+.om-remind .dbtn { display: inline-flex; align-items: center; height: 26px; border-radius: 4px; white-space: nowrap; }
+.om-remind .dbtn > span { text-box: trim-both cap alphabetic; }

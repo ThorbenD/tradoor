@@ -41,6 +41,9 @@ export default function TradingSettings() {
   const [adding, setAdding] = createSignal<null | 'pick' | Venue>(null);
   /** The network the account being added goes on, shown by its exchange's name. */
   const [net, setNet] = createSignal<NetTag | null>(null);
+  /** An account just added while the keys have no passphrase: a word on the optional third layer, never turned on by itself. */
+  const [remind, setRemind] = createSignal(false);
+  const added = () => (setAdding(null), setRemind(trade.vault().kind !== 'passphrase'));
   // Opened from a Trade panel's "Add account": straight to the exchanges.
   onMount(() => addAccountAsked() && (setAdding('pick'), askAddAccount(false)));
   return (
@@ -60,6 +63,20 @@ export default function TradingSettings() {
           when={adding()}
           fallback={
             <div class="om-set">
+              <Show when={remind() && trade.vault().kind !== 'passphrase' && trade.accounts().some((a) => a.mode !== 'watch')}>
+                <Group title="Optional">
+                  <Line title="A passphrase for this browser" desc="Your keys are already kept under two layers of encryption. A passphrase adds a third and locks the keys after a while with no order: worth it on a shared or portable computer.">
+                    <div class="om-remind">
+                      <button class="dbtn" onClick={() => setRemind(false)}>
+                        <span>{tl('Not now')}</span>
+                      </button>
+                      <button class="dbtn primary" onClick={() => (setRemind(false), setTab('keys'))}>
+                        <span>{tl('Set a passphrase')}</span>
+                      </button>
+                    </div>
+                  </Line>
+                </Group>
+              </Show>
               <Group
                 title="Accounts"
                 aside={
@@ -109,7 +126,7 @@ export default function TradingSettings() {
                       {tl('Change')}
                     </button>
                   </div>
-                  <AddAccount venue={v()} onNetwork={setNet} onDone={() => setAdding(null)} />
+                  <AddAccount venue={v()} onNetwork={setNet} onDone={added} />
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back to the accounts')}
                   </button>
