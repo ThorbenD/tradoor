@@ -1,18 +1,28 @@
 /**
- * The screener: the thousand busiest perpetuals on five exchanges, sorted and
+ * The screener: the 1500 busiest perpetuals on five exchanges, sorted and
  * filtered by the server (bins/server/src/screener.rs), which sends a page of
  * fifty at a time. Only the pages under the scrolled window are asked for,
- * and only the rows in view are drawn, so a thousand rows cost what thirty do.
+ * and only the rows in view are drawn, so 1500 rows cost what thirty do.
  *
  * While the panel is on screen the pages in view are asked for again every
- * 15 s, the server's own pace; a page from an older read is dropped rather
- * than shown beside a newer one, as the order may have moved between them.
+ * 15 s, the server's own pace. A page from an older read is kept aside, not
+ * mixed into the newer order, and shown only where nothing newer is held yet:
+ * a fast scroll shows last read's rows for a moment rather than blank ones.
+ *
+ * The prices of the rows in view follow the exchanges' own streams, as the
+ * watchlist's do, once the scroll rests; the rest of a row is the server's.
+ *
+ * Off screen (another tab of its group, a tab of the browser behind, a window
+ * put away) it does nothing at all: no refresh, no stream. On a busy hour the
+ * chart and footprint beside it get the page to themselves.
  */
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { createStore, reconcile } from 'solid-js/store';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { catalog, json, type Catalog } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
+import { watchDay } from '../lib/day-feed';
 import { tl } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { symbolOf, venueLabel } from '../lib/markets';
@@ -25,8 +35,15 @@ const ROW_H = 24;
 /** Rows drawn above and below the window, so a short scroll shows no gap. */
 const OVERSCAN = 8;
 const REFRESH_MS = 15_000;
+/** While scrolling, the pages under the window are asked for this often. */
+const SCROLL_LOAD_MS = 60;
+/** Streams follow the rows in view once the scroll has rested this long. */
+const STREAM_REST_MS = 400;
+/** Rows past each edge of the window whose pages are fetched ahead: a page, which a
+ *  quick scroll (4000 px a second) takes 300 ms to reach, longer than a page takes to come. */
+const AHEAD = PAGE;
 /** How long a changed price stays lit before it fades back. */
-const MOVE_MS = 1_200;
+const MOVE_MS = 700;
 const LINE_W = 56;
 const LINE_H = 14;
 
@@ -68,10 +85,23 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   const [height, setHeight] = createSignal(400);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
-  /** Prices that changed on the last refresh: 1 up, -1 down, by market. */
-  const [moves, setMoves] = createSignal(new Map<string, 1 | -1>());
-  let moveTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(moveTimer));
+  /** Pages of an older read: shown only where no page of the newest is held. */
+  const [stale, setStale] = createSignal(new Map<number, ScreenerRow[]>());
+  /** Prices streamed for the rows in view, by market. */
+  const [live, setLive] = createStore<Record<string, number>>({});
+  /** Prices that just moved: 1 up, -1 down, by market, each fading on its own timer. */
+  const [moves, setMoves] = createStore<Record<string, 1 | -1 | undefined>>({});
+  const fades = new Map<string, ReturnType<typeof setTimeout>>();
+  const moved = (market: string, dir: 1 | -1) => {
+    setMoves(market, dir);
+    clearTimeout(fades.get(market));
+    fades.set(market, setTimeout(() => setMoves(market, undefined), MOVE_MS));
+  };
+  onCleanup(() => {
+    for (const t of fades.values()) clearTimeout(t);
+  });
+  /** The price shown: the stream's where one follows the row, else the server's. */
+  const priceOf = (r: ScreenerRow) => live[r.market] ?? r.last;
   const [products, setProducts] = createSignal<Catalog | null>(null);
   catalog().then(setProducts, () => {});
   /** The market's own tick, where the catalogue has it. */
@@ -95,42 +125,44 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   );
   onCleanup(() => clearTimeout(typing));
 
-  let asking = 0;
+  /** Moved on by a new sort, filter or search: answers asked for before it are dropped. */
+  let generation = 0;
   /** Pages asked for and not answered yet: not asked again meanwhile. */
   const waiting = new Set<number>();
-  /** The pages in view: those not held yet, or all of them again when `fresh`.
+  /** The pages in view and just past them: those not held yet, or all of them again when `fresh`.
    *  `reordered`: a new sort, filter or search, whose prices are not moves. */
   async function load(fresh: boolean, reordered = false) {
     const v = view();
-    const want = total() || loaded() ? pagesFor(span().first, span().last, Math.max(total(), PAGE)) : [0];
-    const held = pages();
-    const missing = fresh ? want : want.filter((p) => !held.has(p) && !waiting.has(p));
+    const { first, last } = span();
+    const want = total() || loaded() ? pagesFor(Math.max(0, first - AHEAD), last + AHEAD, Math.max(total(), PAGE)) : [0];
+    const missing = fresh ? want : want.filter((p) => !pages().has(p) && !waiting.has(p));
     if (!missing.length) return;
-    const ask = ++asking;
+    const gen = reordered ? ++generation : generation;
     for (const p of missing) waiting.add(p);
     try {
       const got = await Promise.all(missing.map(async (p) => [p, readPage(await json(pagePath(v, p)))] as const));
-      if (ask !== asking) return;
+      if (gen !== generation) return;
       const newest = Math.max(...got.map(([, g]) => g.at));
-      // Each price against the one shown before it, for a moment's colour.
-      const before = new Map<string, number>();
-      for (const rows of held.values()) for (const r of rows) before.set(r.market, r.last);
-      const moved = new Map<string, 1 | -1>();
-      for (const [, g] of got) {
-        if (g.at !== newest || reordered) continue;
-        for (const r of g.rows) {
-          const was = before.get(r.market);
-          if (was !== undefined && was !== r.last) moved.set(r.market, r.last > was ? 1 : -1);
-        }
-      }
+      // An answer older than the rows shown adds nothing.
+      if (newest < at() && !reordered) return;
+      const held = pages();
       batch(() => {
-        if (moved.size) {
-          setMoves(moved);
-          clearTimeout(moveTimer);
-          moveTimer = setTimeout(() => setMoves(new Map()), MOVE_MS);
+        // Each price against the one shown before it, for a moment's colour; a stream's own moves light it as they come.
+        if (!reordered) {
+          const before = new Map<string, number>();
+          for (const rows of held.values()) for (const r of rows) before.set(r.market, r.last);
+          for (const [, g] of got) {
+            if (g.at !== newest) continue;
+            for (const r of g.rows) {
+              const was = before.get(r.market);
+              if (was !== undefined && was !== r.last && live[r.market] === undefined) moved(r.market, r.last > was ? 1 : -1);
+            }
+          }
         }
-        // Pages from an older read go: the order may have moved since.
-        const keep = newest === at() && !fresh ? new Map(held) : new Map<number, ScreenerRow[]>();
+        // Pages of the same read join those held; a newer read sets the older aside.
+        const same = newest === at() && !reordered;
+        const keep = same ? new Map(held) : new Map<number, ScreenerRow[]>();
+        if (!same) setStale(reordered ? new Map() : new Map([...stale(), ...held]));
         for (const [p, g] of got) if (g.at === newest) keep.set(p, g.rows);
         setPages(keep);
         setAt(newest);
@@ -139,7 +171,7 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
         setLoaded(true);
       });
     } catch (e) {
-      if (ask === asking) setError(e instanceof Error ? e.message : String(e));
+      if (gen === generation) setError(e instanceof Error ? e.message : String(e));
     } finally {
       for (const p of missing) waiting.delete(p);
     }
@@ -157,33 +189,101 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
       },
     ),
   );
-  // Scrolled to rows not held: their pages, once the scroll rests.
-  let resting: ReturnType<typeof setTimeout> | undefined;
+  // Scrolled to rows not held: their pages, asked for while the scroll goes on, a few times a second.
+  let scrolling: ReturnType<typeof setTimeout> | undefined;
   createEffect(
     on(
       span,
       () => {
-        clearTimeout(resting);
-        resting = setTimeout(() => void load(false), 120);
+        scrolling ??= setTimeout(() => {
+          scrolling = undefined;
+          void load(false);
+        }, SCROLL_LOAD_MS);
       },
       { defer: true },
     ),
   );
-  onCleanup(() => clearTimeout(resting));
-  // Fresh rows while the panel is on screen; none behind another tab or a hidden page.
-  const timer = setInterval(() => {
-    if (!document.hidden && body?.offsetParent !== null && body.clientHeight > 0) void load(true);
-  }, REFRESH_MS);
-  onCleanup(() => clearInterval(timer));
+  onCleanup(() => clearTimeout(scrolling));
+
+  // The rows in view follow their exchanges' streams, once the scroll rests: a fast
+  // scroll opens and closes none. The page's shared sockets carry them, as the watchlist's.
+  const streams = new Map<string, () => void>();
+  const [resting, setResting] = createSignal<string[]>([]);
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const held = pages();
+    const inView: string[] = [];
+    // The rows on screen alone, without the overscan.
+    for (let i = Math.floor(scroll() / ROW_H), end = Math.ceil((scroll() + height()) / ROW_H); i < end; i++) {
+      const r = held.get(Math.floor(i / PAGE))?.[i % PAGE];
+      if (r) inView.push(r.market);
+    }
+    clearTimeout(rest);
+    rest = setTimeout(() => setResting(inView), STREAM_REST_MS);
+  });
+  createEffect(() => {
+    // Away, every stream closes; back, those in view open again.
+    const want = new Set(onScreen() ? resting() : []);
+    for (const [m, off] of streams) {
+      if (want.has(m)) continue;
+      off();
+      streams.delete(m);
+      setLive(m, undefined!);
+    }
+    for (const m of want) {
+      if (streams.has(m)) continue;
+      streams.set(
+        m,
+        watchDay(m, (day) => {
+          const was = live[m];
+          if (was !== undefined && day.close !== was) moved(m, day.close > was ? 1 : -1);
+          setLive(m, day.close);
+        }),
+      );
+    }
+  });
+  onCleanup(() => {
+    clearTimeout(rest);
+    for (const off of streams.values()) off();
+    streams.clear();
+    setLive(reconcile({}));
+  });
+  // On screen: the body in view, in a page that is in front.
+  const [inView, setInView] = createSignal(true);
+  const [front, setFront] = createSignal(!document.hidden);
+  const onScreen = () => inView() && front();
+  const seen = new IntersectionObserver((e) => setInView(e[e.length - 1]!.isIntersecting));
+  onCleanup(() => seen.disconnect());
+  const onVisibility = () => setFront(!document.hidden);
+  document.addEventListener('visibilitychange', onVisibility);
+  onCleanup(() => document.removeEventListener('visibilitychange', onVisibility));
+  // Fresh rows every 15 s while on screen, and at once on coming back; nothing while away.
+  let first = true;
+  createEffect(
+    on(onScreen, (shown) => {
+      if (!shown) return;
+      // The first rows are the new view's to ask for; a return asks at once.
+      if (!first) void load(true);
+      first = false;
+      const timer = setInterval(() => void load(true), REFRESH_MS);
+      onCleanup(() => clearInterval(timer));
+    }),
+  );
 
   const resize = new ResizeObserver(() => setHeight(body.clientHeight));
   onCleanup(() => resize.disconnect());
 
+  /** The row at a place in the list: the newest read's, else an older one's while it comes. */
+  const rowAt = (i: number): ScreenerRow | undefined => {
+    const p = Math.floor(i / PAGE);
+    return (pages().get(p) ?? stale().get(p))?.[i % PAGE];
+  };
+  /** The places drawn, as plain numbers: a scroll keeps the rows still in view as they are
+   *  and builds only those coming in, where new objects each time rebuilt all of them. */
   const shown = createMemo(() => {
-    const out: { i: number; row: ScreenerRow | undefined }[] = [];
+    const out: number[] = [];
     const { first, last } = span();
-    const held = pages();
-    for (let i = first; i <= Math.min(last, total() - 1); i++) out.push({ i, row: held.get(Math.floor(i / PAGE))?.[i % PAGE] });
+    for (let i = first; i <= Math.min(last, total() - 1); i++) out.push(i);
     return out;
   });
 
@@ -259,24 +359,29 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
           ref={(el) => {
             body = el;
             resize.observe(el);
+            seen.observe(el);
           }}
           onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
         >
           <div class="scr-space" style={{ height: `${total() * ROW_H}px` }}>
             <For each={shown()}>
-              {(s) => (
+              {(i) => (
                 <Show
-                  when={s.row}
+                  when={rowAt(i)}
                   fallback={
-                    <div class="scr-row wait" style={{ transform: `translateY(${s.i * ROW_H}px)` }}>
-                      <span class="dim">{s.i + 1}</span>
+                    <div class="scr-row wait" style={{ transform: `translateY(${i * ROW_H}px)` }}>
+                      {/* On its way: grey bars where the row will be, not an empty list. */}
+                      <span class="bar sym" />
+                      <span />
+                      <span class="bar" />
+                      <span class="bar" />
                     </div>
                   }
                 >
                   {(r) => {
                     const line = createMemo(() => linePoints(r().line, LINE_W, LINE_H));
                     return (
-                      <div class="scr-row" classList={{ active: r().market === current() }} style={{ transform: `translateY(${s.i * ROW_H}px)` }} data-tip={`${symbolOf(r().market)} · ${venueLabel(r().market)}`} onClick={() => open(r().market)}>
+                      <div class="scr-row" classList={{ active: r().market === current() }} style={{ transform: `translateY(${i * ROW_H}px)` }} data-tip={`${symbolOf(r().market)} · ${venueLabel(r().market)}`} onClick={() => open(r().market)}>
                         <span class="sym">
                           {/* Into the watchlist without opening the chart; shown on hover, and kept lit once in. */}
                           <span class="star" onClick={(e) => e.stopPropagation()}>
@@ -294,8 +399,8 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
                             )}
                           </Show>
                         </span>
-                        <span class="num r last" classList={{ up: moves().get(r().market) === 1, down: moves().get(r().market) === -1 }}>
-                          {formatPrice(r().last, digits(r().market, r().last))}
+                        <span class="num r last" classList={{ up: moves[r().market] === 1, down: moves[r().market] === -1 }}>
+                          {formatPrice(priceOf(r()), digits(r().market, priceOf(r())))}
                         </span>
                         <span class="num r" classList={sign(r().c5)}>{formatPct(r().c5)}</span>
                         <span class="num r" classList={sign(r().c60)}>{formatPct(r().c60)}</span>

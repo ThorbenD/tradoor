@@ -1,4 +1,4 @@
-//! The screener: the thousand busiest perpetuals on Binance, Bybit, OKX, Bitget
+//! The screener: the 1500 busiest perpetuals on Binance, Bybit, OKX, Bitget
 //! and Hyperliquid, with their change over five minutes, an hour and a day,
 //! turnover, open interest and its change over the hour, funding, and a day's
 //! line of the price.
@@ -18,7 +18,7 @@
 //! own budget.
 //!
 //! A browser asks for a window of rows, sorted and filtered here, so it gets
-//! the fifty it shows rather than the thousand.
+//! the fifty it shows rather than the 1500.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ use tradoor_venues::screener::{self as lists, Stat};
 use crate::api::AppState;
 
 /// The markets listed, the busiest by the day's turnover.
-const TOP: usize = 1000;
+const TOP: usize = 1500;
 /// How often the lists are read while someone has the panel open, and otherwise.
 const WATCHED: Duration = Duration::from_secs(15);
 const IDLE: Duration = Duration::from_secs(60);
