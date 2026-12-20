@@ -19,7 +19,7 @@ if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
   exit 1
 fi
 
-# The tag is the workspace version, plus the fork's revision when FORK_REVISION is set.
+# The tag is the workspace version plus the fork's revision from the required file FORK_REVISION.
 tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 version=$(bash "$tools/release-tag.sh" --version)
 tag=$(bash "$tools/release-tag.sh")
@@ -43,7 +43,7 @@ if jq -e --arg tag "$tag" '
   def parts: .[1:] | split(".") | map(tonumber) | . + [0, 0, 0, 0] | .[0:4];
   ($tag | parts) as $candidate
   | any(.[][]; .draft == false and .prerelease == false
-      and (.tag_name | test("^v(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(\\.[1-9][0-9]{0,5})?$"))
+      and (.tag_name | test("^v(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(\\.[1-9][0-9]{0,5})?\\z"))
       and ((.tag_name | parts) > $candidate))
 ' <<<"$releases" >/dev/null; then
   echo "A stable release newer than $tag is already published." >&2
