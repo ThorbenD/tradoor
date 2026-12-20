@@ -20,6 +20,7 @@
  */
 import { BROKER } from '../broker';
 import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
@@ -225,6 +226,8 @@ export class BitgetHub implements Hub {
   byCoin = new Map<string, Market>();
   bySymbol = new Map<string, Market>();
   books: Record<string, { bid: number; ask: number }> = {};
+  /** Each coin's mark price, from its ticker: what a position's PnL is worked out at. */
+  marks: Record<string, number> = {};
   link: Link = 'closed';
   private ws: WebSocket | null = null;
   private retry = 0;
@@ -365,6 +368,7 @@ export class BitgetHub implements Hub {
       const t = m.data[0];
       if (!t) return;
       this.books[market.coin] = { bid: num(t.bid1Price), ask: num(t.ask1Price) };
+      if (num(t.markPrice) > 0) this.marks[market.coin] = num(t.markPrice);
       for (const c of this.conns.values()) c.priced();
       this.sayBooks();
     } else if (m.arg.topic === 'books50') this.readBook(market.coin, m.data[0], m.action === 'snapshot');
@@ -795,7 +799,22 @@ export class BitgetConn implements Conn {
 
   /** A new price: the most a buy or sell can be moves with it. */
   priced() {
-    if (this.sizes()) this.changed();
+    const sized = this.sizes();
+    if (this.repriced() || sized) this.changed();
+  }
+
+  /** Each position at the mark now: Bitget sends a position only when it changes, not as the price moves. */
+  private repriced(): boolean {
+    let any = false;
+    for (const [key, p] of this.positions) {
+      const next = reprice(p, this.hub.marks[p.coin] || midOf(this.hub.books[p.coin]));
+      if (next) this.positions.set(key, next), (any = true);
+    }
+    if (any) {
+      this.state.positions = [...this.positions.values()].map(({ posSide: _, ...p }) => p);
+      this.state.notional = this.state.positions.reduce((s, p) => s + p.value, 0);
+    }
+    return any;
   }
 
   /** The most a buy or a sell can be, in coins, for each priced market: what is free times the leverage. */

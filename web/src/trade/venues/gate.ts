@@ -20,6 +20,7 @@
  */
 import { BROKER } from '../broker';
 import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { midOf, reprice } from '../reprice';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
 
@@ -704,7 +705,22 @@ export class GateConn implements Conn {
   }
 
   priced() {
-    if (this.sizes()) this.changed();
+    const sized = this.sizes();
+    if (this.repriced() || sized) this.changed();
+  }
+
+  /** Each position at the price now: Gate sends a position only when it changes, not as the price moves. */
+  private repriced(): boolean {
+    let any = false;
+    const list = this.state.positions.map((p) => {
+      const next = reprice(p, midOf(this.hub.books[p.coin]));
+      return next ? ((any = true), next) : p;
+    });
+    if (any) {
+      this.state.positions = list;
+      this.state.notional = list.reduce((s, p) => s + p.value, 0);
+    }
+    return any;
   }
 
   private sizes(): boolean {
