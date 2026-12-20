@@ -86,6 +86,7 @@ fn source(name: &str) -> &'static str {
         "aggregatedfunding" => include_str!("../sources/aggregatedfunding.frost"),
         "longshortratio" => include_str!("../sources/longshortratio.frost"),
         "coinbasepremium" => include_str!("../sources/coinbasepremium.frost"),
+        "fedspread" => include_str!("../sources/fedspread.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -914,6 +915,27 @@ fn coinbase_premium_is_coinbase_in_dollars_over_binance_in_tether() {
     assert!(line(&out, "Premium").iter().all(|v| (v - 1.0).abs() < 1e-9));
     let eth = run(source("coinbasepremium"), &[2.0, 1.0], &bare, 2).unwrap();
     assert_eq!(eth.wanted, ["coinbase-spot:ETH@USD", "binance-perp:ETH@USDT"]);
+}
+
+#[test]
+fn the_fed_spread_is_the_targets_upper_limit_less_the_two_year_yield() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    let first = run(source("fedspread"), &[], &bare, 2).unwrap();
+    assert_eq!(first.wanted, ["index:DFEDTARU", "index:US02Y"]);
+    assert_eq!(first.title.as_deref(), Some("Fed Target - 2Y Yield"));
+    let at = |v: f64| [vec![v; n], vec![v; n], vec![v; n], vec![v; n], vec![0.0; n], vec![-1.0; n]];
+    let out = run_given("fedspread", &[], &bare, |m| match m {
+        "index:DFEDTARU" => at(4.0),
+        "index:US02Y" => at(4.57),
+        other => panic!("asked for {other}"),
+    });
+    assert!(line(&out, "Spread").iter().all(|v| (v + 0.57).abs() < 1e-9), "-0.57, as the chart shows");
+    assert!(out.plots.iter().any(|p| p.title == "Zero" && p.kind == PlotKind::Level), "the zero line");
+    // Where the yield has no bar, there is no spread.
+    let gap = run_given("fedspread", &[], &bare, |m| if m == "index:DFEDTARU" { at(4.0) } else { [vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n], vec![0.0; n], vec![-1.0; n]] });
+    assert!(line(&gap, "Spread").iter().all(|v| v.is_nan()));
 }
 
 #[test]

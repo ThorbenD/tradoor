@@ -30,6 +30,7 @@ mod footprint_lighter;
 mod seconds;
 mod settled;
 mod ihsg;
+mod rates;
 mod import;
 mod hl_liquidations;
 mod inflate;

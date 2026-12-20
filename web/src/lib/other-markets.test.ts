@@ -21,13 +21,16 @@ const LIST = [
   p('hyperliquid-perp:BTCUSD', 'BTC', 'USD'),
   p('okx-spot:ETHUSDC', 'ETH', 'USDC'),
   p('okx-spot:ETHUSDT', 'ETH', 'USDT'),
+  p('index:DFEDTARU', 'DFEDTARU', '%'),
+  p('index:US02Y', 'US02Y', '%'),
 ];
 
 Deno.test('a script names a market by its venue, and a symbol or coin after it', () => {
   assertEquals(readName('bybit-perp'), { venue: 'bybit-perp', symbol: null, quote: null });
   assertEquals(readName('okx-spot:ETH'), { venue: 'okx-spot', symbol: 'ETH', quote: null });
   assertEquals(readName('okx-spot:ETH@USDC'), { venue: 'okx-spot', symbol: 'ETH', quote: 'USDC' });
-  for (const bad of ['coinbase', 'index:BTC_D', 'nowhere-perp', 'bybit-perp:eth', '']) assertEquals(readName(bad), null, bad);
+  assertEquals(readName('index:BTC_D'), { venue: 'index', symbol: 'BTC_D', quote: null }, 'an index is named whole');
+  for (const bad of ['coinbase', 'index', 'index:', 'index:btc', 'index:US02Y@USD', 'nowhere-perp', 'bybit-perp:eth', '']) assertEquals(readName(bad), null, bad);
 });
 
 Deno.test('the chart’s coin on another exchange, in the chart’s quote first, then in dollars', () => {
@@ -49,4 +52,12 @@ Deno.test('a coin named, or a market named in full', () => {
   assertEquals(resolveOther('okx-spot:ETH', 'coinbase-spot:BTCUSDC', LIST), 'okx-spot:ETHUSDC', 'and this one in USDC');
   assertEquals(resolveOther('okx-spot:ETHUSDC', chart, LIST), 'okx-spot:ETHUSDC');
   assertEquals(resolveOther('bybit-perp:PEPE', chart, LIST), 'bybit-perp:PEPE1000USDT');
+});
+
+Deno.test('an index is the one the server lists, whatever the chart is', () => {
+  for (const chart of ['binance-perp:BTCUSDT', 'index:DFEDTARU']) {
+    assertEquals(resolveOther('index:US02Y', chart, LIST), 'index:US02Y');
+    assertEquals(resolveOther('index:DFEDTARU', chart, LIST), 'index:DFEDTARU');
+  }
+  assertEquals(resolveOther('index:BTC_D', 'binance-perp:BTCUSDT', LIST), null, 'not one it lists');
 });

@@ -49,6 +49,7 @@ use tradoor_venues::{Product, Venue};
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::dns::Doh;
 use crate::ihsg::{self, Ihsg};
+use crate::rates::{self, Rates};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -105,11 +106,13 @@ enum Source {
     Quoted,
     /// Daily bars kept in files (`ihsg`).
     Filed,
+    /// Daily bars of the Fed's target range and the Treasury's two-year yield, kept in files (`rates`).
+    Rate,
 }
 
 /// Capitalisations in billions of dollars, so a chart's scale reads `2,756.79`
 /// rather than thirteen digits; shares in percent.
-const SERIES: [Series; 11] = [
+const SERIES: [Series; 13] = [
     Series { symbol: "TOTAL", name: "Crypto total market cap, $B", quote: "USD", decimals: 2, source: Source::Cap("total / 1e9") },
     Series { symbol: "TOTAL2", name: "Crypto market cap less Bitcoin, $B", quote: "USD", decimals: 2, source: Source::Cap("(total - btc) / 1e9") },
     Series { symbol: "TOTAL3", name: "Crypto market cap less Bitcoin and Ether, $B", quote: "USD", decimals: 2, source: Source::Cap("(total - btc - eth) / 1e9") },
@@ -121,6 +124,8 @@ const SERIES: [Series; 11] = [
     Series { symbol: "USDT_D", name: "Tether dominance, %", quote: "%", decimals: 2, source: Source::Cap("usdt / total * 100") },
     Series { symbol: "VIX", name: "Cboe Volatility Index, delayed", quote: "", decimals: 2, source: Source::Quoted },
     Series { symbol: ihsg::SYMBOL, name: "IDX Composite, Indonesia, daily", quote: "IDR", decimals: 2, source: Source::Filed },
+    Series { symbol: rates::TARGET, name: "Fed funds target range, upper limit, daily, %", quote: "%", decimals: 2, source: Source::Rate },
+    Series { symbol: rates::TWO_YEAR, name: "US 2-year Treasury yield, daily close, %", quote: "%", decimals: 2, source: Source::Rate },
 ];
 
 fn series(symbol: &str) -> Option<&'static Series> {
@@ -142,6 +147,7 @@ pub struct Indices {
     stable: Mutex<Option<f64>>,
     caps: Mutex<Caps>,
     ihsg: Ihsg,
+    rates: Rates,
     /// Moves with every write: an answer worked out before it is stale.
     generation: AtomicU64,
     /// Answers by request, each with the generation it was worked out in.
@@ -168,11 +174,13 @@ impl Indices {
             stable: Mutex::new(None),
             caps: Mutex::new(Caps::default()),
             ihsg: Ihsg::open(data_dir)?,
+            rates: Rates::open(data_dir)?,
             generation: AtomicU64::new(0),
             answers: std::sync::Mutex::new(HashMap::new()),
         });
         tokio::spawn(indices.clone().run());
         tokio::spawn(indices.clone().run_ihsg());
+        tokio::spawn(indices.clone().run_rates());
         Ok(indices)
     }
 
@@ -219,6 +227,27 @@ impl Indices {
                     }
                     Err(e) => {
                         tracing::warn!(error = format!("{e:#}"), "reading IHSG");
+                        wait = 15 * READ_EVERY;
+                    }
+                }
+            }
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Apart from the rest too: the Fed's range and the Treasury's curve move
+    /// once a day, so they are read every few hours, and a quarter hour after a
+    /// read that failed.
+    async fn run_rates(self: Arc<Self>) {
+        loop {
+            let mut wait = READ_EVERY;
+            if self.rates.due(now_ms()) {
+                match self.rates.refresh(&self.http).await {
+                    Ok(()) => {
+                        self.generation.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = format!("{e:#}"), "reading the Fed's range and the Treasury's yield");
                         wait = 15 * READ_EVERY;
                     }
                 }
@@ -363,7 +392,7 @@ impl Indices {
             .iter()
             .filter_map(|s| match s.source {
                 Source::Cap(expr) => Some(format!("SELECT '{}' AS symbol, at, {expr} AS v FROM market_cap WHERE at >= $1 AND at < $2", s.symbol)),
-                Source::Quoted | Source::Filed => None,
+                Source::Quoted | Source::Filed | Source::Rate => None,
             })
             .collect::<Vec<_>>()
             .join(" UNION ALL ");
@@ -443,6 +472,10 @@ impl Indices {
                     .map(|r| (r.get::<_, Option<f64>>(0), r.get::<_, Option<f64>>(1))),
                 Source::Filed => {
                     let mut days = self.ihsg.bars(Interval::D1, None, None, 2).into_iter().rev().map(|c| c.close);
+                    Some((days.next(), days.next()))
+                }
+                Source::Rate => {
+                    let mut days = self.rates.bars(s.symbol, Interval::D1, None, None, 2).into_iter().rev().map(|c| c.close);
                     Some((days.next(), days.next()))
                 }
             };
@@ -807,13 +840,19 @@ impl Indices {
             let bars = bars.iter().map(|c| Value::from(vec![c.open_time as f64, s.round(c.open), s.round(c.high), s.round(c.low), s.round(c.close), c.volume])).collect();
             return Ok(self.answer(key, generation, bars));
         }
+        if let Source::Rate = s.source {
+            let length = Interval::parse(interval).ok_or_else(|| ApiError::bad_request("no such bar length"))?;
+            let bars = self.rates.bars(s.symbol, length, start, end, limit as usize);
+            let bars = bars.iter().map(|c| Value::from(vec![c.open_time as f64, s.round(c.open), s.round(c.high), s.round(c.low), s.round(c.close), c.volume])).collect();
+            return Ok(self.answer(key, generation, bars));
+        }
         let client = self.pool.get().await?;
         let rows = match s.source {
             Source::Cap(_) if hourly => client.query(&rolled("index_hour"), &[&from, &to, &s.symbol]).await?,
             Source::Cap(expr) => client.query(&points("market_cap", expr, ""), &[&from, &to]).await?,
             Source::Quoted if intraday => client.query(&points("index_tick", "value", "AND symbol = $3"), &[&from, &to, &s.symbol]).await?,
             Source::Quoted => client.query(&rolled("index_bar"), &[&from, &to, &s.symbol]).await?,
-            Source::Filed => unreachable!("answered from memory above"),
+            Source::Filed | Source::Rate => unreachable!("answered from memory above"),
         };
         let mut ohlc: Vec<(i64, f64, f64, f64, f64)> = rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4))).collect();
         if let Source::Cap(_) = s.source {
@@ -868,8 +907,8 @@ pub struct Ask {
 pub async fn candles(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiResult<Response> {
     let s = series(&ask.symbol).ok_or_else(|| ApiError::bad_request("no such index"))?;
     // Told to a chart; `latest` answers a watchlist's other indices instead, with none of its bars.
-    if matches!(s.source, Source::Filed) && !matches!(ask.interval.as_str(), "1d" | "1w" | "1M") {
-        return Err(ApiError::bad_request("IHSG has daily bars only: choose 1D or longer"));
+    if matches!(s.source, Source::Filed | Source::Rate) && !matches!(ask.interval.as_str(), "1d" | "1w" | "1M") {
+        return Err(ApiError::bad_request(format!("{} has daily bars only: choose 1D or longer", s.symbol)));
     }
     Ok(json(state.indices.bars(s, &ask.interval, ask.start, ask.end, ask.limit.unwrap_or(500)).await?))
 }

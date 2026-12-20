@@ -5,17 +5,22 @@
  * if it is listed, else that coin. The coin decides, as liquidations' do: Binance's
  * `1000PEPE` and Bybit's `PEPE1000` are one coin. Of its listings the one in the
  * chart's quote is taken, then USDT, USD and USDC; `@USD` after it asks for that
- * quote first: `coinbase-spot@USD`, `binance-spot:ETH@USDT`.
+ * quote first: `coinbase-spot@USD`, `binance-spot:ETH@USDT`. One of the server's
+ * own series is named whole: `index:BTC_D`, `index:DFEDTARU`.
  */
 import type { Product } from './api';
 import { coinOf } from './liquidation-venues';
 import { parseMarket, ratioLegs, VENUES } from './markets';
 
 const NAME = /^([a-z]+-(?:spot|perp))(?::([A-Z0-9_]+))?(?:@([A-Z0-9]+))?$/;
+/** The server's own series, named with their symbol: `index:DFEDTARU`. */
+const INDEX = /^index:([A-Z0-9_]+)$/;
 const QUOTES = ['USDT', 'USD', 'USDC'];
 
 /** A script's name for a market: its venue, and the symbol or coin after it, if any. */
 export function readName(name: string): { venue: string; symbol: string | null; quote: string | null } | null {
+  const index = INDEX.exec(name);
+  if (index) return { venue: 'index', symbol: index[1]!, quote: null };
   const m = NAME.exec(name);
   return m && m[1] !== 'index' && (VENUES as readonly string[]).includes(m[1]!) ? { venue: m[1]!, symbol: m[2] ?? null, quote: m[3] ?? null } : null;
 }
@@ -27,6 +32,8 @@ export function readName(name: string): { venue: string; symbol: string | null; 
 export function resolveOther(name: string, chart: string, products: readonly Product[]): string | null {
   const read = readName(name);
   if (!read) return null;
+  // An index is one symbol of the server's, with no coin to match and no quote to choose.
+  if (read.venue === 'index') return products.some((p) => p.market === name) ? name : null;
   const own = parseMarket(ratioLegs(chart)?.[0] ?? chart);
   if (read.symbol && products.some((p) => p.market === `${read.venue}:${read.symbol}`)) return `${read.venue}:${read.symbol}`;
   const mine = own && products.find((p) => p.market === `${own.venue}:${own.symbol}`);
