@@ -4447,7 +4447,7 @@ impl Chart {
     }
 
     fn drawing_near(&self, x: f32, y: f32, locked: bool) -> Option<i64> {
-        let (mut best, mut best_distance) = (None, HIT_TOLERANCE);
+        let (mut best, mut best_distance) = (None, f32::INFINITY);
         for d in &self.drawings {
             let Some(placed) = self.place(d, false) else { continue };
             // Only where it is drawn: a line in a lower pane is not caught over the candles.
@@ -4455,9 +4455,11 @@ impl Chart {
                 continue;
             }
             let distance = drawings::distance(&placed, (x, y), placed.plot);
+            // Within reach, then nearest; one that gives way (`under`) ranks behind any other in reach.
+            let rank = distance + if placed.shape.style.under { HIT_TOLERANCE } else { 0.0 };
             // `<=`: later drawings are painted on top, so the visible one wins a tie.
-            if distance <= best_distance {
-                best_distance = distance;
+            if distance <= HIT_TOLERANCE && rank <= best_distance {
+                best_distance = rank;
                 best = d.id;
             }
         }
@@ -6475,6 +6477,19 @@ mod tests {
         let priced = format_price(price, Some(c.precision()));
         assert!(t.align == Align::Right && !t.text.contains(&priced), "named at the right, without its price: {:?}", t.text);
         assert!(frame.texts.iter().any(|x| x.text == priced && x.x > c.panes[0].plot.right()), "its price a tag on the axis");
+    }
+
+    #[test]
+    fn a_preview_gives_way_to_an_order_line_beside_it() {
+        let mut c = chart();
+        // A preview following the pointer sits right under it, an order 4 px away: the order is the one taken.
+        let mut ghost = DrawingShape::new(Some(-2_000_003), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price: c.panes[0].scale.price(300.0) }]);
+        ghost.style = DrawingStyle::from_pairs([("live", "draft"), ("under", "1")]);
+        let order = DrawingShape::new(Some(-2_000_004), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price: c.panes[0].scale.price(304.0) }]);
+        c.set_drawings(vec![order, ghost]);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.drawing_at(500.0, 300.0), Some(-2_000_004), "the order beside it");
+        assert_eq!(c.drawing_at(500.0, 292.0), Some(-2_000_003), "with nothing else in reach (8 px), the preview");
     }
 
     #[test]

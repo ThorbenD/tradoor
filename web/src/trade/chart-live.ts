@@ -354,7 +354,9 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const list = d.lines.filter((l) => l.price > 0).map((l) => {
       const shape = entryLine(l.price, l.label, tone[l.tone]);
       if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
-      return handle(shape, { live: 'draft', draft: key, field: l.field ?? '' });
+      // `under`: a resting order's line beside a preview's is the one a press takes (the Scale tab's preview
+      // follows the pointer, so it was always the nearest, and a placed ladder could not be dragged).
+      return handle(shape, { live: 'draft', draft: key, field: l.field ?? '', under: 1 });
     });
     for (const m of markets) (out[m] ??= []).push(...list);
   }

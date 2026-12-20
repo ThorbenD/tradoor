@@ -744,6 +744,53 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   };
   /** Where a left press began: let go there over a fill's mark, its trades are shown. */
   let pressFill: { x: number; y: number } | null = null;
+  // A press the engine has not yet said what is under (its last read-out is of somewhere else: a pointer that
+  // jumped there, or came fast): held while it is asked, then sent again as it was, with what the pointer did
+  // meanwhile. Pressed straight away, an order's tag was a pan, and the order stayed (2026-12-20 stress test).
+  let held_: { e: PointerEvent; move: PointerEvent | null; up: PointerEvent | null } | null = null;
+  let resending = false;
+  const again = (type: string, e: PointerEvent) =>
+    box.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, button: e.button, buttons: e.buttons, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey }));
+  /** The press held, sent on now, with what the pointer did while it waited. */
+  const sendHeld = () => {
+    const h = held_;
+    if (!h) return;
+    held_ = null;
+    resending = true;
+    try {
+      again('pointerdown', h.e);
+      if (h.move) again('pointermove', h.move);
+      if (h.up) again('pointerup', h.up);
+    } finally {
+      resending = false;
+    }
+  };
+  /** Whether the press waits for the engine's read-out of where it is. */
+  const holdPress = (e: PointerEvent): boolean => {
+    if (resending) return false;
+    // A second press while one waits (a quick double click): the first goes on first, whole. Replaced, the
+    // engine had a press with no let-go, took the next move for a drag and turned autoscale off.
+    sendHeld();
+    if (e.button !== 0 || e.pointerType === 'touch') return false;
+    const at = local(e);
+    const c = legend()?.cursor;
+    // Only on the plot, where lines are: the scales and their drags are the engine's own.
+    if (axisX() > 0 && (at.x < plotLeft() || at.x >= plotRight())) return false;
+    if (c && Math.abs(c.y - at.y) < 3) return false;
+    const mine = { e, move: null, up: null };
+    held_ = mine;
+    box.setPointerCapture(e.pointerId);
+    pointer('move', e);
+    let frames = 6;
+    const go = () => {
+      if (held_ !== mine) return;
+      const now = legend()?.cursor;
+      if ((!now || Math.abs(now.y - at.y) >= 3) && frames-- > 0) return void requestAnimationFrame(go);
+      sendHeld();
+    };
+    requestAnimationFrame(go);
+    return true;
+  };
   const [grabbing, setGrabbing] = createSignal(false);
   /** The order system's entry line under the pointer, or under the TP / SL buttons the pointer is on. */
   const [overEntry, setOverEntry] = createSignal<{ id: number; y: number } | null>(null);
@@ -2235,6 +2282,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           // The wheel pressed is the market preview's switch, not the browser's scroll-by-dragging.
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           onPointerDown={(e) => {
+            if (holdPress(e)) return;
             if (e.button === 2) return;
             // The wheel pressed: a market order's preview lines shown or hidden (the Trade panel's Preview box).
             if (e.button === 1) return setChartPrefs({ marketLines: !chartPrefs().marketLines });
@@ -2307,6 +2355,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('down', e);
           }}
           onPointerMove={(e) => {
+            if (held_ && e.pointerType !== 'touch') return void (held_.move = e);
             setPointerX(local(e).x);
             if (e.pointerType !== 'touch') setFingered(false);
             if (e.pointerType === 'touch') {
@@ -2334,6 +2383,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('move', e);
           }}
           onPointerUp={(e) => {
+            if (held_ && e.pointerType !== 'touch') return void (held_.up = e);
             // The wheel's press was the market preview's switch (onPointerDown): its release is not the engine's.
             if (e.button === 1) return;
             if (ladderFrom) {
@@ -2385,6 +2435,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
+            held_ = null;
             ladderFrom = null;
             held = false;
             setGrabbing(false);
