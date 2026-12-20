@@ -22,6 +22,9 @@ import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
 import { AccountPicker, isTrainingPanel, useAccount, venueMarket } from './TradePanel';
+import { lastOf, watchDay } from '../lib/day-feed';
+import { isTestnetMarket } from '../lib/markets';
+import { reprice } from '../trade/reprice';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
@@ -330,8 +333,28 @@ function Liq(props: { a: AccountRef; p: Position }) {
 }
 
 function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
-  const p = () => props.p;
   const a = () => props.a;
+  // Its market's last trade, from the page's own stream: the price the chart and the watchlist show, every
+  // trade. The account's stream sends the exchange's mark about once a second, and some only on a change.
+  // A testnet account only at its testnet market: a coin with none falls back to mainnet's, another price.
+  const [market] = createResource(
+    () => (a().venue === 'paper' ? null : `${a().id}|${props.p.coin}`),
+    async () => {
+      const m = await venueMarket(a(), props.p.coin);
+      return m && (a().network === 'mainnet' || isTestnetMarket(m)) ? m : null;
+    },
+  );
+  createEffect(() => {
+    const m = market();
+    if (m) onCleanup(watchDay(m, () => {}));
+  });
+  const last = () => {
+    const m = market();
+    const l = m ? lastOf(m) : undefined;
+    return l?.live ? l.close : 0;
+  };
+  /** The position at that price: its PnL, return, value and mark; as the exchange said it until the stream speaks. */
+  const p = () => reprice(props.p, last()) ?? props.p;
   const trading = () => a().mode === 'trade';
   // A ladder's stops waiting on their buys are not the position's yet (trade/waiting-exits): left out here.
   const exitOrders = () => {
