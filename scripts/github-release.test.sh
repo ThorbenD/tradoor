@@ -129,6 +129,14 @@ run "$(published v0.14.2.1)" publish
 grep -q '^release create v0.14.2.2 ' "$STUB_LOG" || fail 'revision 2 did not follow revision 1'
 echo 'ok the next revision follows the last'
 
+# ---- only well-formed tags count as releases in the feed ----
+revision 1; assets_for v0.14.2.1
+for odd in 'v0.14.2.2\n' 'v0.14.2.0' 'v0.14.2.02' 'v0.14.2.2.2' 'v0.14.2.1234567'; do
+  run "$(published "$odd")" publish || fail "the odd tag '$odd' blocked the release"
+  grep -q '^release create v0.14.2.1 ' "$STUB_LOG" || fail "the odd tag '$odd' was counted as a newer release"
+done
+echo 'ok tags that are not in the canonical form never block a release'
+
 # ---- the release line is checked against the workspace version, not the tag ----
 revision 1; assets_for v0.14.2.1
 GITHUB_REF=refs/heads/release/0.15 run_says 'does not belong to' "$new_release" publish || fail 'a 0.14 version was released from release/0.15'

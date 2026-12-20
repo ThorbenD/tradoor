@@ -29,7 +29,7 @@ number='(0|[1-9][0-9]{0,5})'
 [[ $version =~ ^$number\.$number\.$number$ ]] \
   || die "Expected a stable workspace version in Cargo.toml, got '$(shown "$version")'."
 
-[[ -f FORK_REVISION ]] || die 'FORK_REVISION is missing (or no file). This fork names its releases v<version>.<revision>; without the file the tag would be one that upstream can publish.'
+[[ -f FORK_REVISION ]] || die 'FORK_REVISION is missing or is not a file. This fork names its releases v<version>.<revision>; without the file the tag would be one that upstream can publish.'
 revision=$(<FORK_REVISION)
 [[ $revision =~ ^[1-9][0-9]{0,5}$ ]] \
   || die "FORK_REVISION must hold one positive whole number of at most six digits, got '$(shown "$revision")'."
