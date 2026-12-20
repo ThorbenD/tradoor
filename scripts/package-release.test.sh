@@ -70,7 +70,7 @@ new_inputs
 pack v0.14.1.1 "$sha" "$work/out" >/dev/null || fail 'v0.14.1.1 was refused'
 [ -f "$work/out/tradoor-v0.14.1.1-linux-aarch64.tar.gz" ] || fail 'no archive named after the four-number tag'
 echo 'ok a four-number tag is packed'
-for bad in v0.14.1.0 v0.14.1.01 v0.14.1.1.1 v0.14.1. v0.14.1.x v0.14.1-rc1; do
+for bad in v0.14.1.0 v0.14.1.01 v0.14.1.1.1 v0.14.1. v0.14.1.x v0.14.1-rc1 v0.14.1.1234567 v1234567.0.0 v01.2.3; do
   new_inputs
   if pack "$bad" "$sha" "$work/out" >/dev/null 2>&1; then fail "tag $bad was accepted"; fi
 done

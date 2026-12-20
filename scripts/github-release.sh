@@ -43,7 +43,7 @@ if jq -e --arg tag "$tag" '
   def parts: .[1:] | split(".") | map(tonumber) | . + [0, 0, 0, 0] | .[0:4];
   ($tag | parts) as $candidate
   | any(.[][]; .draft == false and .prerelease == false
-      and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$"))
+      and (.tag_name | test("^v(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(\\.[1-9][0-9]{0,5})?$"))
       and ((.tag_name | parts) > $candidate))
 ' <<<"$releases" >/dev/null; then
   echo "A stable release newer than $tag is already published." >&2
@@ -65,6 +65,11 @@ if [[ -n "${RELEASE_ASSETS_DIR:-}" ]]; then
   shopt -u nullglob
   if [[ ${#assets[@]} -eq 0 ]]; then
     echo "No release files in $RELEASE_ASSETS_DIR." >&2
+    exit 1
+  fi
+  # The tag is worked out in three jobs (check, package, release); the files must be for this one.
+  if [[ ! -f "$RELEASE_ASSETS_DIR/tradoor-$tag-linux-aarch64.tar.gz" ]]; then
+    echo "$RELEASE_ASSETS_DIR has no tradoor-$tag-linux-aarch64.tar.gz: the build was packed for another tag." >&2
     exit 1
   fi
 fi
