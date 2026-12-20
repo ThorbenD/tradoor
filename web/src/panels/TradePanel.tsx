@@ -776,6 +776,13 @@ function domOf(account: string): Panel | undefined {
 
 /** The account's exchange's own market for a coin, as the catalog names it: the DOM draws that one, not the chart's exchange. */
 export async function venueMarket(a: AccountRef, coin: string): Promise<string | null> {
+  return (await venueProduct(a, coin))?.market ?? null;
+}
+
+/** That market and its name in full, base and quote (BTCUSDT, BTCUSD): a coin alone says neither. */
+export async function venueProduct(a: AccountRef, coin: string): Promise<{ market: string; symbol: string } | null> {
+  // Training trades Binance's USDT perpetuals, its own chart's markets.
+  if (a.venue === 'paper') return { market: `binance-perp:${coin}USDT`, symbol: `${coin}USDT` };
   const venue = `${a.venue}-perp`;
   const plain = coin.replace(/^k(?=[A-Z])/, '');
   const all = (await catalog()).products.filter((p) => p.venue === venue);
@@ -784,7 +791,8 @@ export async function venueMarket(a: AccountRef, coin: string): Promise<string |
   const test = all.filter((p) => isTestnetMarket(p.market));
   const live = all.filter((p) => !isTestnetMarket(p.market));
   const list = a.network === 'testnet' && test.some((p) => p.base === plain.toUpperCase()) ? test : live;
-  return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
+  const p = list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase());
+  return p ? { market: p.market, symbol: p.base + p.quote } : null;
 }
 
 type PlainKind = 'market' | 'limit' | 'stop';

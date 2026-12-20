@@ -21,36 +21,43 @@ import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
-import { AccountPicker, isTrainingPanel, useAccount, venueMarket } from './TradePanel';
+import { AccountPicker, isTrainingPanel, useAccount, venueMarket, venueProduct } from './TradePanel';
 import { lastOf, watchDay } from '../lib/day-feed';
 import { isTestnetMarket } from '../lib/markets';
 import { reprice } from '../trade/reprice';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { fillFocus, setFillOnChart, setPositionsPanels } from '../app/ui';
+import { fillFocus, setFillOnChart, setPositionsPanels, TRAINING_CHART } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { VenueLogo } from '../trade/venue-logo';
 import { moveOf, roundTrips, type Trip } from '../trade/round-trips';
 import type { Shot } from '../trade/PnlCard';
 
-/** A coin shown on the chart last used, as the account's own exchange lists it: its lines are on that one. */
-async function showCoin(a: AccountRef, coin: string): Promise<void> {
-  const chart = targetChart();
+/** The chart a coin of the account is shown on: training's own for training, else the one last used. */
+const chartFor = (a: AccountRef): string | undefined => (a.venue === 'paper' ? TRAINING_CHART : targetChart()?.id);
+
+/** A coin shown on the chart, as the account's own exchange lists it: its lines are on that one. */
+async function showCoin(a: AccountRef, coin: string): Promise<string | undefined> {
+  const chart = chartFor(a);
   const m = await venueMarket(a, coin);
   if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
   if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', coin), body: tlf('tradoor has no market for {0} on this exchange', coin) });
-  setPanelMarket(chart.id, m);
+  setPanelMarket(chart, m);
+  return m;
 }
 
 /** A coin in a row: a click shows it on the chart. */
 function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
   const show = () => showCoin(props.a, props.coin);
+  // The market in full, its quote too (BTCUSDT, BTCUSD): the coin until the catalog says.
+  const [product] = createResource(() => [props.a, props.coin] as const, ([a, c]) => venueProduct(a, c));
+  const name = () => product()?.symbol ?? props.coin;
   return (
     <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
       {/* One line, each part centred on it: the coin, then its side, leverage and owner. */}
       <span class="om-coinline">
-        <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', props.coin)} onClick={() => void show()}>
-          <span>{props.coin}</span>
+        <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', name())} onClick={() => void show()}>
+          <span>{name()}</span>
         </button>
         {props.children}
       </span>
@@ -665,12 +672,9 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
 
 /** A trade's fill on the chart: its market on the chart last used, its bar brought into view and marked. */
 async function showFill(a: AccountRef, f: Fill): Promise<void> {
-  const chart = targetChart();
-  const m = await venueMarket(a, f.coin);
-  if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
-  if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', f.coin), body: tlf('tradoor has no market for {0} on this exchange', f.coin) });
-  setPanelMarket(chart.id, m);
-  setFillOnChart({ chart: chart.id, market: m, time: f.time, tid: String(f.tid) });
+  const chart = chartFor(a);
+  const m = await showCoin(a, f.coin);
+  if (chart && m) setFillOnChart({ chart, market: m, time: f.time, tid: String(f.tid) });
 }
 
 /** A position's leverage as the account last said it: none once a trade is closed and its coin not followed. */
