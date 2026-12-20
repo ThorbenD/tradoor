@@ -91,9 +91,17 @@ ver_gt v0.14.1.2 v0.14.1.1 || fail 'v0.14.1.2 is newer than v0.14.1.1'
 ver_gt v0.14.1.1 v0.14.1.1 && fail 'equal fork tags are not newer'
 ver_gt v0.14.2 v0.14.1.9 || fail 'v0.14.2 is newer than any v0.14.1.x'
 ver_gt v0.14.1.9 v0.14.2 && fail 'v0.14.1.9 is not newer than v0.14.2'
-ver_gt v0.14.1.1 v0.14.1.0 || fail 'a missing fourth number counts as 0 (v0.14.1.0 is no tag we publish, but must compare)'
-ver_gt v0.14.1 v0.14.1.0 && fail 'v0.14.1 equals v0.14.1.0'
+ver_gt v0.14.1.10 v0.14.1.9 || fail 'v0.14.1.10 is newer than v0.14.1.9 (numbers, not text)'
+ver_gt v0.14.1.9 v0.14.1.10 && fail 'v0.14.1.9 is not newer than v0.14.1.10'
+ver_gt v0.14.10.1 v0.14.9.7 || fail 'v0.14.10.1 is newer than v0.14.9.7'
+ver_gt v0.14.1.999999 v0.14.1.999998 || fail 'six digits compare exactly'
 ver_gt v0.14.1.1.1 v0.14.1 && fail 'a five-number tag is no tag'
+# Not tags, so never installed and never compared: .0 would equal the version itself, long numbers overflow.
+for notag in v0.14.1.0 v0.14.1.01 v01.2.3 v0.14.1.1234567 v1234567.0.0 v9223372036854775808.0.0 v0.14.1.1234567890123456789 v0.14.1.; do
+  ver_gt "$notag" v0.14.1 && fail "$notag was taken for a tag"
+  [[ $notag =~ $TAG_RE ]] && fail "$notag matches the tag pattern"
+done
+for tag in v0.14.1 v0.14.1.1 v0.14.1.999999 v0.0.0 v0.12.105; do [[ $tag =~ $TAG_RE ]] || fail "$tag does not match the tag pattern"; done
 ok 'ver_gt'
 
 # ---- list_releases ----
