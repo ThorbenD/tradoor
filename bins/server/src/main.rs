@@ -27,6 +27,7 @@ mod heatmap_history;
 mod footprint_history;
 mod footprint_lighter;
 mod seconds;
+mod screener;
 mod settled;
 mod ihsg;
 mod import;
@@ -313,6 +314,7 @@ async fn main() -> anyhow::Result<()> {
             catalog.list_indices(indices.clone());
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
+            let screener = screener::Screener::start(&doh, &cli.data_dir)?;
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
             rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
@@ -331,6 +333,7 @@ async fn main() -> anyhow::Result<()> {
             let liq_map = if open_interest.is_some() { Some(liq_map::LiqMap::new(&doh, DataDir::new(&cli.data_dir))?) } else { None };
             let state = api::AppState {
                 liq_map,
+                screener,
                 econ,
                 open_interest,
                 funding,

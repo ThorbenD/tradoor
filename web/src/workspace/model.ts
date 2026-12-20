@@ -15,7 +15,7 @@ const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSe
 import { allTimeframes, FAVORITE_TIMEFRAMES, isChartTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
-export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'liqmap' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
+export type PanelType = 'chart' | 'watchlist' | 'screener' | 'tpo' | 'values' | 'liquidations' | 'liqmap' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
 
 /** How a footprint level reads, named as every footprint chart names them. */
 export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
@@ -65,8 +65,8 @@ export function tpoFits(period: string, timeframe: string): boolean {
 export type LinkColor = 'green' | 'blue' | 'red' | 'yellow';
 
 export const LINK_COLORS: readonly LinkColor[] = ['green', 'blue', 'red', 'yellow'];
-export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'dom', 'tape', 'trade', 'positions', 'liquidations', 'liqmap', 'flow', 'signals', 'alerts', 'econ'];
-export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', liqmap: 'Liquidation Map', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
+export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'screener', 'tpo', 'values', 'dom', 'tape', 'trade', 'positions', 'liquidations', 'liqmap', 'flow', 'signals', 'alerts', 'econ'];
+export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', screener: 'Screener', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', liqmap: 'Liquidation Map', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
 
 interface PanelBase {
   id: string;
@@ -159,6 +159,20 @@ export interface LiquidationsPanelState extends PanelBase {
   type: 'liquidations';
   /** Hits smaller than this are left out of the tape. */
   minUsd: number;
+}
+
+/** What the screener sorts by (lib/screener's SORTS); the server takes any other as `vol`. */
+export type ScreenerSort = 'vol' | 'sym' | 'last' | 'c5' | 'c60' | 'c24' | 'oi' | 'oic' | 'fund';
+
+/** The busiest perpetuals of five exchanges, sorted and filtered by the server. */
+export interface ScreenerPanelState extends PanelBase {
+  type: 'screener';
+  sort: ScreenerSort;
+  asc: boolean;
+  /** By size whichever the sign: the biggest moves, up or down. */
+  abs: boolean;
+  /** Exchanges left out. */
+  off: string[];
 }
 
 /** The windows a liquidation map is drawn over. */
@@ -256,7 +270,7 @@ export interface PositionsPanelState extends PanelBase {
   type: 'positions';
 }
 
-export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | LiqMapPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | EconPanelState | TradePanelState | PositionsPanelState;
+export type Panel = ChartPanelState | WatchlistPanelState | ScreenerPanelState | ValuesPanelState | LiquidationsPanelState | LiqMapPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | EconPanelState | TradePanelState | PositionsPanelState;
 
 export interface SplitNode {
   kind: 'split';
@@ -382,6 +396,8 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
       return { ...base, type, minUsd: 0 };
     case 'liqmap':
       return { ...base, type, window: '1d', span: 10, lev: 63, off: [] };
+    case 'screener':
+      return { ...base, type, sort: 'vol', asc: false, abs: false, off: [] };
     case 'flow':
       return { ...base, type, coin: 'BTC', order: [] };
     case 'signals':
@@ -552,6 +568,12 @@ function readPanel(id: string, raw: unknown): Panel | null {
         if (Number.isInteger(m) && m > 0 && m <= 1440) p[key] = m;
       }
     }
+  } else if (p.type === 'screener') {
+    // Checked where they are used (lib/screener's pagePath): this is start-up code.
+    p.sort = str(raw.sort, 'vol') as ScreenerSort;
+    p.asc = raw.asc === true;
+    p.abs = raw.abs === true;
+    if (Array.isArray(raw.off)) p.off = raw.off;
   } else if (p.type === 'liqmap') {
     if (LIQMAP_WINDOWS.includes(raw.window as LiqMapWindow)) p.window = raw.window as LiqMapWindow;
     if (LIQMAP_SPANS.includes(raw.span as (typeof LIQMAP_SPANS)[number])) p.span = raw.span as number;
