@@ -43,6 +43,11 @@ export function startProtect(): void {
   started = true;
   createRoot(() => {
     const warned = new Set<string>();
+    /** Positions the price has been outside the act distance of, since they opened: only those are acted on.
+     *  One opened inside it (50× and over, at the defaults) was cut by a quarter a second after opening,
+     *  three times over; it keeps its guard stop, and the warning says why nothing more acts. */
+    const armed = new Set<string>();
+    const inside = new Set<string>();
     const acted = new Map<string, { n: number; at: number }>();
     const busy = new Set<string>();
     /** A guard just sent, until the exchange lists it: not sent again meanwhile. */
@@ -150,8 +155,16 @@ export function startProtect(): void {
             warned.delete(key);
             acted.delete(key);
           }
-          if (d < o.act / 100) act(a, p, d, o);
+          if (d >= o.act / 100) armed.add(key);
+          if (d < o.act / 100) {
+            if (armed.has(key)) act(a, p, d, o);
+            else if (!inside.has(key)) {
+              inside.add(key);
+              toast({ tone: 'warn', title: tlf('{0} opened near liquidation', p.coin), body: tlf('{0} from liquidation at {1}: inside the {2} protection acts at, so only the guard stop protects it', `${(d * 100).toFixed(1)}%`, price(liq), `${o.act}%`) }, 15_000);
+            }
+          }
         }
+        for (const key of [...armed, ...inside]) if (key.startsWith(`${a.id}|`) && !open.has(key.slice(a.id.length + 1))) armed.delete(key), inside.delete(key);
         // A guard whose position is gone is taken off.
         for (const key of Object.keys(placed)) {
           const [id, coin] = key.split('|') as [string, string];

@@ -82,6 +82,33 @@ pub struct Quote {
     pub funding: f64,
     pub next_funding: i64,
     pub at: i64,
+    /// The best bid and ask, and when the book last said so: what a taker gets, and what a post only must not cross.
+    pub bid: f64,
+    pub ask: f64,
+    pub book_at: i64,
+}
+
+/// A book older than this is not trusted: the last trade stands in for it.
+const BOOK_STALE_MS: i64 = 5_000;
+
+impl Quote {
+    /// The best price on the side an order of `buy` takes from: the ask for a buy, the bid for a sell; the last
+    /// trade while the book is unknown or old. Filled at the last trade instead, a buy got the bid and paid no spread.
+    fn touch(&self, buy: bool, now: i64) -> f64 {
+        let fresh = self.bid > 0.0 && self.ask > 0.0 && now - self.book_at <= BOOK_STALE_MS;
+        match (fresh, buy) {
+            (true, true) => self.ask,
+            (true, false) => self.bid,
+            _ => self.last,
+        }
+    }
+
+    /// Whether a limit at `price` would take from the book now: a buy at the ask or over, a sell at the bid or
+    /// under. Judged by the last trade, a buy at the best bid took as soon as a trade printed there.
+    fn crosses(&self, buy: bool, price: f64, now: i64) -> bool {
+        let at = self.touch(buy, now);
+        if buy { price >= at } else { price <= at }
+    }
 }
 
 /// The live side: the coins' prices, a nudge for the engine when the API
@@ -785,6 +812,22 @@ async fn take(tx: &tokio_postgres::Transaction<'_>, owner: &str, account: &Accou
 /// Follow Binance's trades and mark prices for the three coins, for as long as
 /// the server runs, filling what they reach.
 pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, live: Arc<Live>) {
+    // The best bids and asks come on a socket of their own: Binance serves books apart from trades.
+    let (book_doh, book_live) = (doh.clone(), live.clone());
+    tokio::spawn(async move {
+        let mut attempt = 0;
+        loop {
+            let url = BOOK_STREAMS[attempt % BOOK_STREAMS.len()];
+            match books(url, &book_doh, &book_live).await {
+                Ok(()) => attempt = 0,
+                Err(e) => {
+                    tracing::warn!(url, error = %e, "training book stream lost");
+                    sleep(Duration::from_secs(RETRY_SECS[attempt.min(RETRY_SECS.len() - 1)])).await;
+                    attempt += 1;
+                }
+            }
+        }
+    });
     tokio::spawn(async move {
         let urls = trades::stream_urls(Venue::BinancePerp);
         let (mut attempt, mut at) = (0, 0);
@@ -809,6 +852,46 @@ fn mark_update(text: &str) -> Option<(String, f64, f64, i64)> {
     (v["e"].as_str()? == "markPriceUpdate").then_some(())?;
     let num = |k: &str| v[k].as_str().and_then(|s| s.parse::<f64>().ok());
     Some((v["s"].as_str()?.to_owned(), num("p")?, num("r").unwrap_or(0.0), v["T"].as_i64().unwrap_or(0)))
+}
+
+/// A best bid and ask: `{"e":"bookTicker","s":…,"b":bid,"a":ask}`.
+fn book_update(text: &str) -> Option<(String, f64, f64)> {
+    if !text.contains("bookTicker") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    let v = v.get("data").unwrap_or(&v);
+    (v["e"].as_str()? == "bookTicker").then_some(())?;
+    let num = |k: &str| v[k].as_str().and_then(|s| s.parse::<f64>().ok());
+    Some((v["s"].as_str()?.to_owned(), num("b")?, num("a")?))
+}
+
+/// Where Binance serves its perpetuals' best bids and asks.
+const BOOK_STREAMS: [&str; 2] = ["wss://fstream.binance.com/public/ws", "wss://fstream.binance.com/ws"];
+
+/// The coins' best bid and ask, kept in `live` for as long as the socket lasts: what a market order takes and a
+/// post only must not cross. A book gone quiet goes stale on its own (`BOOK_STALE_MS`): the last trade stands in.
+async fn books(url: &str, doh: &Doh, live: &Live) -> anyhow::Result<()> {
+    let mut ws = tokio::time::timeout(Duration::from_secs(15), doh.connect_ws(url)).await.map_err(|_| anyhow::anyhow!("connecting timed out"))??;
+    let params: Vec<String> = SYMBOLS.iter().map(|s| format!("\"{}@bookTicker\"", s.to_lowercase())).collect();
+    ws.send(Message::text(format!("{{\"method\":\"SUBSCRIBE\",\"params\":[{}],\"id\":3}}", params.join(",")))).await?;
+    loop {
+        let frame = tokio::time::timeout(SILENCE, ws.next()).await.map_err(|_| anyhow::anyhow!("nothing heard for {} seconds", SILENCE.as_secs()))?;
+        let Some(frame) = frame else { return Ok(()) };
+        let text = match frame? {
+            Message::Text(text) => text,
+            Message::Close(_) => return Ok(()),
+            _ => continue,
+        };
+        if let Some((symbol, bid, ask)) = book_update(&text) {
+            let now = now_ms();
+            live.update(&symbol, |q| {
+                q.bid = bid;
+                q.ask = ask;
+                q.book_at = now;
+            });
+        }
+    }
 }
 
 async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Live) -> anyhow::Result<()> {
@@ -1031,7 +1114,7 @@ fn quotes_json(live: &Live) -> Value {
             .iter()
             .filter_map(|s| {
                 let q = quotes.get(*s)?;
-                Some(((*s).to_owned(), json!({ "last": q.last, "mark": q.mark, "funding": q.funding, "nextFunding": q.next_funding, "at": q.at })))
+                Some(((*s).to_owned(), json!({ "last": q.last, "mark": q.mark, "bid": q.bid, "ask": q.ask, "funding": q.funding, "nextFunding": q.next_funding, "at": q.at })))
             })
             .collect(),
     )
@@ -1144,6 +1227,9 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     let qty = price_field(b, "qty")?.ok_or_else(|| ApiError::bad_request("qty must be a positive number"))?;
     let (tp, sl) = (price_field(b, "tp")?, price_field(b, "sl")?);
     let last = last_of(&state.training, &symbol)?;
+    let quote = state.training.quote(&symbol).unwrap_or_default();
+    // What a taker gets now: the ask for a buy, the bid for a sell.
+    let taker = quote.touch(buy, now_ms());
     let price = match kind {
         "limit" | "stop_limit" => Some(price_field(b, "price")?.ok_or_else(|| ApiError::bad_request("a limit needs its price"))?),
         _ => None,
@@ -1155,13 +1241,13 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     if trigger.is_some_and(|t| t == last) {
         return Err(ApiError::bad_request("the trigger is the price now: a market or limit order does that"));
     }
-    let through = kind == "limit" && price.is_some_and(|p| if buy { p >= last } else { p <= last });
+    let through = kind == "limit" && price.is_some_and(|p| quote.crosses(buy, p, now_ms()));
     if through && tif == "alo" {
         return Err(ApiError::bad_request("post only, and it would have crossed the book"));
     }
     let now_fill = kind == "market" || through;
     let ioc_miss = kind == "limit" && tif == "ioc" && !through;
-    let fill_at = if now_fill { last } else { trigger.or(price).unwrap_or(last) };
+    let fill_at = if now_fill { taker } else { trigger.or(price).unwrap_or(last) };
     if !reduce_only && qty * fill_at < MIN_NOTIONAL {
         return Err(ApiError::bad_request(format!("an order is worth at least {MIN_NOTIONAL} USDT")));
     }
@@ -1204,10 +1290,10 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
         past(&tx, &owner, account.run, &o, "cancelled: nothing filled at once").await?;
         json!({ "order": id, "status": "cancelled" })
     } else if now_fill {
-        let (outcome, filled) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
-        o.price = last;
+        let (outcome, filled) = take(&tx, &owner, &account, &o, taker, false).await?.map_err(ApiError::bad_request)?;
+        o.price = taker;
         past(&tx, &owner, account.run, &o, "filled").await?;
-        json!({ "order": id, "status": "filled", "filled": { "price": last, "qty": filled }, "closed": outcome.closed.is_some() })
+        json!({ "order": id, "status": "filled", "filled": { "price": taker, "qty": filled }, "closed": outcome.closed.is_some() })
     } else {
         let count: i64 = tx.query_one("SELECT count(*) FROM training_order WHERE owner = $1", &[&owner]).await?.get(0);
         if count >= MAX_ORDERS {
@@ -1270,18 +1356,20 @@ pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         }
         o.price = p;
     }
-    if o.kind == "limit" && (if o.buy { o.price >= last } else { o.price <= last }) {
+    let quote = state.training.quote(&o.symbol).unwrap_or_default();
+    if o.kind == "limit" && quote.crosses(o.buy, o.price, now_ms()) {
         if o.tif == "alo" {
             return Err(ApiError::bad_request("post only, and it would have crossed the book"));
         }
+        let taker = quote.touch(o.buy, now_ms());
         tx.execute("DELETE FROM training_order WHERE id = $1", &[&id]).await?;
-        let (_, filled) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
-        o.price = last;
+        let (_, filled) = take(&tx, &owner, &account, &o, taker, false).await?.map_err(ApiError::bad_request)?;
+        o.price = taker;
         past(&tx, &owner, account.run, &o, "filled").await?;
         tx.commit().await?;
         state.training.bump(&owner);
         state.training.changed.notify_one();
-        return Ok(Json(json!({ "id": id, "status": "filled", "filled": { "price": last, "qty": filled } })));
+        return Ok(Json(json!({ "id": id, "status": "filled", "filled": { "price": taker, "qty": filled } })));
     }
     tx.execute("UPDATE training_order SET price = $2, trig = $3, above = $4, qty = $5, orig_qty = $6 WHERE id = $1", &[&id, &o.price, &o.trig, &o.above, &o.qty, &o.orig_qty]).await?;
     if available(&tx, &owner, &account).await? < -1e-6 {
@@ -1359,13 +1447,14 @@ pub async fn close(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     let qty = part.map_or(p.qty, |q| q.min(p.qty));
     let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
     let mut o = market(id, &symbol, p.side == Side::Short, qty, true);
-    let (outcome, _) = take(&tx, &owner, &account, &o, last, false).await?.map_err(ApiError::bad_request)?;
-    o.price = last;
+    let at = state.training.quote(&symbol).map_or(last, |q| q.touch(o.buy, now_ms()));
+    let (outcome, _) = take(&tx, &owner, &account, &o, at, false).await?.map_err(ApiError::bad_request)?;
+    o.price = at;
     past(&tx, &owner, account.run, &o, "filled").await?;
     tx.commit().await?;
     state.training.bump(&owner);
     state.training.changed.notify_one();
-    Ok(Json(json!({ "price": last, "qty": qty, "closed": outcome.closed.is_some() })))
+    Ok(Json(json!({ "price": at, "qty": qty, "closed": outcome.closed.is_some() })))
 }
 
 /// What turning a position around at `price` puts up — the margin of as much
@@ -1391,6 +1480,8 @@ pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(sym
     // Read here, in the fill's own transaction: a stop or a partial close a
     // moment before leaves a different size to turn than the page last saw.
     let p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
+    // Turned at the best price on the side it takes from: a long sells to the bid.
+    let last = state.training.quote(&symbol).map_or(last, |q| q.touch(p.side == Side::Short, now_ms()));
     if p.qty * last < MIN_NOTIONAL {
         return Err(ApiError::bad_request(format!("an order is worth at least {MIN_NOTIONAL} USDT")));
     }
@@ -1782,5 +1873,29 @@ mod tests {
         let text = r#"{"e":"markPriceUpdate","E":1,"s":"BTCUSDT","p":"82000.10","i":"82001","P":"82002","r":"0.00010000","T":1792569600000}"#;
         assert_eq!(mark_update(text), Some(("BTCUSDT".into(), 82000.10, 0.0001, 1_792_569_600_000)));
         assert_eq!(mark_update(r#"{"e":"aggTrade","s":"BTCUSDT"}"#), None);
+    }
+
+    #[test]
+    fn a_book_update_is_read() {
+        let text = r#"{"e":"bookTicker","u":1,"s":"BTCUSDT","b":"46215.00","B":"3.1","a":"46215.10","A":"0.2","T":1,"E":1}"#;
+        assert_eq!(book_update(text), Some(("BTCUSDT".into(), 46215.0, 46215.1)));
+        assert_eq!(book_update(&format!(r#"{{"stream":"btcusdt@bookTicker","data":{text}}}"#)), Some(("BTCUSDT".into(), 46215.0, 46215.1)));
+        assert_eq!(book_update(r#"{"e":"aggTrade","s":"BTCUSDT"}"#), None);
+    }
+
+    #[test]
+    fn a_limit_at_the_best_bid_rests_and_a_market_buy_pays_the_ask() {
+        // The last trade printed at the bid: a buy limit there still rests, as a maker, and a post only is taken.
+        let q = Quote { last: 46215.0, bid: 46215.0, ask: 46215.1, book_at: 1_000, ..Quote::default() };
+        let now = 2_000;
+        assert!(!q.crosses(true, 46215.0, now), "a buy at the best bid rests");
+        assert!(q.crosses(true, 46215.1, now), "a buy at the ask takes");
+        assert!(!q.crosses(false, 46215.1, now), "a sell at the best ask rests");
+        assert!(q.crosses(false, 46215.0, now), "a sell at the bid takes");
+        assert_eq!(q.touch(true, now), 46215.1, "a market buy pays the ask");
+        assert_eq!(q.touch(false, now), 46215.0, "a market sell gets the bid");
+        // A book gone quiet: the last trade stands in.
+        assert_eq!(q.touch(true, 1_000 + BOOK_STALE_MS + 1), 46215.0);
+        assert_eq!(Quote { last: 10.0, ..Quote::default() }.touch(true, now), 10.0, "no book yet");
     }
 }

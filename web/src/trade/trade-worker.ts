@@ -421,6 +421,8 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       // One account, or the kill switch: every account that trades. Its algos stop first.
       if (!m.coin) await runner.stopAccount(m.account);
       // The kill switch reaches the real accounts; training's is closed from training.
+      // An account not attached yet (just after a load) closes nothing: said so, never taken for done.
+      if (m.account && !conn(m.account)) return { error: 'That account is still connecting: nothing was closed. Try again in a moment.' };
       const targets = m.account ? [conn(m.account)].filter(Boolean) : [...conns.values()].filter((c) => c.ref.mode === 'trade' && c.ref.venue !== 'paper');
       const errors = (await Promise.all(targets.map((c) => c!.flatten(m.coin, m.guards)))).filter(Boolean);
       return { error: errors.length ? errors.join('; ') : null };

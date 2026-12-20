@@ -2,7 +2,7 @@
 // The algorithms against a pretend exchange: a book moved by hand, post-only orders that rest
 // and fill when the other side reaches them, IOC slices that fill at once.
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { Runner, type Place } from './algos.ts';
+import { Runner, split, type Place } from './algos.ts';
 import type { AlgoSpec, AlgoState, Books, Guards, MarketInfo } from './protocol.ts';
 import type { Child, Conn } from './venues/common.ts';
 
@@ -210,26 +210,88 @@ Deno.test('a conditional order waits for its price, then sends its order', async
   assertEquals(f.log, ['order market buy 0.5']);
 });
 
-Deno.test('all conditions at once: a ratio and a candle that closed over a level', async () => {
+Deno.test('all conditions at once: a ratio and a candle that closes over a level after the order was set', async () => {
+  // A clock moved by hand: the next hour's close comes in a moment.
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  try {
+    const f = new Fake();
+    f.books.ETH = { bid: 3, ask: 3.02 };
+    const hour = 3_600_000;
+    const closed = Math.floor(Date.now() / hour) * hour - hour;
+    // The candle closed before the order was set is over the level: it must not fire it (2026-12-20: it fired 288 ms in).
+    f.candleList = [{ t: closed, o: 100, h: 101, l: 99, c: 100.5, usd: 1e6 }];
+    const spec = { ...base, kind: 'when' as const, buy: false, size: 1, conditions: [{ kind: 'ratio' as const, coin: 'BTC', of: 'ETH', above: true, value: 30 }, { kind: 'close' as const, coin: 'BTC', tf: '1h' as const, above: true, value: 100 }], join: 'and' as const, then: { kind: 'order' as const, req: { coin: 'BTC', buy: false, size: 1, kind: 'market' as const } } };
+    const { last, runner } = run(f, spec);
+    await wait(600);
+    assertEquals(last()?.status, 'running', 'the ratio is met (about 33); no candle has closed since');
+    assert(last()!.detail.includes('(1 of 2)'), last()!.detail);
+    // The hour closes; the exchange has not shown its candle yet: read again shortly, never the one before.
+    skew = closed + 2 * hour - realNow() + 3500;
+    await wait(600);
+    assertEquals(last()?.status, 'running', 'the candle just closed is not there yet');
+    f.candleList = [...f.candleList, { t: closed + hour, o: 100, h: 101, l: 99, c: 100.7, usd: 1e6 }];
+    await wait(2500);
+    assertEquals(last()?.status, 'done', last()?.detail);
+    assertEquals(f.log, ['order market sell 1']);
+    await runner.stopAccount(null);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+Deno.test('a candle that closes under the level after the order was set leaves it waiting', async () => {
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  try {
+    const f = new Fake();
+    const minute = 60_000;
+    const closed = Math.floor(Date.now() / minute) * minute - minute;
+    f.candleList = [{ t: closed, o: 100, h: 101, l: 99, c: 100.5, usd: 1e6 }];
+    const { last, runner } = run(f, { ...base, kind: 'when', buy: true, size: 0.1, conditions: [{ kind: 'close', coin: 'BTC', tf: '1m', above: true, value: 100 }], join: 'and', then: { kind: 'order', req: { coin: 'BTC', buy: true, size: 0.1, kind: 'market' } } });
+    skew = closed + 2 * minute - realNow() + 3500;
+    f.candleList = [...f.candleList, { t: closed + minute, o: 100, h: 100, l: 98, c: 99, usd: 1e6 }];
+    await wait(700);
+    assertEquals(last()?.status, 'running', last()?.detail);
+    assertEquals(f.log, []);
+    await runner.stopAccount(null);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+Deno.test('a TWAP back in its bounds goes on at its pace: the slices it missed do not all go at once', async () => {
   const f = new Fake();
-  f.books.ETH = { bid: 3, ask: 3.02 };
-  const hour = 3_600_000;
-  const closed = Math.floor(Date.now() / hour) * hour - hour;
-  f.candleList = [{ t: closed, o: 100, h: 101, l: 99, c: 99.5, usd: 1e6 }];
-  const spec = { ...base, kind: 'when' as const, buy: false, size: 1, conditions: [{ kind: 'ratio' as const, coin: 'BTC', of: 'ETH', above: true, value: 30 }, { kind: 'close' as const, coin: 'BTC', tf: '1h' as const, above: true, value: 100 }], join: 'and' as const, then: { kind: 'order' as const, req: { coin: 'BTC', buy: false, size: 1, kind: 'market' as const } } };
-  const { last } = run(f, spec);
-  await wait(600);
-  assertEquals(last()?.status, 'running', 'the ratio is met (about 33), the close is not (99.5)');
-  assert(last()!.detail.includes('(1 of 2)'));
-  f.candleList = [{ t: closed, o: 100, h: 101, l: 99, c: 100.5, usd: 1e6 }];
-  // The candle is read once a close: a new one does not show until the next, so this one starts afresh.
-  const g = new Fake();
-  g.books.ETH = { bid: 3, ask: 3.02 };
-  g.candleList = f.candleList;
-  const r = run(g, spec);
-  await wait(600);
-  assertEquals(r.last()?.status, 'done');
-  await r.runner.stopAccount(null);
+  f.move(90, 90.5);
+  const { last, runner } = run(f, { ...base, kind: 'twap', buy: true, size: 0.4, minutes: 0.04, lots: 4, jitter: 0, irregular: 0, bounds: { low: 95, high: 105, action: 'pause' }, slice: 'market', timeout: 0.5, onTimeout: 'market' });
+  // Paused past the time all four slices were due.
+  await wait(2800);
+  assertEquals(last()?.status, 'paused');
+  f.move(100, 100.5);
+  // At 600 ms a slice: two in the first 900 ms at most, where every step (200 ms) sent one.
+  await wait(900);
+  const sent = f.log.filter((l) => l.startsWith('place')).length;
+  assert(sent >= 1 && sent <= 2, `one slice now, the rest at their pace: ${f.log.join(', ')}`);
+  await wait(2000);
+  assertEquals(last()?.status, 'done', last()?.detail);
+  assertAlmostEquals(last()!.filled, 0.4, 1e-9);
+  await runner.stopAccount(null);
+});
+
+Deno.test('a size split by weight adds up to the size, every part on the step', () => {
+  assertEquals(split(0.05, [1, 1, 1], 3), [0.017, 0.017, 0.016]);
+  for (let k = 0; k < 200; k++) {
+    const n = 2 + Math.floor(Math.random() * 60);
+    const w = Array.from({ length: n }, () => 0.5 + Math.random());
+    const total = Math.round(Math.random() * 100_000) / 1000;
+    const parts = split(total, w, 3);
+    assertEquals(parts.length, n);
+    assertAlmostEquals(parts.reduce((a, b) => a + b, 0), Math.floor(total * 1000 + 1e-9) / 1000, 1e-9);
+    for (const p of parts) assertEquals(Number(p.toFixed(3)), p);
+  }
+  assertEquals(split(1, [0, 0], 3), [0, 0]);
 });
 
 Deno.test('at a time; or the first of several; stopped, it sends nothing', async () => {

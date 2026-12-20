@@ -26,6 +26,23 @@ import { guard, TF_MS, throttle, type Candle, type Child, type Conn } from './ve
 /** A size summed from fills, in words: 0.018, not 0.018000000000000002. */
 const amt = (n: number): string => String(+n.toFixed(8));
 
+/**
+ * A size cut into parts by weight, each on the venue's size step, the parts adding up to the size: each
+ * rounded down alone, ten parts of 20 SOL came to 19.94. The steps left over go to the parts cut most short.
+ */
+export function split(total: number, weights: number[], decimals: number): number[] {
+  const unit = 10 ** decimals;
+  const units = Math.floor(total * unit + 1e-9);
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (!(sum > 0) || !weights.length) return weights.map(() => 0);
+  const raw = weights.map((w) => (units * w) / sum);
+  const out = raw.map((r) => Math.floor(r + 1e-9));
+  let left = units - out.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => [r - Math.floor(r + 1e-9), i] as const).sort((a, b) => b[0] - a[0]);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k]![1]]!++;
+  return out.map((u) => Number((u / unit).toFixed(decimals)));
+}
+
 export interface Place {
   conn(account: string): Conn | undefined;
   books(account: string): Books;
@@ -285,6 +302,9 @@ class Twap extends Algo {
   private next = 0;
   private lot = 0;
   private chase: Chase | null = null;
+  /** Time spent paused outside its bounds, which moves the slices after it on. */
+  private shift = 0;
+  private pausedAt = 0;
 
   constructor(...args: ConstructorParameters<typeof Algo>) {
     super(...args);
@@ -331,6 +351,7 @@ class Twap extends Algo {
       const mid = (bs.near + bs.far) / 2;
       if (mid < s.bounds.low || mid > s.bounds.high) {
         if (s.bounds.action === 'pause') {
+          this.pausedAt ||= Date.now();
           this.state.status = 'paused';
           this.state.detail = `Paused: the price is outside ${s.bounds.low}–${s.bounds.high}`;
           this.next = Date.now() + 1000;
@@ -347,6 +368,13 @@ class Twap extends Algo {
         return;
       }
       this.state.status = 'running';
+      // Back in its bounds: the time paused added to the schedule, or every slice it missed went at once.
+      if (this.pausedAt) {
+        this.shift += Date.now() - this.pausedAt;
+        this.pausedAt = 0;
+        this.next = this.state.started + this.shift + this.lot * this.interval();
+        if (Date.now() < this.next) return;
+      }
     }
     const lotsLeft = s.lots - this.lot;
     const even = left / lotsLeft;
@@ -355,7 +383,7 @@ class Twap extends Algo {
     this.lot++;
     this.state.lotsDone = this.lot;
     const iv = this.interval();
-    this.next = this.state.started + this.lot * iv + s.jitter * iv * (Math.random() * 2 - 1);
+    this.next = this.state.started + this.shift + this.lot * iv + s.jitter * iv * (Math.random() * 2 - 1);
     this.state.sliceAt = Date.now();
     this.state.nextAt = this.lot < s.lots ? Math.max(this.next, Date.now()) : undefined;
     this.state.detail = `Slice ${this.lot} of ${s.lots}${this.lot < s.lots ? `, next in ${Math.max(0, Math.round((this.next - Date.now()) / 1000))} s` : ''}`;
@@ -400,7 +428,12 @@ class OneShot extends Algo {
     if (typeof list === 'string') return this.finish('failed', list);
     for (let i = 0; i < list.length; i += 40) {
       const no = await c.childPlace(list.slice(i, i + 40), null);
-      if (no) return this.finish('failed', no);
+      if (no) {
+        // All or none: a scale cut short by a refusal (the venue's most open orders, margin) took back what it
+        // placed, where it had left 49 of 60 orders resting under a "failed" (2026-12-20).
+        if (s.kind === 'scale') await c.childCancel(list.slice(0, i + 40), null);
+        return this.finish('failed', s.kind === 'scale' ? `${no}: none of its orders were left` : no);
+      }
     }
     this.children.push(...list);
     this.state.lotsDone = this.state.lotsTotal = list.length;
@@ -418,8 +451,8 @@ class OneShot extends Algo {
       const at = Array.from({ length: n }, (_, i) => i / (n - 1));
       const prices = at.map((t) => this.onGrid(s.from + (s.to - s.from) * bend(t, -s.priceSkew)));
       const weights = at.map((t) => Math.exp(s.sizeSkew * 2 * (t - 0.5)));
-      const total = weights.reduce((x, y) => x + y, 0);
-      const out = prices.map((price, i): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size: (s.size * weights[i]!) / total, price, tif: s.postOnly ? 'Alo' : 'Gtc', reduceOnly: s.reduceOnly }));
+      const sizes = split(s.size, weights, this.market()?.szDecimals ?? 8);
+      const out = prices.map((price, i): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size: sizes[i]!, price, tif: s.postOnly ? 'Alo' : 'Gtc', reduceOnly: s.reduceOnly }));
       const tiny = out.find((o) => this.small(o.size, o.price));
       if (tiny) return `The smallest of the ${n} orders comes to $${(tiny.size * tiny.price).toFixed(2)}, under the $${this.market()?.minUsd ?? 10} smallest order: fewer orders, or a larger size`;
       return out;
@@ -432,9 +465,9 @@ class OneShot extends Algo {
       // Uneven, but never so uneven that a slice falls under the smallest order (which refused the lot, at random).
       const irregular = Math.min(s.irregular, (avg - min * 1.01) / (avg + min * 1.01));
       const w = Array.from({ length: n }, () => 1 + irregular * (Math.random() * 2 - 1));
-      const total = w.reduce((x, y) => x + y, 0);
+      const sizes = split(s.size, w, this.market()?.szDecimals ?? 8);
       const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
-      const out = w.map((x): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size: (s.size * x) / total, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly }));
+      const out = sizes.map((size): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly }));
       if (out.some((o) => this.small(o.size, bs.far))) return `${n} slices are under the $${min} smallest order: fewer slices, or a larger size`;
       return out;
     }
@@ -469,6 +502,7 @@ export function conditionText(c: Condition): string {
 class When extends Algo {
   private met = new Map<number, boolean>();
   private checked = new Map<number, number>();
+  private retry = new Map<number, number>();
   constructor(
     id: string,
     spec: AlgoSpec,
@@ -512,14 +546,20 @@ class When extends Algo {
         const tf = TF_MS[c.tf] ?? 3_600_000;
         const closedAt = Math.floor(now / tf) * tf;
         const forming = c.kind === 'volume' && c.above;
-        // Read after each close, a few seconds in; a volume over a level, every 5 s as well.
+        // Read after each close, a few seconds in; a volume over a level, every 5 s as well. Only a candle
+        // that closes after the order was set counts: the one closed before it would fire it at once.
         const last = this.checked.get(i) ?? 0;
-        const due = forming ? now - last > 5000 : last < closedAt && now - closedAt > 3000;
+        const due = forming ? now - last > 5000 : last < closedAt && closedAt > this.state.started && now - closedAt > 3000 && now >= (this.retry.get(i) ?? 0);
         if (!due) return this.met.get(i) ?? false;
-        this.checked.set(i, now);
         const list = await this.place.candles(this.spec.account, c.coin, c.tf, 3);
         const done = list.filter((k) => k.t + tf <= now);
         const k = forming ? list.at(-1) : done.at(-1);
+        // The exchange may not have the candle just closed yet: read again shortly, never the one before it.
+        if (!forming && k?.t !== closedAt - tf) {
+          this.retry.set(i, now + 2000);
+          return this.met.get(i) ?? false;
+        }
+        this.checked.set(i, now);
         if (!k) return false;
         const v = c.kind === 'close' ? k.c : k.usd;
         const ok = c.above ? v > c.value : v < c.value;
