@@ -959,7 +959,9 @@ export class BitgetConn implements Conn {
     const m = this.hub.byCoin.get(coin);
     const p = [...this.positions.values()].find((x) => x.coin === coin && x.size !== 0);
     if (!m || !p) return `No ${coin} position`;
-    const base = { category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', tpTriggerBy: 'mark', slTriggerBy: 'mark', tpOrderType: 'market', slOrderType: 'market' };
+    const base = { category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated' };
+    // Each leg's trigger and order type only with its price: an SL alone carries no TP settings, nor a TP alone SL ones.
+    const legs = (hasTp: boolean, hasSl: boolean) => ({ ...(hasTp ? { tpTriggerBy: 'mark', tpOrderType: 'market' } : {}), ...(hasSl ? { slTriggerBy: 'mark', slOrderType: 'market' } : {}) });
     const words = `${coin} ${tp !== null ? `TP ${tp}` : ''}${tp !== null && sl !== null ? ', ' : ''}${sl !== null ? `SL ${sl}` : ''}`;
     let r: { error: string | null; data: any };
     if (share < 1) {
@@ -969,14 +971,14 @@ export class BitgetConn implements Conn {
       const taken = this.state.orders.filter((o) => o.coin === coin && o.trigger !== null && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
       const size = partialSize(p.size, share, taken, (x) => num(this.qty(m, x)));
       if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
-      r = await this.rested(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, '/api/v3/trade/place-strategy-order', { ...base, type: 'tpsl', tpslMode: 'partial', qty: this.qty(m, size), clientOid: clientOid(), ...(isTp ? { takeProfit: this.px(m, at) } : { stopLoss: this.px(m, at) }) });
+      r = await this.rested(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, '/api/v3/trade/place-strategy-order', { ...base, ...legs(isTp, !isTp), type: 'tpsl', tpslMode: 'partial', qty: this.qty(m, size), clientOid: clientOid(), ...(isTp ? { takeProfit: this.px(m, at) } : { stopLoss: this.px(m, at) }) });
     } else {
       // The whole position's: the order already there changed, so the other leg it holds stays.
       const there = [...this.exitsOpen.entries()].find(([, o]) => o.coin === coin && o.positionTpsl);
       const prices = { ...(tp !== null ? { takeProfit: this.px(m, tp) } : {}), ...(sl !== null ? { stopLoss: this.px(m, sl) } : {}) };
       r = there
         ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
-        : await this.rested(words, '/api/v3/trade/place-strategy-order', { ...base, type: 'tpsl', tpslMode: 'full', clientOid: clientOid(), ...prices });
+        : await this.rested(words, '/api/v3/trade/place-strategy-order', { ...base, ...legs(tp !== null, sl !== null), type: 'tpsl', tpslMode: 'full', clientOid: clientOid(), ...prices });
     }
     void this.snapshot(false);
     return r.error;

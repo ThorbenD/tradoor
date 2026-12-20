@@ -212,6 +212,21 @@ test("a position's TP / SL: the whole one placed, then changed where it is; a pa
   const [, changed, part] = rest.filter((r) => r.method === 'POST');
   assertEquals([changed!.path, changed!.params], ['/api/v3/trade/modify-strategy-order', { category: 'USDT-FUTURES', orderId: '900', qty: '0.0100', stopLoss: '44500.0' }]);
   assertEquals([part!.path, part!.params.tpslMode, part!.params.qty, part!.params.takeProfit, part!.params.stopLoss], ['/api/v3/trade/place-strategy-order', 'partial', '0.0050', '48000.0', undefined]);
+  assertEquals([part!.params.tpTriggerBy, part!.params.slTriggerBy, part!.params.slOrderType], ['mark', undefined, undefined], 'a TP alone carries no SL settings');
+});
+
+test("a position's SL alone, or TP alone, goes with its own settings only", async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'short', size: '0.02', avgPrice: '45000', marginMode: 'isolated' }], 'snapshot'));
+  await c.exits('BTC', null, 46_000);
+  const [sl] = rest.filter((r) => r.method === 'POST');
+  const { clientOid: _, ...alone } = sl!.params;
+  assertEquals(alone, { category: 'USDT-FUTURES', symbol: 'BTCUSDT', posSide: 'short', marginMode: 'isolated', slTriggerBy: 'mark', slOrderType: 'market', type: 'tpsl', tpslMode: 'full', stopLoss: '46000.0' });
+  const { c: c2, rest: rest2 } = conn();
+  c2.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  await c2.exits('BTC', 47_000, null);
+  const [tp] = rest2.filter((r) => r.method === 'POST');
+  assertEquals([tp!.params.takeProfit, tp!.params.tpTriggerBy, tp!.params.tpOrderType, tp!.params.stopLoss, tp!.params.slTriggerBy], ['47000.0', 'mark', 'market', undefined, undefined]);
 });
 
 test("an algo's orders: several at once as one batch, reduce-only ones one by one, each by tradoor's id", async () => {
