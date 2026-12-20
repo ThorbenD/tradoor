@@ -297,9 +297,9 @@ Tests: `cargo test`, then in `web/`: `deno task check`, `deno task test`, and `d
 
 ### Publishing a GitHub release
 
-Choose a commit from `main` with the intended workspace version in `Cargo.toml` and `Cargo.lock`, then fast-forward the release branch of its line to it: `release/0.14` for 0.14.x (create it from that commit the first time). A push to a `release/<major>.<minor>` branch runs the Rust and web checks for that commit and publishes its version as a stable GitHub release. Pushes to `main` follow the regular development workflow.
+Choose a commit from `main` with the intended workspace version and `FORK_REVISION`, then create a branch such as `releases/0.14.1.2`. Use the full release tag without the leading `v`. A push to this branch checks the selected commit and publishes its aarch64 build. Create a new branch for the next release, even if only `FORK_REVISION` changes. Existing rolling branches such as `release/0.14` also work.
 
-To run it manually, open **Actions → GitHub Release → Run workflow**, select the `release/<major>.<minor>` branch, and choose `draft` or `publish`. The workflow reuses the version from the selected commit and skips versions that are already published. Publishing a draft keeps its release notes.
+To run it manually, open **Actions → GitHub Release → Run workflow**, select the version branch, and choose `draft` or `publish`. The workflow skips a version that is already published at that commit. Publishing a draft keeps its release notes.
 
 **Version and tag.** The tag is `v` plus the workspace version in `Cargo.toml`. The file `FORK_REVISION` is required and holds one positive whole number `n` of at most six digits (`1`, `2`, …, no `0`); the tag gets it as a fourth number: version `0.14.1` with revision `1` is released as `v0.14.1.1`. Without the file the release stops, because the tag would then be one that upstream can publish. That keeps this fork's releases apart from upstream's (`v0.14.1`) and ahead of them (`v0.14.1.1` is newer than `v0.14.1`). `Cargo.toml` keeps upstream's version, so merging upstream does not conflict on it. For another release of the same version, raise `FORK_REVISION` (`2`, `3`, …); after merging a new upstream version, set it back to `1`. `scripts/release-tag.sh` prints the tag; the workflow, the packaging and the Pi's updater all use these tags (three or four numbers, each without leading zeros and of at most six digits).
 
@@ -444,6 +444,8 @@ sudo tradoor-update rollback [--with-db]   # back to the previous release, optio
 sudo tradoor-update hold "reason"          # pause the nightly updates; `unhold` resumes them
 ```
 
+To return to a specific published build, set a hold, stage it with `sudo tradoor-update build v0.14.1.1`, and install it with `sudo tradoor-update deploy v0.14.1.1 --force`. The version must have the aarch64 archive and checksum attached. For a database that needs to go back too, the previous release can use `rollback --with-db` when its matching snapshot is available. The restore takes the database back to that snapshot.
+
 The web app bakes in the site's public address (canonical URL, sitemap). Set it as the repository variable `SITE_URL` before releasing, as for the Docker image. With `MODE=stage` in `/etc/tradoor-update.conf` the Pi only downloads and reports; `MODE=auto` installs as well.
 
 </details>
@@ -453,7 +455,7 @@ The web app bakes in the site's public address (canonical URL, sitemap). Set it 
 
 <br>
 
-Every push runs the Rust tests, the WASM build, the web app's type check, build and size budget, and the script tests. Nothing deploys from CI in this fork. A push to a `release/<major>.<minor>` branch cuts a GitHub release with its ready `aarch64` build (see [Publishing a GitHub release](#publishing-a-github-release)), and the Raspberry Pi installs it itself, with a database snapshot and a rollback if it does not come up healthy (see above). The upstream project's Docker deploy to a server over SSH lives in `tradoor-terminal/tradoor`.
+Every push runs the Rust tests, the WASM build, the web app's type check, build and size budget, and the script tests. A push to a version branch publishes a GitHub release with its ready `aarch64` build (see [Publishing a GitHub release](#publishing-a-github-release)). The Raspberry Pi installs it itself, with a database snapshot and a rollback if it does not come up healthy. The upstream project's Docker deploy to a server over SSH lives in `tradoor-terminal/tradoor`.
 
 </details>
 

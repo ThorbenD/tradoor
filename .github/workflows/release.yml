@@ -2,7 +2,7 @@ name: GitHub Release
 
 on:
   push:
-    branches: ['release/*']
+    branches: ['releases/*', 'release/*']
   workflow_dispatch:
     inputs:
       mode:
@@ -132,6 +132,9 @@ jobs:
     name: Create GitHub release
     needs: [test, package]
     runs-on: ubuntu-latest
+    concurrency:
+      group: github-release-publication
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
