@@ -2266,6 +2266,26 @@ impl Chart {
         (pane.group == Group::Price && scale.mode == ScaleMode::Normal && self.time.bar_spacing > 0.0).then(|| tall * profiles.row_size / self.time.bar_spacing)
     }
 
+    /// A study line's badge colour as of the bar before `end`: candles take the colour
+    /// of the last one, as the price badge does.
+    fn badge_color(&self, study: &ComputedStudy, line: &tradoor_core::studies::StudyLine, index: usize, li: usize, end: usize) -> Color {
+        let t = &self.theme;
+        let given = study.art.as_ref().and_then(|a| a.candle_colors[..a.candle_colors.len().min(end)].iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
+        match study.candles[..study.candles.len().min(end)].iter().rev().flatten().next() {
+            Some(_) if given.is_some() => given.unwrap_or(t.study_up),
+            Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
+            Some(_) => self.styles.color(&study.id, "down", t.study_down),
+            None => self.shown_color(&study.id, line, index, li),
+        }
+    }
+
+    /// The last bar any of which is on the plot: the live one at the right edge,
+    /// else the one the reader scrolled back to. Axis badges and the legend read it.
+    fn last_shown(&self) -> usize {
+        let n = self.total_bars();
+        self.time.visible().1.round().within(0.0, n.saturating_sub(1) as f64) as usize
+    }
+
     /// Bar indices overlapping the plot, widened by `extra` bars each side.
     fn visible_indices(&self, extra: f64) -> (usize, usize) {
         let n = self.total_bars();
@@ -3147,7 +3167,8 @@ impl Chart {
         // The candle's colour, or the theme's own for the last price; readable on the chart
         // either way: white candles on a white chart left both line and badge unseen.
         let (last_up, last_down, last_line) = (self.styles.of("price", "lastUp"), self.styles.of("price", "lastDown"), self.styles.of("price", "lastLine"));
-        let last_color = if last.close >= last.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
+        let candle_color = |b: &Bar| if b.close >= b.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
+        let last_color = candle_color(&last);
         let last_y = price.scale.y(last.close) as f32;
         if !last_line.off {
             f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
@@ -3323,42 +3344,56 @@ impl Chart {
             fg: Color,
             /// An exchange's mark before the text: a script's line named after the exchange.
             mark: Option<u8>,
+            /// Scrolled back, the last bar on screen's value: drawn outlined, the live one filled.
+            outline: bool,
         }
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
-        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None });
+        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None, outline: false });
+        // Scrolled back, the last bar on screen's close too, outlined in its candle's colour.
+        // `price/edgeValues` off (the chart's right-click menu) keeps every outlined one away.
+        let edge_values = !self.styles.of("price", "edgeValues").off;
+        let shown = self.last_shown();
+        if edge_values && shown + 1 < n {
+            if let Some(b) = self.bar(shown) {
+                let color = candle_color(&b);
+                badges.push(Badge { pane: 0, y: price.scale.y(b.close) as f32, text: self.price_text(b.close, 0.0), bg: color, fg: color, mark: None, outline: true });
+            }
+        }
         if !self.replay && self.countdown {
             let close_at = self.timeframe.end(self.timeframe.align(now));
-            badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None });
+            badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None, outline: false });
         }
         for tag in &tpo_tags {
-            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None, outline: false });
         }
         for (level, color) in drawing_tags {
             let bg = color.with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
-        let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
+        // Scrolled back, a study's value at the plot's right edge is written too, outlined;
+        // a series shifted on into the future is read as far as the plot shows it.
+        let edge = self.time.visible().1.round().max(0.0) as usize + 1;
         // A study's "scale" style off keeps all its values off the axis.
         for (index, study) in self.visible_studies().filter(|(_, s)| !self.styles.of(&s.id, "scale").off) {
             let Some(pane_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
             let pane = self.panes[pane_index];
             for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {
-                if let Some(v) = last_value(&line.values) {
-                    // Candles take the colour of the last one, as the price badge does.
-                    let given = study.art.as_ref().and_then(|a| a.candle_colors.iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
-                    let color = match study.candles.iter().rev().flatten().next() {
-                        Some(_) if given.is_some() => given.unwrap_or(t.study_up),
-                        Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
-                        Some(_) => self.styles.color(&study.id, "down", t.study_down),
-                        None => self.shown_color(&study.id, line, index, li),
-                    };
-                    let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
-                    badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(study.group, v), bg: color, fg: color.contrast_text(), mark });
+                let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
+                for outline in [false, true] {
+                    let end = if outline { edge } else { line.values.len() };
+                    if outline && !(edge_values && edge < line.values.len()) {
+                        continue;
+                    }
+                    if let Some(v) = line.values[..end].iter().rev().flatten().next().copied() {
+                        let color = self.badge_color(study, line, index, li, end);
+                        let (bg, fg) = if outline { (color.with_alpha(255).readable_on(t.background), color.with_alpha(255).readable_on(t.background)) } else { (color, color.contrast_text()) };
+                        badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(study.group, v), bg, fg, mark, outline });
+                    }
                 }
             }
         }
@@ -3426,6 +3461,10 @@ impl Chart {
                 }
             }
             f.crisp_rect(plot_w + 1.0, badge.y - badge_h / 2.0, self.axis_width - 1.0, badge_h, badge.bg);
+            // Outlined: the chart's colour inside a one-pixel ring of the badge's.
+            if badge.outline {
+                f.crisp_rect(plot_w + 2.0, badge.y - badge_h / 2.0 + 1.0, self.axis_width - 3.0, badge_h - 2.0, t.background);
+            }
             let mut x = plot_w + 6.0;
             if let Some(mark) = badge.mark {
                 f.icon(plot_w + 3.0 + font / 2.0, badge.y, font, 255, mark, Some(axis));
@@ -4075,7 +4114,7 @@ impl Chart {
             return Legend::default();
         }
         let hovered = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < pane.plot.w && *y >= 0.0 && *y < self.time_axis_top()).and_then(|(x, _)| self.time.nearest_bar(f64::from(x)));
-        let index = hovered.unwrap_or(n - 1);
+        let index = hovered.unwrap_or_else(|| self.last_shown());
         let Some(b) = self.bar(index) else { return Legend::default() };
         let fp = |v: f64| self.price_text(v, 0.0);
         let diff = b.close - b.open;

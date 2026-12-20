@@ -52,7 +52,7 @@ import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // A desktop no longer kept paused: its charts, held off screen, are freed.
@@ -2971,6 +2971,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   }}
                 >
                   {props.panel.log ? tl('Linear price scale') : tl('Logarithmic price scale')}
+                </button>
+                {/* Scrolled back, the outlined values on the axis of the last bar on screen; the live ones stay filled. Kept with the theme, on every chart. */}
+                <button
+                  onClick={() => {
+                    setThemeValue('edgeValues', doc.theme.edgeValues === '0' ? null : '0');
+                    setMenu(null);
+                  }}
+                >
+                  {doc.theme.edgeValues === '0' ? tl('Show last visible values') : tl('Hide last visible values')}<span class="dim">{tl('outlined on the axis')}</span>
                 </button>
                 <button
                   onClick={() => {
