@@ -1810,6 +1810,9 @@ table.venues tr.off td { color: var(--dim); }
 .fl-menu .row .tb.on, .fl-menu .row .tb.on:hover { background: var(--primary); color: var(--bg); }
 /* A training trade's details over the candle it was entered or closed on. */
 .trade-card { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: 6px; width: 236px; pointer-events: none; }
+/* Under the pointer, or over it in the chart's lower half (a phone's chart is short, and the card was cut). */
+.trade-card { transform: translateY(14px); }
+.trade-card.up { transform: translateY(calc(-100% - 14px)); }
 .trade-card .tc { display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 4px 14px #0009; font-size: .6875rem; white-space: nowrap; }
 .trade-card .tc-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
 .trade-card .bull { color: var(--bull); }

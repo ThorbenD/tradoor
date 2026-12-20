@@ -52,6 +52,30 @@ const said = (coin: unknown, what: string, no: string | null, at: number) =>
  * a band from the position's entry, or from where the line was, to the pointer, saying where it would go:
  * for a TP or SL what the position makes or loses there, for another order how far it moves.
  */
+/** How far from a held finger, in pixels, an order system line is the one it picks up: the engine's own reach,
+ *  as the engine then takes the line where the finger is. */
+const HOLD_REACH = 8;
+
+/**
+ * An order's or a position's line nearest a finger held still at `y`, within reach, and its own height. Found
+ * from the prices at the finger and 8 px under it: the engine names no line under a finger that is down.
+ */
+export async function lineAt(y: number, lines: { id: number; shape: { style?: Style; points?: { price?: unknown }[] } }[], priceAt: (y: number) => Promise<number | null>): Promise<{ id: number; y: number } | null> {
+  const [p0, p1] = await Promise.all([priceAt(y), priceAt(y + 8)]);
+  if (!p0 || !p1 || p0 === p1) return null;
+  const perPx = (p0 - p1) / 8;
+  let found: { id: number; y: number } | null = null;
+  let near = HOLD_REACH;
+  for (const { id, shape } of lines) {
+    const live = shape.style?.live;
+    const price = Number(shape.points?.[0]?.price);
+    if ((live !== 'order' && live !== 'entry') || !(price > 0)) continue;
+    const off = (price - p0) / perPx;
+    if (Math.abs(off) <= near) (near = Math.abs(off)), (found = { id, y: y - off });
+  }
+  return found;
+}
+
 export async function dragOrder(o: { style: Style; from: number; press: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
   const s = o.style;
   const side = s.exit === 'tp' ? 'tp' : 'sl';

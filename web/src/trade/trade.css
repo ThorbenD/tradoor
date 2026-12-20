@@ -102,7 +102,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
 .om-sizing .om-slide { min-width: 0; margin: 16px 10px 0 8px; }
 .om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
-.om-sized dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-sized dt { color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
 /* The size's share: a line with a ring at each quarter, the theme's colour up to the handle, its share in a
    bubble over it. Only the theme's own colours, so it follows every theme. The whole height takes the pointer. */

@@ -147,6 +147,19 @@ abstract class Algo {
     return !m || size * price < m.minUsd * 0.999 || size < 10 ** -m.szDecimals;
   }
 
+  /** The smallest order at a price, USD: the venue's least worth, or one lot (0.001 BTC is $47), the larger. */
+  protected least(price: number) {
+    const m = this.market();
+    return Math.max(m?.minUsd ?? 10, m ? 10 ** -m.szDecimals * price : 0);
+  }
+
+  /** The smallest order in words: "$5", or "$46.68 (0.001 BTC)" where one lot is worth more. */
+  protected leastText(price: number) {
+    const m = this.market();
+    const lot = m ? 10 ** -m.szDecimals : 0;
+    return lot * price > (m?.minUsd ?? 10) ? `$${(lot * price).toFixed(2)} (${lot} ${this.spec.coin})` : `$${m?.minUsd ?? 10}`;
+  }
+
   protected finish(status: AlgoState['status'], detail: string) {
     if (this.state.status !== 'running' && this.state.status !== 'paused') return;
     this.state.status = status;
@@ -454,21 +467,21 @@ class OneShot extends Algo {
       const sizes = split(s.size, weights, this.market()?.szDecimals ?? 8);
       const out = prices.map((price, i): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size: sizes[i]!, price, tif: s.postOnly ? 'Alo' : 'Gtc', reduceOnly: s.reduceOnly }));
       const tiny = out.find((o) => this.small(o.size, o.price));
-      if (tiny) return `The smallest of the ${n} orders comes to $${(tiny.size * tiny.price).toFixed(2)}, under the $${this.market()?.minUsd ?? 10} smallest order: fewer orders, or a larger size`;
+      if (tiny) return `The smallest of the ${n} orders comes to $${(tiny.size * tiny.price).toFixed(2)}, under the smallest order, ${this.leastText(tiny.price)}: fewer orders, or a larger size`;
       return out;
     }
     if (s.kind === 'swarm') {
       const n = Math.max(2, Math.min(50, Math.round(s.lots)));
-      const min = this.market()?.minUsd ?? 10;
+      const min = this.least(bs.far);
       const avg = (s.size * bs.far) / n;
-      if (avg < min * 1.01) return `${n} slices of $${avg.toFixed(2)} are under the $${min} smallest order: fewer slices, or a larger size`;
+      if (avg < min * 1.01) return `${n} slices of $${avg.toFixed(2)} are under the smallest order, ${this.leastText(bs.far)}: fewer slices, or a larger size`;
       // Uneven, but never so uneven that a slice falls under the smallest order (which refused the lot, at random).
       const irregular = Math.min(s.irregular, (avg - min * 1.01) / (avg + min * 1.01));
       const w = Array.from({ length: n }, () => 1 + irregular * (Math.random() * 2 - 1));
       const sizes = split(s.size, w, this.market()?.szDecimals ?? 8);
       const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
       const out = sizes.map((size): Child => ({ id: c.childId(), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly }));
-      if (out.some((o) => this.small(o.size, bs.far))) return `${n} slices are under the $${min} smallest order: fewer slices, or a larger size`;
+      if (out.some((o) => this.small(o.size, bs.far))) return `${n} slices are under the smallest order, ${this.leastText(bs.far)}: fewer slices, or a larger size`;
       return out;
     }
     return 'Not a one-shot algorithm';

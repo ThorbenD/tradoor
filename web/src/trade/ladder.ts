@@ -48,6 +48,9 @@ export interface Rounding {
   px(price: number): number;
   /** Down, to the sizes the market takes. */
   sz(size: number): number;
+  /** The market's least size: an order smaller than it is sent at it, not rounded to nothing (a ladder's first,
+   *  smallest orders on a dear coin: $1000 over 7 at ×1.5 starts at $31, under one 0.001 BTC). */
+  least?: number;
 }
 
 const PLAIN: Rounding = { px: (p) => p, sz: (s) => s };
@@ -63,7 +66,7 @@ export function ladder(spec: LadderSpec, round: Rounding = PLAIN): Ladder {
   const step = n > 1 ? (spec.far - spec.near) / (n - 1) : 0;
   const rungs: Rung[] = worths(spec.amount, spec.mult, n).map((usd, i) => {
     const price = round.px(spec.near + step * i);
-    const size = price > 0 ? round.sz(usd / price) : 0;
+    const size = price > 0 && usd > 0 ? Math.max(round.sz(usd / price), round.least ?? 0) : 0;
     return { price, size, usd: size * price };
   });
   const size = rungs.reduce((a, r) => a + r.size, 0);

@@ -60,3 +60,11 @@ Deno.test('one order: no step, the stop at its own distance', () => {
   assertEquals(l.rungs.length, 1);
   assertAlmostEquals(l.stop!, 102, 1e-9);
 });
+
+Deno.test('an order under the market’s least size goes at that size, not as nothing', () => {
+  const round = { px: (p: number) => Math.round(p * 10) / 10, sz: (s: number) => Math.floor(s * 1000 + 1e-9) / 1000, least: 0.001 };
+  const l = ladder({ buy: true, near: 46670, far: 46630, count: 7, mult: 1.5, amount: 1000 / totalWorth(1, 1.5, 7), stopPct: 0.005 }, round);
+  assertEquals(l.rungs.length, 7);
+  assert(l.rungs.every((r) => r.size >= 0.001), JSON.stringify(l.rungs));
+  assertEquals(l.rungs[0]!.size, 0.001);
+});

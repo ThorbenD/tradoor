@@ -379,6 +379,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const lev = data()?.leverage ?? 0;
     if (!(size() > 0) || !(lev > 0)) return '—';
     const at = orderLiq({ entry: refPrice(), size: size(), long, leverage: lev, maxLeverage: info()?.maxLeverage ?? 0, cross: data()?.cross ?? true, free: state()?.withdrawable ?? 0 });
+    // A short's on a big cross account can come out at 1000× the price (46,711,900): as out of reach as a long's
+    // fall past 0, and as wide as the box, so past ten times the price it is "none" too.
+    if (at !== null && !long && at > refPrice() * 10) return tl('none');
     return at === null ? (long && (info()?.maxLeverage ?? 0) > 0 ? tl('none') : '—') : price(at);
   };
   /** The other unit, the same order: 100 USD becomes its coins at the price, and back, rather than nothing. */

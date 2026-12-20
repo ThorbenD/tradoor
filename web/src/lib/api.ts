@@ -47,10 +47,13 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
 /** The server's word that what this browser holds opens nothing any more (bins/server session). */
 export const isSignedOut = (status: number, body: unknown): boolean => status === 401 && (body as { signedOut?: unknown } | null)?.signedOut === true;
 
+/** No word from the server itself: a gateway's 502/503/504 (or a CDN's 52x) is the server out of reach. */
+const failed = (status: number): string => (status >= 500 ? 'the tradoor server is not reachable' : `request failed (${status})`);
+
 /** A call answered with no body (204): only its status matters. */
 async function send(path: string, init?: { method?: string; body?: unknown }): Promise<void> {
   const { status, body } = await request<{ error?: unknown }>(path, init);
-  if (status >= 400) throw new ApiError(status, typeof body?.error === 'string' ? body.error : `request failed (${status})`);
+  if (status >= 400) throw new ApiError(status, typeof body?.error === 'string' ? body.error : failed(status));
 }
 
 /** A call answered with JSON; exported for the lazily loaded parts (the journal) to ask in the same way. */
@@ -58,7 +61,7 @@ export async function json<T>(path: string, init?: { method?: string; body?: unk
   const { status, body } = await request<T>(path, init);
   if (status >= 400 || body === null) {
     const error = (body as { error?: unknown } | null)?.error;
-    throw new ApiError(status, typeof error === 'string' ? error : `request failed (${status})`);
+    throw new ApiError(status, typeof error === 'string' ? error : failed(status));
   }
   return body;
 }

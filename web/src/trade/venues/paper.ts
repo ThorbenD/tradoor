@@ -284,7 +284,8 @@ export class PaperConn implements Conn {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) return { error: data?.error ?? `tradoor answered ${res.status}`, data: null };
+      // A gateway's 502/504 (or Cloudflare's 52x) carries no word of the server's: the server is out of reach.
+      if (!res.ok) return { error: data?.error ?? (res.status >= 500 ? "tradoor's server could not be reached" : `tradoor answered ${res.status}`), data: null };
       return { error: null, data };
     } catch {
       return { error: "tradoor's server could not be reached", data: null };

@@ -46,7 +46,7 @@ function Bars(props: { ladders: Ladder[] }) {
             </div>
             <Show when={l.rungs.length}>
               <span class="om-sc-cap num">
-                <b>{tlf(l.buy ? '{0} buys' : '{0} sells', l.rungs.length)}</b> {price(l.rungs[0]!.price)} → {price(l.rungs[l.rungs.length - 1]!.price)}
+                <b>{l.rungs.length === 1 ? tl(l.buy ? '1 buy' : '1 sell') : tlf(l.buy ? '{0} buys' : '{0} sells', l.rungs.length)}</b> {price(l.rungs[0]!.price)} → {price(l.rungs[l.rungs.length - 1]!.price)}
                 <br />
                 {usd(l.rungs[0]!.usd)} → {usd(l.rungs[l.rungs.length - 1]!.usd)}
                 <Show when={l.stop}>
@@ -165,7 +165,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const sz = 10 ** dec();
     // Hyperliquid takes five significant figures, and no more decimals than the coin allows.
     const hl = a().venue === 'hyperliquid';
-    return { px: (p) => Number((hl ? Number(p.toPrecision(5)) : p).toFixed(px)), sz: (s) => Math.floor(s * sz + 1e-9) / sz };
+    return { px: (p) => Number((hl ? Number(p.toPrecision(5)) : p).toFixed(px)), sz: (s) => Math.floor(s * sz + 1e-9) / sz, least: 1 / sz };
   });
 
   /** A ladder between two prices: its total worth split by the multiplier, or sized so the stop loses the risk. */
@@ -596,7 +596,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           </div>
         }
       >
-        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
+        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing() || !!problem()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
           {placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : tl('Click the chart')}
         </button>
       </Show>
