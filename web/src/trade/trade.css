@@ -24,6 +24,19 @@
 .om-note.warn { color: var(--warn); }
 .om-note.dim { color: var(--dim); }
 
+/* How to make an exchange's key: closed until asked for, then numbered steps in reading size. */
+details.om-howto { display: block; border: 1px solid var(--border); padding: 0; background: var(--surface-2); }
+details.om-howto > summary { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; cursor: pointer; list-style: none; color: var(--text); font-size: .75rem; user-select: none; }
+details.om-howto > summary::-webkit-details-marker { display: none; }
+details.om-howto > summary::before { content: ''; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .15s; }
+details.om-howto[open] > summary::before { transform: rotate(90deg); }
+details.om-howto > summary > span { text-box: trim-both cap alphabetic; }
+details.om-howto > summary:hover { background: var(--surface-3); }
+details.om-howto[open] > summary { margin: 0; border-bottom: 1px solid var(--border); }
+details.om-howto ol { margin: 0; padding: 10px 12px 10px 30px; display: flex; flex-direction: column; gap: 7px; font-size: .75rem; line-height: 1.5; color: var(--muted); }
+details.om-howto li::marker { color: var(--dim); }
+details.om-howto a { color: var(--text); }
+
 .om-connect { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; }
 .om-connect h3 { margin: 0; font-size: .8125rem; }
 .om-connect > p { margin: 0; color: var(--muted); line-height: 1.45; max-width: 52ch; }

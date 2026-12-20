@@ -81,7 +81,9 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
               {a().accountIndex ? ` #${a().accountIndex}` : ''}
             </span>
           </Show>
-          <span>{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : expires() ? tlf('key until {0}', expires()) : tl('API key')}</span>
+          <Show when={a().mode === 'watch' || a().venue === 'lighter' || expires()}>
+            <span>{a().mode === 'watch' ? tl('watch only') : a().venue === 'lighter' ? tlf('API key {0}', a().apiKeyIndex) : tlf('key until {0}', expires())}</span>
+          </Show>
         </div>
       </div>
       <span class="om-acc-val num">{state() ? `$${state()!.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}</span>
@@ -289,8 +291,19 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
 }
 
 /** Where each API-key exchange makes its keys, and what the key must be allowed. */
-const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string }>> = {
-  bitget: { url: 'https://www.bitget.com/account/newapi', needs: 'Make it on a unified trading account (UTA), with Futures orders, holdings and UTA management read-write, and withdrawals off.' },
+const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string; steps?: string[] }>> = {
+  bitget: {
+    url: 'https://www.bitget.com/account/newapi',
+    needs: 'Make it on a unified trading account (UTA), with Futures orders, holdings and UTA management read-write, and withdrawals off.',
+    steps: [
+      'Your Bitget account must be a unified trading account (UTA). Upgrade a classic one on Bitget first.',
+      'Click Create API key and choose the system-generated key.',
+      'Give it a note and a passphrase. Keep the passphrase: Bitget cannot show it again.',
+      'Permissions: read-write. Tick Futures orders, Futures holdings and UTA management.',
+      'Leave Withdrawals off. tradoor never needs it.',
+      'Confirm with your 2FA code, then copy the API key, secret key and passphrase into the fields below. The secret is shown only once.',
+    ],
+  },
   gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals.' },
 };
 
@@ -343,18 +356,37 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
       </label>
-      <Show when={page()}>
-        {(p) => (
-          <p class="dim om-note">
-            {rich(
-              'From {0}: {1}',
-              <a href={p().url} target="_blank" rel="noopener">
-                {tlf("{0}'s API page", info().name)}
-              </a>,
-              tl(p().needs),
-            )}
-          </p>
+      <Show when={page()?.steps}>
+        {(steps) => (
+          <details class="om-howto">
+            <summary>
+              <span>{tlf('How to make the key on {0}', info().name)}</span>
+            </summary>
+            <ol>
+              <li>{tl(steps()[0])}</li>
+              <li>
+                {rich(
+                  'Open {0} (signed in).',
+                  <a href={page()!.url} target="_blank" rel="noopener">
+                    {tlf("{0}'s API page", info().name)}
+                  </a>,
+                )}
+              </li>
+              <For each={steps().slice(1)}>{(s) => <li>{tl(s)}</li>}</For>
+            </ol>
+          </details>
         )}
+      </Show>
+      <Show when={page() && !page()!.steps}>
+        <p class="dim om-note">
+          {rich(
+            'From {0}: {1}',
+            <a href={page()!.url} target="_blank" rel="noopener">
+              {tlf("{0}'s API page", info().name)}
+            </a>,
+            tl(page()!.needs),
+          )}
+        </p>
       </Show>
       <input class="om-input num" autocomplete="off" placeholder={tl('API key')} value={apiKey()} onInput={(e) => setApiKey(e.currentTarget.value)} />
       <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Secret key')} value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />

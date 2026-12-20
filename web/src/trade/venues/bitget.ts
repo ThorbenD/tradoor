@@ -186,8 +186,8 @@ const WORDS: Record<string, string> = {
   '45118': 'Too many open orders on this market',
   '25204': 'Bitget has no such order',
   '30004': 'Not logged in yet: try again',
-  '40037': 'Bitget does not know this API key',
-  '40006': 'Bitget does not know this API key',
+  '40037': 'Bitget no longer knows this API key: it was deleted or has expired. Make a new key on Bitget, then remove this account and add it again',
+  '40006': 'Bitget no longer knows this API key: it was deleted or has expired. Make a new key on Bitget, then remove this account and add it again',
 };
 const refusal = (code: unknown, msg: unknown) => WORDS[String(code)] ?? (msg ? `${msg} (${code})` : `Refused (${code})`);
 
