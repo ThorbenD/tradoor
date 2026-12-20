@@ -280,7 +280,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
         </button>
       </details>
       <Show when={error()}>
-        <p class="warn om-note">▲ {error()}</p>
+        <p class="warn om-note">▲ {tl(error())}</p>
       </Show>
       <Show when={done()}>
         <p class="dim om-note">✓ {done()}</p>
@@ -391,7 +391,8 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
       <input class="om-input num" autocomplete="off" placeholder={tl('API key')} value={apiKey()} onInput={(e) => setApiKey(e.currentTarget.value)} />
       <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Secret key')} value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
       <Show when={info().passphrase}>
-        <input class="om-input num" type="password" autocomplete="off" placeholder={tl('Passphrase')} value={passphrase()} onInput={(e) => setPassphrase(e.currentTarget.value)} />
+        <input class="om-input num" type="password" autocomplete="off" placeholder={tl('API passphrase')} value={passphrase()} onInput={(e) => setPassphrase(e.currentTarget.value)} />
+        <p class="dim om-note">{tlf('Required: the API passphrase you set when you made the key on {0}.', info().name)}</p>
       </Show>
       <button class="om-primary" disabled={busy() || !apiKey().trim() || !secret().trim() || (!!info().passphrase && !passphrase())} onClick={() => void connect()}>
         {busy() ? tl('Checking the key…') : tl('Connect the key')}
@@ -432,13 +433,13 @@ export function Vault() {
           <b>{tl("This browser's key")}</b> — {tl('AES-256-GCM that cannot leave this browser: copied elsewhere, the keys are unreadable')}
         </li>
         <li classList={{ on: v().kind === 'passphrase' }}>
-          <b>{tl('Your passphrase')}</b> — {tl('PBKDF2-SHA-256, 600,000 rounds')}{tl(v().kind === 'passphrase' ? (v().locked ? ' · locked' : ' · unlocked') : ' · add one below for the third layer')}
+          <b>{tl('Your lock password')}</b> — {tl('PBKDF2-SHA-256, 600,000 rounds')}{tl(v().kind === 'passphrase' ? (v().locked ? ' · locked' : ' · unlocked') : ' · add one below for the third layer')}
         </li>
       </ol>
       </Line>
       </Group>
       <Group
-        title="Passphrase · the third layer"
+        title="Lock password · the third layer"
         aside={
           <span class="om-chip" classList={{ on: v().kind === 'passphrase' && !v().locked, lock: v().kind === 'passphrase' && v().locked }}>
             {v().kind !== 'passphrase' ? tl('Off') : v().locked ? tl('Locked') : tl('On · unlocked')}
@@ -453,10 +454,10 @@ export function Vault() {
               <p class="dim om-note">
                 {v().kind === 'passphrase'
                   ? tl('Change it, lock the keys now, or take it off.')
-                  : tl('Asked once a session before the first order: nothing trades from this browser without it, even with the browser’s files copied. Forgotten, it cannot be recovered — the accounts are then removed and connected again.')}
+                  : tl('Optional, and kept in this browser only: not the API passphrase from your exchange. Asked once a session before the first order: nothing trades from this browser without it, even with the browser’s files copied. Forgotten, it cannot be recovered — the accounts are then removed and connected again.')}
               </p>
               <label class="om-pfield">
-                <span>{v().kind === 'passphrase' ? tl('New passphrase') : tl('Passphrase')}</span>
+                <span>{v().kind === 'passphrase' ? tl('New lock password') : tl('Lock password')}</span>
                 <input class="om-input" type="password" autocomplete="new-password" placeholder={tl('8 characters at least')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} />
               </label>
               <label class="om-pfield">
@@ -481,7 +482,7 @@ export function Vault() {
               </div>
               <div class="om-pactions">
                 <button class="dbtn primary" disabled={pass().length < 8 || pass() !== again()} onClick={() => void act(() => setPassphrase(pass(), minutes()))}>
-                  {v().kind === 'passphrase' ? tl('Change the passphrase') : tl('Turn on the third layer')}
+                  {v().kind === 'passphrase' ? tl('Change the lock password') : tl('Turn on the third layer')}
                 </button>
                 <Show when={v().kind === 'passphrase'}>
                   <button class="tb" onClick={() => void act(lock)}>
@@ -495,9 +496,9 @@ export function Vault() {
             </>
           }
         >
-          <p class="dim om-note">{tl('The keys are locked. The passphrase opens them for this session.')}</p>
+          <p class="dim om-note">{tl('The keys are locked. The lock password opens them for this session.')}</p>
           <div class="om-pactions">
-            <input class="om-input" type="password" placeholder={tl('Passphrase')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void act(() => unlock(pass()))} />
+            <input class="om-input" type="password" placeholder={tl('Lock password')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void act(() => unlock(pass()))} />
             <button class="dbtn primary" onClick={() => void act(() => unlock(pass()))}>
               {tl('Unlock')}
             </button>
@@ -512,7 +513,7 @@ export function Vault() {
             {rich('Press {0}, open {1}, then {2}.', <kbd>F12</kbd>, <b>Application</b>, <b>IndexedDB → tradoor-trade</b>)}
           </li>
           <li>
-            {rich('{0} holds each key as encrypted bytes only: {1} the key under its own key, {2} that one under this browser’s{3}.', <b>secrets</b>, <code>inner</code>, <code>key</code>, v().kind === 'passphrase' ? tl(' and your passphrase') : '')}
+            {rich('{0} holds each key as encrypted bytes only: {1} the key under its own key, {2} that one under this browser’s{3}.', <b>secrets</b>, <code>inner</code>, <code>key</code>, v().kind === 'passphrase' ? tl(' and your lock password') : '')}
           </li>
           <li>
             {rich('{0} holds this browser’s key as a locked {1}: not even DevTools can show its bytes.', <b>wrap</b>, <code>CryptoKey</code>)}
@@ -522,7 +523,7 @@ export function Vault() {
         <p class="warn">{rich('Delete nothing there: without {0}, every key kept here is gone for good. Remove accounts from this page instead.', <b>wrap</b>)}</p>
       </details>
       <Show when={error()}>
-        <p class="warn om-note">▲ {error()}</p>
+        <p class="warn om-note">▲ {tl(error())}</p>
       </Show>
       <Show when={trade.accounts().length}>
         <Group title="Remove everything">

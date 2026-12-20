@@ -226,12 +226,12 @@ export function Unlock() {
   return (
     <div class="om-unlock">
       <span>{tl('The keys are locked.')}</span>
-      <input class="om-input" type="password" placeholder={tl('Passphrase')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
+      <input class="om-input" type="password" placeholder={tl('Lock password')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
       <button class="dbtn" onClick={() => void go()}>
         {tl('Unlock')}
       </button>
       <Show when={error()}>
-        <span class="warn">{error()}</span>
+        <span class="warn">{tl(error())}</span>
       </Show>
     </div>
   );

@@ -149,7 +149,7 @@ export async function unlock(passphrase: string): Promise<string | null> {
   try {
     await unseal(k, m.check);
   } catch {
-    return 'Wrong passphrase';
+    return 'Wrong lock password';
   }
   unlocked = k;
   return null;
@@ -180,7 +180,7 @@ async function layer(secret: Uint8Array, wrap: (raw: Uint8Array) => Promise<Seal
 
 /** A passphrase put on the keys, or changed: every key sealed again with it. */
 export async function setPassphrase(passphrase: string, autoLock: number): Promise<string | null> {
-  if (passphrase.length < 8) return 'A passphrase of 8 characters at least';
+  if (passphrase.length < 8) return 'A lock password of 8 characters at least';
   const m = await meta();
   if (m.kind === 'passphrase' && !unlocked) return 'Unlock first';
   const salt = crypto.getRandomValues(new Uint8Array(16));

@@ -65,13 +65,13 @@ export default function TradingSettings() {
             <div class="om-set">
               <Show when={remind() && trade.vault().kind !== 'passphrase' && trade.accounts().some((a) => a.mode !== 'watch')}>
                 <Group title="Optional">
-                  <Line title="A passphrase for this browser" desc="Your keys are already kept under two layers of encryption. A passphrase adds a third and locks the keys after a while with no order: worth it on a shared or portable computer.">
+                  <Line title="A lock password for this browser" desc="Your keys are already kept under two layers of encryption. An optional lock password adds a third and locks the keys after a while with no order: worth it on a shared or portable computer. It is not your exchange’s API passphrase.">
                     <div class="om-remind">
                       <button class="dbtn" onClick={() => setRemind(false)}>
                         <span>{tl('Not now')}</span>
                       </button>
                       <button class="dbtn primary" onClick={() => (setRemind(false), setTab('keys'))}>
-                        <span>{tl('Set a passphrase')}</span>
+                        <span>{tl('Set a lock password')}</span>
                       </button>
                     </div>
                   </Line>
