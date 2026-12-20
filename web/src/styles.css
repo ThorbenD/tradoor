@@ -1074,8 +1074,12 @@ table.venues tr.off td { color: var(--dim); }
 .mshell { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .mshell > .panelbody { flex: 1; min-height: 0; }
 .mdock { display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--surface); }
-.mdock-grip { display: flex; flex: 0 0 16px; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
-.mdock-grip i { width: 36px; height: 4px; background: var(--border); }
+/* The handle and the tabs under it drag the sheet: a thumb finds the whole strip, not a 16 px line. */
+.mdock-head { display: flex; flex: none; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mdock-grip { display: flex; flex: 0 0 22px; align-items: center; justify-content: center; width: 100%; padding: 0; background: none; cursor: ns-resize; -webkit-tap-highlight-color: transparent; }
+.mdock-grip i { width: 40px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .55; }
+.mdock-grip:active i { opacity: 1; }
+.mdock.folded > .panelbody { display: none; }
 .mdock-tabs { display: flex; flex: 0 0 34px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
 .mdock-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .mdock-tabs [role='tab'] > span:first-child, .mdock-n > span { text-box: trim-both cap alphabetic; }
@@ -1095,6 +1099,7 @@ table.venues tr.off td { color: var(--dim); }
 .mshell.sliding { position: relative; overflow: hidden; }
 .mshell.sliding > .panelbody { flex: none; height: var(--chart-h); }
 .mshell.sliding > .mdock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; will-change: transform; box-shadow: 0 -6px 16px rgb(0 0 0 / .35); }
+.mshell.sliding > .mdock.settling { transition: transform .16s cubic-bezier(.2, .8, .3, 1); }
 /* Two charts on a phone, one over the other. */
 .mstack { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mstack > .panelbody { flex: 1; min-height: 0; }
