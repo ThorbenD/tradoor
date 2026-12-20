@@ -2252,7 +2252,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               void priceHere(ladderFrom.y).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
               return;
             }
-            const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
+            const ls = lh ? liveShape(lh.id)?.style : undefined;
             // A position's line held: dragged up or down, a take profit or a stop where it is let go (live-drag).
             // The line itself stays: the chart neither drags it nor pans.
             if (ls?.live === 'entry' && lh && e.button === 0) {
@@ -2570,7 +2570,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             )}
           </Show>
           <Show when={hoveredFlow()}>{(h) => <FlowLens mark={h().mark} x={h().x} y={h().y} box={box} market={market()} />}</Show>
-          <Show when={!props.training && hoveredLive()}>
+          <Show when={hoveredLive()}>
             {(h) => (
               <LiveEntry
                 shape={liveShape(h().id)}
