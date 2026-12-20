@@ -6,7 +6,7 @@
  * browser signed in with Telegram: the journal is an account's. Fills,
  * prices and sizes go to tradoor's server for the journal; no key ever does.
  */
-import { createEffect, createRoot } from 'solid-js';
+import { createEffect, createMemo, createRoot } from 'solid-js';
 import { catalog, json } from '../lib/api';
 import { session } from '../lib/owner';
 import { journalSync, trade } from './client';
@@ -22,9 +22,20 @@ export function startJournalSync(): void {
   const sent = new Map<string, string>();
   createRoot(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
+    // What a trip is made of: each account's fills, the size it holds of each coin, and its take profits and
+    // stops. Not its PnL, which moves with every tick of the price and would hold the push off for ever.
+    const made = createMemo(() =>
+      trade
+        .accounts()
+        .map((a) => {
+          const s = trade.states()[a.id];
+          return `${a.id}:${s?.fills.length ?? 0}:${s?.fills[0]?.tid ?? ''}:${s?.positions.map((p) => `${p.coin}${p.size}`).join() ?? ''}:${s?.orders.filter(isExit).map((o) => `${o.oid}${o.trigger}`).join() ?? ''}`;
+        })
+        .join('|'),
+    );
     createEffect(() => {
       // Read here so the effect runs again when any of them changes.
-      void [trade.accounts(), trade.states(), journalSync()];
+      void [made(), journalSync()];
       clearTimeout(pending);
       pending = setTimeout(() => void push(), 5_000);
     });
