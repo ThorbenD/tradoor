@@ -58,3 +58,9 @@ new_inputs; rm "$work/in/bin/tradoor-recorder"; expect_fail 'a missing binary' v
 new_inputs; rm "$work/in/web/index.html"; expect_fail 'a missing index.html' v0.14.2 "$sha" "$work/out"
 new_inputs; chmod -x "$work/in/bin/tradoor-server"; expect_fail 'a binary that is not executable' v0.14.2 "$sha" "$work/out"
 new_inputs; ln -s index.html "$work/in/web/link.html"; expect_fail 'a symbolic link in the web app' v0.14.2 "$sha" "$work/out"
+
+# many links: the message must still come out (a pipe into head would end the script silently under pipefail)
+new_inputs; for i in $(seq 12); do ln -s index.html "$work/in/web/link$i.html"; done
+msg=$(pack v0.14.2 "$sha" "$work/out" 2>&1 >/dev/null) && fail 'twelve symbolic links were accepted'
+grep -q 'symbolic links' <<<"$msg" || fail "no message for many links: $msg"
+echo 'ok many symbolic links are reported'
