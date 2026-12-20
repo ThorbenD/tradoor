@@ -267,8 +267,39 @@ make_inputs "$AARCH64"; publish
 LDD_BAD=1 reject 'Bibliotheken fehlen' 'a binary with a missing library was accepted'
 ok 'cmd__fetch rejects a binary with a missing library'
 
+# ---- an archive that unpacks to more than the limit ----
+big_archive() {  # a few bytes compressed, many unpacked
+  python3 - "$FIX/$arch_name" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], 'w:gz') as t:
+    i = tarfile.TarInfo('web/big.bin'); i.size = 200000; t.addfile(i, io.BytesIO(b'\0' * 200000))
+PY
+  (cd "$FIX" && sha256sum "$arch_name" > SHA256SUMS)
+}
+big_archive
+MAX_UNPACKED_BYTES=100000 reject 'entpackt größer' 'an archive that unpacks past the limit was accepted'
+ok 'cmd__fetch rejects an archive that unpacks past the limit'
+
+# ---- download problems: one Telegram per release, and they do not count towards the skip list ----
+tg() { echo "$*" >> "$work/tg.log"; }
+printf '#!/bin/sh\nexit ${STUB_RC:-0}\n' > "$work/stub/systemd-run"; chmod +x "$work/stub/systemd-run"
+: > "$work/tg.log"; rm -f "$STATE"/fails.* "$STATE"/netfail.*; : > "$STATE/skip"
+STUB_RC=75 build_release v0.14.2 "$sha" 2>/dev/null; STUB_RC=75 build_release v0.14.2 "$sha" 2>/dev/null; STUB_RC=75 build_release v0.14.2 "$sha" 2>/dev/null
+[ "$(wc -l < "$work/tg.log" | tr -d ' ')" = 1 ] || fail "expected one Telegram for three download problems, got: $(cat "$work/tg.log")"
+[ ! -e "$STATE/fails.v0.14.2" ] || fail 'a download problem counted as a failed check'
+is_skipped v0.14.2 && fail 'a download problem put the release on the skip list'
+ok 'a download problem sends one Telegram and never skips the release'
+
+: > "$work/tg.log"
+STUB_RC=1 build_release v0.14.2 "$sha" 2>/dev/null; STUB_RC=1 build_release v0.14.2 "$sha" 2>/dev/null
+is_skipped v0.14.2 || fail 'two failed checks did not skip the release'
+[ "$(wc -l < "$work/tg.log" | tr -d ' ')" = 2 ] || fail "each failed check should report: $(cat "$work/tg.log")"
+: > "$STATE/skip"
+ok 'failed checks still count and skip after two'
+
 # ---- the environment does not redirect the root script outside tests ----
 got=$(env -u TRADOOR_UPDATE_TEST REPO=evil/repo APP_DIR=/evil CONF=/evil/conf STATE=/evil/state OUT=/evil/out \
-  bash -c 'source "$1"; echo "$REPO $APP_DIR $STATE"' _ "$here/tradoor-update")
-[ "$got" = "ThorbenD/tradoor /var/www/tradoor /var/lib/tradoor-update" ] || fail "the environment redirected the updater: $got"
-ok 'REPO, APP_DIR and STATE are not taken from the environment'
+  BUILD_USER=evil BUILD_HOME=/evil/home MAX_UNPACKED_BYTES=999999999999 \
+  bash -c 'source "$1"; echo "$REPO $APP_DIR $STATE $BUILD_USER $BUILD_HOME $MAX_UNPACKED_BYTES"' _ "$here/tradoor-update")
+[ "$got" = "ThorbenD/tradoor /var/www/tradoor /var/lib/tradoor-update tradoor-build /var/lib/tradoor-build 500000000" ] || fail "the environment redirected the updater: $got"
+ok 'REPO, paths, build user and size limit are not taken from the environment'

@@ -24,7 +24,7 @@ cd /
 
 # Das Skript läuft als root: Repository und Pfade kommen aus dem Skript und der Conf, nicht aus der
 # Umgebung. Nur die Tests (TRADOOR_UPDATE_TEST=1) lenken sie um.
-if [ "${TRADOOR_UPDATE_TEST:-}" != 1 ]; then unset REPO APP_DIR CONF STATE OUT; fi
+if [ "${TRADOOR_UPDATE_TEST:-}" != 1 ]; then unset REPO APP_DIR CONF STATE OUT BUILD_USER BUILD_HOME MAX_UNPACKED_BYTES; fi
 
 # ---------- Konfiguration (überschreibbar in /etc/tradoor-update.conf) ----------
 REPO=${REPO:-ThorbenD/tradoor}
@@ -52,6 +52,7 @@ STATE=${STATE:-/var/lib/tradoor-update}
 RELEASES=$APP_DIR/releases
 OUT=${OUT:-$BUILD_HOME/out}
 TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+MAX_UNPACKED_BYTES=${MAX_UNPACKED_BYTES:-500000000}   # was entpackt größer ist, wird abgelehnt
 SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 CYCLE=""   # Units, die bei diesem Lauf gestoppt/gestartet werden (einmal ermittelt)
 
@@ -159,7 +160,10 @@ check_artifact() {  # dir tag sha – ist das entpackte Archiv das, was das Rele
 check_archive_listing() {  # archive – nur Dateien und Verzeichnisse, nur bin/, web/ und RELEASE, keine Pfadtricks
   # Erst in Variablen lesen: "tar | grep -q" bricht unter pipefail bei einem frühen Treffer mit SIGPIPE (141) ab,
   # das "if" wäre dann falsch und das Archiv würde durchgewunken.
-  local verbose names
+  local verbose names size
+  # Entpackte Größe begrenzen (gzip-Bombe): höchstens MAX+1 Bytes zählen. gzip bekommt dabei SIGPIPE, das ist hier gewollt.
+  size=$(gzip -dc "$1" | head -c "$((MAX_UNPACKED_BYTES + 1))" | wc -c | tr -d ' ') || true
+  if (( size > MAX_UNPACKED_BYTES )); then log "Archiv entpackt größer als $MAX_UNPACKED_BYTES Bytes"; return 1; fi
   verbose=$(tar -tvzf "$1") || { log "Archiv nicht lesbar"; return 1; }
   names=$(tar -tzf "$1") || { log "Archiv nicht lesbar"; return 1; }
   if grep -qv '^[-d]' <<<"$verbose"; then log "Archiv enthält Links oder Sonderdateien"; return 1; fi
@@ -170,7 +174,7 @@ check_archive_listing() {  # archive – nur Dateien und Verzeichnisse, nur bin/
 cmd__fetch() {  # intern: tag sha  (Exit 75: Download nicht möglich, kein Prüffehler)
   local tag=$1 sha=$2 o=$OUT/$1 arch line base
   arch=tradoor-$tag-linux-aarch64.tar.gz
-  [ "$(id -un)" = "$BUILD_USER" ] || die "_fetch läuft nur als $BUILD_USER"
+  [ "$(id -u)" -ne 0 ] && [ "$(id -un)" = "$BUILD_USER" ] || die "_fetch läuft nur als $BUILD_USER, nie als root"
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "ungültiges Repository: $REPO"
   base="https://github.com/$REPO/releases/download/$tag"
   rm -rf "$o"; mkdir -p "$o/dl"
@@ -193,7 +197,7 @@ build_release() {  # tag sha  (als root)
   log "Hole $tag (${sha:0:12}) in der Sandbox als $BUILD_USER …"
   if systemd-run --quiet --wait --pipe --collect --unit="tradoor-build-$tag-$(date +%s)" \
       --uid="$BUILD_USER" --gid="$BUILD_USER" --working-directory="$BUILD_HOME" \
-      --setenv=HOME="$BUILD_HOME" --setenv=BUILD_HOME="$BUILD_HOME" --setenv=BUILD_USER="$BUILD_USER" \
+      --setenv=HOME="$BUILD_HOME" \
       -p RuntimeMaxSec=30min -p Nice=15 -p IOSchedulingClass=idle -p MemoryHigh=50% \
       -p NoNewPrivileges=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes \
       -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes -p RestrictSUIDSGID=yes \
@@ -205,7 +209,11 @@ build_release() {  # tag sha  (als root)
   fi
   if (( rc == 75 )); then  # Netz oder fehlende Datei: nicht als Prüffehler zählen, nächster Lauf versucht es wieder
     log "Download von $tag nicht möglich – nächster Versuch beim nächsten Lauf"
-    tg "⚠️ Download von $tag nicht möglich (Netz oder Datei fehlt) – laufende Version unverändert."
+    # Nur die erste Meldung je Release: ein Netzausfall soll nicht jede Nacht eine Nachricht schicken.
+    if [ ! -e "$STATE/netfail.$tag" ]; then
+      : >"$STATE/netfail.$tag"
+      tg "⚠️ Download von $tag nicht möglich (Netz oder Datei fehlt) – laufende Version unverändert. Weitere Versuche folgen ohne neue Meldung."
+    fi
     return 1
   elif (( rc != 0 )); then
     fails=$(( $(cat "$STATE/fails.$tag" 2>/dev/null || echo 0) + 1 )); echo "$fails" >"$STATE/fails.$tag"
@@ -213,7 +221,7 @@ build_release() {  # tag sha  (als root)
     tg "❌ Holen oder Prüfen von $tag fehlgeschlagen (Versuch $fails) – laufende Version unverändert. journalctl -u tradoor-update -n 200"
     return 1
   fi
-  rm -f "$STATE/fails.$tag"
+  rm -f "$STATE/fails.$tag" "$STATE/netfail.$tag"
   # Ergebnis prüfen und root-owned, schreibgeschützt nach releases/ übernehmen
   for b in tradoor-server tradoor-recorder tradoor-backfill; do
     [ -x "$o/bin/$b" ] || { log "$b fehlt im Archiv"; return 1; }
@@ -464,7 +472,8 @@ main() {
   if [ "$cmd" != _fetch ] && [ "$(id -u)" -eq 0 ]; then mkdir -p "$STATE"; chmod 700 "$STATE"; fi
 
   case $cmd in
-    _fetch)   REPO=${3:?Aufruf: _fetch <tag> <sha> <repo>}; cmd__fetch "$1" "$2" ;;
+    _fetch)   REPO=${3:?Aufruf: _fetch <tag> <sha> <repo>}; BUILD_USER=$(id -un); BUILD_HOME=$HOME; OUT=$BUILD_HOME/out
+              cmd__fetch "$1" "$2" ;;
     status)   need_root; cmd_status ;;
     check)    need_root; lock
               if decide; then echo "→ würde $CAND installieren"; else echo "→ nichts zu tun"; fi ;;
