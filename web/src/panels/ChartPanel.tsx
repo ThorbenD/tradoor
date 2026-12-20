@@ -262,13 +262,15 @@ function patternParts(p: ShownPattern): { kind: string; points: DrawingPoint[]; 
 }
 
 /**
- * The training view's chart: its markets alone, on one timeframe, candles
- * only, its drawings its own — and the account's positions laid over them,
+ * The training view's chart: its markets alone, on any timeframe a chart
+ * offers, candles only, its drawings its own — and the account's positions laid over them,
  * shown but not picked up.
  */
 export interface TrainingChart {
-  /** In place of the symbol and timeframes: its own coins, and its one timeframe. */
+  /** In place of the symbol: its own coins. */
   toolbar: JSX.Element;
+  /** After the timeframes: its own buttons. */
+  tools: JSX.Element;
   overlay: () => { kind: string; points: DrawingPoint[]; label: string | null; style: Style }[];
   /** What to say over the candle under the pointer (or a finger), if anything. */
   hover: (time: number) => JSX.Element | null;
@@ -1963,6 +1965,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         <VenueTag market={market()} name />
         <WatchlistToggle market={market()} />
         <span class="sep" />
+        </Show>
+        {/* Training's chart offers the same timeframes as every other: the starred ones, and the menu of them all. */}
+        <Show when={props.training || !mobile()}>
         <For each={doc.timeframes}>
           {(tf) => (
             <button class="tb num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfName(tf)} onClick={() => setPanelTimeframe(id, tf)}>
@@ -1985,6 +1990,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         </button>
         </Show>
         <span class="sep" />
+        {props.training?.tools}
         <Show when={!props.training}>
         <button
           ref={typeButton}

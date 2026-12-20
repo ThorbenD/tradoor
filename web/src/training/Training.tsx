@@ -26,8 +26,8 @@ import type { ChartPanel } from '../panels/ChartPanel';
 import type { DomTrade } from '../panels/DomTrade';
 import { DEFAULT_STUDIES, type ChartPanelState, type DomPanelState, type PositionsPanelState, type TradePanelState } from '../workspace/model';
 import { readStyles } from '../lib/study-style';
-import { detached, holdDetached, setPanelMarket, setPanelTimeframe } from '../workspace/store';
-import { tfLabel, tfMs } from '../lib/timeframes';
+import { detached, holdDetached, setPanelMarket } from '../workspace/store';
+import { isChartTimeframe, isTradeBars, tfMs } from '../lib/timeframes';
 import { asJournal, candleOf, coinOf, coins, marked, percent, price as fmt, REASON_LABEL, shapes, symbolOfMarket, TRAINING_MARKETS, trainingApi, usd, type History } from './model';
 import { tl } from '../lib/i18n';
 
@@ -51,9 +51,6 @@ const PAPER_ID = 'paper';
 /** Price decimals per coin, as Binance quotes them. */
 const DECIMALS: Record<string, number> = { BTCUSDT: 1, ETHUSDT: 2, SOLUSDT: 3 };
 
-/** The timeframes the training chart offers: the minute to trade on, and the longer ones to read the trend on. */
-const TRAINING_TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
-
 function startPanel(): ChartPanelState {
   const saved = (readJson(PANEL_KEY) ?? {}) as Partial<ChartPanelState>;
   const market = TRAINING_MARKETS.find((m) => m === saved.market) ?? TRAINING_MARKETS[0];
@@ -62,7 +59,7 @@ function startPanel(): ChartPanelState {
     type: 'chart',
     link: null,
     market,
-    timeframe: TRAINING_TIMEFRAMES.find((t) => t === saved.timeframe) ?? '1m',
+    timeframe: isChartTimeframe(saved.timeframe) ? saved.timeframe : '1m',
     studies: typeof saved.studies === 'string' ? saved.studies : DEFAULT_STUDIES,
     hidden: typeof saved.hidden === 'string' ? saved.hidden : '',
     removed: typeof saved.removed === 'string' ? saved.removed : '',
@@ -230,14 +227,10 @@ export function Training(props: { chart: typeof ChartPanel }) {
       </For>
       <span class="dim tr-venue">{tl('Binance perp')}</span>
       <span class="sep" />
-      <For each={TRAINING_TIMEFRAMES}>
-        {(t) => (
-          <button class="tb num" classList={{ on: panel().timeframe === t }} onClick={() => setPanelTimeframe(TRAINING_CHART, t)}>
-            {tfLabel(t)}
-          </button>
-        )}
-      </For>
-      <span class="sep" />
+    </>
+  );
+  const tools = (
+    <>
       <button class="tb tr-dom-toggle" classList={{ on: domShown() }} data-tip="The order book beside the chart: click a bid or an ask to rest an order there" onClick={() => setDomShown((v) => !v)}>
         <span>DOM</span>
       </button>
@@ -246,7 +239,8 @@ export function Training(props: { chart: typeof ChartPanel }) {
   const runTrades = () => (history()?.run === history()?.current ? (history()?.trades ?? []) : []);
   // The run's closed trades only: the position, its exits and the orders are the order system's lines.
   // Drawn again only when they change.
-  const step = () => tfMs(panel().timeframe);
+  // Ticks and ranges cut no clock: a trade is marked at its own second.
+  const step = () => (isTradeBars(panel().timeframe) ? 1_000 : tfMs(panel().timeframe));
   const overlay = createMemo(() => shapes(runTrades(), symbol(), step()), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   /** The details over a marked candle: the trades entered or closed there. */
   const hover = (time: number) => {
@@ -371,7 +365,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
         >
           <div class="tr-body" classList={{ 'with-dom': domShown(), 'phone-chart': view() === 'chart', 'phone-trade': view() === 'trade', 'phone-positions': view() === 'positions' }}>
             <div class="tr-chart">
-              <props.chart panel={panel()} training={{ toolbar, overlay, hover }} />
+              <props.chart panel={panel()} training={{ toolbar, tools, overlay, hover }} />
             </div>
             <Show when={domShown()}>
               <div class="tr-dom">
