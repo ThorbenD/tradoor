@@ -17,3 +17,13 @@ Die Tradoor-Heatmap soll im HD-Modus schmale, klar getrennte Preislevels anzeige
 ## Offene technische Frage
 
 Vor der Umsetzung prüfen, wie viel der Bandhöhe aus der Preisaggregation der erfassten Daten und wie viel aus der Darstellung im Chart entsteht. Eine feste Zielhöhe oder ein konkretes Preisraster ergibt sich aus dem Vergleich.
+
+### Befund (2026-12-20)
+
+Die Bandhöhe kommt vollständig aus der Preisaggregation der Aufnahme, nicht aus dem Rendering.
+
+- Rendering: `heat-worker.ts` zeichnet mit `imageSmoothingEnabled = false`, `heat_ops` skaliert die Zeilen exakt auf die Preisachse, es gibt keine Mindesthöhe und keine Glättung. Eine Zeile ist so hoch wie ihr Preisschritt auf der Skala.
+- Aufnahme: eine HD-Zeile ist ein fester `step` (Server `MARKETS`, Seite `heatStep` ≈ 0,04 % des Preises). BTC 25 USD (Orderbuch-Tick 0,10, also 250 Ticks je Zeile), ETH 1, SOL 0,05. SD fasst vier Zeilen zusammen (BTC 100 USD).
+- Pixelhöhe bei 700 px Charthöhe: sichtbare Spanne 4000 / 2000 / 1000 / 500 USD ergibt HD 4,4 / 8,8 / 17,5 / 35 px und SD 17,5 / 35 / 70 / 140 px.
+
+Entscheidung (Thorben): HD-Raster 5x feiner, BTC 5 USD (ETH 0,2, SOL 0,01) bei `ROWS` 1024, damit die Reichweite bleibt (BTC ±2560 USD). Das ergibt 0,9 / 1,75 / 3,5 / 7 px. Umsetzung und Migration der alten 25-USD-Historie: `.claude/docs/plans/2026-12-20-heatmap-detail.md`.
