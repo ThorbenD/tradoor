@@ -171,6 +171,8 @@ pub struct Position {
     pub entry: f64,
     pub leverage: i64,
     pub margin: f64,
+    /// Cross margin: the account's whole cash stands behind it, not `margin` alone.
+    pub cross: bool,
     pub tp: Option<f64>,
     pub sl: Option<f64>,
     pub opened_at: i64,
@@ -187,12 +189,39 @@ impl Position {
     /// The price at which what is left of the margin is the maintenance
     /// margin Binance keeps: `margin + (P − entry)·qty = P·qty·mmr` for a long.
     pub fn liquidation(&self, mmr: f64) -> f64 {
+        self.liquidation_on(self.margin, mmr)
+    }
+
+    /// The same, with `backing` in the margin's place: what stands behind a cross position.
+    fn liquidation_on(&self, backing: f64, mmr: f64) -> f64 {
         let at = match self.side {
-            Side::Long => (self.entry * self.qty - self.margin) / (self.qty * (1.0 - mmr)),
-            Side::Short => (self.entry * self.qty + self.margin) / (self.qty * (1.0 + mmr)),
+            Side::Long => (self.entry * self.qty - backing) / (self.qty * (1.0 - mmr)),
+            Side::Short => (self.entry * self.qty + backing) / (self.qty * (1.0 + mmr)),
         };
         at.max(0.0)
     }
+}
+
+/// What stands behind an account's cross position in `symbol`: its cash, less what its isolated positions hold,
+/// and how its other cross positions stand at their marks, less the maintenance each keeps. A cross position is
+/// liquidated where it and they leave only its own maintenance, as on Binance: one coin's loss is the others' too.
+fn cross_backing<'a>(wallet: f64, held: impl IntoIterator<Item = (&'a str, &'a Position)>, symbol: &str, mark: impl Fn(&str) -> Option<f64>) -> f64 {
+    held.into_iter().fold(wallet, |backing, (s, q)| {
+        if !q.cross {
+            backing - q.margin
+        } else if s == symbol {
+            backing
+        } else {
+            let at = mark(s).filter(|m| *m > 0.0).unwrap_or(q.entry);
+            backing + (at - q.entry) * q.side.dir() * q.qty - at * q.qty * mmr(s)
+        }
+    })
+}
+
+/// Where a position is liquidated: its own margin's price, or, cross, the account's (`cross_backing`).
+fn liquidation_of(wallet: f64, held: &[(String, Position)], symbol: &str, mark: impl Fn(&str) -> Option<f64>) -> Option<f64> {
+    let (_, p) = held.iter().find(|(s, _)| s == symbol)?;
+    Some(if p.cross { p.liquidation_on(cross_backing(wallet, held.iter().map(|(s, q)| (s.as_str(), q)), symbol, mark), mmr(symbol)) } else { p.liquidation(mmr(symbol)) })
 }
 
 /// A position from its first fill to flat.
@@ -237,6 +266,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
         entry: price,
         leverage,
         margin: q * price / leverage as f64,
+        cross: false,
         tp,
         sl,
         opened_at: now,
@@ -343,10 +373,7 @@ impl WatchedOrder {
 struct WatchedPosition {
     owner: String,
     symbol: String,
-    side: Side,
-    tp: Option<f64>,
-    sl: Option<f64>,
-    liquidation: f64,
+    pos: Position,
 }
 
 /// Something the price has reached.
@@ -364,6 +391,8 @@ enum Trigger {
 struct Watch {
     orders: Vec<WatchedOrder>,
     positions: Vec<WatchedPosition>,
+    /// The cash of each account holding a position, which a cross one stands on.
+    wallets: HashMap<String, f64>,
 }
 
 impl Watch {
@@ -380,27 +409,34 @@ impl Watch {
                 WatchedOrder { id: r.get(0), symbol: r.get(1), buy: r.get::<_, String>(2) == "buy", price, trigger }
             })
             .collect();
-        let positions = client
-            .query("SELECT owner, symbol, side, qty, entry, margin, tp, sl FROM training_position", &[])
-            .await?
+        let rows = client.query(&format!("SELECT {POSITION_COLUMNS}, owner, symbol, (SELECT wallet FROM training_account a WHERE a.owner = p.owner) FROM training_position p"), &[]).await?;
+        let mut wallets = HashMap::new();
+        let positions = rows
             .iter()
             .filter_map(|r| {
-                let symbol: String = r.get(1);
-                let side = Side::of(r.get(2))?;
-                let (qty, entry, margin): (f64, f64, f64) = (r.get(3), r.get(4), r.get(5));
-                let liquidation = Position { side, qty, entry, margin, leverage: 1, tp: None, sl: None, opened_at: 0, peak: qty, closed_qty: 0.0, closed_value: 0.0, realized: 0.0, fees: 0.0, funding: 0.0 }
-                    .liquidation(mmr(&symbol));
-                Some(WatchedPosition { owner: r.get(0), symbol, side, tp: r.get(6), sl: r.get(7), liquidation })
+                wallets.insert(r.get::<_, String>(15), r.get::<_, f64>(17));
+                Some(WatchedPosition { owner: r.get(15), symbol: r.get(16), pos: position_of(r)? })
             })
             .collect();
-        Ok(Self { orders, positions })
+        Ok(Self { orders, positions, wallets })
+    }
+
+    /// Where a position is liquidated at the marks now: a cross one moves with the account's other coins.
+    fn liquidation(&self, p: &WatchedPosition, mark: impl Fn(&str) -> Option<f64>) -> f64 {
+        if !p.pos.cross {
+            return p.pos.liquidation(mmr(&p.symbol));
+        }
+        let wallet = self.wallets.get(&p.owner).copied().unwrap_or(0.0);
+        let held = self.positions.iter().filter(|q| q.owner == p.owner).map(|q| (q.symbol.as_str(), &q.pos));
+        p.pos.liquidation_on(cross_backing(wallet, held, &p.symbol, mark), mmr(&p.symbol))
     }
 
     /// What a trade at `price` reaches: orders it trades through or triggers, and take
     /// profits and stop losses — a stop first, should one price reach both.
     fn due(&self, symbol: &str, price: f64) -> Vec<Trigger> {
         let orders = self.orders.iter().filter(|o| o.symbol == symbol && o.reached(price)).map(|o| Trigger::Order { id: o.id, print: price });
-        let exits = self.positions.iter().filter(|p| p.symbol == symbol).filter_map(|p| {
+        let exits = self.positions.iter().filter(|p| p.symbol == symbol).filter_map(|w| {
+            let p = &w.pos;
             let dir = p.side.dir();
             let (reason, level) = if p.sl.is_some_and(|sl| (price - sl) * dir <= 0.0) {
                 ("sl", p.sl?)
@@ -409,17 +445,21 @@ impl Watch {
             } else {
                 return None;
             };
-            Some(Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), level, fill: price, reason })
+            Some(Trigger::Exit { owner: w.owner.clone(), symbol: w.symbol.clone(), level, fill: price, reason })
         });
         orders.chain(exits).collect()
     }
 
-    /// Positions the mark has carried to their liquidation price.
-    fn liquidations(&self, symbol: &str, mark: f64) -> Vec<Trigger> {
+    /// Positions the marks have carried to their liquidation prices: any coin's, as one coin's mark moves where a
+    /// cross position in another is liquidated. One with no mark yet waits for it.
+    fn liquidations(&self, mark: impl Fn(&str) -> Option<f64> + Copy) -> Vec<Trigger> {
         self.positions
             .iter()
-            .filter(|p| p.symbol == symbol && (mark - p.liquidation) * p.side.dir() <= 0.0)
-            .map(|p| Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), level: p.liquidation, fill: p.liquidation, reason: "liquidation" })
+            .filter_map(|p| {
+                let at = mark(&p.symbol).filter(|m| *m > 0.0)?;
+                let liquidation = self.liquidation(p, mark);
+                ((at - liquidation) * p.pos.side.dir() <= 0.0).then(|| Trigger::Exit { owner: p.owner.clone(), symbol: p.symbol.clone(), level: liquidation, fill: liquidation, reason: "liquidation" })
+            })
             .collect()
     }
 }
@@ -433,9 +473,15 @@ struct Account {
     run: i32,
     wallet: f64,
     leverage: Map<String, Value>,
+    /// The coins set to isolated margin; every other is cross.
+    isolated: Map<String, Value>,
 }
 
 impl Account {
+    fn cross_of(&self, symbol: &str) -> bool {
+        self.isolated.get(symbol).and_then(Value::as_bool) != Some(true)
+    }
+
     fn leverage_of(&self, symbol: &str) -> i64 {
         self.leverage.get(symbol).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE, |l| l.clamp(1, MAX_LEVERAGE))
     }
@@ -449,14 +495,15 @@ async fn ensure(client: &tokio_postgres::Client, owner: &str) -> Result<(), toki
 }
 
 async fn lock(tx: &tokio_postgres::Transaction<'_>, owner: &str) -> Result<Option<Account>, tokio_postgres::Error> {
-    Ok(tx.query_opt("SELECT run, wallet, leverage FROM training_account WHERE owner = $1 FOR UPDATE", &[&owner]).await?.map(|r| Account {
+    Ok(tx.query_opt("SELECT run, wallet, leverage, isolated FROM training_account WHERE owner = $1 FOR UPDATE", &[&owner]).await?.map(|r| Account {
         run: r.get(0),
         wallet: r.get(1),
         leverage: r.get::<_, Value>(2).as_object().cloned().unwrap_or_default(),
+        isolated: r.get::<_, Value>(3).as_object().cloned().unwrap_or_default(),
     }))
 }
 
-const POSITION_COLUMNS: &str = "side, qty, entry, leverage, margin, tp, sl, opened_at, peak, closed_qty, closed_value, realized, fees, funding";
+const POSITION_COLUMNS: &str = "side, qty, entry, leverage, margin, tp, sl, opened_at, peak, closed_qty, closed_value, realized, fees, funding, cross_margin";
 
 fn position_of(r: &tokio_postgres::Row) -> Option<Position> {
     Some(Position {
@@ -465,6 +512,7 @@ fn position_of(r: &tokio_postgres::Row) -> Option<Position> {
         entry: r.get(2),
         leverage: i64::from(r.get::<_, i32>(3)),
         margin: r.get(4),
+        cross: r.get(14),
         tp: r.get(5),
         sl: r.get(6),
         opened_at: r.get(7),
@@ -485,6 +533,16 @@ async fn position(tx: &tokio_postgres::Transaction<'_>, owner: &str, symbol: &st
         .and_then(position_of))
 }
 
+/// All of an account's positions, by coin: what a cross one's liquidation is reckoned from.
+async fn held(tx: &tokio_postgres::Transaction<'_>, owner: &str) -> Result<Vec<(String, Position)>, tokio_postgres::Error> {
+    Ok(tx
+        .query(&format!("SELECT {POSITION_COLUMNS}, symbol FROM training_position WHERE owner = $1 ORDER BY symbol"), &[&owner])
+        .await?
+        .iter()
+        .filter_map(|r| Some((r.get(15), position_of(r)?)))
+        .collect())
+}
+
 async fn save(tx: &tokio_postgres::Transaction<'_>, owner: &str, symbol: &str, pos: Option<&Position>) -> Result<(), tokio_postgres::Error> {
     let Some(p) = pos else {
         tx.execute("DELETE FROM training_position WHERE owner = $1 AND symbol = $2", &[&owner, &symbol]).await?;
@@ -493,11 +551,11 @@ async fn save(tx: &tokio_postgres::Transaction<'_>, owner: &str, symbol: &str, p
     let leverage = p.leverage as i32;
     tx.execute(
         &format!(
-            "INSERT INTO training_position (owner, symbol, {POSITION_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            "INSERT INTO training_position (owner, symbol, {POSITION_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              ON CONFLICT (owner, symbol) DO UPDATE SET side = $3, qty = $4, entry = $5, leverage = $6, margin = $7, tp = $8, sl = $9, opened_at = $10,
-                 peak = $11, closed_qty = $12, closed_value = $13, realized = $14, fees = $15, funding = $16"
+                 peak = $11, closed_qty = $12, closed_value = $13, realized = $14, fees = $15, funding = $16, cross_margin = $17"
         ),
-        &[&owner, &symbol, &p.side.id(), &p.qty, &p.entry, &leverage, &p.margin, &p.tp, &p.sl, &p.opened_at, &p.peak, &p.closed_qty, &p.closed_value, &p.realized, &p.fees, &p.funding],
+        &[&owner, &symbol, &p.side.id(), &p.qty, &p.entry, &leverage, &p.margin, &p.tp, &p.sl, &p.opened_at, &p.peak, &p.closed_qty, &p.closed_value, &p.realized, &p.fees, &p.funding, &p.cross],
     )
     .await?;
     Ok(())
@@ -592,8 +650,16 @@ async fn execute(tx: &tokio_postgres::Transaction<'_>, owner: &str, account: &Ac
     };
     // Liquidated, a position loses its whole margin: what the close at the
     // liquidation price leaves of it goes too, as Binance's clearance fee.
-    let clearance = before.as_ref().filter(|_| d.reason == "liquidation").map_or(0.0, |p| (p.margin + (d.price - p.entry) * p.side.dir() * p.qty).max(0.0));
+    // A cross position, liquidated, leaves its maintenance margin: the account's cash is down to that at its price.
+    let clearance = before.as_ref().filter(|_| d.reason == "liquidation").map_or(0.0, |p| {
+        if p.cross { p.qty * d.price * mmr(symbol) } else { (p.margin + (d.price - p.entry) * p.side.dir() * p.qty).max(0.0) }
+    });
+    let side_before = before.as_ref().map(|p| p.side);
     let mut outcome = fill(before, d.buy, d.qty, d.price, d.fee_rate, leverage, d.tp, d.sl, now);
+    // A position opened (or turned round) takes the coin's margin mode as it is now; one added to or taken off keeps its own.
+    if let Some(p) = outcome.position.as_mut().filter(|p| Some(p.side) != side_before) {
+        p.cross = account.cross_of(symbol);
+    }
     if let Some(c) = outcome.closed.as_mut() {
         c.fees += clearance;
         outcome.cash -= clearance;
@@ -801,7 +867,8 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
                     {
                         tracing::warn!(%symbol, error = %e, "settling training funding");
                     }
-                    let due = watch.liquidations(&symbol, mark);
+                    let marks = live.quotes();
+                    let due = watch.liquidations(|s| marks.get(s).map(|q| q.mark));
                     for trigger in &due {
                         act(pool, live, trigger).await;
                     }
@@ -851,20 +918,24 @@ async fn act(pool: &deadpool_postgres::Pool, live: &Live, trigger: &Trigger) {
             Trigger::Exit { owner, symbol, level, fill, reason } => {
                 let Some(account) = lock(&tx, owner).await? else { return anyhow::Ok(None) };
                 let Some(p) = position(&tx, owner, symbol).await? else { return anyhow::Ok(None) };
-                // Still the level it was reached at: not moved, not closed meanwhile.
-                let still = match *reason {
-                    "tp" => p.tp == Some(*level),
-                    "sl" => p.sl == Some(*level),
-                    _ => (p.liquidation(mmr(symbol)) - level).abs() < 1e-9 * level.max(1.0),
+                // Still the level it was reached at: not moved, not closed meanwhile. A liquidation, still past
+                // where the position goes now, as read under the lock: a cross one's moves with the other coins.
+                let price = match *reason {
+                    "tp" => (p.tp == Some(*level)).then_some(*fill),
+                    "sl" => (p.sl == Some(*level)).then_some(*fill),
+                    _ => {
+                        let marks = live.quotes();
+                        let mark = |s: &str| marks.get(s).map(|q| q.mark);
+                        let all = held(&tx, owner).await?;
+                        liquidation_of(account.wallet, &all, symbol, mark).filter(|at| mark(symbol).is_some_and(|m| m > 0.0 && (m - at) * p.side.dir() <= 0.0))
+                    }
                 };
-                if !still {
-                    return anyhow::Ok(None);
-                }
+                let Some(price) = price else { return anyhow::Ok(None) };
                 let liquidated = *reason == "liquidation";
                 let deal = Deal {
                     buy: p.side == Side::Short,
                     qty: p.qty,
-                    price: *fill,
+                    price,
                     fee_rate: if liquidated { 0.0 } else { TAKER },
                     tp: None,
                     sl: None,
@@ -992,40 +1063,32 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
     let client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     ensure(&client, &owner).await?;
-    let a = client.query_one("SELECT run, wallet, started_at, leverage FROM training_account WHERE owner = $1", &[&owner]).await?;
+    let a = client.query_one("SELECT run, wallet, started_at, leverage, isolated FROM training_account WHERE owner = $1", &[&owner]).await?;
+    let wallet: f64 = a.get(1);
+    let isolated = a.get::<_, Value>(4).as_object().cloned().unwrap_or_default();
+    let cross: Map<String, Value> = SYMBOLS.iter().map(|s| ((*s).to_owned(), json!(isolated.get(*s).and_then(Value::as_bool) != Some(true)))).collect();
     let leverage = a.get::<_, Value>(3).as_object().cloned().unwrap_or_default();
     let leverage: Map<String, Value> = SYMBOLS
         .iter()
         .map(|s| ((*s).to_owned(), json!(leverage.get(*s).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE, |l| l.clamp(1, MAX_LEVERAGE)))))
         .collect();
-    let positions: Vec<Value> = client
-        .query(&format!("SELECT symbol, {POSITION_COLUMNS} FROM training_position WHERE owner = $1 ORDER BY symbol"), &[&owner])
+    let held: Vec<(String, Position)> = client
+        .query(&format!("SELECT {POSITION_COLUMNS}, symbol FROM training_position WHERE owner = $1 ORDER BY symbol"), &[&owner])
         .await?
         .iter()
-        .filter_map(|r| {
-            let symbol: String = r.get(0);
-            let p = Position {
-                side: Side::of(r.get(1))?,
-                qty: r.get(2),
-                entry: r.get(3),
-                leverage: i64::from(r.get::<_, i32>(4)),
-                margin: r.get(5),
-                tp: r.get(6),
-                sl: r.get(7),
-                opened_at: r.get(8),
-                peak: r.get(9),
-                closed_qty: r.get(10),
-                closed_value: r.get(11),
-                realized: r.get(12),
-                fees: r.get(13),
-                funding: r.get(14),
-            };
-            Some(json!({
-                "symbol": symbol, "side": p.side.id(), "qty": p.qty, "entry": p.entry, "leverage": p.leverage, "margin": p.margin,
-                "tp": p.tp, "sl": p.sl, "liquidation": p.liquidation(mmr(&symbol)), "openedAt": p.opened_at,
+        .filter_map(|r| Some((r.get(15), position_of(r)?)))
+        .collect();
+    let marks = state.training.quotes();
+    let positions: Vec<Value> = held
+        .iter()
+        .map(|(symbol, p)| {
+            let liquidation = liquidation_of(wallet, &held, symbol, |s| marks.get(s).map(|q| q.mark)).unwrap_or(0.0);
+            json!({
+                "symbol": symbol, "side": p.side.id(), "qty": p.qty, "entry": p.entry, "leverage": p.leverage, "margin": p.margin, "cross": p.cross,
+                "tp": p.tp, "sl": p.sl, "liquidation": liquidation, "openedAt": p.opened_at,
                 "realized": p.realized, "fees": p.fees, "funding": p.funding,
-                "tpId": exit_oid(&symbol, true), "slId": exit_oid(&symbol, false),
-            }))
+                "tpId": exit_oid(symbol, true), "slId": exit_oid(symbol, false),
+            })
         })
         .collect();
     let orders: Vec<Value> = client
@@ -1036,8 +1099,8 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
         .collect();
     let mmrs: Map<String, Value> = SYMBOLS.iter().map(|s| ((*s).to_owned(), json!(mmr(s)))).collect();
     Ok(Json(json!({
-        "run": a.get::<_, i32>(0), "wallet": a.get::<_, f64>(1), "startedAt": a.get::<_, i64>(2), "start": START,
-        "leverage": leverage, "maxLeverage": MAX_LEVERAGE, "maker": MAKER, "taker": TAKER, "mmr": mmrs, "minNotional": MIN_NOTIONAL,
+        "run": a.get::<_, i32>(0), "wallet": wallet, "startedAt": a.get::<_, i64>(2), "start": START,
+        "leverage": leverage, "cross": cross, "maxLeverage": MAX_LEVERAGE, "maker": MAKER, "taker": TAKER, "mmr": mmrs, "minNotional": MIN_NOTIONAL,
         "positions": positions, "orders": orders, "quotes": quotes_json(&state.training), "v": state.training.version(&owner),
     })))
 }
@@ -1366,9 +1429,7 @@ pub async fn exits(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     }
     let reference = state.training.quote(&symbol).map_or(p.entry, |q| q.last);
     check_exits(p.side, reference, p.tp, p.sl)?;
-    if p.sl.is_some_and(|sl| (sl - p.liquidation(mmr(&symbol))) * p.side.dir() <= 0.0) {
-        return Err(ApiError::bad_request("the stop loss is past the liquidation price"));
-    }
+    // A stop past the liquidation price is taken, as in `order`: the liquidation simply comes first.
     save(&tx, &owner, &symbol, Some(&p)).await?;
     tx.commit().await?;
     state.training.bump(&owner);
@@ -1388,6 +1449,9 @@ pub async fn margin(State(state): State<AppState>, headers: HeaderMap, Path(symb
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let mut p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
+    if p.cross {
+        return Err(ApiError::bad_request(format!("the {symbol} position is cross: the whole account's cash is its margin")));
+    }
     let free = available(&tx, &owner, &account).await?;
     if usd > free + 1e-6 {
         return Err(ApiError::bad_request(format!("{free:.2} USDT is free")));
@@ -1400,29 +1464,37 @@ pub async fn margin(State(state): State<AppState>, headers: HeaderMap, Path(symb
     Ok(Json(json!({ "margin": p.margin, "liquidation": p.liquidation(mmr(&symbol)) })))
 }
 
-/// `PUT /api/training/leverage/{symbol}` `{leverage}`: a coin's leverage, 1 to
-/// 100, set while it has no position; its resting limits take margin at it.
+/// `PUT /api/training/leverage/{symbol}` `{leverage, cross?}`: a coin's leverage, 1 to
+/// 100, and its margin, cross or isolated, set while it has no position; its resting limits take margin at it.
 pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let symbol = symbol_of(&symbol)?;
     let lev = body.get("leverage").and_then(Value::as_i64).filter(|l| (1..=MAX_LEVERAGE).contains(l)).ok_or_else(|| ApiError::bad_request(format!("leverage is 1 to {MAX_LEVERAGE}")))?;
+    let cross = match body.get("cross") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| ApiError::bad_request("cross is true or false"))?),
+    };
     let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     ensure(&client, &owner).await?;
     let tx = client.transaction().await?;
     let mut account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
+    let cross = cross.unwrap_or_else(|| account.cross_of(&symbol));
     if position(&tx, &owner, &symbol).await?.is_some() {
-        return Err(ApiError::bad_request(format!("close the {symbol} position to change its leverage")));
+        return Err(ApiError::bad_request(format!("close the {symbol} position to change its leverage or margin")));
     }
     account.leverage.insert(symbol.clone(), json!(lev));
     if available(&tx, &owner, &account).await? < -1e-6 {
         return Err(ApiError::bad_request("the resting orders would take more margin than is free at that leverage"));
     }
-    tx.execute("UPDATE training_account SET leverage = jsonb_set(leverage, ARRAY[$2], to_jsonb($3::int)) WHERE owner = $1", &[&owner, &symbol, &(lev as i32)])
-        .await?;
+    tx.execute(
+        "UPDATE training_account SET leverage = jsonb_set(leverage, ARRAY[$2], to_jsonb($3::int)), isolated = jsonb_set(isolated, ARRAY[$2], to_jsonb($4::bool)) WHERE owner = $1",
+        &[&owner, &symbol, &(lev as i32), &!cross],
+    )
+    .await?;
     tx.commit().await?;
     state.training.bump(&owner);
-    Ok(Json(json!({ "symbol": symbol, "leverage": lev })))
+    Ok(Json(json!({ "symbol": symbol, "leverage": lev, "cross": cross })))
 }
 
 /// `POST /api/training/reset`: a new run at 100,000, the open positions and
@@ -1632,8 +1704,11 @@ mod tests {
         let order = |id, buy, price, trigger| WatchedOrder { id, symbol: "BTCUSDT".into(), buy, price, trigger };
         let w = Watch {
             orders: vec![order(1, true, 95.0, None), order(2, false, 105.0, None), order(3, true, 108.0, Some((108.0, true))), order(4, false, 93.0, Some((93.0, false)))],
-            positions: vec![WatchedPosition { owner: "a".into(), symbol: "BTCUSDT".into(), side: Side::Long, tp: Some(110.0), sl: Some(90.0), liquidation: 80.0 }],
+            // 1.25x: its margin is 80 of the 100 it cost, so it goes near 20 below 100.
+            positions: vec![WatchedPosition { owner: "a".into(), symbol: "BTCUSDT".into(), pos: Position { tp: Some(110.0), sl: Some(90.0), margin: 80.0, ..long(1.0, 100.0, 1) } }],
+            wallets: HashMap::new(),
         };
+        let liq = w.positions[0].pos.liquidation(mmr("BTCUSDT"));
         let exit = |level, fill, reason| Trigger::Exit { owner: "a".into(), symbol: "BTCUSDT".into(), level, fill, reason };
         assert_eq!(w.due("BTCUSDT", 100.0), vec![]);
         assert_eq!(w.due("BTCUSDT", 95.0), vec![Trigger::Order { id: 1, print: 95.0 }]);
@@ -1642,8 +1717,31 @@ mod tests {
         assert_eq!(w.due("BTCUSDT", 89.0).last(), Some(&exit(90.0, 89.0, "sl")));
         assert!(w.due("BTCUSDT", 92.5).contains(&Trigger::Order { id: 4, print: 92.5 }), "a sell stop under the price");
         assert_eq!(w.due("ETHUSDT", 89.0), vec![]);
-        assert_eq!(w.liquidations("BTCUSDT", 81.0), vec![]);
-        assert_eq!(w.liquidations("BTCUSDT", 80.0).len(), 1);
+        let at = |m: f64| move |s: &str| (s == "BTCUSDT").then_some(m);
+        assert_eq!(w.liquidations(at(liq + 0.5)), vec![]);
+        assert_eq!(w.liquidations(at(liq)).len(), 1);
+        assert_eq!(w.liquidations(|_| None), vec![], "no mark yet, nothing liquidated");
+    }
+
+    #[test]
+    fn a_cross_position_stands_on_the_whole_account() {
+        // 100x on 100 with 50 of cash: isolated it goes near 99.4; cross, the cash holds it to near 50.
+        let p = Position { cross: true, ..long(1.0, 100.0, 100) };
+        let alone = vec![("BTCUSDT".to_owned(), p.clone())];
+        let at = liquidation_of(50.0, &alone, "BTCUSDT", |_| None).unwrap();
+        assert!((50.0 + (at - 100.0) - at * mmr("BTCUSDT")).abs() < 1e-9, "the cash, less the loss, is down to the maintenance");
+        assert!((at - 50.0 / 0.996).abs() < 1e-9);
+        // An isolated position's margin is not the cross one's; another cross coin's loss is.
+        let iso = Position { margin: 500.0, ..fill(None, false, 10.0, 50.0, 0.0, 1, None, None, 0).position.unwrap() };
+        let eth = Position { cross: true, ..fill(None, true, 10.0, 50.0, 0.0, 10, None, None, 0).position.unwrap() };
+        let held = vec![("BTCUSDT".to_owned(), p.clone()), ("ETHUSDT".to_owned(), eth), ("SOLUSDT".to_owned(), iso)];
+        let flat = liquidation_of(550.0, &held, "BTCUSDT", |s| (s == "ETHUSDT").then_some(50.0)).unwrap();
+        let down = liquidation_of(550.0, &held, "BTCUSDT", |s| (s == "ETHUSDT").then_some(45.0)).unwrap();
+        // 550 less the short's 500, less ETH's maintenance of 2.5: 47.5 behind it.
+        assert!((flat - 52.5 / 0.996).abs() < 1e-9);
+        // ETH down 5 on 10 coins is 50 lost, its maintenance 0.25 less: the BTC long goes 49.75 sooner.
+        assert!((down - flat - 49.75 / 0.996).abs() < 1e-9);
+        assert_eq!(liquidation_of(550.0, &held, "SOLUSDT", |_| None), Some(held[2].1.liquidation(mmr("SOLUSDT"))));
     }
 
     #[test]

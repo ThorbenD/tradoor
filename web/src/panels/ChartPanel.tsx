@@ -702,8 +702,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The line down its bar, a few seconds after the bar comes into view; its arrow stays. */
   const [fillLine, setFillLine] = createSignal(false);
   /** The order system's shapes on this chart: its fills one mark a bar and a side unless stacked (the right-click menu). */
+  /** The training chart's lines are its paper account's, under their own key; a workspace chart's never are. */
+  const liveKey = () => (props.training ? `training:${market()}` : market());
   const liveList = () => {
-    const list = liveShapes()[market()] ?? [];
+    const list = liveShapes()[liveKey()] ?? [];
     const shown = chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()));
     // A fill picked in Trades: a line down its bar, in its arrow's colour, a moment.
     const f = fillLine() ? pickedFill() : null;
@@ -2973,7 +2975,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   {tl('Add indicator…')}
                 </button>
-                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
+                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
                   <hr />
                   {/* With a Trade panel open, or fills on this chart: the fills (arrows, B S boxes) shown or not on the charts. */}
                   <button
@@ -2985,7 +2987,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     {chartPrefs().noFills ? tl('Show fills') : tl('Hide fills')}<span class="dim">{tl('arrows and boxes')}</span>
                   </button>
                   {/* Fills on this chart: each its own mark up its bar, or one mark a bar and a side with their count. */}
-                  <Show when={!chartPrefs().noFills && (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
+                  <Show when={!chartPrefs().noFills && (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
                     <button
                       onClick={() => {
                         setChartPrefs({ stackFills: !chartPrefs().stackFills });

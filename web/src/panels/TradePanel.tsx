@@ -9,7 +9,7 @@
  * With no account yet, or from the toolbar's Accounts, it shows the accounts:
  * adding one, naming, removing, and how their keys are kept.
  */
-import { chartPrefs, mobile, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
+import { chartPrefs, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
 import { session } from '../lib/owner';
 import { useDismiss } from '../lib/dismiss';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
@@ -52,14 +52,15 @@ export const isTrainingPanel = (panelId: string): boolean => panelId.startsWith(
 export function useAccount(panelId: string, onlyTrading = false) {
   const key = `tradePanel:${panelId}`;
   const fixed = isTrainingPanel(panelId) ? PAPER_ID : null;
-  const [chosen, setChosen] = createSignal<string>(fixed ?? String((readJson(key) as { account?: string } | null)?.account ?? ''));
+  // A workspace panel never trades training's account, even one that picked it before training kept to itself.
+  const stored = String((readJson(key) as { account?: string } | null)?.account ?? '');
+  const [chosen, setChosen] = createSignal<string>(fixed ?? (stored === PAPER_ID ? '' : stored));
   const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })));
   const account = createMemo<AccountRef | undefined>(() => {
     const list = trade.accounts();
     if (fixed) return list.find((a) => a.id === fixed);
-    // Training's account only where it is picked: a ticket opens on a real one.
     const real = list.filter((a) => a.venue !== 'paper');
-    return list.find((a) => a.id === chosen()) ?? real.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : real[0]);
+    return real.find((a) => a.id === chosen()) ?? real.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : real[0]);
   });
   return { account, pick, chosen };
 }
@@ -121,7 +122,8 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
     const r = b.getBoundingClientRect();
     setOpen(open() ? null : { top: r.bottom + 4, right: Math.max(4, innerWidth - r.right) });
   };
-  const venues = () => VENUE_LIST.filter((v) => trade.accounts().some((a) => a.venue === v));
+  // Training's account is training's alone: never offered in the workspace.
+  const venues = () => VENUE_LIST.filter((v) => v !== 'paper' && trade.accounts().some((a) => a.venue === v));
   return (
     <span class="om-switch">
       <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip={props.tip ?? 'Which account this ticket trades with'} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
@@ -299,9 +301,6 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const pickAlgo = (k: AlgoKind) => (setAlgo(k), setBasket(false), setScaler(false), writePref(algoKey, JSON.stringify(k)));
   const pickBasket = () => (setAlgo(null), setBasket(true), setScaler(false), writePref(algoKey, JSON.stringify('basket')));
   const pickScaler = () => (setAlgo(null), setBasket(false), setScaler(true), writePref(algoKey, JSON.stringify('scaler')));
-  /** Training on a phone: market, limit and stop orders only, the algos left to a bigger screen. */
-  const simple = () => isTrainingPanel(props.panel.id) && mobile();
-  createEffect(() => simple() && (algo() || basket() || scaler()) && setKind('market'));
   const info = () => (coin() ? known()?.get(coin()!) : undefined);
   /** A price clicked on the chart, to the decimals the coin takes. */
   const picked = (set: (v: string) => void) => pickPrice((p) => set(String(Number(p.toFixed(info()?.pxDecimals ?? 4)))));
@@ -571,7 +570,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               </button>
             )}
           </For>
-          <For each={simple() ? [] : ALGO_KINDS}>
+          <For each={ALGO_KINDS}>
             {(k) =>
               k.id === 'scale' ? (
                 <button role="tab" aria-selected={scaler()} classList={{ on: scaler(), algo: true }} data-tip="Ladders of limit orders by mouse: click the chart for each order, Scaled fills in a ladder, every field turns with the wheel; each order with its stop, the risk worked out" onClick={pickScaler}>
@@ -586,12 +585,10 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               )
             }
           </For>
-          <Show when={!simple()}>
-            <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
-              {tl('Basket')}
-              <GuideCorner kind="basket" open={setGuide} />
-            </button>
-          </Show>
+          <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
+            {tl('Basket')}
+            <GuideCorner kind="basket" open={setGuide} />
+          </button>
         </div>
         <Show when={guide()}>
           {(k) => (

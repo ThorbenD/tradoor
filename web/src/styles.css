@@ -2132,14 +2132,26 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 /* Training's mark where the order system shows its account. */
 .venue-owl { flex: none; border-radius: 50%; }
+/* A phone's tabs along the bottom: the chart alone, or the ticket or the positions under it. */
+.tr-views { display: none; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-  .tr-body { display: flex; flex-direction: column; overflow-y: auto; }
-  .tr-chart { flex: none; height: 52dvh; }
+  /* Nothing scrolls but the ticket and the lists themselves: a swipe on the chart moves the chart. */
+  .tr-body { display: flex; flex-direction: column; overflow: hidden; }
+  .tr-chart { flex: none; height: 38dvh; }
   /* A phone has no room beside the chart for the book. */
   .tr-dom, .tr-dom-toggle { display: none; }
-  .tr-ticket { flex: none; border-left: 0; border-bottom: 1px solid var(--border); }
-  .tr-tabs { flex: none; min-height: 300px; }
+  .tr-ticket { border-left: 0; }
+  .tr-body.phone-chart .tr-chart { flex: 1; height: auto; border-bottom: 0; }
+  /* The chart above the ticket or the lists: its prices and lines, the studies' names and the drawing tools left to the Chart tab. */
+  .tr-body:not(.phone-chart) .tr-chart :is(.legend .layer, .pane-legend, .rangebar) { display: none; }
+  .tr-body:not(.phone-trade) .tr-ticket, .tr-body:not(.phone-positions) .tr-tabs { display: none; }
+  .tr-body.phone-trade .tr-ticket, .tr-body.phone-positions .tr-tabs { flex: 1; min-height: 0; }
   .training .tr-worth { display: none; }
+  .tr-views { display: flex; flex: none; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
+  .tr-views button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
+  .tr-views button.on { color: var(--text); box-shadow: inset 0 2px 0 var(--primary); }
+  .tr-views button > span:first-child, .tr-count > span { text-box: trim-both cap alphabetic; }
+  .tr-count { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in oklab, var(--primary) 22%, transparent); color: var(--text); font-size: .625rem; }
 }
 
 /* ---- formulas: the editor, and a built-in's source */

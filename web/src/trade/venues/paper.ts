@@ -173,6 +173,8 @@ interface ServerPosition {
   entry: number;
   leverage: number;
   margin: number;
+  /** Cross margin: the account's whole cash stands behind it. */
+  cross: boolean;
   tp: number | null;
   sl: number | null;
   liquidation: number;
@@ -200,6 +202,9 @@ interface ServerOrder {
 interface ServerState {
   wallet: number;
   leverage: Record<string, number>;
+  /** Each coin's margin, cross (the default) or isolated, for the next position. */
+  cross: Record<string, boolean>;
+  mmr: Record<string, number>;
   maker: number;
   taker: number;
   positions: ServerPosition[];
@@ -342,7 +347,8 @@ export class PaperConn implements Conn {
       const size = p.side === 'long' ? p.qty : -p.qty;
       const at = this.mid(coin) || p.entry;
       const pnl = (at - p.entry) * size;
-      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: p.liquidation > 0 ? p.liquidation : null, leverage: p.leverage, cross: false, margin: p.margin, funding: p.funding };
+      const liq = p.cross ? this.crossLiquidation(p) : p.liquidation;
+      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: liq > 0 ? liq : null, leverage: p.leverage, cross: p.cross, margin: p.margin, funding: p.funding };
     });
     const orders: OpenOrder[] = s.orders.map((o) => {
       const coin = COIN.get(o.symbol) ?? o.symbol;
@@ -401,9 +407,27 @@ export class PaperConn implements Conn {
       const max = at > 0 ? (free * lev) / at : 0;
       // The other way, the position closes first: as much again as it holds.
       const back = held ? held.qty : 0;
-      this.state.assetData[c.coin] = { leverage: lev, cross: false, maxBuy: max + (held?.side === 'short' ? back : 0), maxSell: max + (held?.side === 'long' ? back : 0) };
+      this.state.assetData[c.coin] = { leverage: lev, cross: held ? held.cross : (s.cross?.[c.symbol] ?? true), maxBuy: max + (held?.side === 'short' ? back : 0), maxSell: max + (held?.side === 'long' ? back : 0) };
     }
     this.changed();
+  }
+
+  /** Where a cross position goes at the prices now, as the server reckons it: the cash, less what isolated
+   *  positions hold, and the other cross coins' profit or loss less their maintenance, stand behind it. */
+  private crossLiquidation(p: ServerPosition): number {
+    const s = this.server!;
+    const mmr = (sym: string) => s.mmr?.[sym] ?? 0.005;
+    let backing = s.wallet;
+    for (const q of s.positions) {
+      if (!q.cross) backing -= q.margin;
+      else if (q.symbol !== p.symbol) {
+        const at = this.mid(COIN.get(q.symbol) ?? q.symbol) || q.entry;
+        backing += (at - q.entry) * (q.side === 'long' ? 1 : -1) * q.qty - at * q.qty * mmr(q.symbol);
+      }
+    }
+    const m = mmr(p.symbol);
+    const at = p.side === 'long' ? (p.entry * p.qty - backing) / (p.qty * (1 - m)) : (p.entry * p.qty + backing) / (p.qty * (1 + m));
+    return Math.max(0, at);
   }
 
   // ---- orders
@@ -455,11 +479,11 @@ export class PaperConn implements Conn {
     return (await this.asked(what, 'PATCH', `/orders/${o.oid}`, o.trigger !== null ? { trigger: price } : { price })).error;
   }
 
-  async leverage(coin: string, lev: number): Promise<string | null> {
+  async leverage(coin: string, lev: number, cross = true): Promise<string | null> {
     const symbol = SYMBOL.get(coin);
     if (!symbol) return `${coin} is not traded in training`;
     const l = Math.min(Math.max(1, Math.round(lev)), 100);
-    return (await this.asked(`${coin} isolated ${l}×`, 'PUT', `/leverage/${symbol}`, { leverage: l })).error;
+    return (await this.asked(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, 'PUT', `/leverage/${symbol}`, { leverage: l, cross })).error;
   }
 
   async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {

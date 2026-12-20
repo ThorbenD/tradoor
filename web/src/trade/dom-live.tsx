@@ -28,7 +28,8 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
   resume();
   const venue = (): Venue | null => {
     const v = parseMarket(market())?.venue;
-    return VENUE_LIST.find((x) => VENUE_INFO[x].chart === v) ?? null;
+    // Training's paper account trades only from training's own DOM, bound to it: a workspace DOM on Binance never.
+    return VENUE_LIST.find((x) => VENUE_INFO[x].chart === v && (x !== 'paper' || bound?.account === 'paper')) ?? null;
   };
   // The account it was opened for, on its own exchange; else the first that trades there.
   const account = createMemo(() => trade.accounts().find((a) => a.mode === 'trade' && a.venue === venue() && (bound ? a.id === bound.account : true)));

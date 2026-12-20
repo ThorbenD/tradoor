@@ -23,6 +23,9 @@
 import type { AlgoSpec, AlgoState, Books, Condition, FromWorker, Guards, MarketInfo } from './protocol';
 import { guard, TF_MS, throttle, type Candle, type Child, type Conn } from './venues/common';
 
+/** A size summed from fills, in words: 0.018, not 0.018000000000000002. */
+const amt = (n: number): string => String(+n.toFixed(8));
+
 export interface Place {
   conn(account: string): Conn | undefined;
   books(account: string): Books;
@@ -220,7 +223,7 @@ class Chase extends Algo {
     const open = this.children.find((ch) => this.stateOf(ch)?.open);
     if (!bs) return void (this.state.detail = 'Waiting for a price');
     if (!this.start) this.start = bs.near;
-    if (this.small(left, bs.near) && !open) return this.finish('done', `Filled ${this.state.filled} at ${this.state.avg.toPrecision(6)}`);
+    if (this.small(left, bs.near) && !open) return this.finish('done', `Filled ${amt(this.state.filled)} at ${this.state.avg.toPrecision(6)}`);
     // Out of time: as asked.
     if (s.minutes > 0 && Date.now() - this.state.started > s.minutes * 60_000) return this.end(open, 'Its time ran out');
     const price = this.target(bs.near, bs.far);
@@ -274,7 +277,7 @@ class Chase extends Algo {
         return this.finish('done', `${why}: the rest at the market`);
       }
     }
-    this.finish('done', `${why}: ${this.state.filled > 0 ? `${this.state.filled} filled, the rest cancelled` : 'cancelled'}`);
+    this.finish('done', `${why}: ${this.state.filled > 0 ? `${amt(this.state.filled)} filled, the rest cancelled` : 'cancelled'}`);
   }
 }
 
@@ -321,7 +324,7 @@ class Twap extends Algo {
     const bs = sides(this.book(), s.buy);
     if (!bs) return void (this.state.detail = 'Waiting for a price');
     const left = this.remaining();
-    if (this.lot >= s.lots || this.small(left, bs.near)) return this.finish('done', `Filled ${this.state.filled} at ${this.state.avg.toPrecision(6)}`);
+    if (this.lot >= s.lots || this.small(left, bs.near)) return this.finish('done', `Filled ${amt(this.state.filled)} at ${this.state.avg.toPrecision(6)}`);
     if (Date.now() < this.next) return;
     // Its bounds: the middle of the book within them, or as asked.
     if (s.bounds) {
@@ -388,7 +391,7 @@ class OneShot extends Algo {
     if (this.sent) {
       // The swarm's slices filled or not: done when none is left unanswered, with what they filled.
       this.account();
-      if (!this.children.length) this.finish('done', `${this.state.lotsTotal} slices: ${this.state.filled} filled${this.state.filled > 0 ? ` at ${this.state.avg.toPrecision(6)}` : ''}`);
+      if (!this.children.length) this.finish('done', `${this.state.lotsTotal} slices: ${amt(this.state.filled)} filled${this.state.filled > 0 ? ` at ${this.state.avg.toPrecision(6)}` : ''}`);
       return;
     }
     const bs = sides(this.book(), s.buy);

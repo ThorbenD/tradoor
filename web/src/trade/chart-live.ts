@@ -297,6 +297,9 @@ const withIds = (list: Shape[]): Shape[] => {
   });
 };
 
+/** Where the training chart finds its market's lines in `liveShapes`. */
+const trainingKey = (market: string): string => `training:${market}`;
+
 function build(index: Map<string, string[]>): Record<string, Shape[]> {
   const out = drawn(index);
   // Every level across the share of the chart Settings › Trading › Chart gives them, at its side.
@@ -315,8 +318,11 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
 
 /** The charts an account's shapes go on: its coin's chart on the account's exchange; a testnet account's on the
  *  testnet chart too, where there is one (its lines at testnet's prices, named so). */
-function chartsOf(index: Map<string, string[]>, venue: string, coin: string, network: string): string[] {
+function chartsOf(index: Map<string, string[]>, venue: string, coin: string, network: string, paper = false): string[] {
   const main = index.get(`${venue}|${coin}|mainnet`) ?? [];
+  // A training account's lines are training's alone: the training chart reads them under their own key,
+  // never a workspace chart of the same market.
+  if (paper) return main.map(trainingKey);
   return network === 'testnet' ? [...(index.get(`${venue}|${coin}|testnet`) ?? []), ...main] : main;
 }
 
@@ -341,7 +347,7 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
   // placed, the position) draws over them, its line and its price on the axis.
   const tone = { entry: accent, tp: bull, sl: bear, buy: bull, sell: bear };
   for (const [key, d] of Object.entries(drafts())) {
-    const markets = chartsOf(index, VENUE_INFO[d.account.venue].chart, d.coin, d.account.network);
+    const markets = chartsOf(index, VENUE_INFO[d.account.venue].chart, d.coin, d.account.network, d.account.venue === 'paper');
     if (!markets.length) continue;
     // Each a tag like the position's, its words in a box of its colour at the line's start: the dashed line
     // says it is not placed yet.
@@ -367,7 +373,7 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid);
     const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => String(f.tid) === picked?.tid).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
-      const markets = chartsOf(index, venue, coin, a.network);
+      const markets = chartsOf(index, venue, coin, a.network, a.venue === 'paper');
       if (!markets.length) continue;
       const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net, ground });
       for (const m of markets) (out[m] ??= []).push(...list);

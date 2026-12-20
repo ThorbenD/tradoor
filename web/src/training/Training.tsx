@@ -40,6 +40,12 @@ const DOM_KEY = 'trainingDom';
 const DomPanel = lazy(() => import('../panels/DomPanel').then((m) => ({ default: m.DomPanel })));
 // The order system's panels by the one module the workspace loads them by: no chunk of their own to list at start-up.
 const Trading = lazy(() => import('../panels/trading'));
+type PhoneView = 'chart' | 'trade' | 'positions';
+const PHONE_VIEWS: { id: PhoneView; label: string }[] = [
+  { id: 'chart', label: 'Chart' },
+  { id: 'trade', label: 'Trade' },
+  { id: 'positions', label: 'Positions' },
+];
 /** Training's account in the order system (trade/protocol's PAPER_ID): not imported, which would split protocol off as a chunk of its own. */
 const PAPER_ID = 'paper';
 /** Price decimals per coin, as Binance quotes them. */
@@ -126,6 +132,8 @@ export function Training(props: { chart: typeof ChartPanel }) {
   createEffect(() => setDom('market', panel().market));
   createEffect(() => writePref(DOM_KEY, JSON.stringify({ ticks: dom.ticks, minUsd: dom.minUsd, unit: dom.unit, hidden: dom.hidden, resetTrades: dom.resetTrades, resetProfile: dom.resetProfile })));
   const [domShown, setDomShown] = createSignal(false);
+  /** On a phone, one thing at a time under the chart: the ticket, or the positions and orders; or the chart alone. */
+  const [view, setView] = createSignal<PhoneView>('trade');
 
   // ---------------------------------------------------------------- the order system
 
@@ -302,6 +310,8 @@ export function Training(props: { chart: typeof ChartPanel }) {
   onCleanup(() => clearTimeout(sureTimer));
 
   const unrealized = () => paper()?.positions.reduce((n, p) => n + p.pnl, 0) ?? 0;
+  /** Positions open, for the phone's Positions tab. */
+  const held = () => paper()?.positions.filter((p) => p.size !== 0).length ?? 0;
 
   return (
     <section class="journal training">
@@ -359,7 +369,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
             </div>
           }
         >
-          <div class="tr-body" classList={{ 'with-dom': domShown() }}>
+          <div class="tr-body" classList={{ 'with-dom': domShown(), 'phone-chart': view() === 'chart', 'phone-trade': view() === 'trade', 'phone-positions': view() === 'positions' }}>
             <div class="tr-chart">
               <props.chart panel={panel()} training={{ toolbar, overlay, hover }} />
             </div>
@@ -379,6 +389,20 @@ export function Training(props: { chart: typeof ChartPanel }) {
               </Show>
             </div>
           </div>
+          <nav class="tr-views" role="tablist" aria-label={tl('Training')}>
+            <For each={PHONE_VIEWS}>
+              {(v) => (
+                <button role="tab" aria-selected={view() === v.id} classList={{ on: view() === v.id }} onClick={() => setView(v.id)}>
+                  <span>{tl(v.label)}</span>
+                  <Show when={v.id === 'positions' && held()}>
+                    <span class="tr-count num">
+                      <span>{held()}</span>
+                    </span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </nav>
         </Show>
       </Show>
     </section>
