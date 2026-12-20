@@ -365,7 +365,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     const sum = `${tl('closes')} ${usd(r.closes, true)} · ${tl('fees')} ${usd(-r.fees, true)} · ${tl('funding')} ${usd(r.funding, true)}`;
     return r.whole ? sum : `${sum} · ${tl('older fills than the exchange gives are not counted')}`;
   };
-  const markNow = () => mark(a(), p().coin) ?? (p().size ? markOf(p()) : null);
+  // The price its PnL is at (the exchange's mark), so the two always agree; the book's middle where there is none.
+  const markNow = () => (p().size && p().pnl ? markOf(p()) : mark(a(), p().coin));
   const gaining = () => {
     const m = markNow();
     return m === null || m === p().entry ? null : m > p().entry === p().size > 0;

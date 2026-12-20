@@ -92,12 +92,17 @@ export function start(): Worker {
         setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
         sendFollow();
         return;
-      case 'state':
+      case 'state': {
+        const held = (st: AccountState | undefined) => (st?.positions ?? []).map((p) => p.coin).join();
+        const before = held(states()[m.account]);
         setStates((s) => {
           const next = settle(s[m.account], m.state, m.sameFills);
           return next === s[m.account] ? s : { ...s, [m.account]: next };
         });
+        // A coin newly held is followed for its price, as its row's mark; the positions come after the accounts.
+        if (held(m.state) !== before) sendFollow();
         return;
+      }
       case 'link':
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));
         return;
