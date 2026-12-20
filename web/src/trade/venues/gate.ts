@@ -695,6 +695,7 @@ export class GateConn implements Conn {
         fee: Math.abs(num(f.fee)),
         oid: this.idOf(String(f.order_id)),
         tid,
+        xid: String(f.id),
         crossed: f.role === 'taker',
         ...(f.text ? { cloid: String(f.text) } : {}),
       });

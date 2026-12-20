@@ -149,6 +149,8 @@ export interface Fill {
   fee: number;
   oid: number;
   tid: number;
+  /** The exchange's own id of the fill, where `tid` is only this page's number for it. */
+  xid?: string;
   /** Taken from the book (taker), not rested on it. */
   crossed: boolean;
   /** tradoor's own id of the order, where the exchange gives it back. */

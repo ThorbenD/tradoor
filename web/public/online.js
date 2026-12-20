@@ -852,8 +852,8 @@
     const withToday = (body.to ?? 0) >= Date.now() - (Date.now() % DAY);
     const plus = (text) => (withToday ? ` · ${text} today` : '');
     const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
-    // Real money, then test money: the same four numbers each, one plain label each.
-    for (const [key, list] of [['r', rows.filter(live)], ['t', rows.filter((r) => !live(r))]]) {
+    // Real money alone: testnets and demo accounts are not counted.
+    for (const [key, list] of [['r', rows.filter(live)]]) {
       const stat = (id, value, text, sub) => {
         set(`tc-${key}-${id}`, text);
         $(`tc-${key}-${id}`).classList.toggle('none', !value);

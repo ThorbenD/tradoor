@@ -47,5 +47,5 @@ export interface FillRow {
 export function fillRows(a: AccountRef, fills: Fill[]): FillRow[] {
   return fills
     .filter((f) => ours(a.venue, f.cloid))
-    .map((f) => ({ venue: a.venue, network: a.network, account: accountKey(a), tid: String(f.tid), at: f.time, notional: Math.abs(f.price * f.size), fee: f.fee, taker: f.crossed }));
+    .map((f) => ({ venue: a.venue, network: a.network, account: accountKey(a), tid: f.xid ?? String(f.tid), at: f.time, notional: Math.abs(f.price * f.size), fee: f.fee, taker: f.crossed }));
 }

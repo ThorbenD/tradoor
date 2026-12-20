@@ -788,6 +788,7 @@ export class BitgetConn implements Conn {
         fee,
         oid: this.idOf(String(f.orderId)),
         tid,
+        xid: String(f.execId),
         crossed: f.tradeScope === 'taker',
         ...(f.clientOid ? { cloid: String(f.clientOid) } : {}),
       });
