@@ -517,7 +517,8 @@ a.om-wallet { text-decoration: none; }
 
 /* A position's TP and SL: what is set, each with what it makes or loses; a card to set them, under it. */
 .om-tpsl-cell { text-align: right; }
-.om-tpsl { display: inline-grid; grid-template-columns: auto auto auto; align-items: baseline; gap: 3px 6px; padding: 2px 4px; text-align: right; white-space: nowrap; }
+/* Its columns at least as wide as a BTC price and a loss: every row's TP and SL under each other's, set or not. */
+.om-tpsl { display: inline-grid; grid-template-columns: auto minmax(10ch, max-content) minmax(8ch, max-content); align-items: baseline; gap: 3px 8px; padding: 2px 4px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .om-tpsl b { justify-self: start; }
 .om-tpsl:not(:disabled):hover { background: var(--surface-3); }
 .om-tpsl b { font-size: .59375rem; letter-spacing: .06em; }

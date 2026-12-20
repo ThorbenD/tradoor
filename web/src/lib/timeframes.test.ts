@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { allTimeframes, isTimeframe, stepTimeframe, TIMEFRAMES, tfCompare, tfGroup, tfLabel, tfName } from './timeframes.ts';
+import { allTimeframes, barStart, isTimeframe, stepTimeframe, TIMEFRAMES, tfCompare, tfGroup, tfLabel, tfName } from './timeframes.ts';
 import { timeframeError } from './timeframe-input.ts';
 
 Deno.test('the built-in timeframes are timeframes, shortest first', () => {
@@ -58,4 +58,16 @@ Deno.test('the built-in ones keep their spelling', () => {
   assertEquals(TIMEFRAMES.map((t) => t.label).join(' '), '1s 5s 15s 30s 1m 5m 15m 30m 1h 2h 4h 6h 12h D 2D 3D W 2W M 3M 6M 12M');
   assertEquals(TIMEFRAMES.filter((t) => !t.live).map((t) => t.value), ['2d', '3d', '2w', '3M', '6M', '12M']);
   assertEquals([tfName('1d'), tfName('1w'), tfName('1M'), tfName('5m'), tfName('12M'), tfName('1s'), tfName('30s')], ['Daily', 'Weekly', 'Monthly', '5 minutes', '12 months', '1 second', '30 seconds']);
+});
+
+Deno.test('a moment falls in the bar that opens before it, a week from Monday, a month from its 1st', () => {
+  const t = Date.UTC(2026, 11, 20, 11, 31, 3); // Sunday 20 December 2026
+  assertEquals(barStart(t, '1m'), Date.UTC(2026, 11, 20, 11, 31));
+  assertEquals(barStart(t, '15m'), Date.UTC(2026, 11, 20, 11, 30));
+  assertEquals(barStart(t, '4h'), Date.UTC(2026, 11, 20, 8));
+  assertEquals(barStart(t, '1d'), Date.UTC(2026, 11, 20));
+  assertEquals(barStart(t, '1w'), Date.UTC(2026, 11, 14), 'the Monday before');
+  assertEquals(barStart(Date.UTC(2026, 11, 14), '1w'), Date.UTC(2026, 11, 14), 'a Monday is its own week');
+  assertEquals(barStart(t, '1M'), Date.UTC(2026, 11, 1));
+  assertEquals(barStart(t, '3M'), Date.UTC(2026, 9, 1));
 });

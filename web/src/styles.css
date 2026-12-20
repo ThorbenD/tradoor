@@ -627,7 +627,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .fp-menu .group .tb.on { background: var(--primary); color: var(--bg); }
 .tb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; font-size: .6875rem; color: var(--muted); }
 /* Only where there is a pointer to hover with: a finger's tap would leave it lit. */
-@media (hover: hover) { .tb:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); } }
+/* An active button keeps its fill under the pointer, a shade brighter: greyed, it read as switched off. */
+@media (hover: hover) { .tb:hover:not(:disabled, .on) { color: var(--primary); background: var(--surface-3); } .tb.on:hover:not(:disabled) { filter: brightness(1.12); } }
 .tb.on { background: var(--primary); color: var(--bg); }
 /* The chart's watchlist button: a star, filled once the market is in it. */
 /* The watchlist star: yellow and filled when the market is in it. */

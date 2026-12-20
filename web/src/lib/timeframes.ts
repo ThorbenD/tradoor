@@ -43,6 +43,22 @@ const APPROX_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d
 /** Roughly how long one bar is; a month counts as thirty days. */
 export const tfMs = (tf: string): number => (Number.parseInt(tf, 10) || 1) * (APPROX_MS[tf.slice(-1)] ?? 60_000);
 
+/** When the bar a moment falls in opens, UTC, as the exchanges cut them: a week from Monday, a month from its 1st. */
+export function barStart(time: number, tf: string): number {
+  const n = Number.parseInt(tf, 10) || 1;
+  const unit = tf.slice(-1);
+  if (unit === 'M') {
+    const d = new Date(time);
+    const months = d.getUTCFullYear() * 12 + d.getUTCMonth();
+    const first = months - (months % n);
+    return Date.UTC(Math.floor(first / 12), first % 12, 1);
+  }
+  // 1 January 1970 was a Thursday: Mondays fall four days on from it.
+  const offset = unit === 'w' ? 4 * APPROX_MS.d! : 0;
+  const span = tfMs(tf);
+  return Math.floor((time - offset) / span) * span + offset;
+}
+
 /** Shortest first; 7D before W, which lasts as long. */
 export const tfCompare = (a: string, b: string): number => tfMs(a) - tfMs(b) || tfGroup(a) - tfGroup(b);
 

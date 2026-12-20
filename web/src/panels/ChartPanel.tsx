@@ -705,12 +705,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The training chart's lines are its paper account's, under their own key; a workspace chart's never are. */
   const liveKey = () => (props.training ? `training:${market()}` : market());
   const liveList = () => {
-    const list = liveShapes()[liveKey()] ?? [];
-    const shown = chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()));
+    const shown = collapseFills(liveShapes()[liveKey()] ?? [], timeframe(), chartPrefs().stackFills);
     // A fill picked in Trades: a line down its bar, in its arrow's colour, a moment.
     const f = fillLine() ? pickedFill() : null;
     const mark = f && shown.find((s) => String(s.style.tid ?? '').split(',').includes(f.tid));
-    const line: ShownTrades['parts'] = f ? [{ kind: 'vertical', points: [{ time: f.time, price: mark?.points[0]?.price ?? 0 }], label: null, style: { color: String(mark?.style.color ?? '#888888'), width: 2, dash: 'dashed' } }] : [];
+    const line: ShownTrades['parts'] = f ? [{ kind: 'vertical', points: [{ time: mark?.points[0]?.time ?? f.time, price: mark?.points[0]?.price ?? 0 }], label: null, style: { color: String(mark?.style.color ?? '#888888'), width: 2, dash: 'dashed' } }] : [];
     return [...shown, ...line].map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
@@ -739,7 +738,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const size = Number(Number(st.size ?? 0).toPrecision(6));
     const at = sh.points[0]!;
     const what = `${tl(st.fill === 'b' ? 'Bought' : 'Sold')} ${size} ${st.coin ?? ''} @ ${formatPrice(Number(at.price.toPrecision(7)))}`;
-    return { y: l!.y, account: String(st.account), tids: String(st.tid).split(','), text: n > 1 ? `${tlf('{0} fills', n)} · ${what} ${tl('avg')}` : `${what} · ${formatDateTime(at.time)}` };
+    return { y: l!.y, account: String(st.account), tids: String(st.tid).split(','), text: n > 1 ? `${tlf('{0} fills', n)} · ${what} ${tl('avg')}` : `${what} · ${formatDateTime(Number(st.at ?? at.time))}` };
   };
   /** Where a left press began: let go there over a fill's mark, its trades are shown. */
   let pressFill: { x: number; y: number } | null = null;
