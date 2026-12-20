@@ -98,8 +98,9 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   let asking = 0;
   /** Pages asked for and not answered yet: not asked again meanwhile. */
   const waiting = new Set<number>();
-  /** The pages in view: those not held yet, or all of them again when `fresh`. */
-  async function load(fresh: boolean) {
+  /** The pages in view: those not held yet, or all of them again when `fresh`.
+   *  `reordered`: a new sort, filter or search, whose prices are not moves. */
+  async function load(fresh: boolean, reordered = false) {
     const v = view();
     const want = total() || loaded() ? pagesFor(span().first, span().last, Math.max(total(), PAGE)) : [0];
     const held = pages();
@@ -116,7 +117,7 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
       for (const rows of held.values()) for (const r of rows) before.set(r.market, r.last);
       const moved = new Map<string, 1 | -1>();
       for (const [, g] of got) {
-        if (g.at !== newest) continue;
+        if (g.at !== newest || reordered) continue;
         for (const r of g.rows) {
           const was = before.get(r.market);
           if (was !== undefined && was !== r.last) moved.set(r.market, r.last > was ? 1 : -1);
@@ -149,12 +150,10 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
     on(
       () => pagePath(view(), 0),
       () => {
-        setPages(new Map());
-        setTotal(0);
-        setLoaded(false);
+        // The rows shown stay until the new order comes, then go in one step: no empty blink.
         if (body) body.scrollTop = 0;
         setScroll(0);
-        void load(true);
+        void load(true, true);
       },
     ),
   );
