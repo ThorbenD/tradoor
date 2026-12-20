@@ -28,14 +28,17 @@ export interface ScreenerPage {
   at: number;
   total: number;
   rows: ScreenerRow[];
+  /** The classes among all the rows, whatever the filter: the choices worth offering. */
+  classes: string[];
 }
 
 type Wire = [string, number, number | null, number | null, number | null, number, number | null, number | null, number | null, string];
 
-export function readPage(body: { at: number; total: number; rows: Wire[] }): ScreenerPage {
+export function readPage(body: { at: number; total: number; rows: Wire[]; classes?: string[] }): ScreenerPage {
   return {
     at: body.at,
     total: body.total,
+    classes: body.classes ?? [],
     rows: body.rows.map(([market, last, c5, c60, c24, vol, oi, oic, fund, line]) => ({ market, last, c5, c60, c24, vol, oi, oic, fund, line })),
   };
 }
@@ -46,6 +49,8 @@ export interface ScreenerQuery {
   abs: boolean;
   off: readonly string[];
   q: string;
+  /** `crypto`, a class, or none for all. */
+  cat?: string;
 }
 
 /** The path for page `page`; the same view asks the same path, so caches share it. */
@@ -58,6 +63,7 @@ export function pagePath(v: ScreenerQuery, page: number): string {
   if (off.length) parts.push(`off=${[...off].sort().join(',')}`);
   const q = v.q.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 20);
   if (q) parts.push(`q=${q}`);
+  if (v.cat && /^[a-z]{1,12}$/.test(v.cat)) parts.push(`cat=${v.cat}`);
   parts.push(`from=${page * PAGE}`, `n=${PAGE}`);
   return `/api/screener?${parts.join('&')}`;
 }

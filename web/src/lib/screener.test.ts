@@ -7,6 +7,8 @@ Deno.test('a page is asked for the same way however the view was set', () => {
   assertEquals(pagePath(v, 2), '/api/screener?sort=c60&abs=1&off=bybit-perp,okx-perp&q=ETH&from=100&n=50');
   assertEquals(pagePath({ sort: 'vol', asc: false, abs: false, off: [], q: '' }, 0), '/api/screener?sort=vol&from=0&n=50');
   assertEquals(pagePath({ sort: 'x&y=1', asc: false, abs: false, off: ['a&b', 'okx-perp'], q: '' }, 0), '/api/screener?sort=vol&off=okx-perp&from=0&n=50', 'a saved layout cannot slip anything in');
+  assertEquals(pagePath({ sort: 'vol', asc: false, abs: false, off: [], q: '', cat: 'stock' }, 0), '/api/screener?sort=vol&cat=stock&from=0&n=50');
+  assertEquals(pagePath({ sort: 'vol', asc: false, abs: false, off: [], q: '', cat: 'a&b=1' }, 0), '/api/screener?sort=vol&from=0&n=50', 'nor through the class');
 });
 
 Deno.test('the pages a window of rows falls on', () => {

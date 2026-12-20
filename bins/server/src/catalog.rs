@@ -313,6 +313,14 @@ impl Catalog {
         markets.iter().filter(|m| cached.by_venue.iter().flat_map(|(_, p)| p).any(|p| p.market == **m)).cloned().collect()
     }
 
+    /// What each perpetual that is not a coin follows, by market: `stock`, `index`, `commodity`…
+    pub async fn perp_classes(&self) -> HashMap<String, &'static str> {
+        self.get().await;
+        let state = self.state.lock().await;
+        let Some(cached) = state.as_ref() else { return HashMap::new() };
+        cached.by_venue.iter().flat_map(|(_, p)| p).filter(|p| p.kind == "perp").filter_map(|p| Some((p.market.clone(), p.class?))).collect()
+    }
+
     /// The `n` coins with the most turnover over a day on Binance's and Bybit's
     /// USDT perpetuals, one market each: Binance's where it lists the coin, else
     /// Bybit's. Stablecoins are left out; they have nothing to chart.

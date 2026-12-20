@@ -315,7 +315,7 @@ async fn main() -> anyhow::Result<()> {
             catalog.list_indices(indices.clone());
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
-            let screener = screener::Screener::start(&doh, &cli.data_dir)?;
+            let screener = screener::Screener::start(&doh, &cli.data_dir, catalog.clone())?;
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
             rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));

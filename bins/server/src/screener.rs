@@ -40,6 +40,11 @@ use crate::api::AppState;
 
 /// The markets listed, the busiest by the day's turnover.
 const TOP: usize = 1500;
+/// Markets that follow no coin (stocks, indices, commodities, forex), ranked apart and
+/// kept beside the coins' `TOP`: few would make the coins' cut, and they are what the user asks for.
+const TOP_TRADFI: usize = 300;
+/// The catalogue's classes are read again this often: a listing is new now and then, not every minute.
+const CLASSES_EVERY: Duration = Duration::from_secs(3600);
 /// How often the lists are read while someone has the panel open, and otherwise.
 const WATCHED: Duration = Duration::from_secs(15);
 const IDLE: Duration = Duration::from_secs(60);
@@ -217,13 +222,15 @@ struct Row {
     oi_change_1h: Option<f64>,
     funding: Option<f64>,
     line: String,
+    /// What it follows where it is no coin, as the catalogue says: `stock`, `index`…
+    class: Option<&'static str>,
 }
 
 fn pct(now: f64, then: Option<f64>) -> Option<f64> {
     then.filter(|t| *t > 0.0).map(|t| (now - t) / t * 100.0)
 }
 
-fn row(key: &str, m: &Market, now: i64) -> Row {
+fn row(key: &str, m: &Market, now: i64, class: Option<&'static str>) -> Row {
     let (p5, _) = m.ago(now, 5);
     let (p60, oi60) = m.ago(now, 60);
     Row {
@@ -237,14 +244,20 @@ fn row(key: &str, m: &Market, now: i64) -> Row {
         oi_change_1h: m.open_interest.and_then(|o| pct(o, oi60)),
         funding: m.funding,
         line: m.line(now),
+        class,
     }
 }
 
-/// The busiest `TOP` markets read in the last few minutes, busiest first.
-fn ranked(markets: &HashMap<String, Market>, now: i64) -> Vec<Row> {
-    let mut rows: Vec<Row> = markets.iter().filter(|(_, m)| now - m.seen < STALE_MS && m.last > 0.0).map(|(k, m)| row(k, m, now)).collect();
+/// The busiest `TOP` coins' markets and `TOP_TRADFI` others read in the last few minutes, busiest first.
+fn ranked(markets: &HashMap<String, Market>, now: i64, classes: &HashMap<String, &'static str>) -> Vec<Row> {
+    let mut rows: Vec<Row> = markets.iter().filter(|(_, m)| now - m.seen < STALE_MS && m.last > 0.0).map(|(k, m)| row(k, m, now, classes.get(k).copied())).collect();
     rows.sort_unstable_by(|a, b| b.turnover.total_cmp(&a.turnover).then_with(|| a.market.cmp(&b.market)));
-    rows.truncate(TOP);
+    let (mut coins, mut others) = (0, 0);
+    rows.retain(|r| {
+        let n = if r.class.is_none() { &mut coins } else { &mut others };
+        *n += 1;
+        *n <= if r.class.is_none() { TOP } else { TOP_TRADFI }
+    });
     rows
 }
 
@@ -252,6 +265,8 @@ fn ranked(markets: &HashMap<String, Market>, now: i64) -> Vec<Row> {
 struct Snapshot {
     at: i64,
     rows: Vec<Row>,
+    /// The classes among the rows, for the panel's choice: only those it would find.
+    classes: Vec<&'static str>,
 }
 
 /// What the lists read less often than the prices: funding periods, and the
@@ -277,10 +292,12 @@ pub struct Screener {
     file: PathBuf,
     /// The last error of each list, said once rather than every read.
     errors: Mutex<HashMap<&'static str, String>>,
+    /// The catalogue's classes of markets that are no coin.
+    classes: RwLock<Arc<HashMap<String, &'static str>>>,
 }
 
 impl Screener {
-    pub fn start(doh: &Arc<crate::dns::Doh>, data_dir: &std::path::Path) -> anyhow::Result<Arc<Self>> {
+    pub fn start(doh: &Arc<crate::dns::Doh>, data_dir: &std::path::Path, catalog: Arc<crate::catalog::Catalog>) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(20)).build()?;
         let file = data_dir.join("screener.bin");
         let markets = std::fs::read(&file).ok().and_then(|b| load(&b)).unwrap_or_default();
@@ -293,11 +310,24 @@ impl Screener {
             wake: tokio::sync::Notify::new(),
             file,
             errors: Mutex::new(HashMap::new()),
+            classes: RwLock::new(Arc::new(HashMap::new())),
         });
         tokio::spawn(s.clone().poll());
         tokio::spawn(s.clone().binance_open_interest());
         tokio::spawn(s.clone().keep());
         tokio::spawn(s.clone().fill_lines());
+        let classes = s.clone();
+        tokio::spawn(async move {
+            loop {
+                let read = catalog.perp_classes().await;
+                // None yet (the catalogue still on its way): asked again in a minute, not an hour.
+                let wait = if read.is_empty() { Duration::from_secs(60) } else { CLASSES_EVERY };
+                if !read.is_empty() {
+                    *classes.classes.write().expect("classes") = Arc::new(read);
+                }
+                tokio::time::sleep(wait).await;
+            }
+        });
         Ok(s)
     }
 
@@ -435,9 +465,13 @@ impl Screener {
                 }
             }
             markets.retain(|_, m| now - m.seen < FORGET_MS);
-            ranked(&markets, now)
+            let classes = self.classes.read().expect("classes").clone();
+            ranked(&markets, now, &classes)
         };
-        *self.snapshot.write().expect("snapshot") = Arc::new(Snapshot { at: now, rows });
+        let mut classes: Vec<&'static str> = rows.iter().filter_map(|r| r.class).collect();
+        classes.sort_unstable();
+        classes.dedup();
+        *self.snapshot.write().expect("snapshot") = Arc::new(Snapshot { at: now, rows, classes });
     }
 
     async fn poll(self: Arc<Self>) {
@@ -634,6 +668,8 @@ pub struct Params {
     off: Option<String>,
     /// Part of the symbol.
     q: Option<String>,
+    /// `crypto` for the coins, or a class: `stock`, `index`…; none for all.
+    cat: Option<String>,
     from: Option<usize>,
     n: Option<usize>,
 }
@@ -660,6 +696,11 @@ fn window<'a>(rows: &'a [Row], p: &Params) -> (usize, Vec<&'a Row>) {
         .iter()
         .filter(|r| !off.iter().any(|v| r.market.split(':').next() == Some(*v)))
         .filter(|r| q.is_empty() || r.market.split(':').nth(1).is_some_and(|s| s.contains(&q)))
+        .filter(|r| match p.cat.as_deref() {
+            None | Some("") | Some("all") => true,
+            Some("crypto") => r.class.is_none(),
+            Some(c) => r.class == Some(c),
+        })
         .collect();
     let sort = p.sort.as_deref().unwrap_or("vol");
     let asc = p.asc == Some(1);
@@ -727,7 +768,7 @@ pub async fn rows(State(state): State<AppState>, Query(p): Query<Params>) -> Res
             ])
         })
         .collect();
-    ([(header::CACHE_CONTROL, "public, max-age=10")], Json(json!({ "at": snapshot.at, "total": total, "rows": rows }))).into_response()
+    ([(header::CACHE_CONTROL, "public, max-age=10")], Json(json!({ "at": snapshot.at, "total": total, "rows": rows, "classes": snapshot.classes }))).into_response()
 }
 
 #[cfg(test)]
@@ -763,7 +804,7 @@ mod tests {
         let mut s = stat("BTCUSDT", 110.0, 1.0);
         s.open_interest = Some(12.0);
         m.read(&s, T);
-        let r = row("binance-perp:BTCUSDT", &m, T);
+        let r = row("binance-perp:BTCUSDT", &m, T, None);
         assert!((r.change_5m.unwrap() - 5.769_230_769).abs() < 1e-6);
         assert!((r.change_1h.unwrap() - 10.0).abs() < 1e-9);
         assert!((r.oi_change_1h.unwrap() - 20.0).abs() < 1e-9, "open interest against its own hour ago");
@@ -775,12 +816,12 @@ mod tests {
         let mut m = Market::new();
         m.read(&stat("X", 100.0, 1.0), T - 6 * MINUTE_MS);
         m.read(&stat("X", 101.0, 1.0), T);
-        assert!(row("k", &m, T).change_5m.is_some());
+        assert!(row("k", &m, T, None).change_5m.is_some());
         let mut m = Market::new();
         m.read(&stat("X", 100.0, 1.0), T - 8 * MINUTE_MS);
         m.read(&stat("X", 101.0, 1.0), T);
-        assert_eq!(row("k", &m, T).change_5m, None, "nothing near five minutes ago");
-        assert_eq!(row("k", &m, T).change_1h, None, "and nothing an hour ago yet");
+        assert_eq!(row("k", &m, T, None).change_5m, None, "nothing near five minutes ago");
+        assert_eq!(row("k", &m, T, None).change_1h, None, "and nothing an hour ago yet");
     }
 
     #[test]
@@ -802,13 +843,15 @@ mod tests {
             m.read(&stat("A", 1.0, turnover), seen);
             markets.insert(k.to_string(), m);
         }
-        let rows = ranked(&markets, T);
+        let rows = ranked(&markets, T, &HashMap::from([("bitget-perp:TSLAUSDT".to_string(), "stock")]));
         assert_eq!(rows.iter().map(|r| r.market.as_str()).collect::<Vec<_>>(), ["b:B", "a:A"]);
     }
 
     fn rows() -> Vec<Row> {
-        let r = |market: &str, turnover: f64, c60: Option<f64>| Row { market: market.into(), last: 1.0, change_5m: None, change_1h: c60, change_1d: None, turnover, open_interest: None, oi_change_1h: None, funding: None, line: String::new() };
-        vec![r("binance-perp:BTCUSDT", 9.0, Some(-3.0)), r("okx-perp:BTCUSDT", 8.0, Some(1.0)), r("bybit-perp:ETHUSDT", 7.0, None), r("binance-perp:ETHUSDT", 6.0, Some(2.0))]
+        let r = |market: &str, turnover: f64, c60: Option<f64>| Row { market: market.into(), last: 1.0, change_5m: None, change_1h: c60, change_1d: None, turnover, open_interest: None, oi_change_1h: None, funding: None, line: String::new(), class: None };
+        let mut tsla = r("bitget-perp:TSLAUSDT", 5.0, None);
+        tsla.class = Some("stock");
+        vec![r("binance-perp:BTCUSDT", 9.0, Some(-3.0)), r("okx-perp:BTCUSDT", 8.0, Some(1.0)), r("bybit-perp:ETHUSDT", 7.0, None), r("binance-perp:ETHUSDT", 6.0, Some(2.0)), tsla]
     }
 
     fn params(q: &str) -> Params {
@@ -819,13 +862,16 @@ mod tests {
     fn a_window_sorted_filtered_and_paged() {
         let rows = rows();
         let markets = |p: &str| window(&rows, &params(p)).1.iter().map(|r| r.market.as_str()).collect::<Vec<_>>();
-        assert_eq!(markets("sort=c60"), ["binance-perp:ETHUSDT", "okx-perp:BTCUSDT", "binance-perp:BTCUSDT", "bybit-perp:ETHUSDT"], "no number goes last");
-        assert_eq!(markets("sort=c60&asc=1"), ["binance-perp:BTCUSDT", "okx-perp:BTCUSDT", "binance-perp:ETHUSDT", "bybit-perp:ETHUSDT"], "either way");
+        assert_eq!(markets("cat=crypto&sort=c60"), ["binance-perp:ETHUSDT", "okx-perp:BTCUSDT", "binance-perp:BTCUSDT", "bybit-perp:ETHUSDT"], "no number goes last");
+        assert_eq!(markets("cat=crypto&sort=c60&asc=1"), ["binance-perp:BTCUSDT", "okx-perp:BTCUSDT", "binance-perp:ETHUSDT", "bybit-perp:ETHUSDT"], "either way");
         assert_eq!(markets("sort=c60&abs=1")[0], "binance-perp:BTCUSDT", "the biggest move, down or up");
-        assert_eq!(markets("off=binance-perp,okx-perp"), ["bybit-perp:ETHUSDT"]);
+        assert_eq!(markets("off=binance-perp,okx-perp"), ["bybit-perp:ETHUSDT", "bitget-perp:TSLAUSDT"]);
+        assert_eq!(markets("cat=stock"), ["bitget-perp:TSLAUSDT"], "a class alone");
+        assert_eq!(markets("cat=crypto").len(), 4, "the coins alone");
+        assert_eq!(markets("cat=index"), Vec::<&str>::new());
         assert_eq!(markets("q=eth"), ["bybit-perp:ETHUSDT", "binance-perp:ETHUSDT"]);
         assert_eq!(markets("from=1&n=2"), ["okx-perp:BTCUSDT", "bybit-perp:ETHUSDT"]);
-        assert_eq!(window(&rows, &params("from=99")).0, 4, "the total is the filtered count");
+        assert_eq!(window(&rows, &params("from=99")).0, 5, "the total is the filtered count");
         assert!(window(&rows, &params("from=99")).1.is_empty());
     }
 

@@ -26,6 +26,7 @@ import { watchDay } from '../lib/day-feed';
 import { tl } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { symbolOf, venueLabel } from '../lib/markets';
+import { CATEGORIES } from '../lib/symbol-rank';
 import { linePoints, PAGE, pagePath, pagesFor, readPage, SCREENER_VENUES, type ScreenerQuery, type ScreenerRow } from '../lib/screener';
 import type { ScreenerPanelState, ScreenerSort } from '../workspace/model';
 import { doc, patchPanel, setLinkMarket, setPanelMarket, targetChart } from '../workspace/store';
@@ -85,6 +86,8 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   const [height, setHeight] = createSignal(400);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
+  /** The classes the server's list holds: the choices besides All and Crypto. */
+  const [classes, setClasses] = createSignal<string[]>([]);
   /** Pages of an older read: shown only where no page of the newest is held. */
   const [stale, setStale] = createSignal(new Map<number, ScreenerRow[]>());
   /** Prices streamed for the rows in view, by market. */
@@ -108,7 +111,7 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   const digits = (market: string, last: number) => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(last);
   let body!: HTMLDivElement;
 
-  const view = (): ScreenerQuery => ({ sort: props.panel.sort, asc: props.panel.asc, abs: props.panel.abs, off: props.panel.off, q: q() });
+  const view = (): ScreenerQuery => ({ sort: props.panel.sort, asc: props.panel.asc, abs: props.panel.abs, off: props.panel.off, q: q(), cat: props.panel.cat });
   /** Rows in view, with the overscan. */
   const span = createMemo(() => {
     const first = Math.max(0, Math.floor(scroll() / ROW_H) - OVERSCAN);
@@ -166,7 +169,9 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
         for (const [p, g] of got) if (g.at === newest) keep.set(p, g.rows);
         setPages(keep);
         setAt(newest);
-        setTotal(got.find(([, g]) => g.at === newest)![1].total);
+        const newestPage = got.find(([, g]) => g.at === newest)![1];
+        setTotal(newestPage.total);
+        setClasses(newestPage.classes);
         setError(null);
         setLoaded(true);
       });
@@ -315,6 +320,16 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
           <Icon name="search" size={11} />
           <input placeholder={tl('Search')} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} spellcheck={false} />
         </label>
+        {/* Coins, or what the rest follow: stocks, indices, commodities… as the symbol search groups them. */}
+        <select class="scr-cat" data-tip="Coins, or stocks, indices, commodities and forex" onChange={(e) => patchPanel(id, { cat: e.currentTarget.value === 'all' ? undefined : e.currentTarget.value })}>
+          <For each={CATEGORIES.filter((c) => c.id === 'all' || c.id === 'crypto' || classes().includes(c.id) || c.id === props.panel.cat)}>
+            {(c) => (
+              <option value={c.id} selected={(props.panel.cat ?? 'all') === c.id}>
+                {tl(c.label)}
+              </option>
+            )}
+          </For>
+        </select>
         <div class="scr-venues">
           <For each={SCREENER_VENUES}>
             {(v) => (

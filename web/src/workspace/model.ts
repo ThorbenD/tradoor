@@ -173,6 +173,8 @@ export interface ScreenerPanelState extends PanelBase {
   abs: boolean;
   /** Exchanges left out. */
   off: string[];
+  /** `crypto`, or a class the catalogue gives (`stock`, `index`…); none for all. */
+  cat?: string;
 }
 
 /** The windows a liquidation map is drawn over. */
@@ -574,6 +576,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     p.asc = raw.asc === true;
     p.abs = raw.abs === true;
     if (Array.isArray(raw.off)) p.off = raw.off;
+    if (typeof raw.cat === 'string') p.cat = raw.cat;
   } else if (p.type === 'liqmap') {
     if (LIQMAP_WINDOWS.includes(raw.window as LiqMapWindow)) p.window = raw.window as LiqMapWindow;
     if (LIQMAP_SPANS.includes(raw.span as (typeof LIQMAP_SPANS)[number])) p.span = raw.span as number;
