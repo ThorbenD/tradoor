@@ -87,14 +87,14 @@ class Server {
     const id = Number(path.split('/')[2]);
     const o = this.orders.find((x) => x.id === id);
     if (method === 'DELETE') {
-      if (!o) return [404, { error: `order ${id} not found` }];
+      if (!o) return [404, { error: `order ${id} is no longer open: filled or cancelled` }];
       this.orders = this.orders.filter((x) => x !== o);
       this.past.unshift({ ...o, status: 'cancelled', statusAt: Date.now() });
       this.v++;
       return [200, { id }];
     }
     if (method === 'PATCH') {
-      if (!o) return [404, { error: `order ${id} not found` }];
+      if (!o) return [404, { error: `order ${id} is no longer open: filled or cancelled` }];
       if (body.price !== undefined) o.price = body.price;
       if (body.trigger !== undefined) o.trigger = body.trigger;
       if (body.qty !== undefined) o.qty = body.qty;

@@ -21,7 +21,7 @@ import { tl, tlf } from '../lib/i18n';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { setDraft, type DraftLine } from './chart-live';
-import { cancel, order, trade } from './client';
+import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
 import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
@@ -279,7 +279,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const s = sum(ls);
     const min = props.info?.minUsd ?? 0;
     // Training's money is pretend: no cap there.
-    const maxUsd = a().venue === 'paper' ? 0 : trade.guards().maxUsd;
+    const maxUsd = guardsFor(a()).maxUsd;
     for (const l of ls)
       for (const [i, r] of l.rungs.entries()) {
         if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Size', i + 1, usd(r.usd)), over: [] };

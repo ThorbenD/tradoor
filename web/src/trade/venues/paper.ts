@@ -472,7 +472,7 @@ export class PaperConn implements Conn {
     const stop = req.kind === 'stop' || req.kind === 'stopLimit';
     if (stop && !(req.trigger && req.trigger > 0)) return 'A stop needs its trigger price';
     const ref = req.kind === 'market' ? (req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0)) : stop ? (req.trigger ?? 0) : (req.price ?? 0);
-    // Training's money is pretend: no cap on what one order is worth; the price band and slippage still hold.
+    // Training's money is pretend (VENUE_INFO.paper.uncapped): no cap on one order; the band and slippage hold.
     const g = { ...req.guards, maxUsd: 0 };
     const no = guard(m, book, req.buy, size, ref, stop ? { ...g, band: 0 } : g, !!req.reduceOnly);
     if (no) return no;
@@ -582,7 +582,9 @@ export class PaperConn implements Conn {
         cloid: o.cloid,
         buy: o.side === 'buy',
         price: o.price,
-        size: o.qty,
+        // What was left unfilled, as an exchange's history has it (Filled is orig less this): the server keeps a
+        // filled order's filled size (a reduce-only one, no more than its position), a cancelled one's remainder.
+        size: o.status === 'filled' ? Math.max(0, o.origQty - o.qty) : o.qty,
         origSize: o.origQty,
         kind: o.kind === 'market' ? 'Market' : o.kind === 'limit' ? 'Limit' : o.kind === 'stop' ? (o.reduceOnly ? 'Stop / Take Profit Market' : 'Stop Market') : 'Stop Limit',
         trigger,

@@ -331,10 +331,13 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
             if p.qty > DUST {
                 return Outcome { position: Some(p), closed: None, cash, pnl };
             }
+            // The entry the closed coins were closed against, not the last average: a position taken off in
+            // part, then added to, closed its first part against the old average. Worked back from what the
+            // closes made (realized = Σ (price − entry) · dir · off), so (exit − entry) · dir · qty is its P&L.
             let closed = Closed {
                 side: p.side,
                 qty: p.closed_qty,
-                entry: p.entry,
+                entry: (p.closed_value - p.realized * p.side.dir()) / p.closed_qty,
                 exit: p.closed_value / p.closed_qty,
                 leverage: p.leverage,
                 margin: p.entry * p.peak / p.leverage as f64,
@@ -782,6 +785,12 @@ async fn past(tx: &tokio_postgres::Transaction<'_>, owner: &str, run: i32, o: &R
     Ok(())
 }
 
+/// An order filled, kept with how much filled: a reduce-only one no more than the position it took off (5 sent
+/// against a long of 3 is 3 filled, of 5), so its record and its fills agree.
+async fn past_filled(tx: &tokio_postgres::Transaction<'_>, owner: &str, run: i32, o: &Resting, filled: f64) -> Result<(), tokio_postgres::Error> {
+    past(tx, owner, run, &Resting { qty: filled, ..o.clone() }, "filled").await
+}
+
 /// An order filled now at `price`: reduce only, no more of it than the
 /// position it reduces; what it opens, only on the margin free for that,
 /// with what its close gives back. Err: why not, for its record.
@@ -993,7 +1002,7 @@ async fn act(pool: &deadpool_postgres::Pool, live: &Live, trigger: &Trigger) {
                 // A limit rests on the book, a maker at its price; a stop goes at the market, at the trade that set it off.
                 let (price, maker) = if o.kind == "limit" { (o.price, true) } else { (*print, false) };
                 match take(&tx, &owner, &account, &o, price, maker).await? {
-                    Ok(_) => past(&tx, &owner, account.run, &o, "filled").await?,
+                    Ok((_, filled)) => past_filled(&tx, &owner, account.run, &o, filled).await?,
                     Err(why) => past(&tx, &owner, account.run, &o, &format!("rejected: {why}")).await?,
                 }
                 owner
@@ -1292,7 +1301,7 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     } else if now_fill {
         let (outcome, filled) = take(&tx, &owner, &account, &o, taker, false).await?.map_err(ApiError::bad_request)?;
         o.price = taker;
-        past(&tx, &owner, account.run, &o, "filled").await?;
+        past_filled(&tx, &owner, account.run, &o, filled).await?;
         json!({ "order": id, "status": "filled", "filled": { "price": taker, "qty": filled }, "closed": outcome.closed.is_some() })
     } else {
         let count: i64 = tx.query_one("SELECT count(*) FROM training_order WHERE owner = $1", &[&owner]).await?.get(0);
@@ -1331,7 +1340,7 @@ pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         .await?
         .as_ref()
         .map(resting_of)
-        .ok_or_else(|| ApiError::not_found(format!("order {id} not found")))?;
+        .ok_or_else(|| ApiError::not_found(format!("order {id} is no longer open: filled or cancelled")))?;
     let last = last_of(&state.training, &o.symbol)?;
     if let Some(q) = qty {
         o.orig_qty = o.orig_qty.max(q);
@@ -1365,7 +1374,7 @@ pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         tx.execute("DELETE FROM training_order WHERE id = $1", &[&id]).await?;
         let (_, filled) = take(&tx, &owner, &account, &o, taker, false).await?.map_err(ApiError::bad_request)?;
         o.price = taker;
-        past(&tx, &owner, account.run, &o, "filled").await?;
+        past_filled(&tx, &owner, account.run, &o, filled).await?;
         tx.commit().await?;
         state.training.bump(&owner);
         state.training.changed.notify_one();
@@ -1393,7 +1402,7 @@ pub async fn cancel(State(state): State<AppState>, headers: HeaderMap, Path(id):
         let column = if tp { "tp" } else { "sl" };
         let n = tx.execute(&format!("UPDATE training_position SET {column} = NULL WHERE owner = $1 AND symbol = $2 AND {column} IS NOT NULL"), &[&owner, &symbol]).await?;
         if n == 0 {
-            return Err(ApiError::not_found(format!("order {id} not found")));
+            return Err(ApiError::not_found(format!("order {id} is no longer open: filled or cancelled")));
         }
     } else {
         let o = tx
@@ -1401,7 +1410,7 @@ pub async fn cancel(State(state): State<AppState>, headers: HeaderMap, Path(id):
             .await?
             .as_ref()
             .map(resting_of)
-            .ok_or_else(|| ApiError::not_found(format!("order {id} not found")))?;
+            .ok_or_else(|| ApiError::not_found(format!("order {id} is no longer open: filled or cancelled")))?;
         past(&tx, &owner, account.run, &o, "cancelled").await?;
     }
     tx.commit().await?;
@@ -1755,6 +1764,25 @@ mod tests {
         let s = turn.position.unwrap();
         assert_eq!((s.side, s.qty, s.entry, s.leverage, s.opened_at), (Side::Short, 1.0, 90.0, 5, 9));
         assert_eq!(turn.cash, -10.0);
+    }
+
+    #[test]
+    fn a_trade_taken_off_in_part_then_added_to_adds_up() {
+        // Long 2 at 100; 1 sold at 110 (+10); 1 bought at 130 (the average now 115); 2 sold at 120 (+10).
+        let p = long(2.0, 100.0, 10);
+        let p = fill(Some(p), false, 1.0, 110.0, 0.0, 10, None, None, 2).position.unwrap();
+        let p = fill(Some(p), true, 1.0, 130.0, 0.0, 10, None, None, 3).position.unwrap();
+        assert_eq!(p.entry, 115.0);
+        let c = fill(Some(p), false, 2.0, 120.0, 0.0, 10, None, None, 4).closed.unwrap();
+        assert!((c.pnl - 20.0).abs() < 1e-9);
+        assert!((c.exit - 350.0 / 3.0).abs() < 1e-9 && (c.entry - 110.0).abs() < 1e-9, "the coins closed came in at 110 on average, not the last 115");
+        assert!(((c.exit - c.entry) * c.qty - c.pnl).abs() < 1e-9, "entry, exit and size give its P&L");
+        // A short the same way.
+        let s = fill(None, false, 2.0, 100.0, 0.0, 10, None, None, 1).position.unwrap();
+        let s = fill(Some(s), true, 1.0, 90.0, 0.0, 10, None, None, 2).position.unwrap();
+        let s = fill(Some(s), false, 1.0, 70.0, 0.0, 10, None, None, 3).position.unwrap();
+        let c = fill(Some(s), true, 2.0, 80.0, 0.0, 10, None, None, 4).closed.unwrap();
+        assert!(((c.entry - c.exit) * c.qty - c.pnl).abs() < 1e-9);
     }
 
     #[test]

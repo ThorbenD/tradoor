@@ -312,6 +312,9 @@ export function coinOfMarket(market: string, known: Map<string, MarketInfo> | un
 
 export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths, rtts };
 
+/** The guards an account's orders are held to: its venue's rules on the person's own (training's: no cap). */
+export const guardsFor = (a: AccountRef): Guards => (VENUE_INFO[a.venue].uncapped ? { ...guards(), maxUsd: 0 } : guards());
+
 // How a position closes from the positions list: the parts offered (as percentages of it) and
 // whether a close asks first. Kept in this browser.
 const JOURNAL_KEY = 'journalSync';

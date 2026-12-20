@@ -38,9 +38,19 @@ const say = (a: AccountRef, text: string) =>
 
 let started = false;
 
+/**
+ * Only one tab of the browser acts: with tradoor open twice, both tabs placed a guard stop for the same
+ * position when they looked in the same moment, and each sent the same warning to Telegram. Every tab shows its
+ * own warnings; the tab holding this lock places, moves and acts, and when it closes the next one takes over.
+ * A browser without Web Locks acts in each tab, as before.
+ */
+let leader = typeof navigator === 'undefined' || !navigator.locks;
+
 export function startProtect(): void {
   if (started) return;
   started = true;
+  // Held until the tab closes; the guards placed are read again on taking over (another tab placed them).
+  void navigator.locks?.request('tradoor-protect', () => new Promise<void>(() => ((leader = true), (placed = (readJson(KEY) as Record<string, number> | null) ?? {}))));
   createRoot(() => {
     const warned = new Set<string>();
     /** Positions the price has been outside the act distance of, since they opened: only those are acted on.
@@ -52,16 +62,21 @@ export function startProtect(): void {
     const busy = new Set<string>();
     /** A guard just sent, until the exchange lists it: not sent again meanwhile. */
     const sent = new Map<string, number>();
-    /** After a refusal, a coin is left alone a minute: no order a second sent again and again. */
+    /** After a refusal, a coin is left alone a minute: no order a second sent again and again. Unless the
+     *  account's open orders have fallen since (a refusal for "at most N open orders", then some cancelled):
+     *  then there may be room, and the guard is tried at once. */
     const resting = new Map<string, number>();
+    const restOrders = new Map<string, number>();
+    const openOrders = (key: string) => trade.states()[key.split('|')[0]!]?.orders.length ?? 0;
     const rest = (key: string, why: string, coin: string) => {
+      restOrders.set(key, openOrders(key));
       if (!resting.has(key)) toast({ tone: 'warn', title: tlf('{0}: liquidation guard not placed', coin), body: why }, 10_000);
       const a = trade.accounts().find((x) => key.startsWith(`${x.id}|`));
       if (!resting.has(key) && a) say(a, `${coin}: liquidation guard not placed — ${why}`);
       resting.set(key, Date.now() + 60_000);
     };
     const run = async (key: string, job: () => Promise<void>) => {
-      if (busy.has(key) || (resting.get(key) ?? 0) > Date.now()) return;
+      if (busy.has(key) || ((resting.get(key) ?? 0) > Date.now() && openOrders(key) >= (restOrders.get(key) ?? 0))) return;
       busy.add(key);
       try {
         await job();
@@ -145,19 +160,21 @@ export function startProtect(): void {
           if (!liq || !(liq > 0) || !(mark > 0)) continue;
           const key = `${a.id}|${p.coin}`;
           const d = distance(mark, liq);
-          guard(a, s.orders, p, liq, mark, o);
+          if (leader) guard(a, s.orders, p, liq, mark, o);
           // Warned once each time it comes near; acted again only after it has moved well away.
           if (d < o.warn / 100 && !warned.has(key)) {
             warned.add(key);
             toast({ tone: 'warn', title: tlf('{0} near liquidation', p.coin), body: tlf('{0} from liquidation at {1}', `${(d * 100).toFixed(1)}%`, price(liq)) }, 15_000);
-            say(a, `${p.coin} ${p.size > 0 ? 'long' : 'short'} is ${(d * 100).toFixed(1)}% from liquidation at ${price(liq)}`);
+            if (leader) say(a, `${p.coin} ${p.size > 0 ? 'long' : 'short'} is ${(d * 100).toFixed(1)}% from liquidation at ${price(liq)}`);
           } else if (d > (o.warn / 100) * 1.2) {
             warned.delete(key);
             acted.delete(key);
           }
           if (d >= o.act / 100) armed.add(key);
           if (d < o.act / 100) {
-            if (armed.has(key)) act(a, p, d, o);
+            if (armed.has(key)) {
+              if (leader) act(a, p, d, o);
+            }
             else if (!inside.has(key)) {
               inside.add(key);
               toast({ tone: 'warn', title: tlf('{0} opened near liquidation', p.coin), body: tlf('{0} from liquidation at {1}: inside the {2} protection acts at, so only the guard stop protects it', `${(d * 100).toFixed(1)}%`, price(liq), `${o.act}%`) }, 15_000);
@@ -166,7 +183,7 @@ export function startProtect(): void {
         }
         for (const key of [...armed, ...inside]) if (key.startsWith(`${a.id}|`) && !open.has(key.slice(a.id.length + 1))) armed.delete(key), inside.delete(key);
         // A guard whose position is gone is taken off.
-        for (const key of Object.keys(placed)) {
+        if (leader) for (const key of Object.keys(placed)) {
           const [id, coin] = key.split('|') as [string, string];
           if (id !== a.id || open.has(coin)) continue;
           const left = s.orders.find((x) => x.coin === coin && x.reduceOnly && near(placed[key]!, x.trigger ?? 0));

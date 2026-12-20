@@ -31,6 +31,8 @@ export interface VenueInfo {
   passphrase?: boolean;
   /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
   fee: { maker: number; taker: number };
+  /** Pretend money (training): no cap on what one order is worth; the price band and slippage still hold. */
+  uncapped?: boolean;
 }
 
 export const VENUE_INFO: Record<Venue, VenueInfo> = {
@@ -40,7 +42,7 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
   gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
   // Training: paper trading on Binance's prices, the account kept by tradoor's server (venues/paper.ts).
-  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 } },
+  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 }, uncapped: true },
 };
 
 /** The exchanges an account can be added for: training's is there for every signed-in browser on its own. */
