@@ -639,6 +639,8 @@ pub struct Chart {
     span: Option<(i64, i64)>,
     /// The page draws the mark over a live chart, to move it; a capture paints its own.
     page_mark: bool,
+    /// Off for bars the tape cuts (ticks, ranges): no clock closes them.
+    countdown: bool,
     pane_state: PaneStates,
     panes: Vec<PaneView>,
     axis_width: f32,
@@ -747,6 +749,7 @@ impl Chart {
             view_ready: false,
             span: None,
             page_mark: false,
+            countdown: true,
             pane_state: PaneStates::default(),
             panes: Vec::new(),
             axis_width: MIN_AXIS_WIDTH,
@@ -805,6 +808,14 @@ impl Chart {
     pub fn set_page_mark(&mut self, on: bool) {
         if on != self.page_mark {
             self.page_mark = on;
+            self.touch();
+        }
+    }
+
+    /// Whether the price axis counts down to the bar's close.
+    pub fn set_countdown(&mut self, on: bool) {
+        if on != self.countdown {
+            self.countdown = on;
             self.touch();
         }
     }
@@ -2775,7 +2786,10 @@ impl Chart {
             if (0.0..plot_w).contains(&x) {
                 let prev = i.checked_sub(1).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
                 let shown = self.shown_time(b.time);
-                candidates.push((ticks::boundary_weight(prev, shown), x, shown));
+                // Ticks and ranges: a bar opening in the same second as the one before has no time of its own to show.
+                if prev.is_none_or(|p| p.div_euclid(1_000) != shown.div_euclid(1_000)) {
+                    candidates.push((ticks::boundary_weight(prev, shown), x, shown));
+                }
             }
         }
         // On past the last bar to the scale, in the timeframe's steps: the axis and the grid run on into the room there.
@@ -3313,7 +3327,7 @@ impl Chart {
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
         badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None });
-        if !self.replay {
+        if !self.replay && self.countdown {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None });
         }

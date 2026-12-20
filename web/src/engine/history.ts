@@ -189,8 +189,8 @@ type Kept = (key: string, before: number, want: number, fetched?: Cols) => Promi
 let kept: Kept | null = null;
 export const readKept = (read: Kept): void => void (kept = read);
 
-/** `ratio`: one market priced in another, its two sides each archive or exchange. `trades`: seconds built from the market's trades (seconds.ts). */
-export type SeriesSource = 'archive' | 'exchange' | 'ratio' | 'trades';
+/** `ratio`: one market priced in another, its two sides each archive or exchange. `trades`: seconds built from the market's trades, `bars`: ticks and ranges built from them (seconds.ts). */
+export type SeriesSource = 'archive' | 'exchange' | 'ratio' | 'trades' | 'bars';
 
 /** What a chart reads its candles from: one market's series, or one market
  *  priced in another (see ratio.ts). */

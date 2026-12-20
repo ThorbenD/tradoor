@@ -3141,7 +3141,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         </Show>
         <span class="spacer" />
         <Show when={status().error}>{(err) => <span class="warn" data-tip={err()}>▲ {err()} · </span>}</Show>
-        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Seconds: a month kept by the server for BTC and ETH, elsewhere built from live trades' : 'Candles from the exchange; this market is not archived here'}>
+        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Seconds: a month kept by the server for BTC and ETH, elsewhere built from live trades' : status().source === 'bars' ? 'Built from live trades since the chart opened' : 'Candles from the exchange; this market is not archived here'}>
           {status().loading ? tl('loading… · ') : ''}
           {status().bars.toLocaleString('en-US')} {tl('bars')}{status().source ? ` · ${tlx('source', status().source!)}` : ''} · {zoneLabel()}
         </span>

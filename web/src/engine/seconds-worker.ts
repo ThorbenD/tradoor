@@ -5,8 +5,14 @@
  * moment from the charts' frames. Each market's trades are folded into
  * one-second bars here; the forming one goes to the engine at most ten times a
  * second, a closed one at once.
+ *
+ * Ticks and ranges (`100T`, `10R`) are cut from the same trades: a bar every
+ * hundred of them, or each time the price has spanned ten price steps. Each
+ * opens at its first trade's time, a millisecond on from the last bar at
+ * least, so no two share a time on the chart.
  */
 import { listenPrints } from '../lib/orderflow';
+import { rangeCloses } from '../lib/range-bars';
 import type { SocketState } from './streams';
 
 const SECOND = 1_000;
@@ -17,26 +23,31 @@ const SEND_MS = 100;
 
 /** `[time, open, high, low, close, volume, buy]` */
 export type SecondBar = [number, number, number, number, number, number, number];
-export type SecondsIn = { t: 'open' | 'close'; market: string };
-export type SecondsOut = { t: 'bar'; market: string; bar: SecondBar; closed: boolean } | { t: 'state'; market: string; state: SocketState };
+/** `key`: the market, or `market|100T` for ticks and ranges; `step`: a range's price step. */
+export type SecondsIn = { t: 'open' | 'close'; key: string; step?: number };
+export type SecondsOut =
+  | { t: 'bar'; key: string; bar: SecondBar; closed: boolean }
+  /** Ticks and ranges closed since the last word, oldest first, and the one forming. */
+  | { t: 'cut'; key: string; closed: SecondBar[]; bar: SecondBar | null }
+  | { t: 'state'; key: string; state: SocketState };
 
 const post = (m: SecondsOut): void => self.postMessage(m);
 
 class Builder {
-  private bar: SecondBar | null = null;
+  protected bar: SecondBar | null = null;
   /** The newest second sent closed: a print older than it is too late for any bar. */
-  private last = Number.NEGATIVE_INFINITY;
-  private due: ReturnType<typeof setTimeout> | undefined;
+  protected last = Number.NEGATIVE_INFINITY;
+  protected due: ReturnType<typeof setTimeout> | undefined;
   readonly off: () => void;
 
-  constructor(private readonly market: string) {
-    this.off = listenPrints(market, {
+  constructor(protected readonly key: string) {
+    this.off = listenPrints(key.split('|')[0]!, {
       print: (time, price, qty, buy) => this.print(time, price, qty, buy),
-      state: (state) => post({ t: 'state', market, state }),
+      state: (state) => post({ t: 'state', key, state }),
     });
   }
 
-  private print(time: number, price: number, qty: number, buy: boolean): void {
+  protected print(time: number, price: number, qty: number, buy: boolean): void {
     const at = time - (time % SECOND);
     let b = this.bar;
     if (at <= this.last || (b && at < b[0])) return;
@@ -44,19 +55,21 @@ class Builder {
       this.close();
       b = null;
     }
-    if (!b) {
-      this.bar = [at, price, price, price, price, qty, buy ? qty : 0];
-    } else {
-      if (price > b[2]) b[2] = price;
-      if (price < b[3]) b[3] = price;
-      b[4] = price;
-      b[5] += qty;
-      if (buy) b[6] += qty;
-    }
+    if (!b) this.bar = [at, price, price, price, price, qty, buy ? qty : 0];
+    else add(b, price, qty, buy);
+    this.send();
+  }
+
+  /** The forming bar to the engine, ten times a second at most. */
+  protected send(): void {
     this.due ??= setTimeout(() => {
       this.due = undefined;
-      if (this.bar) post({ t: 'bar', market: this.market, bar: this.bar, closed: false });
+      this.flush();
     }, SEND_MS);
+  }
+
+  protected flush(): void {
+    if (this.bar) post({ t: 'bar', key: this.key, bar: this.bar, closed: false });
   }
 
   /** The bar whose second is over, closed if no trade of the next one closed it. */
@@ -64,26 +77,120 @@ class Builder {
     if (this.bar && now >= this.bar[0] + SECOND + GRACE_MS) this.close();
   }
 
-  private close(): void {
+  protected close(): void {
     const b = this.bar;
     if (!b) return;
     clearTimeout(this.due);
     this.due = undefined;
     this.bar = null;
     this.last = b[0];
-    post({ t: 'bar', market: this.market, bar: b, closed: true });
+    post({ t: 'bar', key: this.key, bar: b, closed: true });
+  }
+
+  /** A bar opening at a trade's time, a millisecond past the last one at least. */
+  protected open(time: number, price: number): SecondBar {
+    return (this.bar = [Math.max(time, this.last + 1), price, price, price, price, 0, 0]);
+  }
+}
+
+function add(b: SecondBar, price: number, qty: number, buy: boolean): void {
+  if (price > b[2]) b[2] = price;
+  if (price < b[3]) b[3] = price;
+  b[4] = price;
+  b[5] += qty;
+  if (buy) b[6] += qty;
+}
+
+/**
+ * Bars cut by the tape. On a busy one they close many times a second: they
+ * go to the engine together with the forming one, ten times a second at
+ * most, so the chart works its studies out again once for all of them.
+ */
+abstract class Cut extends Builder {
+  private done: SecondBar[] = [];
+
+  protected override close(): void {
+    const b = this.bar;
+    if (!b) return;
+    this.bar = null;
+    this.last = b[0];
+    this.done.push(b);
+    this.send();
+  }
+
+  protected override flush(): void {
+    post({ t: 'cut', key: this.key, closed: this.done, bar: this.bar });
+    this.done = [];
+  }
+
+  override tick(): void {}
+}
+
+/** A bar every `count` trades, closed with the last of them. */
+class Ticks extends Cut {
+  private trades = 0;
+
+  constructor(key: string, private readonly count: number) {
+    super(key);
+  }
+
+  protected override print(time: number, price: number, qty: number, buy: boolean): void {
+    add(this.bar ?? this.open(time, price), price, qty, buy);
+    this.trades += 1;
+    if (this.trades < this.count) return this.send();
+    this.trades = 0;
+    this.close();
+  }
+}
+
+/**
+ * A bar each `steps` price steps of range: once a trade would stretch it
+ * further, it closes at its low plus the range (or high less it) and the
+ * next opens there (rangeCloses). A jump of several ranges leaves a bar for
+ * each, with no volume; the trade's own volume is the last one's.
+ */
+class Ranges extends Cut {
+  /** The decimals the step is written to: a price in steps back to one with no float dust. */
+  private readonly digits: number;
+
+  constructor(key: string, private readonly steps: number, private readonly step: number) {
+    super(key);
+    this.digits = Math.max(0, Math.round(-Math.log10(step)));
+  }
+
+  private price(steps: number): number {
+    return Number((steps * this.step).toFixed(this.digits));
+  }
+
+  protected override print(time: number, price: number, qty: number, buy: boolean): void {
+    // Counted in whole steps, so a range is exact however the price is written.
+    const at = Math.round(price / this.step);
+    let b = this.bar ?? this.open(time, this.price(at));
+    for (const edge of rangeCloses(Math.round(b[2] / this.step), Math.round(b[3] / this.step), at, this.steps)) {
+      add(b, this.price(edge), 0, false);
+      this.close();
+      b = this.open(time, this.price(edge));
+    }
+    add(b, this.price(at), qty, buy);
+    this.send();
   }
 }
 
 const builders = new Map<string, Builder>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
+function builder(key: string, step: number): Builder {
+  const bars = /\|(\d+)([TR])$/.exec(key);
+  if (!bars) return new Builder(key);
+  return bars[2] === 'T' ? new Ticks(key, +bars[1]!) : new Ranges(key, +bars[1]!, step);
+}
+
 self.onmessage = (e: MessageEvent<SecondsIn>) => {
-  const { t, market } = e.data;
-  if (t === 'open' && !builders.has(market)) builders.set(market, new Builder(market));
+  const { t, key, step = 0 } = e.data;
+  if (t === 'open' && !builders.has(key)) builders.set(key, builder(key, step));
   if (t === 'close') {
-    builders.get(market)?.off();
-    builders.delete(market);
+    builders.get(key)?.off();
+    builders.delete(key);
   }
   if (builders.size > 0) timer ??= setInterval(() => builders.forEach((b) => b.tick(Date.now())), 250);
   else {

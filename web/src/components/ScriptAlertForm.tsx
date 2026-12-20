@@ -14,7 +14,7 @@ import { chartStudies } from '../lib/chart-studies';
 import { formulaOf, isFormulaKind } from '../lib/formulas';
 import { tl } from '../lib/i18n';
 import type { ScriptCheck } from '../lib/script-check';
-import { allTimeframes } from '../lib/timeframes';
+import { allTimeframes, isTimeframe } from '../lib/timeframes';
 import { PAGE_ONLY_NOTE, pageOnly } from '../lib/rule-text';
 import { jumper, LookBack, MAX_MARKETS, watchlistChoices } from './RuleAlertForm';
 
@@ -103,7 +103,7 @@ export function ScriptAlertForm(props: {
         {tl('Timeframe')}
         <input list="sl-timeframes" value={timeframe()} onInput={(e) => setTimeframe(e.currentTarget.value)} />
         <datalist id="sl-timeframes">
-          <For each={allTimeframes([])}>{(t) => <option value={t} />}</For>
+          <For each={allTimeframes([]).filter(isTimeframe)}>{(t) => <option value={t} />}</For>
         </datalist>
       </label>
       <Show when={pageOnly(timeframe())}>

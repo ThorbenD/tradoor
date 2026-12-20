@@ -3,7 +3,7 @@
  * canvases. The page sends input and settings; this sends back only what the
  * page shows in the DOM — legend, cursor, events and status.
  */
-import init, { ChartEngine, LiveFeedEngine, bar_start, decode_partition, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
+import init, { ChartEngine, LiveFeedEngine as WasmFeed, bar_start as wasmBarStart, decode_partition, fold_candles as wasmFold, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
 import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
 import secondsUrl from './seconds.ts?worker&url';
 import keptUrl from './kept.ts?worker&url';
@@ -169,7 +169,22 @@ const slots = new Map<string, Slot>();
 /** The exchanges' marks, as the page sent them. */
 let marks: { index: number; box: number; spec: string }[] = [];
 
-const info = (tf: string): TfInfo => timeframe_info(tf) as unknown as TfInfo;
+/**
+ * Ticks and ranges (`100T`, `10R`): bars cut by the tape, each at the moment
+ * it opened, a millisecond on from the last at least (seconds.ts). The
+ * engine draws them as seconds; nothing folds or aligns them.
+ */
+const tradeBars = (tf: string): boolean => /[TR]$/.test(tf);
+/** Seconds, ticks or ranges: built from the market's trades, the forming bar too. */
+const taped = (s: CandleSeries | null): boolean => s?.source === 'trades' || s?.source === 'bars';
+const wasmTf = (tf: string): string => (tradeBars(tf) ? '1s' : tf);
+const info = (tf: string): TfInfo => ({ ...(timeframe_info(wasmTf(tf)) as unknown as TfInfo), timeframe: tf });
+const bar_start = (tf: string, t: number): number => (tradeBars(tf) ? t : wasmBarStart(tf, t));
+type Col = Float64Array;
+const fold_candles = (tf: string, time: Col, open: Col, high: Col, low: Col, close: Col, volume: Col, buy: Col, now: number): object =>
+  tradeBars(tf) ? { time, open, high, low, close, volume, buy } : wasmFold(tf, time, open, high, low, close, volume, buy, now);
+type LiveFeedEngine = WasmFeed;
+const newFeed = (tf: string): LiveFeedEngine => new WasmFeed(wasmTf(tf));
 
 function barCols(bars: readonly Bar[]): Cols {
   return {
@@ -211,12 +226,14 @@ readKept(async (key, before, want, cols) => {
 /** A chart's candles: one market's series, or one market priced in another. */
 async function openChartSeries(market: string, tf: TfInfo): Promise<CandleSeries> {
   const legs = ratioLegs(market);
-  // Seconds: Binance spot serves them back like any other length; anywhere else they are built from trades.
-  if (tf.base === '1s' && (legs || parseMarket(market)?.venue !== 'binance-spot')) {
-    if (legs) throw new Error('seconds are built from one market’s own trades, not a ratio');
-    // A file of its own, fetched with the first seconds chart: inlined, every visitor's worker carried it.
+  const bars = tradeBars(tf.timeframe);
+  // Seconds: Binance spot serves them back like any other length; anywhere else they are built from trades, as ticks and ranges are.
+  if (bars || (tf.base === '1s' && (legs || parseMarket(market)?.venue !== 'binance-spot'))) {
+    if (legs) throw new Error('built from one market’s own trades, not a ratio');
+    // A file of its own, fetched with the first such chart: inlined, every visitor's worker carried it.
     await import(/* @vite-ignore */ secondsUrl);
-    return (self as unknown as { tradoorSeconds: typeof import('./seconds').openTrades }).tradoorSeconds(market);
+    const tape = self as unknown as { tradoorSeconds: typeof import('./seconds').openTrades; tradoorBars: typeof import('./seconds').openBars };
+    return bars ? tape.tradoorBars(market, tf.timeframe, () => openSeries(market, '1m', '1m')) : tape.tradoorSeconds(market);
   }
   if (!legs) return openSeries(market, tf.base, tf.interval);
   const [a, b] = await Promise.all(legs.map((leg) => openSeries(leg, tf.base, tf.interval)));
@@ -839,7 +856,8 @@ class Slot {
     let tf: TfInfo;
     try {
       tf = info(timeframe);
-      this.engine.set_timeframe(timeframe);
+      this.engine.set_timeframe(wasmTf(timeframe));
+      this.engine.set_countdown(!tradeBars(timeframe));
     } catch (e) {
       this.fail(errorText(e));
       return;
@@ -889,8 +907,8 @@ class Slot {
    */
   private seed(gen: number, tf: TfInfo): void {
     const ref = parseMarket(this.market);
-    if (!ref || ratioLegs(this.market) || this.series?.source === 'trades') return;
-    const feed = (this.feed ??= new LiveFeedEngine(this.timeframe));
+    if (!ref || ratioLegs(this.market) || taped(this.series)) return;
+    const feed = (this.feed ??= newFeed(this.timeframe));
     const start = bar_start(this.timeframe, Date.now());
     void formingRows(this.market, marketInterval(this.market, ref.venue, tf.live), start)
       .then((rows) => {
@@ -1078,13 +1096,13 @@ class Slot {
       this.cleanup.push(() => clearInterval(timer));
       return;
     }
-    const feed = (this.feed ??= new LiveFeedEngine(this.timeframe));
+    const feed = (this.feed ??= newFeed(this.timeframe));
     // A bar of several days streams them, and an exchange without this length
     // a shorter one: either is combined here into the chart's bar.
     // A folded bar streams the length its history is held at: a 45m one read
     // from 15m bars hears the forming 15m bar whole, not the last minute of it.
     const streamed = tf.group > 1 && this.series ? this.series.interval : marketInterval(this.market, ref.venue, tf.live);
-    const combine = streamed !== tf.live || tf.group > 1 ? combiner(this.timeframe, this.series?.cols ?? emptyCols()) : null;
+    const combine = (streamed !== tf.live || tf.group > 1) && this.series?.source !== 'bars' ? combiner(this.timeframe, this.series?.cols ?? emptyCols()) : null;
     const listener: StreamListener = {
       message: (m: StreamMsg) => {
         if (gen !== this.gen) return;
@@ -1107,7 +1125,7 @@ class Slot {
         if (state === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
       },
     };
-    if (this.series?.source === 'trades') {
+    if (taped(this.series)) {
       this.cleanup.push((this.series as TradeSeries).listen(listener));
       return;
     }
@@ -1129,7 +1147,7 @@ class Slot {
    * whenever both stand on the same bar. It is live when both are.
    */
   private startRatioLive(gen: number, tf: TfInfo, legs: [string, string], series: RatioSeries): void {
-    const feed = new LiveFeedEngine(this.timeframe);
+    const feed = newFeed(this.timeframe);
     this.feed = feed;
     let off = false;
     this.cleanup.push(() => {
@@ -1512,7 +1530,7 @@ const SESSION_BARS: Record<string, number> = { '1d': 24, '1w': 7, '1M': 31 };
 
 async function valuesCall({ market, timeframe, basis, profile = true, bars: wanted = CHART_BARS }: Calls['values']['args']): Promise<IndicatorValues | null> {
   const chart = await hold(market, timeframe, Math.max(50, Math.min(CHART_BARS, wanted)));
-  const spec = profile ? (profile_spec(timeframe) as ProfileSpec | null) : null;
+  const spec = profile ? (profile_spec(wasmTf(timeframe)) as ProfileSpec | null) : null;
   let src: Awaited<ReturnType<typeof hold>> | null = null;
   try {
     const c = chart.series.cols;
@@ -1525,7 +1543,7 @@ async function valuesCall({ market, timeframe, basis, profile = true, bars: want
       s = lastBars(src.series.cols, want);
     }
     const k = lastBars(bars, 300);
-    const out = indicator_values(timeframe, bars.time, bars.open, bars.high, bars.low, bars.close, bars.volume, s.time, s.open, s.high, s.low, s.close, s.volume, basis) as Omit<IndicatorValues, 'precision'> | null;
+    const out = indicator_values(wasmTf(timeframe), bars.time, bars.open, bars.high, bars.low, bars.close, bars.volume, s.time, s.open, s.high, s.low, s.close, s.volume, basis) as Omit<IndicatorValues, 'precision'> | null;
     return out && { ...out, precision: precisionOf(k) };
   } finally {
     chart.release();

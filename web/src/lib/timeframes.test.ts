@@ -1,10 +1,10 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { allTimeframes, barStart, isTimeframe, stepTimeframe, TIMEFRAMES, tfCompare, tfGroup, tfLabel, tfName } from './timeframes.ts';
+import { allTimeframes, barStart, isChartTimeframe, isTimeframe, isTradeBars, stepTimeframe, TIMEFRAMES, tfCompare, tfGroup, tfLabel, tfName } from './timeframes.ts';
 import { timeframeError } from './timeframe-input.ts';
 
 Deno.test('the built-in timeframes are timeframes, shortest first', () => {
-  for (const t of TIMEFRAMES) assertEquals(isTimeframe(t.value), true, t.value);
+  for (const t of TIMEFRAMES) assertEquals(isChartTimeframe(t.value), true, t.value);
   const values = TIMEFRAMES.map((t) => t.value);
   assertEquals([...values].sort(tfCompare), values);
 });
@@ -55,7 +55,7 @@ Deno.test('the arrow keys step through them all, and out of one taken away', () 
 });
 
 Deno.test('the built-in ones keep their spelling', () => {
-  assertEquals(TIMEFRAMES.map((t) => t.label).join(' '), '1s 5s 15s 30s 1m 5m 15m 30m 1h 2h 4h 6h 12h D 2D 3D W 2W M 3M 6M 12M');
+  assertEquals(TIMEFRAMES.map((t) => t.label).join(' '), '1s 5s 15s 30s 1m 5m 15m 30m 1h 2h 4h 6h 12h D 2D 3D W 2W M 3M 6M 12M 1T 10T 100T 1000T 1R 10R 100R 1000R');
   assertEquals(TIMEFRAMES.filter((t) => !t.live).map((t) => t.value), ['2d', '3d', '2w', '3M', '6M', '12M']);
   assertEquals([tfName('1d'), tfName('1w'), tfName('1M'), tfName('5m'), tfName('12M'), tfName('1s'), tfName('30s')], ['Daily', 'Weekly', 'Monthly', '5 minutes', '12 months', '1 second', '30 seconds']);
 });
@@ -70,4 +70,13 @@ Deno.test('a moment falls in the bar that opens before it, a week from Monday, a
   assertEquals(barStart(Date.UTC(2026, 11, 14), '1w'), Date.UTC(2026, 11, 14), 'a Monday is its own week');
   assertEquals(barStart(t, '1M'), Date.UTC(2026, 11, 1));
   assertEquals(barStart(t, '3M'), Date.UTC(2026, 9, 1));
+});
+
+Deno.test('ticks and ranges are bars of trades, after every length of time', () => {
+  for (const tf of ['1T', '250T', '999999T', '1R', '25R']) assertEquals([isTradeBars(tf), isChartTimeframe(tf), isTimeframe(tf)], [true, true, false], tf);
+  for (const tf of ['0T', '07R', '1000000T', 'T', '1t', '1r']) assertEquals(isChartTimeframe(tf), false, tf);
+  assertEquals([tfName('1T'), tfName('100T'), tfName('1R'), tfName('10R')], ['1 tick', '100 ticks', '1 range', '10 ranges']);
+  assertEquals([tfGroup('250T'), tfGroup('25R')], [6, 7]);
+  const all = allTimeframes(['250T', '25R']);
+  assertEquals(all.slice(all.indexOf('12M')), ['12M', '1T', '10T', '100T', '250T', '1000T', '1R', '10R', '25R', '100R', '1000R']);
 });

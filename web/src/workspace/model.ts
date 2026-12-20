@@ -12,7 +12,7 @@ import { parseView } from '../lib/chart-view';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
-import { allTimeframes, FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
+import { allTimeframes, FAVORITE_TIMEFRAMES, isChartTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
 export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'liqmap' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
@@ -479,7 +479,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
   const p = newPanel(raw.type as PanelType, {
     link: isLink(raw.link) ? raw.link : null,
     market: isChartMarket(raw.market) ? raw.market : DEFAULT_MARKET,
-    timeframe: isTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
+    timeframe: isChartTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
   });
   p.id = id;
   if (p.type === 'econ') p.scope = raw.scope === 'core' ? 'core' : 'all';
@@ -657,7 +657,7 @@ export function validate(raw: unknown): WorkspaceDoc | null {
     const l = isObj(raw.links) ? raw.links[c] : null;
     links[c] = {
       market: isObj(l) && isChartMarket(l.market) ? l.market : DEFAULT_MARKET,
-      timeframe: isObj(l) && isTimeframe(l.timeframe) ? l.timeframe : DEFAULT_TIMEFRAME,
+      timeframe: isObj(l) && isChartTimeframe(l.timeframe) ? l.timeframe : DEFAULT_TIMEFRAME,
     };
   }
   // A linked chart showed its group's timeframe then: it stays on it, as its own from here on.
