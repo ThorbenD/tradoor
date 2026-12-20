@@ -211,6 +211,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/notify/me", axum::routing::post(notify::me))
         .route("/trade/counts", axum::routing::post(crate::trade_counts::report))
         .route("/trade/{exchange}", axum::routing::post(crate::trade_relay::carry))
+        .route("/trade/{exchange}/ticket", axum::routing::post(crate::trade_relay::ticket))
         .route("/telegram/{chat_id}", delete(telegram::unlink).patch(telegram::set_muted))
         .route("/discord", get(discord::status).patch(discord::set_clock))
         .route("/discord/link", axum::routing::post(discord::link))
@@ -254,6 +255,8 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/training/trades", get(training::history))
         .route("/relay/rest", get(relay::rest).post(relay::rest_post))
         .route("/relay/ws", get(relay::ws))
+        // Under /api/relay/ws, where nginx passes a WebSocket's upgrade on (deploy/nginx/tradoor.conf).
+        .route("/relay/ws/trade/{exchange}", get(crate::trade_relay::ws))
         .layer(middleware::from_fn_with_state(state.clone(), session::middleware))
         .layer(middleware::from_fn_with_state(state.clone(), limits::middleware))
         .layer(CompressionLayer::new())

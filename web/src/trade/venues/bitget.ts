@@ -58,16 +58,82 @@ export const sign = hmac256b64;
 /** The docs give the login's time in ms and show it in seconds: the one that worked, kept. */
 let loginUnit: 'ms' | 's' = 'ms';
 
+/**
+ * Whether Bitget answers this browser. Some networks block its names (a phone on an Indonesian carrier): there
+ * every socket and call goes through tradoor's server instead, the public ones through its market relay, the
+ * account's own through `/api/relay/ws/trade/bitget`, opened with a ticket. Found on the first try that fails, and kept
+ * while the page is open: a blocked network stays blocked, and no socket should wait out the dead address again.
+ */
+let blocked = false;
+/** How long Bitget itself gets to answer before the relay is tried: a blocked name fails at once or hangs. */
+const DIRECT_MS = 4_000;
+/** The relay's handshake crosses Cloudflare and the server: more time on a slow line. */
+const RELAY_MS = 20_000;
+
+const wsOrigin = () => self.location.origin.replace(/^http/, 'ws');
+
+/** A socket, open: Bitget's own unless Bitget is blocked here, else tradoor's relay to it. */
+async function openSocket(direct: string, relayed: () => Promise<string>): Promise<WebSocket> {
+  if (!blocked) {
+    const ws = await opened(direct, DIRECT_MS).catch(() => null);
+    if (ws) return ws;
+    blocked = true;
+  }
+  return opened(await relayed(), RELAY_MS);
+}
+
+function opened(url: string, ms: number): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const timer = setTimeout(() => (ws.close(), reject(new Error('no answer'))), ms);
+    ws.onopen = () => (clearTimeout(timer), (ws.onerror = ws.onclose = null), resolve(ws));
+    ws.onerror = ws.onclose = () => (clearTimeout(timer), reject(new Error('closed')));
+  });
+}
+
+/** The public socket through tradoor's market relay. */
+const publicRelay = (network: Network) => `${wsOrigin()}/api/relay/ws?venue=bitget-uta${network === 'testnet' ? '-demo' : ''}`;
+
+/** The account's socket through tradoor's server, with a ticket asked for with the session: a socket carries no header. */
+async function privateRelay(auth: () => Record<string, string>, network: Network): Promise<string> {
+  const res = await fetch('/api/trade/bitget/ticket', { method: 'POST', headers: auth() });
+  const j = await res.json().catch(() => null);
+  if (typeof j?.ticket !== 'string') throw new Error(j?.error ?? `tradoor's server answered ${res.status}`);
+  return `${wsOrigin()}/api/relay/ws/trade/bitget?ticket=${j.ticket}${network === 'testnet' ? '&demo=true' : ''}`;
+}
+
+/** A plain GET of Bitget's market data: Bitget's own, or through tradoor's relay where it is blocked. */
+async function getPublic(url: string): Promise<Response> {
+  if (!blocked) {
+    // The wait is for an answer to begin: a long list may take longer to arrive on a slow line, and that is no block.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), DIRECT_MS);
+    try {
+      return await fetch(url, { signal: abort.signal });
+    } catch {
+      blocked = true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`);
+}
+
 /** A private socket, logged in: resolves once Bitget says so, rejects with its words. */
-function login(url: string, c: Creds): Promise<WebSocket> {
-  const attempt = (unit: 'ms' | 's') =>
-    new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(url);
+function login(network: Network, auth: () => Record<string, string>, c: Creds): Promise<WebSocket> {
+  const attempt = async (unit: 'ms' | 's') => {
+    let ws: WebSocket;
+    try {
+      ws = await openSocket(`${BITGET[network].ws}/private`, () => privateRelay(auth, network));
+    } catch (e) {
+      throw new Error(`Bitget could not be reached${blocked ? ', nor through tradoor' : ''}: ${e instanceof Error ? e.message : e}`);
+    }
+    return new Promise<WebSocket>((resolve, reject) => {
       const timer = setTimeout(() => (ws.close(), reject(new Error('Bitget did not answer the login'))), 10_000);
-      ws.onopen = async () => {
+      void (async () => {
         const ts = String(unit === 'ms' ? Date.now() : Math.floor(Date.now() / 1000));
         ws.send(JSON.stringify({ op: 'login', args: [{ apiKey: c.k, passphrase: c.p, timestamp: ts, sign: await sign(c.s, `${ts}GET/user/verify`) }] }));
-      };
+      })();
       ws.onmessage = (e) => {
         const m = parse(e.data);
         if (m?.event === 'login' && String(m.code) === '0') {
@@ -81,8 +147,9 @@ function login(url: string, c: Creds): Promise<WebSocket> {
           reject(Object.assign(new Error(loginWords(m)), { code: String(m.code) }));
         }
       };
-      ws.onerror = () => (clearTimeout(timer), reject(new Error('Bitget could not be reached')));
+      ws.onerror = ws.onclose = () => (clearTimeout(timer), reject(new Error('Bitget closed the line during the login')));
     });
+  };
   return attempt(loginUnit).catch((e: Error & { code?: string }) => {
     // A key Bitget does not know is not a matter of the clock: only another refusal tries the other unit.
     if (e.code === undefined || e.code === '30011') throw e;
@@ -182,7 +249,7 @@ export class BitgetHub implements Hub {
 
   /** Public REST: plain GETs, which Bitget lets a browser make. */
   async get(path: string): Promise<any> {
-    const res = await fetch(`${REST}${path}`);
+    const res = await getPublic(`${REST}${path}`);
     const body = await res.json().catch(() => ({ code: res.status, msg: `Bitget answered ${res.status}` }));
     if (body.code !== '00000') throw new Error(body.msg ?? `Bitget answered ${body.code}`);
     return body.data;
@@ -211,7 +278,7 @@ export class BitgetHub implements Hub {
       this.markets.set(coin, m);
     }
     this.env.say({ t: 'markets', venue: 'bitget', network: this.network, markets: [...this.byCoin.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
-    this.connect();
+    void this.connect();
   }
 
   add(conn: Conn) {
@@ -252,22 +319,27 @@ export class BitgetHub implements Hub {
     for (let i = 0; i < args.length; i += 50) this.send({ op, args: args.slice(i, i + 50) });
   }
 
-  private connect() {
+  private async connect() {
     if (this.closed) return;
     this.setLink('connecting');
-    const sock = new WebSocket(`${this.api.ws}/public`);
+    let sock: WebSocket;
+    try {
+      sock = await openSocket(`${this.api.ws}/public`, async () => publicRelay(this.network));
+    } catch {
+      this.setLink('closed');
+      setTimeout(() => void this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
+      return;
+    }
+    if (this.closed) return sock.close();
     this.ws = sock;
-    sock.onopen = () => {
-      if (this.ws !== sock) return;
-      this.retry = 0;
-      this.setLink('open');
-      this.ask('subscribe', [...this.topics(this.followed, 'ticker'), ...this.topics(this.ladders, 'books50')]);
-      clearInterval(this.ping);
-      // A ping every five seconds keeps the socket (Bitget drops it after two minutes without) and times the line.
-      const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('ping'));
-      ping();
-      this.ping = setInterval(ping, 5_000) as unknown as number;
-    };
+    this.retry = 0;
+    this.setLink('open');
+    this.ask('subscribe', [...this.topics(this.followed, 'ticker'), ...this.topics(this.ladders, 'books50')]);
+    clearInterval(this.ping);
+    // A ping every five seconds keeps the socket (Bitget drops it after two minutes without) and times the line.
+    const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('ping'));
+    ping();
+    this.ping = setInterval(ping, 5_000) as unknown as number;
     sock.onmessage = (e) => {
       if (this.ws !== sock) return;
       if (e.data === 'pong') {
@@ -281,7 +353,7 @@ export class BitgetHub implements Hub {
       if (this.ws !== sock) return;
       this.ws = null;
       this.setLink('closed');
-      setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
+      setTimeout(() => void this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };
   }
 
@@ -457,7 +529,7 @@ export class BitgetConn implements Conn {
     if (this.stopped) return;
     let sock: WebSocket;
     try {
-      sock = await login(`${this.hub.api.ws}/private`, await this.creds());
+      sock = await login(this.hub.network, this.hub.env.auth, await this.creds());
     } catch (e) {
       // Locked keys or a refusal: tried again, slower each time, until the keys open or the key is fixed.
       const msg = e instanceof Error ? e.message : String(e);
@@ -1034,12 +1106,13 @@ export async function bitgetImport(
   secret: string,
   passphrase: string,
   keep: (ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array) => Promise<string | null>,
+  auth: () => Record<string, string>,
 ): Promise<string | null> {
   const c: Creds = { k: apiKey.trim(), s: secret.trim(), p: passphrase };
   if (!c.k || !c.s || !c.p) return 'The API key, its secret and its passphrase are all needed';
   let ws: WebSocket;
   try {
-    ws = await login(`${BITGET[network].ws}/private`, c);
+    ws = await login(network, auth, c);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }

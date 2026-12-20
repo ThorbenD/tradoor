@@ -362,7 +362,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'importKey':
       return { error: m.venue === 'hyperliquid' ? await hlImport(m.network, m.owner.toLowerCase(), m.label, m.key) : await lighterImport(m.network, m.owner.toLowerCase(), m.label, m.key, m.accountIndex, m.apiKeyIndex ?? 128) };
     case 'apiKey':
-      if (m.venue === 'bitget') return { error: await (await import('./venues/bitget')).bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep) };
+      if (m.venue === 'bitget') return { error: await (await import('./venues/bitget')).bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep, env.auth) };
       if (m.venue === 'gate') return { error: await (await import('./venues/gate')).gateImport(m.network, m.label, m.apiKey, m.secret, keep) };
       return { error: 'This exchange connects with a wallet' };
     case 'lighterKey':

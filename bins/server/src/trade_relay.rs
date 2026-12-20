@@ -16,13 +16,14 @@
 //! to the order system is a row in `EXCHANGES`.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use tradoor_limits::Limited;
@@ -236,6 +237,88 @@ pub async fn carry(State(state): State<AppState>, Path(name): Path<String>, head
         .unwrap_or_else(|_| Response::new(Body::empty())))
 }
 
+/// An account's private stream, by exchange and demo or not: where a network blocks the exchange, the page's
+/// socket comes through here. Bitget alone: Gate's orders go over REST, which is carried already.
+fn private_stream(name: &str, demo: bool) -> Option<&'static str> {
+    match (name, demo) {
+        ("bitget", false) => Some("wss://ws.bitget.com/v3/ws/private"),
+        ("bitget", true) => Some("wss://wspap.bitget.com/v3/ws/private"),
+        _ => None,
+    }
+}
+
+/// How long a ticket is good for: the page asks for one just before it opens the socket.
+const TICKET_FOR: Duration = Duration::from_secs(30);
+/// What a page sends up an account's stream: a login, subscriptions, orders. A batch of fifty orders is a few kilobytes.
+const MAX_PRIVATE_MESSAGE: usize = 64 * 1024;
+
+/// Tickets for a private stream, each good once: a WebSocket cannot carry the session's header, so the page
+/// asks for a ticket with it first, over plain HTTP, and opens the socket with that.
+fn tickets() -> &'static Mutex<HashMap<String, Instant>> {
+    static TICKETS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    TICKETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn new_ticket(now: Instant) -> String {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).expect("the system's randomness");
+    let ticket: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut all = tickets().lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, at| now.duration_since(*at) < TICKET_FOR);
+    all.insert(ticket.clone(), now);
+    ticket
+}
+
+/// Whether `ticket` was handed out and is still fresh; it is spent either way.
+fn spend_ticket(ticket: &str, now: Instant) -> bool {
+    tickets().lock().unwrap_or_else(|e| e.into_inner()).remove(ticket).is_some_and(|at| now.duration_since(at) < TICKET_FOR)
+}
+
+/// `POST /api/trade/{exchange}/ticket`: a ticket for one private stream, to the order system's accounts alone.
+pub async fn ticket(State(state): State<AppState>, Path(name): Path<String>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    if !crate::presence::admin_session(&state, &headers).await {
+        return Err(ApiError::forbidden("the order system is not open to this account"));
+    }
+    if private_stream(&name, false).is_none() {
+        return Err(ApiError::not_found("no such exchange"));
+    }
+    Ok(Json(serde_json::json!({ "ticket": new_ticket(Instant::now()) })))
+}
+
+#[derive(Deserialize)]
+pub struct StreamQuery {
+    ticket: String,
+    #[serde(default)]
+    demo: bool,
+}
+
+/// `GET /api/relay/ws/trade/{exchange}?ticket=…&demo=…`: the account's private stream, frame for frame. The page logs
+/// in over it with a signature made from its secret, as it would directly; this server never sees the secret.
+pub async fn ws(State(state): State<AppState>, Path(name): Path<String>, headers: HeaderMap, Query(q): Query<StreamQuery>, upgrade: WebSocketUpgrade) -> Response {
+    let Some(url) = private_stream(&name, q.demo) else {
+        return ApiError::not_found("no such exchange").into_response();
+    };
+    if !spend_ticket(&q.ticket, Instant::now()) {
+        return ApiError::forbidden("the ticket is spent or too old: ask for another").into_response();
+    }
+    // Inside what the exchange bans an address for, as the public streams are.
+    if !state.limits.take(crate::limits::RELAY_HOST_OPENS, url) {
+        return crate::limits::too_many("relayed streams opened to this exchange");
+    }
+    let held = match crate::limits::client(&headers) {
+        Some(ip) => match state.limits.hold("trade-ws", &ip, crate::limits::RELAY_STREAMS) {
+            Some(held) => Some(held),
+            None => return crate::limits::too_many("relayed streams open"),
+        },
+        None => None,
+    };
+    let relay = state.relay.clone();
+    upgrade.max_message_size(MAX_PRIVATE_MESSAGE).max_frame_size(MAX_PRIVATE_MESSAGE).on_upgrade(move |client| async move {
+        let _held = held;
+        crate::relay::pipe(client, &relay.doh, url).await;
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +382,19 @@ mod tests {
         let mut s = signed(b, "DELETE", "/api/v3/trade/place-order");
         s.body = "{}".into();
         assert!(refuse(b, &s).is_some());
+    }
+
+    #[test]
+    fn a_ticket_opens_one_stream_and_only_while_fresh() {
+        let t0 = Instant::now();
+        let a = new_ticket(t0);
+        assert!(spend_ticket(&a, t0 + Duration::from_secs(5)));
+        assert!(!spend_ticket(&a, t0 + Duration::from_secs(6)), "spent once");
+        let b = new_ticket(t0);
+        assert!(!spend_ticket(&b, t0 + TICKET_FOR), "too old");
+        assert!(!spend_ticket("made-up", t0));
+        assert_eq!(private_stream("bitget", true), Some("wss://wspap.bitget.com/v3/ws/private"));
+        assert_eq!(private_stream("gate", false), None, "Gate's orders go over REST");
     }
 
     #[test]
