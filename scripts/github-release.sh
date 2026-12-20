@@ -7,13 +7,12 @@ case "$mode" in
   *) echo 'Expected check, draft, or publish.' >&2; exit 1 ;;
 esac
 
-# One branch per release line, release/<major>.<minor> (release/0.14): its commits release 0.14.x.
-if [[ ! "$GITHUB_REF" =~ ^refs/heads/release/([0-9]+\.[0-9]+)$ ]]; then
-  echo 'Select a release/<major>.<minor> branch, such as release/0.14, before running this workflow.' >&2
+# Versioned branches carry the whole tag, without its leading v. Keep supporting rolling release lines.
+if [[ "$GITHUB_REF" != refs/heads/releases/* && "$GITHUB_REF" != refs/heads/release/* ]]; then
+  echo 'Select a release branch, such as releases/0.14.1.1 or release/0.14.' >&2
   exit 1
 fi
 branch=${GITHUB_REF#refs/heads/}
-line=${BASH_REMATCH[1]}
 if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
   echo 'The checked-out commit does not match the workflow run.' >&2
   exit 1
@@ -21,10 +20,13 @@ fi
 
 # The tag is the workspace version plus the fork's revision from the required file FORK_REVISION.
 tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-version=$(bash "$tools/release-tag.sh" --version)
 tag=$(bash "$tools/release-tag.sh")
-if [[ "$version" != "$line".* ]]; then
-  echo "Cargo.toml says $version, which does not belong to $branch ($line.x)." >&2
+release_branch="releases/${tag#v}"
+version=${tag#v}
+version=${version%.*}
+line_branch="release/${version%.*}"
+if [[ "$branch" != "$release_branch" && "$branch" != "$line_branch" ]]; then
+  echo "$tag does not belong to $branch. Select $release_branch or $line_branch." >&2
   exit 1
 fi
 
@@ -32,6 +34,13 @@ fi
 releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
 release=$(jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | first // null' <<<"$releases")
 if jq -e '.draft == false' <<<"$release" >/dev/null; then
+  if [[ "$branch" == "$release_branch" ]]; then
+    published_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+    if [[ "$published_sha" != "$GITHUB_SHA" ]]; then
+      echo "$tag was published at $published_sha. Choose a new fork revision for this commit." >&2
+      exit 1
+    fi
+  fi
   echo "$tag is already published."
   if [[ "$mode" == check ]]; then echo 'pending=false' >> "$GITHUB_OUTPUT"; fi
   exit 0

@@ -19,6 +19,7 @@ case "$1" in
     case "$*" in
       *--slurp*) echo "$STUB_RELEASES" ;;
       *git/ref/heads/*) echo "$GITHUB_SHA" ;;
+      *commits/*) echo "${STUB_PUBLISHED_SHA:-$GITHUB_SHA}" ;;
     esac ;;
   release) echo "$*" >> "$STUB_LOG" ;;
 esac
@@ -142,6 +143,20 @@ revision 1; assets_for v0.14.2.1
 GITHUB_REF=refs/heads/release/0.15 run_says 'does not belong to' "$new_release" publish || fail 'a 0.14 version was released from release/0.15'
 GITHUB_REF=refs/heads/release/0.1 run_says 'does not belong to' "$new_release" publish || fail 'release/0.1 took 0.14.x (prefix match)'
 echo 'ok the release line check still holds with a four-number tag'
+
+# ---- a dedicated version branch must carry the complete fork release number ----
+GITHUB_REF=refs/heads/releases/0.14.2.1 run "$new_release" publish
+grep -q '^release create v0.14.2.1 ' "$STUB_LOG" || fail 'the exact version branch did not release'
+GITHUB_REF=refs/heads/releases/0.14.2.1 run "$new_release" draft
+grep -q '^release create v0.14.2.1 .*--draft' "$STUB_LOG" || fail 'the exact version branch did not draft'
+GITHUB_REF=refs/heads/releases/0.14.2 run_says 'does not belong to' "$new_release" publish || fail 'a version branch without the fork revision was accepted'
+GITHUB_REF=refs/heads/releases/0.14.2.2 run_says 'does not belong to' "$new_release" publish || fail 'a different fork revision was accepted'
+GITHUB_REF=refs/heads/main run_says 'Select a release branch' "$new_release" publish || fail 'main could publish a release'
+GITHUB_REF=refs/heads/releases/0.14.2.1 run "$(published v0.14.2.1)" check
+grep -q '^pending=false$' "$GITHUB_OUTPUT" || fail 'the published exact commit was not skipped'
+GITHUB_REF=refs/heads/releases/0.14.2.1 STUB_PUBLISHED_SHA=1111111111111111111111111111111111111111 \
+  run_says 'Choose a new fork revision' "$(published v0.14.2.1)" check || fail 'an exact version branch drifted from its published tag'
+echo 'ok a version branch can draft or publish only its own fork revision and skips the published commit'
 
 # ---- a broken or missing FORK_REVISION stops the release, with its own message ----
 revision x
