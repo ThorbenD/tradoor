@@ -1639,12 +1639,15 @@ table.venues tr.off td { color: var(--dim); }
 .ref-card .x { display: flex; padding: 5px; color: var(--dim); }
 .ref-card .x:hover { color: var(--text); }
 .ref-card p { margin: 6px 12px 12px; color: var(--muted); line-height: 1.55; }
-.ref-sponsor.trakteer { --t: #e5484d; }
-.ref-sponsor:is(.trakteer, .crypto) { border-color: color-mix(in oklab, var(--t) 45%, transparent); background: color-mix(in oklab, var(--t) 7%, var(--surface-2)); }
-.ref-sponsor:is(.trakteer, .crypto):hover { border-color: var(--t); background: color-mix(in oklab, var(--t) 12%, var(--surface-2)); }
-.ref-sponsor:is(.trakteer, .crypto) .heart { background: color-mix(in oklab, var(--t) 18%, transparent); color: var(--t); }
-.ref-sponsor:is(.trakteer, .crypto) .go { border-color: color-mix(in oklab, var(--t) 55%, transparent); color: var(--t); }
-.ref-sponsor:is(.trakteer, .crypto):hover .go { background: var(--t); color: #fff; }
+.ref-sponsor.kofi { --t: #72a4f2; }
+.ref-sponsor.kofi .heart img { width: 17px; height: auto; }
+.ref-card .ref-sponsor.kofi .heart img { width: 14px; }
+.ref-sponsor:is(.kofi, .crypto) { border-color: color-mix(in oklab, var(--t) 45%, transparent); background: color-mix(in oklab, var(--t) 7%, var(--surface-2)); }
+.ref-sponsor:is(.kofi, .crypto):hover { border-color: var(--t); background: color-mix(in oklab, var(--t) 12%, var(--surface-2)); }
+.ref-sponsor:is(.kofi, .crypto) .heart { background: color-mix(in oklab, var(--t) 18%, transparent); color: var(--t); }
+.ref-sponsor.kofi .heart { background: var(--t); }
+.ref-sponsor:is(.kofi, .crypto) .go { border-color: color-mix(in oklab, var(--t) 55%, transparent); color: var(--t); }
+.ref-sponsor:is(.kofi, .crypto):hover .go { background: var(--t); color: #fff; }
 .ref-card .ref-sponsor { gap: 10px; margin: 0 12px; padding: 8px 10px; }
 .ref-card .ref-sponsor + .ref-sponsor { margin-top: 6px; }
 .ref-card .ref-crypto { margin: 6px 12px 0; }
@@ -1652,7 +1655,7 @@ table.venues tr.off td { color: var(--dim); }
 /* A phone keeps the words for the text: the buttons beside it show only their mark. */
 @media (max-width: 520px) { .ref .ref-sponsor .go { gap: 0; padding: 6px; font-size: 0; } }
 .ref-card .ref-rotor { width: calc(100% - 24px); margin: 0 12px 6px; }
-.ref-card .ref-sponsor:is(.trakteer, .crypto) > svg, .ref-card .ref-sponsor .chev { color: var(--t); }
+.ref-card .ref-sponsor:is(.kofi, .crypto) > svg, .ref-card .ref-sponsor .chev { color: var(--t); }
 .ref-card .ref-sponsor .chev { display: flex; flex: none; }
 .ref-card .ref-sponsor .heart { width: 24px; height: 24px; }
 .ref-card .ref-sponsor .heart svg { width: 13px; height: 13px; }

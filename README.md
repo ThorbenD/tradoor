@@ -29,6 +29,11 @@
 </p>
 
 <p align="center">
+  <a href="https://ko-fi.com/rsalianto"><img alt="Support tradoor on Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support%20tradoor-72A4F2?style=for-the-badge&logo=kofi&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://github.com/sponsors/rsalianto"><img alt="Support tradoor on GitHub" src="https://img.shields.io/badge/GitHub-Support%20tradoor-DB61A2?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=070907" height="36"></a>
+</p>
+
+<p align="center">
   <a href="https://trendshift.io/repositories/324109?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-324109" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/324109/daily?language=Rust" alt="tradoor-terminal%2Ftradoor | Trendshift" width="250" height="55"/></a>
 </p>
 
@@ -496,8 +501,8 @@ development time.
 
 Four ways to help, if you want to:
 
+- **[Support on Ko-fi](https://ko-fi.com/rsalianto)**, a one-off tip.
 - **[Sponsor on GitHub](https://github.com/sponsors/rsalianto)**, monthly or once.
-- **[Support on Trakteer](https://teer.id/rsalianto)**.
 - **Sign up on an exchange through tradoor's links** (Rewards, in the top bar).
   You pay the same fees or less; the exchange shares a part with tradoor.
 - **Star the repo and tell a trader friend.**

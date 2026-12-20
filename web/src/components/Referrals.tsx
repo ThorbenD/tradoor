@@ -11,6 +11,7 @@ import { Icon } from '../lib/icons';
 import { dismissReferralCard } from '../lib/referral';
 import { SPONSORS } from '../lib/sponsors';
 import { tl, tlf } from '../lib/i18n';
+import kofiCup from '../assets/kofi-cup.png';
 import { Dialog } from './Dialog';
 
 interface Partner {
@@ -68,7 +69,6 @@ const PARTNERS: readonly Partner[] = [
 /** The marks in the ways to give: one stroke, one size, so none outweighs the others. */
 const GIFT_MARKS = {
   heart: 'M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z',
-  cup: 'M5 9.5h10.5v4.5a4.5 4.5 0 0 1-4.5 4.5h-1.5A4.5 4.5 0 0 1 5 14zM15.5 10.5h1.25a2.25 2.25 0 0 1 0 4.5H15.5M8.5 4.5v2.5M11.5 4.5v2.5',
   coin: 'M8 6h5.5a2.75 2.75 0 0 1 0 5.5H8zM8 11.5h6.25a3 3 0 0 1 0 6H8zM8 6v11.5M10 4v2M13 4v2M10 17.5v2M13 17.5v2',
 } as const;
 const GiftMark = (props: { name: keyof typeof GIFT_MARKS }) => (
@@ -92,21 +92,23 @@ function Gifts(props: { card?: boolean }) {
   const go = (word: string) => (props.card ? <Icon name="external" size={10} stroke={2} /> : <span class="go">{tl(word)} <Icon name="external" size={11} stroke={2} /></span>);
   return (
     <>
+      <a class="ref-sponsor kofi" href="https://ko-fi.com/rsalianto" target="_blank" rel="noopener" onClick={() => props.card && dismissReferralCard()}>
+        <span class="heart" aria-hidden="true">
+          <img src={kofiCup} alt="" width="16" height="13" />
+        </span>
+        <span class="who">
+          <b>{tl(props.card ? 'Support on Ko-fi' : 'Support tradoor on Ko-fi')}</b>
+          <span>{tl(props.card ? 'A one-off tip, for servers, market data and tools' : 'A one-off tip, any amount. It pays for servers, market data, tools and development time.')}</span>
+        </span>
+        {go('Support')}
+      </a>
       <a class="ref-sponsor" href="https://github.com/sponsors/rsalianto" target="_blank" rel="noopener" onClick={() => props.card && dismissReferralCard()}>
         <GiftMark name="heart" />
         <span class="who">
-          <b>{tl(props.card ? 'Sponsor on GitHub' : 'Sponsor tradoor on GitHub')}</b>
+          <b>{tl(props.card ? 'Support on GitHub' : 'Support tradoor on GitHub')}</b>
           <span>
-            {tl(props.card ? 'Monthly or one-time, for servers, market data and tools' : 'Monthly or one-time. Free and open source, with nothing behind a paywall. Sponsors help cover servers, tools and development time, and keep tradoor moving.')}
+            {tl(props.card ? 'Monthly or one-time, for the same' : 'Monthly or one-time. Free and open source, with nothing behind a paywall. Sponsors help cover servers, tools and development time, and keep tradoor moving.')}
           </span>
-        </span>
-        {go('Sponsor')}
-      </a>
-      <a class="ref-sponsor trakteer" href="https://teer.id/rsalianto" target="_blank" rel="noopener" onClick={() => props.card && dismissReferralCard()}>
-        <GiftMark name="cup" />
-        <span class="who">
-          <b>{tl(props.card ? 'Support on Trakteer' : 'Support tradoor on Trakteer')}</b>
-          <span>{tl(props.card ? 'A one-off tip, for the same' : 'A one-off tip. Like a sponsorship, it pays for servers, market data, tools and development time.')}</span>
         </span>
         {go('Support')}
       </a>
