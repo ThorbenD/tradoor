@@ -625,6 +625,8 @@ export interface AccountStatus {
     since: number;
     devices?: number;
     username?: string | null;
+    /** Whether the username is the Telegram name: the page asks to change it. */
+    asTelegram?: boolean;
     /** The key this browser signed in with. */
     via?: string | null;
     /** Every way into the account. */
@@ -759,6 +761,8 @@ export interface LiqMap {
   short: number[][];
 }
 
+let accountAsked: Promise<AccountStatus> | null = null;
+
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
   here: () => json<{ online: number; dev?: number }>('/api/presence', { method: 'POST' }),
@@ -792,7 +796,8 @@ export const api = {
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),
   clearAlertLog: () => send('/api/alerts/log', { method: 'DELETE' }),
-  account: () => json<AccountStatus>('/api/account'),
+  /** Asked at once by more than one part of the page at start-up: one request for all of them. */
+  account: (): Promise<AccountStatus> => (accountAsked ??= json<AccountStatus>('/api/account').finally(() => (accountAsked = null))),
   signIn: (clock: Clock, link?: boolean) => json<{ code: string; url: string; goodForMs: number }>('/api/account/signin', { method: 'POST', body: { ...clock, link } }),
   signedIn: (code: string) => json<SignIn>(`/api/account/signin/${encodeURIComponent(code)}`),
   signOut: () => send('/api/account/session', { method: 'DELETE' }),
@@ -803,7 +808,7 @@ export const api = {
   scripts: () => json<{ scripts: Script[]; username: string | null }>('/api/scripts'),
   createScript: (s: ScriptBody) => json<Script>('/api/scripts', { method: 'POST', body: s }),
   updateScript: (id: string, s: ScriptBody) => json<Script>(`/api/scripts/${encodeURIComponent(id)}`, { method: 'PUT', body: s }),
-  /** The account's username, chosen once and for good. */
+  /** The account's username, chosen or changed. */
   claimUsername: (name: string) => json<{ username: string }>('/api/account/username', { method: 'PUT', body: { name } }),
   /** Everyone's public scripts, without their text; anyone may read them. */
   community: () => json<{ scripts: CommunityScript[] }>('/api/community'),

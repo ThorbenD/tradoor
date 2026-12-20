@@ -195,12 +195,18 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
     let client = state.pool.get().await?;
     let keys = client.query("SELECT provider, name, since FROM account WHERE owner = $1 ORDER BY since", &[&owner]).await?;
     let account = keys.first();
-    let username = if account.is_some() { crate::username::of(&client, &owner).await? } else { None };
+    let username = if account.is_some() { crate::username::ensure(&client, &owner).await? } else { None };
     // The key this browser came in with: unlinking it signs this browser out.
     let via: Option<String> = match session_hash(&headers) {
         Some(key) => client.query_opt("SELECT provider FROM account_session WHERE token_hash = $1", &[&key]).await?.map(|r| r.get(0)),
         None => None,
     };
+    let admin = crate::presence::is_admin(&state, username.as_deref(), via.as_deref());
+    // A username that is the Telegram name gives it away in the chat: the page asks to change it. Not the developer's, which stays.
+    let as_telegram = !admin
+        && username.as_deref().is_some_and(|u| {
+            keys.iter().any(|k| k.get::<_, String>(0) == "telegram" && k.get::<_, Option<String>>(1).is_some_and(|t| crate::username::as_telegram(u, &t)))
+        });
     Ok(Json(json!({
         "telegram": state.telegram.is_some(),
         "bot": state.telegram.as_ref().and_then(|t| t.bot()),
@@ -208,12 +214,13 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         // Local mode: the server's own account, and whether other devices need its password.
         "local": state.local.as_ref().map(|l| json!({ "password": l.has_password() })),
         // The order system is the admin's alone for now: the page shows it only then.
-        "trader": account.is_some() && crate::presence::is_admin(&state, username.as_deref(), via.as_deref()),
+        "trader": account.is_some() && admin,
         "account": account.map(|r| json!({
             "name": r.get::<_, Option<String>>(1),
             "since": r.get::<_, i64>(2),
             "devices": state.sessions.count(&owner),
             "username": username,
+            "asTelegram": as_telegram,
             "via": via,
             "keys": keys.iter().map(|k| json!({ "provider": k.get::<_, String>(0), "name": k.get::<_, Option<String>>(1), "since": k.get::<_, i64>(2) })).collect::<Vec<_>>(),
         })),
@@ -360,6 +367,10 @@ pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token
     tx.execute("DELETE FROM discord_user WHERE owner = $1", &[&drop]).await?;
     tx.execute("UPDATE push_device SET owner = $1 WHERE owner = $2", &[&keep, &drop]).await?;
     tx.execute("UPDATE account_username SET owner = $1 WHERE owner = $2 AND NOT EXISTS (SELECT 1 FROM account_username WHERE owner = $1)", &[&keep, &drop]).await?;
+    // The joined account's names, past and the one it went by, stay the kept account's.
+    tx.execute("UPDATE account_username_past SET owner = $1 WHERE owner = $2", &[&keep, &drop]).await?;
+    tx.execute("INSERT INTO account_username_past (name, owner, released_at) SELECT lower(name), $1, $3 FROM account_username WHERE owner = $2 ON CONFLICT (name) DO NOTHING", &[&keep, &drop, &now_ms()]).await?;
+    tx.execute("DELETE FROM account_username WHERE owner = $1", &[&drop]).await?;
     tx.execute("INSERT INTO account_merged (owner, into_owner, at) VALUES ($1, $2, $3) ON CONFLICT (owner) DO UPDATE SET into_owner = $2, at = $3", &[&drop, &keep, &now_ms()]).await?;
     tx.execute("UPDATE account_merged SET into_owner = $1 WHERE into_owner = $2", &[&keep, &drop]).await?;
     tx.commit().await?;

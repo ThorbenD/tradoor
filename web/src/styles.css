@@ -2195,8 +2195,11 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .uname-at { color: var(--dim); }
 .uname-input { width: 200px; height: 24px; padding: 0 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: .75rem; }
 .uname-input:focus { outline: none; border-color: var(--primary); }
-.uname-sure { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: .71875rem; color: var(--muted); }
-.uname-sure b { color: #8fd3ff; font-weight: 400; }
+.uname-row button { display: inline-flex; align-items: center; justify-content: center; }
+.uname-row .btn { height: 24px; padding: 0 10px; }
+.uname-row button > span { text-box: trim-both cap alphabetic; }
+.uname-done { font-size: .6875rem; color: var(--muted); }
+.set-username > .warn { font-size: .6875rem; }
 .uname .warn { font-size: .6875rem; }
 .fx-row { display: flex; gap: 8px; }
 .fx-row .fx-name { flex: 1; min-width: 0; }

@@ -15,7 +15,7 @@
 //!
 //! The key alone is not enough: every admin request must also come from a
 //! live session of the admin account — signed in with Telegram, the account
-//! whose username is `@rsalianto` (a username is one account's for good) — so
+//! whose username is `@rsalianto` (that account cannot change it, and a name left stays its holder's) — so
 //! a leaked key opens nothing in another browser. The account is checked
 //! first, the key second. A server in local mode has one account, its owner's,
 //! and skips the account check.
