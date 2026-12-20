@@ -14,7 +14,6 @@
  * that day first, then the live trades go on from where it ends.
  */
 import { listenPrints } from '../lib/orderflow';
-import { rangeCloses } from '../lib/range-bars';
 import { MAX_BARS, readTape, TAPE_HOUR, TAPE_HOURS } from '../lib/tape';
 import type { SocketState } from './streams';
 
@@ -196,10 +195,10 @@ class Ticks extends Cut {
 }
 
 /**
- * A bar each `steps` price steps of range: once a trade would stretch it
- * further, it closes at its low plus the range (or high less it) and the
- * next opens there (rangeCloses). A jump of several ranges leaves a bar for
- * each, with no volume; the trade's own volume is the last one's.
+ * A bar each `steps` price steps of range: a trade that would stretch it
+ * further closes it as it stands, and the next opens at that trade. So every
+ * bar opens on a trade and holds one at least; a jump (a sweep through a thin
+ * book) shows as a gap between two bars, not as bars no trade made.
  */
 class Ranges extends Cut {
   /** The decimals the step is written to: a price in steps back to one with no float dust. */
@@ -210,34 +209,34 @@ class Ranges extends Cut {
     this.digits = Math.max(0, Math.round(-Math.log10(step)));
   }
 
-  private price(steps: number): number {
-    return Number((steps * this.step).toFixed(this.digits));
-  }
-
   protected cut(time: number, price: number, qty: number, buy: boolean): void {
     // Counted in whole steps, so a range is exact however the price is written.
     const at = Math.round(price / this.step);
-    let b = this.bar ?? this.open(time, this.price(at));
-    for (const edge of rangeCloses(Math.round(b[2] / this.step), Math.round(b[3] / this.step), at, this.steps)) {
-      add(b, this.price(edge), 0, false);
+    const p = Number((at * this.step).toFixed(this.digits));
+    let b = this.bar;
+    if (b && Math.max(Math.round(b[2] / this.step), at) - Math.min(Math.round(b[3] / this.step), at) > this.steps) {
       this.close();
-      b = this.open(time, this.price(edge));
+      b = null;
     }
-    add(b, this.price(at), qty, buy);
+    add(b ?? this.open(time, p), p, qty, buy);
     this.send();
   }
 }
 
 /**
- * An hour of the server's tape, unzipped: null where it has none for that
- * hour, undefined where it keeps none of the market's at all.
+ * An hour of the server's tape, sent gzip-encoded and so unzipped by the
+ * browser; still zipped where a cache holds it as first served (zipped twice)
+ * or a proxy passed it on as it came. Null where the server has none for
+ * that hour, undefined where it keeps none of the market's at all.
  */
 async function tapeHour(market: string, hour: number): Promise<Uint8Array | null | undefined> {
   try {
     const res = await fetch(`/api/tape?market=${encodeURIComponent(market)}&hour=${hour}`);
     if (res.status === 400) return undefined;
-    if (!res.ok || !res.body) return null;
-    return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   } catch {
     return null;
   }

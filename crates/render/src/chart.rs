@@ -3387,7 +3387,7 @@ impl Chart {
                 _ => ticks::step_decimals(&ticks).max(2),
             };
             let step = if ticks.len() > 1 { (ticks[1] - ticks[0]).abs() } else { 0.0 };
-            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { tradoor_core::format::format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -4101,7 +4101,7 @@ impl Chart {
             ohlc: format!("O{}  H{}  L{}  C{}", fp(b.open), fp(b.high), fp(b.low), fp(b.close)),
             change: format!("{sign}{} ({sign}{}%)", fp(diff), tradoor_core::format::fixed(pct, 2)),
             up: diff >= 0.0,
-            volume: format!("Vol {}", format_turnover(b.volume)),
+            volume: format!("Vol {}", tradoor_core::format::format_volume(b.volume)),
             values,
             cursor: self
                 .crosshair
@@ -4127,6 +4127,8 @@ impl Chart {
     fn format_value(&self, group: Group, v: f64) -> String {
         match group {
             Group::Price => self.price_text(v, 0.0),
+            // Under one coin as figures, not 0.00: a tick bar trades a few thousandths.
+            Group::Oi | Group::Delta | Group::Cvd | Group::Volume if v.abs() < 1.0 => tradoor_core::format::format_volume(v),
             Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.

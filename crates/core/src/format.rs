@@ -200,6 +200,21 @@ pub fn format_turnover(v: f64) -> String {
     banded(v, &TURNOVER)
 }
 
+/// A bar's volume: `27.4M` and `412K` as turnover, and under a thousand three
+/// figures at least, so a tick bar's 0.012 coins is not written `0`.
+pub fn format_volume(v: f64) -> String {
+    if !(v.abs() < 999.5) {
+        return format_turnover(v);
+    }
+    let (mut decimals, mut scale) = (0, 1.0);
+    while decimals < 8 && v.abs() * scale < 99.95 {
+        decimals += 1;
+        scale *= 10.0;
+    }
+    // Rounded first: a sum of trades carries float dust, 0.7000000000000001.
+    fixed(v, decimals.min(decimals_of((v * scale).round() / scale)))
+}
+
 /// Each unit in three bands, so a figure keeps four digits whatever its size.
 const COMPACT: [Band; 13] = [
     [14, 12, 1, b'T'], [13, 12, 2, b'T'], [12, 12, 3, b'T'],
@@ -297,6 +312,10 @@ mod tests {
         // One that rounds down stays; past the last unit there is none to move to.
         assert_eq!(format_turnover(999_400.0), "999K");
         assert_eq!(format_turnover(1e15), "1000.0T");
+        assert_eq!(
+            [12_345.0, 999.6, 412.4, 46.26, 5.5, 0.123, 0.002, 0.000_15, 0.0, 0.1 + 0.6].map(format_volume),
+            ["12K", "1K", "412", "46.3", "5.5", "0.123", "0.002", "0.00015", "0", "0.7"]
+        );
     }
 
     use super::*;

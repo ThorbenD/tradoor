@@ -220,9 +220,10 @@ pub struct Ask {
     hour: i64,
 }
 
-/// `GET /api/tape?market=&hour=`: an hour of a market's trades, as its file
-/// has them (gzip, read with `DecompressionStream`). A closed hour never
-/// changes and is kept as long as it is; 404 for an hour not kept.
+/// `GET /api/tape?market=&hour=`: an hour of a market's trades, its file sent
+/// as it is with `Content-Encoding: gzip`, which the browser unzips (and the
+/// compression layer leaves alone). A closed hour never changes and is kept as
+/// long as it is; 404 for an hour not kept.
 pub async fn hour(Query(ask): Query<Ask>) -> Response {
     let now = now_ms();
     let filling = now - now.rem_euclid(HOUR);
@@ -235,7 +236,7 @@ pub async fn hour(Query(ask): Query<Ask>) -> Response {
     let read = TAPE.get().filter(|_| ask.hour >= filling - KEPT_HOURS * HOUR).and_then(|t| t.read(&ask.market, ask.hour));
     let Some((bytes, open)) = read else { return (StatusCode::NOT_FOUND, "no trades kept for that hour").into_response() };
     let cache = if open { "no-store" } else { "public, max-age=90000, immutable" };
-    ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, cache)], bytes).into_response()
+    ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CONTENT_ENCODING, "gzip"), (header::CACHE_CONTROL, cache)], bytes).into_response()
 }
 
 #[cfg(test)]
