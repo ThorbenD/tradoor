@@ -31,9 +31,9 @@ case "$1" in
   ls-remote) ;;
 esac
 STUB
-# python3: the script only asks it for the workspace version.
-printf '#!/bin/sh\ncat >/dev/null\necho 0.14.2\n' > "$work/stub/python3"
-chmod +x "$work/stub/gh" "$work/stub/git" "$work/stub/python3"
+chmod +x "$work/stub/gh" "$work/stub/git"
+# The workspace version comes from the repository's own Cargo.toml (read by release-tag.sh).
+printf '[workspace.package]\nversion = "0.14.2"\n' > "$work/repo/Cargo.toml"
 export PATH="$work/stub:$PATH" GITHUB_REPOSITORY=owner/repo GITHUB_REF=refs/heads/release/0.14 GITHUB_SHA=$sha
 export STUB_LOG="$work/log" GITHUB_OUTPUT="$work/output"
 
@@ -78,3 +78,33 @@ mkdir "$work/empty"
 if RELEASE_ASSETS_DIR="$work/empty" run "$new_release" publish 2>/dev/null; then fail 'an empty assets directory was accepted'; fi
 if RELEASE_ASSETS_DIR="$work/missing" run "$new_release" publish 2>/dev/null; then fail 'a missing assets directory was accepted'; fi
 echo 'ok an empty or missing assets directory fails'
+
+# ---- the fork revision: a fourth number in the tag ----
+export RELEASE_ASSETS_DIR="$work/assets"
+printf '1\n' > "$work/repo/FORK_REVISION"
+run "$new_release" draft
+grep -q '^release create v0.14.2.1 ' "$STUB_LOG" || fail "FORK_REVISION=1 did not make the tag v0.14.2.1: $(cat "$STUB_LOG")"
+echo 'ok FORK_REVISION gives the tag a fourth number'
+
+published() { printf '[[{"tag_name":"%s","draft":false,"prerelease":false}]]' "$1"; }
+run "$(published v0.14.2)" publish
+grep -q '^release create v0.14.2.1 .*--latest ' "$STUB_LOG" || fail 'the three-number tag of the same version blocked the fork release'
+echo 'ok v0.14.2.1 may follow a published v0.14.2'
+
+run "$(published v0.14.2.1)" publish
+if grep -q '^release' "$STUB_LOG"; then fail 'an already published tag was touched'; fi
+echo 'ok an already published fork tag is left alone'
+
+printf '1\n' > "$work/repo/FORK_REVISION"
+if run "$(published v0.14.2.2)" publish 2>/dev/null; then fail 'a newer fork revision did not block an older one'; fi
+if run "$(published v0.14.3)" publish 2>/dev/null; then fail 'a newer version did not block an older fork revision'; fi
+echo 'ok an older revision never replaces a newer release'
+
+printf '2\n' > "$work/repo/FORK_REVISION"
+run "$(published v0.14.2.1)" publish
+grep -q '^release create v0.14.2.2 ' "$STUB_LOG" || fail 'revision 2 did not follow revision 1'
+echo 'ok the next revision follows the last'
+
+printf 'x\n' > "$work/repo/FORK_REVISION"
+if run "$new_release" publish 2>/dev/null; then fail 'a broken FORK_REVISION was accepted'; fi
+echo 'ok a broken FORK_REVISION stops the release'

@@ -19,22 +19,14 @@ if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
   exit 1
 fi
 
-version=$(python3 - <<'PY'
-import re
-import tomllib
-
-with open('Cargo.toml', 'rb') as manifest:
-    version = tomllib.load(manifest)['workspace']['package']['version']
-if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
-    raise SystemExit('Expected a stable workspace version in Cargo.toml.')
-print(version)
-PY
-)
+# The tag is the workspace version, plus the fork's revision when FORK_REVISION is set.
+tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+version=$(bash "$tools/release-tag.sh" --version)
+tag=$(bash "$tools/release-tag.sh")
 if [[ "$version" != "$line".* ]]; then
   echo "Cargo.toml says $version, which does not belong to $branch ($line.x)." >&2
   exit 1
 fi
-tag="v$version"
 
 # Listing releases also finds drafts, whose tag can be absent from Git.
 releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
@@ -46,11 +38,13 @@ if jq -e '.draft == false' <<<"$release" >/dev/null; then
 fi
 
 # A selected older commit must never replace a newer release in the update feed.
-if jq -e --arg version "$version" '
-  ($version | split(".") | map(tonumber)) as $candidate
+# Tags have three or four numbers; a missing fourth counts as 0, so v0.14.1.1 is newer than v0.14.1.
+if jq -e --arg tag "$tag" '
+  def parts: .[1:] | split(".") | map(tonumber) | . + [0, 0, 0, 0] | .[0:4];
+  ($tag | parts) as $candidate
   | any(.[][]; .draft == false and .prerelease == false
-      and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-      and ((.tag_name[1:] | split(".") | map(tonumber)) > $candidate))
+      and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$"))
+      and ((.tag_name | parts) > $candidate))
 ' <<<"$releases" >/dev/null; then
   echo "A stable release newer than $tag is already published." >&2
   exit 1

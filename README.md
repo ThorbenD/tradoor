@@ -301,6 +301,8 @@ Choose a commit from `main` with the intended workspace version in `Cargo.toml` 
 
 To run it manually, open **Actions → GitHub Release → Run workflow**, select the `release/<major>.<minor>` branch, and choose `draft` or `publish`. The workflow reuses the version from the selected commit and skips versions that are already published. Publishing a draft keeps its release notes.
 
+**Version and tag.** The tag is `v` plus the workspace version in `Cargo.toml`. If the file `FORK_REVISION` exists and holds a whole number `n`, the tag gets it as a fourth number: version `0.14.1` with revision `1` is released as `v0.14.1.1`. That keeps this fork's releases apart from upstream's (`v0.14.1`) and ahead of them (`v0.14.1.1` is newer than `v0.14.1`). `Cargo.toml` keeps upstream's version, so merging upstream does not conflict on it. For another release of the same version, raise `FORK_REVISION` (`2`, `3`, …); after merging a new upstream version, set it back to `1`. `scripts/release-tag.sh` prints the tag; the workflow, the packaging and the Pi's updater all use these tags.
+
 For a manual-only release cycle, set the repository Actions variable `RELEASE_ON_PUSH` to `false` before updating a release branch.
 
 Keys: `a–z` symbol · `← →` timeframe · `/` or `Ctrl K` commands · `?` help · `Esc` cancel · `Delete` remove a drawing.
@@ -431,11 +433,11 @@ sudo certbot --nginx -d tradoor.example.com
 
 Migrations run when the server starts. To update, load a new image and run `docker compose up -d`. Without Docker, `deploy/systemd` runs the binaries directly.
 
-**On a Raspberry Pi, without containers:** `deploy/pi/` holds the updater the Pi runs, `tradoor-update`, with its unit, timer, example configuration and `install.sh`. A published GitHub release carries a ready `aarch64` build (`tradoor-v<version>-linux-aarch64.tar.gz` and `SHA256SUMS`), which the release workflow builds once. Each night the Pi looks for a newer release that has its build and is at least 24 hours old, downloads it, checks the sum and that the build belongs to the tag's commit, takes a database snapshot, switches `/var/www/tradoor/current` to it, and rolls back by itself if the health check fails. Nothing is compiled on the Pi.
+**On a Raspberry Pi, without containers:** `deploy/pi/` holds the updater the Pi runs, `tradoor-update`, with its unit, timer, example configuration and `install.sh`. A published GitHub release carries a ready `aarch64` build (`tradoor-<tag>-linux-aarch64.tar.gz` and `SHA256SUMS`), which the release workflow builds once. Each night the Pi looks for a newer release that has its build and is at least 24 hours old, downloads it, checks the sum and that the build belongs to the tag's commit, takes a database snapshot, switches `/var/www/tradoor/current` to it, and rolls back by itself if the health check fails. Nothing is compiled on the Pi.
 
 ```sh
 sudo tradoor-update status                 # installed and previous release, snapshots, hold
-sudo tradoor-update deploy v0.14.2         # install a release that is already downloaded
+sudo tradoor-update deploy v0.14.1.1       # install a release that is already downloaded
 sudo tradoor-update rollback [--with-db]   # back to the previous release, optionally with its database
 sudo tradoor-update hold "reason"          # pause the nightly updates; `unhold` resumes them
 ```

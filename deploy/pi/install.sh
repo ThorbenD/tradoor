@@ -39,7 +39,7 @@ Fertig. Nächste Schritte:
   1. Telegram-Daten eintragen:          sudo nano /etc/tradoor-update.conf
   2. Laufende Installation übernehmen:  sudo tradoor-update adopt <commit-sha-des-laufenden-builds>
   3. Trockenlauf:                       sudo tradoor-update check
-  4. Einen Release holen, ohne ihn zu installieren:  sudo tradoor-update build <vX.Y.Z>
+  4. Einen Release holen, ohne ihn zu installieren:  sudo tradoor-update build <Tag>
   5. Timer scharf schalten:             sudo systemctl enable --now tradoor-update.timer
      (MODE=stage holt nur und meldet; MODE=auto in /etc/tradoor-update.conf installiert auch)
 Logs:  journalctl -u tradoor-update -f

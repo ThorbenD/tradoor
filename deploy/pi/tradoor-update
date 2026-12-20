@@ -51,7 +51,7 @@ CONF=${CONF:-/etc/tradoor-update.conf}
 STATE=${STATE:-/var/lib/tradoor-update}
 RELEASES=$APP_DIR/releases
 OUT=${OUT:-$BUILD_HOME/out}
-TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'   # vX.Y.Z, oder vX.Y.Z.R mit der Fork-Revision R
 MAX_UNPACKED_BYTES=${MAX_UNPACKED_BYTES:-500000000}   # was entpackt größer ist, wird abgelehnt
 SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 CYCLE=""   # Units, die bei diesem Lauf gestoppt/gestartet werden (einmal ermittelt)
@@ -103,15 +103,17 @@ tag_sha() {  # tag → Commit-SHA des Tags laut GitHub
   echo "$sha"
 }
 
-ver_gt() {  # ver_gt A B: A ist ein neuerer vX.Y.Z-Tag als B; ein B ohne Tag-Form (z. B. main-<sha>) gilt als älter
-  local a1 a2 a3 b1 b2 b3
+ver_gt() {  # ver_gt A B: A ist ein neuerer Tag als B (vX.Y.Z oder vX.Y.Z.R, fehlendes R = 0); ein B ohne Tag-Form (z. B. main-<sha>) gilt als älter
+  local a1 a2 a3 a4 b1 b2 b3 b4
   [[ $1 =~ $TAG_RE ]] || return 1
   [[ $2 =~ $TAG_RE ]] || return 0
-  IFS=. read -r a1 a2 a3 <<<"${1#v}"
-  IFS=. read -r b1 b2 b3 <<<"${2#v}"
+  IFS=. read -r a1 a2 a3 a4 <<<"${1#v}"
+  IFS=. read -r b1 b2 b3 b4 <<<"${2#v}"
+  a4=${a4:-0}; b4=${b4:-0}
   (( 10#$a1 != 10#$b1 )) && { (( 10#$a1 > 10#$b1 )); return; }
   (( 10#$a2 != 10#$b2 )) && { (( 10#$a2 > 10#$b2 )); return; }
-  (( 10#$a3 > 10#$b3 ))
+  (( 10#$a3 != 10#$b3 )) && { (( 10#$a3 > 10#$b3 )); return; }
+  (( 10#$a4 > 10#$b4 ))
 }
 
 # Setzt CAND/CAND_SHA. Rückgabe 1 = nichts zu tun.
@@ -486,7 +488,7 @@ main() {
       if [ "$MODE" = stage ]; then tg "📦 $CAND ist geholt und geprüft. Installieren mit: sudo tradoor-update deploy $CAND"; exit 0; fi
       deploy_release "$CAND" ;;
     build)
-      need_root; lock; t=${1:-}; [[ $t =~ $TAG_RE ]] || die "Aufruf: build <vX.Y.Z>"
+      need_root; lock; t=${1:-}; [[ $t =~ $TAG_RE ]] || die "Aufruf: build <vX.Y.Z[.R]>"
       [ "$t" != "$(current_rel 2>/dev/null)" ] || die "$t läuft gerade und wird nicht neu bereitgestellt"
       sha=$(tag_sha "$t") || die "Tag $t unbekannt"
       build_release "$t" "$sha" ;;

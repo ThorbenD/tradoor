@@ -64,3 +64,14 @@ new_inputs; for i in $(seq 12); do ln -s index.html "$work/in/web/link$i.html"; 
 msg=$(pack v0.14.2 "$sha" "$work/out" 2>&1 >/dev/null) && fail 'twelve symbolic links were accepted'
 grep -q 'symbolic links' <<<"$msg" || fail "no message for many links: $msg"
 echo 'ok many symbolic links are reported'
+
+# the fork's four-number tags
+new_inputs
+pack v0.14.1.1 "$sha" "$work/out" >/dev/null || fail 'v0.14.1.1 was refused'
+[ -f "$work/out/tradoor-v0.14.1.1-linux-aarch64.tar.gz" ] || fail 'no archive named after the four-number tag'
+echo 'ok a four-number tag is packed'
+for bad in v0.14.1.0 v0.14.1.01 v0.14.1.1.1 v0.14.1. v0.14.1.x v0.14.1-rc1; do
+  new_inputs
+  if pack "$bad" "$sha" "$work/out" >/dev/null 2>&1; then fail "tag $bad was accepted"; fi
+done
+echo 'ok malformed tags are refused'

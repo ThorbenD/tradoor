@@ -100,9 +100,9 @@ jobs:
         id: pack
         run: |
           set -euo pipefail
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
-          bash scripts/package-release.sh "v$version" "$GITHUB_SHA" release-assets
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          tag=$(bash scripts/release-tag.sh)
+          bash scripts/package-release.sh "$tag" "$GITHUB_SHA" release-assets
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       # The same checks the Pi makes before it installs: a release it would refuse is not published.
       - name: Check the archive as the Pi will
