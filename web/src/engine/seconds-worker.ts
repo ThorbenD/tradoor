@@ -9,10 +9,13 @@
  * Ticks and ranges (`100T`, `10R`) are cut from the same trades: a bar every
  * hundred of them, or each time the price has spanned ten price steps. Each
  * opens at its first trade's time, a millisecond on from the last bar at
- * least, so no two share a time on the chart.
+ * least, so no two share a time on the chart. Where the server keeps the
+ * market's last day of trades (bins/server/src/tape.rs), they are cut from
+ * that day first, then the live trades go on from where it ends.
  */
 import { listenPrints } from '../lib/orderflow';
 import { rangeCloses } from '../lib/range-bars';
+import { MAX_BARS, readTape, TAPE_HOUR, TAPE_HOURS } from '../lib/tape';
 import type { SocketState } from './streams';
 
 const SECOND = 1_000;
@@ -20,6 +23,8 @@ const SECOND = 1_000;
 const GRACE_MS = 600;
 /** The forming bar goes to the engine no more often than this. */
 const SEND_MS = 100;
+/** The server's hour filling is asked for once the stream has begun, so the two overlap; a quiet one is not waited on longer. */
+const FIRST_PRINT_MS = 3_000;
 
 /** `[time, open, high, low, close, volume, buy]` */
 export type SecondBar = [number, number, number, number, number, number, number];
@@ -108,6 +113,51 @@ function add(b: SecondBar, price: number, qty: number, buy: boolean): void {
  */
 abstract class Cut extends Builder {
   private done: SecondBar[] = [];
+  /** Live trades heard while the server's day is read, cut after it; null once it has been. */
+  private waiting: [number, number, number, boolean][] | null = [];
+  private heard: (() => void) | undefined;
+
+  constructor(key: string) {
+    super(key);
+    void this.replay();
+  }
+
+  protected abstract cut(time: number, price: number, qty: number, buy: boolean): void;
+
+  protected override print(time: number, price: number, qty: number, buy: boolean): void {
+    if (!this.waiting) return this.cut(time, price, qty, buy);
+    this.waiting.push([time, price, qty, buy]);
+    this.heard?.();
+  }
+
+  /** The server's last day of the market's trades cut first, where it keeps one, then the live ones heard meanwhile. */
+  private async replay(): Promise<void> {
+    const market = this.key.split('|')[0]!;
+    await new Promise<void>((done) => {
+      this.heard = done;
+      setTimeout(done, FIRST_PRINT_MS);
+    });
+    this.heard = undefined;
+    const now = Date.now();
+    const filling = now - (now % TAPE_HOUR);
+    const hours = Array.from({ length: TAPE_HOURS }, (_, i) => filling - (TAPE_HOURS - i) * TAPE_HOUR);
+    const last = await tapeHour(market, filling);
+    const files = last === undefined ? [] : [...(await Promise.all(hours.map((h) => tapeHour(market, h)))), last];
+    let until = Number.NEGATIVE_INFINITY;
+    files.forEach((raw, i) => {
+      if (raw) readTape(hours[i] ?? filling, raw, (time, price, qty, buy) => {
+        this.cut(time, price, qty, buy);
+        until = time;
+      });
+    });
+    const live = this.waiting ?? [];
+    this.waiting = null;
+    for (const [time, price, qty, buy] of live) if (time > until) this.cut(time, price, qty, buy);
+    if (this.done.length > MAX_BARS) this.done.splice(0, this.done.length - MAX_BARS);
+    clearTimeout(this.due);
+    this.due = undefined;
+    this.flush();
+  }
 
   protected override close(): void {
     const b = this.bar;
@@ -115,7 +165,9 @@ abstract class Cut extends Builder {
     this.bar = null;
     this.last = b[0];
     this.done.push(b);
-    this.send();
+    // A day of ones (1T) is millions of bars: only the newest are kept.
+    if (this.done.length > 2 * MAX_BARS) this.done.splice(0, this.done.length - MAX_BARS);
+    if (!this.waiting) this.send();
   }
 
   protected override flush(): void {
@@ -134,7 +186,7 @@ class Ticks extends Cut {
     super(key);
   }
 
-  protected override print(time: number, price: number, qty: number, buy: boolean): void {
+  protected cut(time: number, price: number, qty: number, buy: boolean): void {
     add(this.bar ?? this.open(time, price), price, qty, buy);
     this.trades += 1;
     if (this.trades < this.count) return this.send();
@@ -162,7 +214,7 @@ class Ranges extends Cut {
     return Number((steps * this.step).toFixed(this.digits));
   }
 
-  protected override print(time: number, price: number, qty: number, buy: boolean): void {
+  protected cut(time: number, price: number, qty: number, buy: boolean): void {
     // Counted in whole steps, so a range is exact however the price is written.
     const at = Math.round(price / this.step);
     let b = this.bar ?? this.open(time, this.price(at));
@@ -173,6 +225,21 @@ class Ranges extends Cut {
     }
     add(b, this.price(at), qty, buy);
     this.send();
+  }
+}
+
+/**
+ * An hour of the server's tape, unzipped: null where it has none for that
+ * hour, undefined where it keeps none of the market's at all.
+ */
+async function tapeHour(market: string, hour: number): Promise<Uint8Array | null | undefined> {
+  try {
+    const res = await fetch(`/api/tape?market=${encodeURIComponent(market)}&hour=${hour}`);
+    if (res.status === 400) return undefined;
+    if (!res.ok || !res.body) return null;
+    return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  } catch {
+    return null;
   }
 }
 

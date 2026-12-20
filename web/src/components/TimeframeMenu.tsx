@@ -11,8 +11,8 @@ const BUILT_IN = new Map(TIMEFRAMES.map((t) => [t.value, t]));
 function tip(tf: string): string {
   const built = BUILT_IN.get(tf);
   const n = Number.parseInt(tf, 10);
-  if (tf.endsWith('T')) return tlf('A bar every {0} trades — built from live trades, from when the chart opens', n.toLocaleString('en'));
-  if (tf.endsWith('R')) return tlf('A bar each {0} price steps of range — built from live trades, from when the chart opens', n.toLocaleString('en'));
+  if (tf.endsWith('T')) return tlf('A bar every {0} trades — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
+  if (tf.endsWith('R')) return tlf('A bar each {0} price steps of range — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
   if (!built) return tlf('{0} — custom', tfName(tf));
   if (tfGroup(tf) === 0) return tlf('{0} — built from live trades', built.name);
   return built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name);

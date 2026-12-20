@@ -9,13 +9,15 @@
  * an hour after, so a 1s chart switched to 5s, or to 1m and back, keeps them.
  * The trades are read and folded in a worker of their own (seconds-worker),
  * started with the first seconds chart; this file too is fetched only then.
- * Ticks and ranges (`BarSeries`) are cut there from the same trades, live only.
+ * Ticks and ranges (`BarSeries`) are cut there from the same trades: from
+ * the server's last day of them first, on the markets it keeps one of.
  */
 import type { CandleSeries, Cols } from './history';
 import type { SecondBar, SecondsIn, SecondsOut } from './seconds-worker';
 import type { SocketState, StreamListener } from './streams';
 import { KEYS } from './cols';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
+import { MAX_BARS } from '../lib/tape';
 
 /** Seconds held per market at most: about two days. Past it the oldest go. */
 const MAX_HELD = 172_800;
@@ -222,14 +224,16 @@ export function openTrades(market: string): TradeSeries {
   return series;
 }
 
-/** Ticks or ranges held per chart at most. Past it the oldest go. */
-const MAX_BARS = 100_000;
+/** The server's day of trades is waited on this long at most before a chart of ticks shows what it has. */
+const REPLAY_MS = 20_000;
 
 /**
  * A market's ticks or ranges (`100T`, `10R`), cut from its trades as they
- * stream (seconds-worker). Nothing older: the exchanges keep too few trades
- * to rebuild them, so the bars start when the first chart of them opens, and
- * are kept while one reads them and a quarter of an hour after.
+ * stream (seconds-worker). The exchanges keep too few trades to rebuild
+ * them: on the markets the server keeps a day of trades of (BTC, ETH, SOL,
+ * gold on Binance futures) the bars start a day back, anywhere else when
+ * the first chart of them opens. Kept while one reads them and a quarter of
+ * an hour after; nothing older is asked for.
  */
 export class BarSeries implements CandleSeries {
   readonly exhausted = true;
@@ -244,8 +248,12 @@ export class BarSeries implements CandleSeries {
   private readonly changed = new Set<() => void>();
   private readonly lives = new Set<StreamListener>();
   private evict: ReturnType<typeof setTimeout> | undefined;
+  /** The worker's first word: the day replayed, or none to replay. */
+  private readonly loaded: Promise<void>;
+  private settle!: () => void;
 
   constructor(private readonly key: string, step: number) {
+    this.loaded = new Promise((done) => (this.settle = done));
     send({ t: 'open', key, step });
   }
 
@@ -273,7 +281,9 @@ export class BarSeries implements CandleSeries {
     return this.hold(this.lives, listener);
   }
 
-  async ensure(): Promise<void> {}
+  ensure(): Promise<void> {
+    return Promise.race([this.loaded, new Promise<void>((done) => setTimeout(done, REPLAY_MS))]);
+  }
 
   async older(): Promise<boolean> {
     return false;
@@ -292,6 +302,7 @@ export class BarSeries implements CandleSeries {
       return;
     }
     if (m.t !== 'cut') return;
+    this.settle();
     // The closed ones in first: the forming bar then follows the newest of them, which the chart already holds.
     if (m.closed.length > 0) {
       for (const b of m.closed) this.push(b);

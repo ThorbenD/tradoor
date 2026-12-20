@@ -29,6 +29,7 @@ mod footprint_lighter;
 mod seconds;
 mod screener;
 mod settled;
+mod tape;
 mod ihsg;
 mod import;
 mod hl_liquidations;
@@ -318,6 +319,7 @@ async fn main() -> anyhow::Result<()> {
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
             rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
+            tape::start(&cli.data_dir);
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             settled::start(work.clone(), &cli.data_dir);
             heatmap::Heatmap::start(work.clone(), doh.clone());

@@ -23,8 +23,8 @@ export const isTimeframe = (v: unknown): v is string => {
 /**
  * Bars cut by the tape, not the clock: `100T` closes every hundred trades,
  * `10R` each time the price has moved ten of the market's price steps from
- * its low or high. Built from live trades only (seconds-worker), so a chart
- * of them starts when it opens.
+ * its low or high. Cut from trades (seconds-worker): a day back where the
+ * server keeps the market's trades (tape.rs), elsewhere from when a chart opens.
  */
 export const isTradeBars = (v: unknown): v is string => typeof v === 'string' && /^[1-9]\d{0,5}[TR]$/.test(v);
 
