@@ -317,3 +317,25 @@ test('a leverage set stays after the account is read again', async () => {
   c.sizes();
   assertEquals(state().assetData.BTC?.leverage, 150);
 });
+
+test('the equity follows a position as its price moves, between account pushes', () => {
+  const { c, state } = conn();
+  c.hub.marks = { BTC: 45_000 };
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', holdMode: 'one_way_mode', size: '0.1', avgPrice: '45000', markPrice: '45000', unrealisedPnl: '0', marginSize: '45', leverage: '100', marginMode: 'crossed' }], 'snapshot'));
+  c.onMessage(push('account', [{ totalEquity: '100', imr: '45', coin: [{ coin: 'USDT', available: '55' }] }], 'snapshot'));
+  assertEquals(state().value, 100);
+  // The mark up 100: the long 0.1 up 10, and the equity with it, with no account push.
+  c.hub.marks = { BTC: 45_100 };
+  c.priced();
+  assertEquals(Math.round(state().value * 100) / 100, 110);
+});
+
+test('a fill reads the balance again, for the margin in use and what is free', async () => {
+  const { c, state, rest } = conn();
+  c.stopped = false;
+  c.rest = async (_m: string, path: string) => (rest.push({ method: 'GET', path, params: {} }), { error: null, data: path === '/api/v3/account/assets' ? { accountEquity: '4.82', imr: '1.43', assets: [{ coin: 'USDT', available: '3.39' }] } : { list: [] } });
+  c.onMessage(push('fill', [{ symbol: 'BTCUSDT', orderId: '1', execId: '9', side: 'sell', execPrice: '45000', execQty: '0.0001', execTime: String(Date.now()), fee: [] }]));
+  await new Promise((r) => setTimeout(r, 1100));
+  assertEquals(rest.some((r) => r.path === '/api/v3/account/assets'), true);
+  assertEquals([state().value, state().marginUsed, state().withdrawable], [4.82, 1.43, 3.39]);
+});

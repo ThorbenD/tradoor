@@ -453,6 +453,10 @@ export class BitgetConn implements Conn {
   private retry = 0;
   private timer = 0;
   private ping = 0;
+  /** The equity less the positions' PnL when last read: with each position re-priced, equity moves with it. */
+  private equityBase: number | null = null;
+  /** Read the balance again soon: after an order, fill or position change, its margin and what is free have moved. */
+  private balanceSoon = throttle(1000, () => void this.readBalance());
   /** Requests on the socket waiting for their answer, by id. */
   private waiting = new Map<string, (m: any) => void>();
   private seq = 0;
@@ -531,6 +535,15 @@ export class BitgetConn implements Conn {
     this.ws = null;
   }
 
+  private async readBalance() {
+    if (!this.stopped && this.ref.mode === 'trade') this.readAssets(await this.rest('GET', '/api/v3/account/assets', {}).catch(() => null));
+  }
+
+  /** The balance as REST answers it. */
+  private readAssets(a: any) {
+    if (a && !a.error && a.data) this.readAccount({ ...a.data, totalEquity: a.data.accountEquity, coin: a.data.assets }, true);
+  }
+
   private async connect() {
     if (this.stopped) return;
     let sock: WebSocket;
@@ -554,7 +567,8 @@ export class BitgetConn implements Conn {
     void this.snapshot(false, true);
     sock.send(JSON.stringify({ op: 'subscribe', args: ['account', 'position', 'order', 'fill'].map((topic) => ({ instType: 'UTA', topic })).concat([{ instType: 'UTA', topic: 'strategy-order', symbol: 'default' } as never]) }));
     clearInterval(this.ping);
-    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send('ping'), 25_000) as unknown as number;
+    // With each ping the balance read again too: Bitget's account push does not come for every move.
+    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && (sock.send('ping'), this.balanceSoon()), 25_000) as unknown as number;
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
@@ -604,7 +618,7 @@ export class BitgetConn implements Conn {
     if (!exits.error) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
     if (!fills.error) this.readFills(fills.data?.list ?? []);
     if (positions && !positions.error) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), true);
-    if (assets && !assets.error && assets.data) this.readAccount({ ...assets.data, totalEquity: assets.data.accountEquity, coin: assets.data.assets }, true);
+    this.readAssets(assets);
   }
 
   /** The socket will not log in: the account read over REST every 3 s until it does. */
@@ -647,12 +661,17 @@ export class BitgetConn implements Conn {
     else if (topic === 'order') this.readOrders(m.data);
     else if (topic === 'fill') this.readFills(m.data);
     else if (topic === 'strategy-order') this.readExits(m.data);
+    // Margin in use and what is free move with each of these, and Bitget's account push may not follow.
+    if (topic === 'position' || topic === 'order' || topic === 'fill') this.balanceSoon();
   }
 
   private readAccount(a: any, snapshot: boolean) {
     if (!a) return;
     const has = (k: string) => snapshot || a[k] !== undefined;
-    if (has('totalEquity')) this.state.value = num(a.totalEquity);
+    if (has('totalEquity')) {
+      this.state.value = num(a.totalEquity);
+      this.equityBase = this.state.value - this.state.positions.reduce((s, p) => s + p.pnl, 0);
+    }
     if (has('imr')) this.state.marginUsed = num(a.imr);
     const usdt = (a.coin as any[] | undefined)?.find((c) => c.coin === 'USDT');
     if (usdt || snapshot) this.available = num(usdt?.available);
@@ -834,6 +853,8 @@ export class BitgetConn implements Conn {
     if (any) {
       this.state.positions = [...this.positions.values()].map(({ posSide: _, ...p }) => p);
       this.state.notional = this.state.positions.reduce((s, p) => s + p.value, 0);
+      // The equity as the positions move, between reads of the balance.
+      if (this.equityBase !== null) this.state.value = this.equityBase + this.state.positions.reduce((s, p) => s + p.pnl, 0);
     }
     return any;
   }
