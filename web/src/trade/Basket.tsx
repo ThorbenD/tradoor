@@ -140,7 +140,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     for (const r of list) if (!r.problem && r.account && (need.get(r.account.id) ?? 0) > (trade.states()[r.account.id]?.withdrawable ?? 0)) r.problem = tlf('More margin than {0} has free', r.account.label);
     return list;
   });
-  const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s size, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
+  const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s order value, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
   const sendable = () => rows().filter((r) => r.leg.weight > 0 && r.size > 0);
 
   // Each leg previewed on its own coin's chart, at today's price: what opening the basket would take on.
@@ -342,9 +342,9 @@ export function Basket(props: { account: AccountRef; coin: string }) {
         </span>
       </div>
       <label class="om-field">
-        <span>{tl('Size')}</span>
-        <input class="om-input num" inputmode="decimal" value={size()} onInput={(e) => setSize(e.currentTarget.value)} />
-        <span class="dim">{tl('USD in all')}</span>
+        <span>{tl('Order value')}</span>
+        <input class="om-input num" inputmode="decimal" placeholder="0" value={size()} onInput={(e) => setSize(e.currentTarget.value)} data-tip="All the legs together, shared out by their weights" />
+        <span class="dim">USD</span>
       </label>
       <div class="om-sizing">
         <Slider value={shareNow()} set={share} disabled={!(top() > 0)} marks always tip="Of the margin available, times each leg's leverage: drag, click, or the mouse wheel (Shift 5%)" />
