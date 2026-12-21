@@ -1,5 +1,5 @@
 /** A phone's workspace: one chart, or two one over the other, and the menu the rest waits behind. Loaded on a phone alone. */
-import { createEffect, createSignal, For, on, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { setJournalOpen, setMobileMenu, setOverlay, setTrainingOpen, mobileMenu } from '../app/ui';
 import { unread } from '../lib/alerts';
 import { Icon } from '../lib/icons';
@@ -27,6 +27,12 @@ const FOLD_PX = 58;
 const FLICK = 0.45;
 /** How far a press on the tabs moves before it is the sheet's drag rather than a tap, px. */
 const SLOP = 8;
+/** A phone on its side: the sheet stands beside the chart, a share of the width, not under it. */
+const SIDE_QUERY = '(orientation: landscape) and (max-height: 500px)';
+const SIDE_SHARES = [0.42, 0.5, 0.6];
+const MAX_SIDE = 0.66;
+/** Folded beside the chart: its edge alone, a strip to tap or drag open, px. */
+const FOLD_SIDE_PX = 22;
 
 /**
  * A phone shows one chart and nothing else. The panels a wide screen keeps
@@ -156,23 +162,35 @@ export function MobileShell() {
   };
   // A layout without the panel (another desktop, one removed): the sheet closes rather than stand empty.
   createEffect(() => dock() && Object.keys(doc.panels).length && !docked() && setDock(null));
-  /** The sheet's height, a share of the screen (FOLDED for its tabs alone): dragged by its handle or its tabs. */
-  const [share, setShare] = createSignal(((v) => (v === FOLDED || SHARES.includes(v) ? v : 0.5))(Number(readPref('phoneDockShare') || 0.5)));
-  /** The last open height, for a tap that opens the folded sheet again. */
+  // On its side the phone keeps the sheet beside the chart, with a size of its own (a share of the width).
+  const sideMedia = matchMedia(SIDE_QUERY);
+  const [side, setSide] = createSignal(sideMedia.matches);
+  const turned = () => setSide(sideMedia.matches);
+  sideMedia.addEventListener('change', turned);
+  onCleanup(() => sideMedia.removeEventListener('change', turned));
+  const shares = () => (side() ? SIDE_SHARES : SHARES);
+  const prefKey = () => (side() ? 'phoneDockSide' : 'phoneDockShare');
+  const stored = () => ((v) => (v === FOLDED || shares().includes(v) ? v : 0.5))(Number(readPref(prefKey()) || 0.5));
+  /** The sheet's size, a share of the screen's height (its width, on its side; FOLDED for its tabs or edge alone). */
+  const [share, setShare] = createSignal(stored());
+  /** The last open size, for a tap that opens the folded sheet again. */
   let opened = share() === FOLDED ? 0.5 : share();
+  createEffect(on(side, () => (setShare(stored()), (opened = share() === FOLDED ? 0.5 : share())), { defer: true }));
+  /** The folded sheet in px: its tabs' height, or on its side its edge's width. */
+  const foldPx = () => (side() ? FOLD_SIDE_PX : FOLD_PX);
   let shell!: HTMLDivElement;
   const folded = () => share() === FOLDED && !sliding();
   // While dragged the sheet only slides (a transform, no layout): the chart under it keeps its size and is
   // resized once, where the sheet settles. Resized on every move, the chart was laid out and drawn again each time.
-  const [sliding, setSliding] = createSignal<{ share: number; chart: number; shell: number; settling?: boolean } | null>(null);
+  const [sliding, setSliding] = createSignal<{ share: number; chart: number; shell: number; side: boolean; settling?: boolean } | null>(null);
   /** A share as the sheet's height in px, and back: the folded sheet is its tabs' height, whatever the screen. */
   const settle = (to: number) => {
     const s = sliding();
     if (to !== FOLDED) opened = to;
-    writePref('phoneDockShare', String(to));
+    writePref(prefKey(), String(to));
     // It glides to its stop (a transform), then takes that height once: the chart resizes a single time.
     if (!s) return void setShare(to);
-    setSliding({ ...s, share: to === FOLDED ? FOLD_PX / s.shell : to, settling: true });
+    setSliding({ ...s, share: to === FOLDED ? foldPx() / s.shell : to, settling: true });
     setTimeout(() => (setSliding(null), setShare(to)), 170);
   };
   const toggle = () => settle(share() === FOLDED ? opened : FOLDED);
@@ -184,15 +202,22 @@ export function MobileShell() {
     if (e.button !== 0 || sliding()) return;
     const el = e.currentTarget as HTMLElement;
     const h = shell.getBoundingClientRect();
-    const chartH = (shell.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
-    const fold = FOLD_PX / h.height;
-    const at = (y: number) => Math.min(MAX_SHARE, Math.max(fold, (h.bottom - y) / h.height));
-    const from = e.clientY;
+    // On its side the sheet is dragged by its edge, sideways: the same maths along the other axis.
+    const across = side();
+    const along = (p: { clientX: number; clientY: number }) => (across ? p.clientX : p.clientY);
+    const size = across ? h.width : h.height;
+    const box = (shell.firstElementChild as HTMLElement | null)?.getBoundingClientRect();
+    const chartH = (across ? box?.width : box?.height) ?? 0;
+    const fold = foldPx() / size;
+    const at = (y: number) => Math.min(across ? MAX_SIDE : MAX_SHARE, Math.max(fold, ((across ? h.right : h.bottom) - y) / size));
+    const from = along(e);
     let frame = 0, y = from, dragging = false;
     // The last moves, for the speed it is let go at.
     let last = { y: from, t: e.timeStamp }, speed = 0;
+    // Followed on the window: a quick mouse is off the grip before the drag starts (a finger is held to it).
     const move = (ev: PointerEvent) => {
-      y = ev.clientY;
+      if (ev.pointerId !== e.pointerId) return;
+      y = along(ev);
       const dt = ev.timeStamp - last.t;
       if (dt > 0) speed = (y - last.y) / dt;
       last = { y, t: ev.timeStamp };
@@ -204,30 +229,31 @@ export function MobileShell() {
         } catch {
           // A pointer already gone: the drag still follows it while it is over the header.
         }
-        setSliding({ share: share() === FOLDED ? fold : share(), chart: chartH, shell: h.height });
+        setSliding({ share: share() === FOLDED ? fold : share(), chart: chartH, shell: size, side: across });
       }
       frame ||= requestAnimationFrame(() => ((frame = 0), setSliding((s) => s && !s.settling ? { ...s, share: at(y) } : s)));
     };
     const stop = (c: Event) => (c.stopPropagation(), c.preventDefault());
-    const end = () => {
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', end);
-      el.removeEventListener('pointercancel', end);
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
       cancelAnimationFrame(frame);
       if (!dragging) return;
-      // A tap on a tab after a drag is not the tab's.
-      el.addEventListener('click', stop, { capture: true, once: true });
-      setTimeout(() => el.removeEventListener('click', stop, true), 0);
+      // The click a drag ends in (on a tab, the grip, the chart) is not a tap.
+      addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', stop, true), 0);
       const now = at(y);
-      const stops = [fold, ...SHARES];
+      const stops = [fold, ...shares()];
       // Flicked: the next stop the way it went (up is a taller sheet); else the nearest.
       const up = stops.filter((v) => v > now + 0.01), down = stops.filter((v) => v < now - 0.01);
       const near = speed < -FLICK && up.length ? up[0]! : speed > FLICK && down.length ? down[down.length - 1]! : stops.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
       settle(near === fold ? FOLDED : near);
     };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
   };
   // The order system loads with the sheet, not with the phone's page.
   const [client, setClient] = createSignal<typeof import('../trade/client') | null>(null);
@@ -278,7 +304,7 @@ export function MobileShell() {
 
   return (
     <>
-      <div class="mshell" classList={{ sliding: !!sliding() }} ref={shell} style={sliding() ? { '--chart-h': `${sliding()!.chart}px` } : undefined}>
+      <div class="mshell" classList={{ sliding: !!sliding(), side: side() && !!docked() }} ref={shell} style={sliding() ? { '--chart-h': `${sliding()!.chart}px` } : undefined}>
       <Show when={pair().length === 2 && !docked()}>
         <div class="mstack">
           <For each={pair()}>
@@ -316,18 +342,26 @@ export function MobileShell() {
           <section
             class="mdock"
             classList={{ settling: !!sliding()?.settling, folded: folded() }}
-            style={
+            style={((dim: 'height' | 'width', most: number) =>
               sliding()
-                ? { height: `${MAX_SHARE * 100}%`, transform: `translateY(${Math.round((MAX_SHARE - sliding()!.share) * sliding()!.shell)}px)` }
+                ? { [dim]: `${most * 100}%`, transform: `${dim === 'width' ? 'translateX' : 'translateY'}(${Math.round((most - sliding()!.share) * sliding()!.shell)}px)` }
                 : share() === FOLDED
-                  ? { height: `${FOLD_PX}px` }
-                  : { height: `${Math.round(share() * 100)}%` }
+                  ? { [dim]: `${foldPx()}px` }
+                  : { [dim]: `${Math.round(share() * 100)}%` })(side() ? 'width' : 'height', side() ? MAX_SIDE : MAX_SHARE)
             }
           >
-            <div class="mdock-head" onPointerDown={grip}>
-              <button class="mdock-grip" aria-label={tl(folded() ? 'Open' : 'Fold')} data-tip="Drag to resize, tap to fold or open" onClick={toggle}>
+            {/* On its side the grip is the sheet's left edge, and the tabs are tapped, not dragged. */}
+            <Show when={side()}>
+              <button class="mdock-grip" aria-label={tl(folded() ? 'Open' : 'Fold')} data-tip="Drag to resize, tap to fold or open" onPointerDown={grip} onClick={toggle}>
                 <i />
               </button>
+            </Show>
+            <div class="mdock-head" onPointerDown={(e) => !side() && grip(e)}>
+              <Show when={!side()}>
+                <button class="mdock-grip" aria-label={tl(folded() ? 'Open' : 'Fold')} data-tip="Drag to resize, tap to fold or open" onClick={toggle}>
+                  <i />
+                </button>
+              </Show>
               <header class="mdock-tabs" role="tablist">
                 <For each={DOCKS}>
                   {(d) => (
