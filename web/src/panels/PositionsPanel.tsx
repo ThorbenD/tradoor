@@ -715,10 +715,10 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
 }
 
 /** A trade's fill on the chart: its market on the chart last used, its bar brought into view and marked. */
-async function showFill(a: AccountRef, f: Fill): Promise<void> {
+async function showFill(a: AccountRef, f: Fill, trade?: readonly Fill[]): Promise<void> {
   const chart = chartFor(a);
   const m = await showCoin(a, f.coin);
-  if (chart && m) setFillOnChart({ chart, market: m, time: f.time, tid: String(f.tid) });
+  if (chart && m) setFillOnChart({ chart, market: m, time: f.time, tid: String(f.tid), ...(trade ? { tids: trade.map((x) => String(x.tid)) } : {}) });
 }
 
 /** A position's leverage as the account last said it: none once a trade is closed and its coin not followed. */
@@ -879,7 +879,7 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean; fundi
         <tbody>
           <For each={sorted(props.list)}>
             {(r) => (
-              <tr class="om-fillrow" data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.t.fills[r.t.fills.length - 1]!)}>
+              <tr class="om-fillrow" data-tip={tl('Show it on the chart')} onClick={(e) => !(e.target as HTMLElement).closest('button') && void showFill(r.a, r.t.fills[0]!, r.t.fills)}>
                 <td class="num dim">{formatDateTime(r.t.closed)}</td>
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.t.coin} long={r.t.long}>

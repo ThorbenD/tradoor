@@ -373,10 +373,11 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const mine = algos.filter((x) => x.spec.account === a.id);
     // The last day's, and one picked in the Trades tab however old: it is looked for on the chart.
     const picked = fillOnChart();
+    const pick = new Set([picked?.tid, ...(picked?.tids ?? [])].filter((t): t is string => !!t));
     // And the fills of a position still held, however old: its opening arrow stays while it is open.
     const held = new Set(s.positions.filter((p) => p.size !== 0).flatMap((p) => [...positionFills(s.fills, p.coin, p.size)]));
-    const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid || held.has(f.tid));
-    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => String(f.tid) === picked?.tid).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
+    const recent = s.fills.filter((f) => now - f.time < DAY || pick.has(String(f.tid)) || held.has(f.tid));
+    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => pick.has(String(f.tid))).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
       const markets = chartsOf(index, venue, coin, a.network, a.venue === 'paper');
       if (!markets.length) continue;
@@ -404,9 +405,10 @@ function shapesOf(
   // Fills first, so the lines are drawn over them: each one alone, with its side, size and account, for
   // each chart to stack them up their bar or make them one mark a bar (lib/fill-marks, its right-click menu).
   // Off from the chart's right-click menu: none at all.
-  const picked = fillOnChart()?.tid;
+  const f0 = fillOnChart();
+  const picked = new Set([f0?.tid, ...(f0?.tids ?? [])]);
   const mine = recent.filter((x) => x.coin === coin);
-  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => String(x.tid) === picked || held.has(x.tid))]) {
+  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => picked.has(String(x.tid)) || held.has(x.tid))]) {
     const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
     out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id, tid: String(f.tid), coin, n: 1 } });
   }

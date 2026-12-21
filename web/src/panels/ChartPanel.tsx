@@ -701,18 +701,17 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const f = fillOnChart();
     return f && f.chart === id && f.market === market() ? f : null;
   };
-  /** The line down its bar, a few seconds after the bar comes into view; its arrow stays. */
-  const [fillLine, setFillLine] = createSignal(false);
+  /** Its arrow blinking a moment after its bar comes into view: false while blinked off. It stays after. */
+  const [fillLit, setFillLit] = createSignal(true);
   /** The order system's shapes on this chart: its fills one mark a bar and a side unless stacked (the right-click menu). */
   /** The training chart's lines are its paper account's, under their own key; a workspace chart's never are. */
   const liveKey = () => (props.training ? `training:${market()}` : market());
   const liveList = () => {
-    const shown = collapseFills(liveShapes()[liveKey()] ?? [], timeframe(), chartPrefs().stackFills);
-    // A fill picked in Trades: a line down its bar, in its arrow's colour, a moment.
-    const f = fillLine() ? pickedFill() : null;
-    const mark = f && shown.find((s) => String(s.style.tid ?? '').split(',').includes(f.tid));
-    const line: ShownTrades['parts'] = f ? [{ kind: 'vertical', points: [{ time: mark?.points[0]?.time ?? f.time, price: mark?.points[0]?.price ?? 0 }], label: null, style: { color: String(mark?.style.color ?? '#888888'), width: 2, dash: 'dashed' } }] : [];
-    return [...shown, ...line].map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+    const all = collapseFills(liveShapes()[liveKey()] ?? [], timeframe(), chartPrefs().stackFills);
+    // A fill picked in Trades: its arrow (a trade's, its entry's) blinks a moment, off and on.
+    const f = fillLit() ? null : pickedFill();
+    const shown = f ? all.filter((s) => !String(s.style.tid ?? '').split(',').includes(f.tid)) : all;
+    return shown.map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
@@ -1335,8 +1334,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // ---------------------------------------------------------------- journal trades shown
 
   let framedFill: ReturnType<typeof fillOnChart> = null;
-  let fillLineOff: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(fillLineOff));
+  let fillBlink: ReturnType<typeof setInterval> | undefined;
+  onCleanup(() => clearInterval(fillBlink));
   createEffect(() => {
     const f = pickedFill();
     const st = status();
@@ -1344,9 +1343,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     framedFill = f;
     const bar = tfMs(timeframe());
     send({ t: 'span', id: sid, from: f.time - 40 * bar, to: f.time + 40 * bar });
-    setFillLine(true);
-    clearTimeout(fillLineOff);
-    fillLineOff = setTimeout(() => setFillLine(false), 4_000);
+    // Off and on five times, a third of a second each, and left on.
+    let phase = 0;
+    clearInterval(fillBlink);
+    setFillLit(false);
+    fillBlink = setInterval(() => {
+      phase++;
+      setFillLit(phase % 2 === 1);
+      if (phase >= 9) clearInterval(fillBlink);
+    }, 330);
   });
 
   /** The journal's trades drawn where they went, on this chart when it is on their market's candles. */
