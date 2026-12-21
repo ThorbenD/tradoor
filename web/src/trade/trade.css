@@ -144,6 +144,18 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-table td { padding: 3px 6px; white-space: nowrap; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
 /* A heading sits as its column does: numbers to the right, words to the left. */
 .om-table td.num, .om-table th.num { text-align: right; }
+/* A heading that sorts its table (panels/sort-table): the whole cell is its button, as tall as a plain heading;
+   the arrow outside the words (left of a number's, right of a word's), shown on the column sorted by. */
+.om-table th.om-sortable { padding: 0; }
+.om-sorthead { display: flex; align-items: center; gap: 3px; width: 100%; min-height: calc(1lh + 8px); padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.om-sorthead.num { flex-direction: row-reverse; }
+.om-sorthead > span { text-box: trim-both cap alphabetic; }
+.om-sorthead.on { color: var(--text); }
+.om-sortmark { flex: none; opacity: 0; transition: opacity .12s, transform .12s; }
+.om-sorthead:hover .om-sortmark { opacity: .5; }
+.om-sorthead.on .om-sortmark { opacity: 1; }
+.om-sortmark.up { transform: rotate(180deg); }
+.om-sorthead:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
 .om-table tr:hover td { background: var(--surface-2); }
 .om-acts { text-align: right; }
 .om-acts .tb { border: 1px solid var(--border); margin-left: 2px; }
