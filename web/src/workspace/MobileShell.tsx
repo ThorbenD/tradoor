@@ -194,6 +194,58 @@ export function MobileShell() {
     setTimeout(() => (setSliding(null), setShare(to)), 170);
   };
   const toggle = () => settle(share() === FOLDED ? opened : FOLDED);
+  /** Where a pointer is along the sheet's axis: down the screen, or across it on its side. */
+  const along = (p: { clientX: number; clientY: number }) => (side() ? p.clientX : p.clientY);
+  /**
+   * A drag of the sheet from `from`: `move` follows it (past a few pixels it is a drag, and true), `end` lets it
+   * go at the nearest stop, or the next one the way it was flicked; true if it was a drag. The handle's pointer
+   * and a finger pulling the content down both drive it.
+   */
+  const begin = (from: number, t0: number, started?: () => void) => {
+    const h = shell.getBoundingClientRect();
+    const across = side();
+    const size = across ? h.width : h.height;
+    const box = (shell.firstElementChild as HTMLElement | null)?.getBoundingClientRect();
+    const chartH = (across ? box?.width : box?.height) ?? 0;
+    const fold = foldPx() / size;
+    const at = (y: number) => Math.min(across ? MAX_SIDE : MAX_SHARE, Math.max(fold, ((across ? h.right : h.bottom) - y) / size));
+    let frame = 0, y = from, dragging = false;
+    // The last moves, for the speed it is let go at.
+    let last = { y: from, t: t0 }, speed = 0;
+    return {
+      move(to: number, t: number): boolean {
+        y = to;
+        const dt = t - last.t;
+        if (dt > 0) speed = (y - last.y) / dt;
+        last = { y, t };
+        if (!dragging) {
+          if (Math.abs(y - from) < SLOP) return false;
+          dragging = true;
+          started?.();
+          setSliding({ share: share() === FOLDED ? fold : share(), chart: chartH, shell: size, side: across });
+        }
+        frame ||= requestAnimationFrame(() => ((frame = 0), setSliding((s) => s && !s.settling ? { ...s, share: at(y) } : s)));
+        return true;
+      },
+      end(): boolean {
+        cancelAnimationFrame(frame);
+        if (!dragging) return false;
+        const now = at(y);
+        const stops = [fold, ...shares()];
+        // Flicked: the next stop the way it went (up is a taller sheet); else the nearest.
+        const up = stops.filter((v) => v > now + 0.01), down = stops.filter((v) => v < now - 0.01);
+        const near = speed < -FLICK && up.length ? up[0]! : speed > FLICK && down.length ? down[down.length - 1]! : stops.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
+        settle(near === fold ? FOLDED : near);
+        return true;
+      },
+    };
+  };
+  /** The click a drag ends in (on a tab, the grip, the chart) is not a tap. */
+  const swallowClick = () => {
+    const stop = (c: Event) => (c.stopPropagation(), c.preventDefault());
+    addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', stop, true), 0);
+  };
   /**
    * A press on the handle or the tab row: moved up or down past a few pixels it drags the sheet, let go at the
    * nearest stop (or the next one, flicked); a tap on a tab is the tab's, a tap on the handle folds or opens it.
@@ -201,59 +253,63 @@ export function MobileShell() {
   const grip = (e: PointerEvent) => {
     if (e.button !== 0 || sliding()) return;
     const el = e.currentTarget as HTMLElement;
-    const h = shell.getBoundingClientRect();
-    // On its side the sheet is dragged by its edge, sideways: the same maths along the other axis.
-    const across = side();
-    const along = (p: { clientX: number; clientY: number }) => (across ? p.clientX : p.clientY);
-    const size = across ? h.width : h.height;
-    const box = (shell.firstElementChild as HTMLElement | null)?.getBoundingClientRect();
-    const chartH = (across ? box?.width : box?.height) ?? 0;
-    const fold = foldPx() / size;
-    const at = (y: number) => Math.min(across ? MAX_SIDE : MAX_SHARE, Math.max(fold, ((across ? h.right : h.bottom) - y) / size));
-    const from = along(e);
-    let frame = 0, y = from, dragging = false;
-    // The last moves, for the speed it is let go at.
-    let last = { y: from, t: e.timeStamp }, speed = 0;
-    // Followed on the window: a quick mouse is off the grip before the drag starts (a finger is held to it).
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== e.pointerId) return;
-      y = along(ev);
-      const dt = ev.timeStamp - last.t;
-      if (dt > 0) speed = (y - last.y) / dt;
-      last = { y, t: ev.timeStamp };
-      if (!dragging) {
-        if (Math.abs(y - from) < SLOP) return;
-        dragging = true;
-        try {
-          el.setPointerCapture(ev.pointerId);
-        } catch {
-          // A pointer already gone: the drag still follows it while it is over the header.
-        }
-        setSliding({ share: share() === FOLDED ? fold : share(), chart: chartH, shell: size, side: across });
+    const d = begin(along(e), e.timeStamp, () => {
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // A pointer already gone: the drag still follows it on the window.
       }
-      frame ||= requestAnimationFrame(() => ((frame = 0), setSliding((s) => s && !s.settling ? { ...s, share: at(y) } : s)));
-    };
-    const stop = (c: Event) => (c.stopPropagation(), c.preventDefault());
+    });
+    // Followed on the window: a quick mouse is off the grip before the drag starts (a finger is held to it).
+    const move = (ev: PointerEvent) => ev.pointerId === e.pointerId && d.move(along(ev), ev.timeStamp);
     const end = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return;
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', end);
       removeEventListener('pointercancel', end);
-      cancelAnimationFrame(frame);
-      if (!dragging) return;
-      // The click a drag ends in (on a tab, the grip, the chart) is not a tap.
-      addEventListener('click', stop, { capture: true, once: true });
-      setTimeout(() => removeEventListener('click', stop, true), 0);
-      const now = at(y);
-      const stops = [fold, ...shares()];
-      // Flicked: the next stop the way it went (up is a taller sheet); else the nearest.
-      const up = stops.filter((v) => v > now + 0.01), down = stops.filter((v) => v < now - 0.01);
-      const near = speed < -FLICK && up.length ? up[0]! : speed > FLICK && down.length ? down[down.length - 1]! : stops.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
-      settle(near === fold ? FOLDED : near);
+      if (d.end()) swallowClick();
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', end);
     addEventListener('pointercancel', end);
+  };
+  /**
+   * A finger pulling the sheet's content down, the content at its top: the sheet comes down with it, as a phone's
+   * own sheets do, not only by its handle. Sideways, up, in a field, or with the list scrolled, it is the content's.
+   */
+  const pullable = (body: HTMLElement) => {
+    let pull: { x: number; y: number; t: number; d?: ReturnType<typeof begin>; decided?: boolean } | null = null;
+    const atTop = (from: EventTarget | null) => {
+      for (let el = from instanceof Element ? from : null; el && el !== body; el = el.parentElement) {
+        const o = getComputedStyle(el).overflowY;
+        if ((o === 'auto' || o === 'scroll') && el.scrollHeight > el.clientHeight + 1 && el.scrollTop > 0) return false;
+      }
+      return true;
+    };
+    body.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      const field = e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"], [role="slider"]');
+      pull = e.touches.length === 1 && t && !side() && !sliding() && !field ? { x: t.clientX, y: t.clientY, t: e.timeStamp } : null;
+    }, { passive: true });
+    body.addEventListener('touchmove', (e) => {
+      const t = e.touches[0];
+      if (!pull || !t) return;
+      const dx = t.clientX - pull.x, dy = t.clientY - pull.y;
+      if (!pull.decided) {
+        if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
+        pull.decided = true;
+        if (!(dy > 0 && dy > Math.abs(dx) * 1.5 && e.cancelable && atTop(e.target))) return void (pull = null);
+        pull.d = begin(pull.y, pull.t);
+      }
+      e.preventDefault();
+      pull.d!.move(t.clientY, e.timeStamp);
+    }, { passive: false });
+    const done = () => {
+      if (pull?.d?.end()) swallowClick();
+      pull = null;
+    };
+    body.addEventListener('touchend', done);
+    body.addEventListener('touchcancel', done);
   };
   // The order system loads with the sheet, not with the phone's page.
   const [client, setClient] = createSignal<typeof import('../trade/client') | null>(null);
@@ -386,7 +442,7 @@ export function MobileShell() {
             </div>
             <Show when={panel().id} keyed>
               {(id) => (
-                <div class="panelbody">
+                <div class="panelbody" ref={pullable}>
                   <PanelView panel={doc.panels[id]!} />
                 </div>
               )}

@@ -249,9 +249,12 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   /** What the clicks so far would place. */
   const chartLadders = createMemo<Ladder[]>(() => laddersOf({ picks: picks(), ends: ends() }));
   /** What is drawn: the clicks so far, and what the next click would make where the pointer is. */
+  // A phone has no pointer to follow: its crosshair stays where the last tap was, and the preview drew a ladder from
+  // that tap to itself (seven buys at one price). There, and on a click not yet moved off, only what was clicked.
+  const hovers = matchMedia('(hover: hover)').matches;
   const shownLadders = createMemo<Ladder[]>(() => {
     const g = ghost();
-    return follow() && !rested() && g !== null && mid() > 0 ? laddersOf(after(g)) : chartLadders();
+    return hovers && follow() && !rested() && g !== null && mid() > 0 && !picks().includes(g) ? laddersOf(after(g)) : chartLadders();
   });
 
   const ladders = (which: Shown): Ladder[] => {

@@ -162,9 +162,11 @@ export function startProtect(): void {
           const d = distance(mark, liq);
           if (leader) guard(a, s.orders, p, liq, mark, o);
           // Warned once each time it comes near; acted again only after it has moved well away.
+          // Already inside the distance protection acts at, and never outside it: the one toast below says so.
+          const deep = d < o.act / 100 && !armed.has(key) && !inside.has(key);
           if (d < o.warn / 100 && !warned.has(key)) {
             warned.add(key);
-            toast({ tone: 'warn', title: tlf('{0} near liquidation', p.coin), body: tlf('{0} from liquidation at {1}', `${(d * 100).toFixed(1)}%`, price(liq)) }, 15_000);
+            if (!deep) toast({ tone: 'warn', title: tlf('{0} near liquidation', p.coin), body: tlf('{0} from liquidation at {1}', `${(d * 100).toFixed(1)}%`, price(liq)) }, 15_000);
             if (leader) say(a, `${p.coin} ${p.size > 0 ? 'long' : 'short'} is ${(d * 100).toFixed(1)}% from liquidation at ${price(liq)}`);
           } else if (d > (o.warn / 100) * 1.2) {
             warned.delete(key);
@@ -177,7 +179,7 @@ export function startProtect(): void {
             }
             else if (!inside.has(key)) {
               inside.add(key);
-              toast({ tone: 'warn', title: tlf('{0} opened near liquidation', p.coin), body: tlf('{0} from liquidation at {1}: inside the {2} protection acts at, so only the guard stop protects it', `${(d * 100).toFixed(1)}%`, price(liq), `${o.act}%`) }, 15_000);
+              toast({ tone: 'warn', title: tlf('{0} near liquidation', p.coin), body: tlf('{0} from liquidation at {1}: inside the {2} protection acts at, so only the guard stop protects it', `${(d * 100).toFixed(1)}%`, price(liq), `${o.act}%`) }, 15_000);
             }
           }
         }

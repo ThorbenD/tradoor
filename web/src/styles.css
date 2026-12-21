@@ -1142,6 +1142,8 @@ table.venues tr.off td { color: var(--dim); }
      it, or the grid would hand the space to the row below. */
   .shell { grid-template-rows: minmax(0, 1fr) 22px; }
   .topbar { display: none; }
+  /* Nothing bounces: on iOS a list pulled past its end, or the page itself, rubber-banded the whole app with it. */
+  html, body, * { overscroll-behavior: none; }
   .statusbar .hint-key { display: none; }
   /* A toolbar wider than a phone scrolls sideways instead of cutting its end off. */
   .toolbar { flex: 0 0 34px; height: 34px; overflow-x: auto; scrollbar-width: none; }
