@@ -23,8 +23,12 @@ const MAX_SHARE = 0.9;
 const FOLDED = 0;
 /** The folded sheet's height, px: the handle and the tab row. */
 const FOLD_PX = 58;
-/** A drag let go faster than this, px/ms, goes on to the next stop that way, not back to the nearest. */
-const FLICK = 0.45;
+/** A drag let go downward faster than this, px/ms, folds the sheet; slower, it stays where it was let go. */
+const FLICK = 1.2;
+/** Let go this near a usual size (a share), it takes it; a share of the screen. */
+const SNAP = 0.03;
+/** Let go this near its folded size, it folds: a share of the screen. */
+const FOLD_NEAR = 0.06;
 /** How far a press on the tabs moves before it is the sheet's drag rather than a tap, px. */
 const SLOP = 8;
 /** A phone on its side: the sheet stands beside the chart, a share of the width, not under it. */
@@ -170,7 +174,8 @@ export function MobileShell() {
   onCleanup(() => sideMedia.removeEventListener('change', turned));
   const shares = () => (side() ? SIDE_SHARES : SHARES);
   const prefKey = () => (side() ? 'phoneDockSide' : 'phoneDockShare');
-  const stored = () => ((v) => (v === FOLDED || shares().includes(v) ? v : 0.5))(Number(readPref(prefKey()) || 0.5));
+  // Any size it was left at, within what a drag can give; else half.
+  const stored = () => ((v) => (v === FOLDED || (v >= 0.15 && v <= (side() ? MAX_SIDE : MAX_SHARE)) ? v : 0.5))(Number(readPref(prefKey()) || 0.5));
   /** The sheet's size, a share of the screen's height (its width, on its side; FOLDED for its tabs or edge alone). */
   const [share, setShare] = createSignal(stored());
   /** The last open size, for a tap that opens the folded sheet again. */
@@ -198,7 +203,7 @@ export function MobileShell() {
   const along = (p: { clientX: number; clientY: number }) => (side() ? p.clientX : p.clientY);
   /**
    * A drag of the sheet from `from`: `move` follows it (past a few pixels it is a drag, and true), `end` lets it
-   * go at the nearest stop, or the next one the way it was flicked; true if it was a drag. The handle's pointer
+   * go where it is (near a usual size, that size; near the bottom or flicked down, folded); true if it was a drag. The handle's pointer
    * and a finger pulling the content down both drive it.
    */
   const begin = (from: number, t0: number, started?: () => void) => {
@@ -210,14 +215,14 @@ export function MobileShell() {
     const fold = foldPx() / size;
     const at = (y: number) => Math.min(across ? MAX_SIDE : MAX_SHARE, Math.max(fold, ((across ? h.right : h.bottom) - y) / size));
     let frame = 0, y = from, dragging = false;
-    // The last moves, for the speed it is let go at.
-    let last = { y: from, t: t0 }, speed = 0;
+    // The last tenth of a second of moves, for the speed it is let go at: one move alone jitters on a phone.
+    let trail = [{ y: from, t: t0 }], speed = 0;
     return {
       move(to: number, t: number): boolean {
         y = to;
-        const dt = t - last.t;
-        if (dt > 0) speed = (y - last.y) / dt;
-        last = { y, t };
+        trail = [...trail.filter((p) => t - p.t <= 100), { y, t }];
+        const first = trail[0]!;
+        speed = t > first.t ? (y - first.y) / (t - first.t) : 0;
         if (!dragging) {
           if (Math.abs(y - from) < SLOP) return false;
           dragging = true;
@@ -231,11 +236,12 @@ export function MobileShell() {
         cancelAnimationFrame(frame);
         if (!dragging) return false;
         const now = at(y);
-        const stops = [fold, ...shares()];
-        // Flicked: the next stop the way it went (up is a taller sheet); else the nearest.
-        const up = stops.filter((v) => v > now + 0.01), down = stops.filter((v) => v < now - 0.01);
-        const near = speed < -FLICK && up.length ? up[0]! : speed > FLICK && down.length ? down[down.length - 1]! : stops.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
-        settle(near === fold ? FOLDED : near);
+        // Where the finger let it go: the split follows the finger, not a few set sizes it jumped between. Near a
+        // usual size it takes that; near the bottom, or flicked down hard, it folds. (Down is a positive speed;
+        // on its side the sheet is at the right, so a drag to the right is the fold's way.)
+        const snap = shares().find((v) => Math.abs(v - now) < SNAP);
+        if (speed > FLICK || now < fold + FOLD_NEAR) settle(FOLDED);
+        else settle(snap ?? Math.round(now * 1000) / 1000);
         return true;
       },
     };
@@ -247,8 +253,8 @@ export function MobileShell() {
     setTimeout(() => removeEventListener('click', stop, true), 0);
   };
   /**
-   * A press on the handle or the tab row: moved up or down past a few pixels it drags the sheet, let go at the
-   * nearest stop (or the next one, flicked); a tap on a tab is the tab's, a tap on the handle folds or opens it.
+   * A press on the handle or the tab row: moved up or down past a few pixels it drags the sheet, let go where it
+   * is; a tap on a tab is the tab's, a tap on the handle folds or opens it.
    */
   const grip = (e: PointerEvent) => {
     if (e.button !== 0 || sliding()) return;

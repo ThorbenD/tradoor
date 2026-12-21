@@ -873,7 +873,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       const lh = await m.lineAt(at.y, liveList(), priceAt);
       const ls = lh && liveShape(lh.id)?.style;
       if (!lh || !ls || fingers.size !== 1 || holding() === null) return;
-      if (ls.live === 'entry') return startExitDrag(null, 'auto', lh);
+      if (ls.live === 'entry') {
+        // The hold's crosshair goes: the finger sets a take profit or stop now, and the chart hears no more of it
+        // until it lifts (its time and price under the finger only cluttered the line being placed).
+        finger('leave', at);
+        keepCrosshair = false;
+        setHolding(null);
+        exitFinger = true;
+        return startExitDrag(null, 'auto', lh);
+      }
       // The engine took the press as the chart's: it is let go, the line picked, and pressed again where the
       // finger is, so the engine drags the line from here on.
       finger('leave', at);
@@ -928,6 +936,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The finger lifted was a hold: its crosshair stays to be read, so the
    *  pointerleave that follows a lifted finger is not passed on. */
   let keepCrosshair = false;
+  /** A finger setting a take profit or stop from the position's line: its moves and lift are that drag's alone. */
+  let exitFinger = false;
   /** The last press was a finger's: the long press that would open the
    *  browser's menu is a hold here instead. */
   let fingerLast = false;
@@ -2400,7 +2410,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             setPointerX(local(e).x);
             if (e.pointerType !== 'touch') setFingered(false);
             if (e.pointerType === 'touch') {
-              if (!fingers.has(e.pointerId)) return;
+              if (!fingers.has(e.pointerId) || exitFinger) return;
               fingers.set(e.pointerId, local(e));
               // Moved before the hold came due: a pan, not a hold.
               const p = local(e);
@@ -2442,6 +2452,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
             dropHold();
             setHolding(null);
+            if (e.pointerType === 'touch' && exitFinger) {
+              exitFinger = false;
+              keepCrosshair = false;
+              lift(e);
+              return;
+            }
             if (e.pointerType === 'touch' && lift(e)) return;
             if (e.button !== 2) pointer('up', e);
             const p = local(e);
@@ -2483,6 +2499,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             dropHold();
             setHolding(null);
             keepCrosshair = false;
+            exitFinger = false;
             if (e.pointerType !== 'touch' || !lift(e)) pointer('leave', e);
           }}
           onPointerLeave={(e) => {
