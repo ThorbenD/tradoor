@@ -88,6 +88,7 @@ if deploy_release "$new" >"$work/auto.log" 2>&1; then
   exit 1
 fi
 grep -q 'Übernahme der HD-Heatmap fehlgeschlagen. Rollback wird fortgesetzt.' "$work/auto.log"
+grep -q "Sie liegt in ${DB_NAME}_failed_20261221_210001. prune behält" "$work/auto.log"
 [ "$(current_rel)" = "$old" ]
 [ "$(db_psql "$DB_NAME" -c 'SELECT count(*) FROM heatmap_block WHERE start = 600000')" = 0 ]
 [ "$(pg "SELECT count(*) FROM pg_database WHERE left(datname, length('${DB_NAME}_failed_')) = '${DB_NAME}_failed_' AND NOT datallowconn")" = 2 ]

@@ -297,13 +297,22 @@ switch_to() {  # atomarer Symlink-Wechsel
 }
 
 # ---------- Datenbank-Snapshots (CREATE DATABASE … TEMPLATE: schnell, vollständig, sofort zurückholbar) ----------
+hd_bytes() {  # Größe der HD-Heatmap-Blöcke, die ein Rollback in den Snapshot kopiert (0 ohne Tabelle)
+  local exists
+  exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
+  [ "$exists" = t ] || { echo 0; return 0; }
+  db_psql "$DB_NAME" -c "SELECT COALESCE(sum(pg_column_size(h.*)), 0)::bigint FROM public.heatmap_block h WHERE market LIKE '%~hd'"
+}
+
 db_snapshot() {
-  local owner size free snap
+  local owner size hd free snap
   owner=$(pg "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$DB_NAME'") || return 1
   [ -n "$owner" ] || { log "Datenbank $DB_NAME nicht gefunden"; return 1; }
   size=$(pg "SELECT pg_database_size('$DB_NAME')")
+  hd=$(hd_bytes) || return 1
   free=$(df --output=avail -B1 "$(pg 'SHOW data_directory')" | tail -1)
-  if (( free < size * 12 / 10 + 2 * 1024 ** 3 )); then log "zu wenig Platz für DB-Snapshot ($(( size >> 20 )) MB)"; return 1; fi
+  # Snapshot plus Reserve, dazu ein späterer Rollback: HD-Blöcke einmal als Import und einmal als WAL.
+  if (( free < size * 12 / 10 + 2 * hd + 2 * 1024 ** 3 )); then log "zu wenig Platz für DB-Snapshot ($(( size >> 20 )) MB, HD-Heatmap $(( hd >> 20 )) MB)"; return 1; fi
   snap="${DB_NAME}_snap_$(date +%Y%m%d_%H%M%S)"
   log "DB-Snapshot $snap ($(( size >> 20 )) MB) …"
   pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
@@ -313,12 +322,15 @@ db_snapshot() {
 }
 
 db_keep_hd() (  # die Dienste stehen; nur die separat gespeicherten HD-Blöcke übernehmen
-  local snap=$1 staged exists copy rc=0
+  local snap=$1 staged exists copy hd free rc=0
   exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
   [ "$exists" = t ] || return 0
   staged=$(db_psql "$DB_NAME" -c "SELECT EXISTS (SELECT 1 FROM public.heatmap_block WHERE market LIKE '%~hd')") || return 1
   [ "$staged" = t ] || return 0
   log "Übernehme HD-Heatmap-Blöcke nach $snap …"
+  hd=$(hd_bytes) || return 1
+  free=$(df --output=avail -B1 "$STATE" | tail -1)
+  if (( free < hd * 12 / 10 + 64 * 1024 ** 2 )); then log "zu wenig Platz in $STATE für den HD-Export ($(( hd >> 20 )) MB)"; return 1; fi
   copy=$(mktemp "$STATE/heatmap-rollback.XXXXXXXX") || return 1
   trap 'rm -f -- "$copy"' EXIT
   # Erst einen vollständigen Export abwarten. Bei einem I/O-Fehler bleibt der Snapshot unverändert.
@@ -332,18 +344,28 @@ db_keep_hd() (  # die Dienste stehen; nur die separat gespeicherten HD-Blöcke �
         SELECT market, res, start, step, data FROM rollback_heatmap
         ON CONFLICT (market, res, start) DO UPDATE SET step = EXCLUDED.step, data = EXCLUDED.data
         WHERE (held.step, held.data) IS DISTINCT FROM (EXCLUDED.step, EXCLUDED.data)' <"$copy" || rc=$?
-  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false" || return 1
+  # Nach einem erfolgreichen Import ist die Übernahme committet: Ein Fehler beim Wiedersperren ist kein
+  # Verlust, db_restore benennt den Snapshot ohnehin um und gibt ihn frei.
+  if ! pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false"; then
+    log "WARNUNG: $snap konnte nach dem HD-Import nicht wieder gesperrt werden"
+  fi
   return "$rc"
 )
 
+FAILED_DB=""   # Name der zuletzt ersetzten Datenbank (*_failed_*)
 db_restore() {  # snap wird wieder $DB_NAME; die ersetzte DB bleibt als *_failed_* liegen
   local snap=$1 failed="${DB_NAME}_failed_$(date +%Y%m%d_%H%M%S)"
   log "Stelle Datenbank aus $snap wieder her (aktuelle → $failed) …"
-  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null || return 1
-  pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS false;
-      ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\";
-      ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\";
-      ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true;"
+  # Erst sperren (wirkt mit dem eigenen Commit), dann trennen: So kommt bis zum Tausch niemand mehr hinein.
+  pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS false" || return 1
+  if ! pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null ||
+     ! pg "ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\";
+           ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\";
+           ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true;"; then
+    pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true" || true
+    return 1
+  fi
+  FAILED_DB=$failed
 }
 
 prune() {
@@ -416,10 +438,14 @@ deploy_release() {  # tag [force]
   mark_skip "$tag"
   stop_units
   if ! db_keep_hd "$snap"; then
-    hd_warning=" HD-Heatmap seit dem Update fehlt im aktiven Stand. Die Datenbank des fehlgeschlagenen Updates bleibt als *_failed_* erhalten."
+    hd_warning=" HD-Heatmap seit dem Update fehlt im aktiven Stand."
     log "WARNUNG: Übernahme der HD-Heatmap fehlgeschlagen. Rollback wird fortgesetzt.$hd_warning"
   fi
   db_restore "$snap" || { PHASE=""; tg "🚨 Rollback: DB-Restore aus $snap fehlgeschlagen – Dienste gestoppt, manuell eingreifen!"; return 1; }
+  if [ -n "$hd_warning" ]; then
+    hd_warning+=" Sie liegt in $FAILED_DB. prune behält nach dem nächsten erfolgreichen Update nur die jüngste *_failed_*-DB, also vorher sichern."
+    log "WARNUNG:$hd_warning"
+  fi
   switch_to "$cur" || true
   echo "$tag" >"$STATE/previous"
   : >"$STATE/last_snapshot"
