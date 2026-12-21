@@ -53,6 +53,9 @@ db_psql "$DB_NAME" -c "UPDATE rollback_fixture SET marker = 'new';
   UPDATE heatmap_block SET data = '\x02' WHERE market = 'perp';
   UPDATE heatmap_block SET data = '\x11' WHERE market = 'perp~hd';
   INSERT INTO heatmap_block VALUES ('perp~hd', 60000, 0, 5, '\x12'), ('perp~bands~hd', 60000, 0, 5, '\x13');"
+# Three HD rows of one byte each (two bytes stored): their stored sizes plus 64 bytes a row, the legacy row left out.
+[ "$(hd_bytes)" = 198 ]
+echo 'ok hd_bytes estimates the HD rows from their stored size'
 
 switch_to "$new"
 echo "$old" >"$STATE/previous"

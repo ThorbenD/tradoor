@@ -336,7 +336,8 @@ hd_bytes() {  # Größe der HD-Heatmap-Blöcke, die ein Rollback in den Snapshot
   local exists
   exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
   [ "$exists" = t ] || { echo 0; return 0; }
-  db_psql "$DB_NAME" -c "SELECT COALESCE(sum(pg_column_size(h.*)), 0)::bigint FROM public.heatmap_block h WHERE market LIKE '%~hd'"
+  # pg_column_size(data) ist die gespeicherte, komprimierte Größe, ohne TOAST zu lesen; 64 B je Zeile für den Rest.
+  db_psql "$DB_NAME" -c "SELECT COALESCE(sum(pg_column_size(data) + 64), 0)::bigint FROM public.heatmap_block WHERE market LIKE '%~hd'"
 }
 
 db_snapshot() {
