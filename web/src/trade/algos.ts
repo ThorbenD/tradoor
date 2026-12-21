@@ -58,6 +58,13 @@ const MIN_MOVE_MS = 400;
 /** How long an order just placed counts as resting while the exchange has not shown it. */
 const PENDING_MS = 5_000;
 
+/**
+ * An error that leaves it open whether the exchange took the order: no answer came, rather than a refusal. Such
+ * an order is kept and looked for, as one placed, until the account shows it or the wait runs out: sent again
+ * unseen, a TWAP slice or a chase's order whose answer was lost could fill twice.
+ */
+export const unanswered = (no: string): boolean => /could not be reached|did not answer|timed? ?out|failed to fetch|network/i.test(no);
+
 abstract class Algo {
   state: AlgoState;
   protected busy = false;
@@ -264,7 +271,7 @@ class Chase extends Algo {
       if (Date.now() < this.retry) return;
       const child: Child = { id: c.childId(), coin: s.coin, buy: s.buy, size: left, price, tif: 'Alo', reduceOnly: s.reduceOnly };
       const no = await c.childPlace([child], null);
-      if (no) {
+      if (no && !unanswered(no)) {
         // A post-only order that would have taken, most often: try again at the next price.
         this.state.detail = no;
         this.retry = Date.now() + 300;
@@ -316,6 +323,8 @@ class Chase extends Algo {
 class Twap extends Algo {
   private next = 0;
   private lot = 0;
+  /** Tries of the slice now due that were refused or went unanswered. */
+  private misses = 0;
   private chase: Chase | null = null;
   /** Time spent paused outside its bounds, which moves the slices after it on. */
   private shift = 0;
@@ -394,32 +403,44 @@ class Twap extends Algo {
     const lotsLeft = s.lots - this.lot;
     const even = left / lotsLeft;
     const size = lotsLeft === 1 ? left : Math.min(left, even * (1 + s.irregular * (Math.random() * 2 - 1)));
-    await this.slice(size, s.slice);
+    const no = await this.slice(size, s.slice);
+    // A slice refused or unanswered is tried again, its size read afresh once what it may have filled is known,
+    // twice before the schedule moves on: a last slice lost while the server restarted left a TWAP "done" short.
+    if (no && ++this.misses < 3) {
+      const wait = Math.min(2000 * this.misses, Math.max(this.interval(), 500));
+      this.next = Date.now() + wait;
+      this.state.detail = `${no}: trying again in ${Math.ceil(wait / 1000)} s`;
+      return;
+    }
+    this.misses = 0;
     this.lot++;
     this.state.lotsDone = this.lot;
     const iv = this.interval();
     this.next = this.state.started + this.shift + this.lot * iv + s.jitter * iv * (Math.random() * 2 - 1);
     this.state.sliceAt = Date.now();
     this.state.nextAt = this.lot < s.lots ? Math.max(this.next, Date.now()) : undefined;
-    this.state.detail = `Slice ${this.lot} of ${s.lots}${this.lot < s.lots ? `, next in ${Math.max(0, Math.round((this.next - Date.now()) / 1000))} s` : ''}`;
+    this.state.detail = no
+      ? `${no}: slice ${this.lot} skipped`
+      : `Slice ${this.lot} of ${s.lots}${this.lot < s.lots ? `, next in ${Math.max(0, Math.round((this.next - Date.now()) / 1000))} s` : ''}`;
   }
 
-  private async slice(size: number, how: 'market' | 'chase') {
+  /** A refusal, or an answer that never came (the slice is kept and looked for then), or null. */
+  private async slice(size: number, how: 'market' | 'chase'): Promise<string | null> {
     const s = this.s;
     const c = this.conn!;
     const bs = sides(this.book(), s.buy)!;
-    if (this.small(size, bs.near)) return;
+    if (this.small(size, bs.near)) return null;
     if (how === 'chase') {
       const minutes = (this.interval() * s.timeout) / 60_000;
       this.chase = new Chase(`${this.id}:${this.lot}`, { kind: 'chase', account: s.account, coin: s.coin, buy: s.buy, size, reduceOnly: s.reduceOnly, aggressive: false, offset: 0, stalk: null, chaseTo: 0, minutes, onEnd: s.onTimeout === 'market' ? 'market' : 'cancel' }, this.place, this.guards, () => {});
       await this.chase.step();
-      return;
+      return null;
     }
     const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
     const child: Child = { id: c.childId(), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
     const no = await c.childPlace([child], null);
-    if (no) this.state.detail = no;
-    else this.children.push(child);
+    if (!no || unanswered(no)) this.children.push(child);
+    return no;
   }
 }
 

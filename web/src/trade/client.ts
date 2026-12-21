@@ -10,12 +10,13 @@ import { parseMarket } from '../lib/markets';
 import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
+import { tl, tlf } from '../lib/i18n';
 import lighterUrl from '../wasm/lighter/lighter.wasm?url';
 import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
 import { settle } from './settle';
-import { watchLeaving } from './algo-notice';
+import { cutShort, watchLeaving } from './algo-notice';
 import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
@@ -40,6 +41,8 @@ const [vault, setVault] = createSignal<VaultState>({ kind: 'device', locked: fal
 const [guards, setGuardsSignal] = createSignal<Guards>(readGuards());
 const [ready, setReady] = createSignal(false);
 const [algos, setAlgos] = createSignal<AlgoState[]>([]);
+/** Algos the last tab cut short by closing or reloading: shown stopped beside this worker's own. */
+let cut: AlgoState[] = [];
 /** Each ladder's book: its top levels, by place and coin. */
 export type Depth = { bids: [number, number][]; asks: [number, number][] };
 const [depths, setDepths] = createSignal<Partial<Record<Place, Record<string, Depth>>>>({});
@@ -67,6 +70,12 @@ export function setPaper(on: boolean): void {
 export function start(): Worker {
   if (worker) return worker;
   watchLeaving(algos);
+  cut = cutShort();
+  if (cut.length) {
+    setAlgos(cut);
+    const names = cut.map((a) => `${a.spec.kind === 'twap' ? 'TWAP' : `${a.spec.kind[0]!.toUpperCase()}${a.spec.kind.slice(1)}`} ${a.spec.coin}`).join(', ');
+    toast({ tone: 'warn', title: tlf('Stopped by closing the tab: {0}', names), body: tl('What filled stays; the rest was never sent. The Algos tab shows how far each got.') }, 15_000);
+  }
   worker = new Worker(new URL('./trade-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-trade' });
   // Keys bound to trading lines listen while the order system runs.
   if ((readJson('tradeBinds') as object | null) && Object.keys(readJson('tradeBinds') as object).length) void import('./hotkeys');
@@ -140,7 +149,7 @@ export function start(): Worker {
         // One that fails is said aloud: the ticket said it started, and the reason is only on its card.
         const was = new Map(algos().map((a) => [a.id, a.status]));
         for (const a of m.algos) if (a.status === 'failed' && was.get(a.id) !== 'failed') toast({ tone: 'warn', title: `${a.spec.kind[0]!.toUpperCase()}${a.spec.kind.slice(1)} failed`, body: a.detail }, 10_000);
-        setAlgos(m.algos);
+        setAlgos(cut.length ? [...m.algos, ...cut] : m.algos);
         return;
       }
       case 'reply':

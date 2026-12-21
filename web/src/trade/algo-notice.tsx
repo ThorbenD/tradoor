@@ -13,6 +13,33 @@ const NAMES: Record<string, string> = { chase: 'Chase', twap: 'TWAP', when: 'Whe
 
 let watching = false;
 
+/** Algos a tab was still running when it closed or reloaded, kept for the next page to show. */
+const CUT_KEY = 'tradoor:cutAlgos';
+const CUT_KEPT_MS = 24 * 3600_000;
+
+const readCut = (): AlgoState[] => {
+  try {
+    const list = JSON.parse(localStorage.getItem(CUT_KEY) ?? '[]') as AlgoState[];
+    return Array.isArray(list) ? list.filter((a) => a && a.spec && Date.now() - a.ended < CUT_KEPT_MS) : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * The algos a closed or reloaded tab cut short, taken once: stopped, with how far each got. Before this
+ * a reload took them off the page without a word, and only a position's size said a TWAP stopped at 6 of 8.
+ */
+export function cutShort(): AlgoState[] {
+  const list = readCut();
+  try {
+    localStorage.removeItem(CUT_KEY);
+  } catch {
+    // Read only: they may show again next time, nothing worse.
+  }
+  return list;
+}
+
 export function watchLeaving(algos: () => AlgoState[]): void {
   if (watching) return;
   watching = true;
@@ -23,6 +50,28 @@ export function watchLeaving(algos: () => AlgoState[]): void {
     if (!live().length) return;
     e.preventDefault();
     e.returnValue = true;
+  });
+  addEventListener('pagehide', () => {
+    const now = Date.now();
+    const cut = live().map((a): AlgoState => ({
+      ...a,
+      status: 'stopped',
+      ended: now,
+      sliceAt: undefined,
+      nextAt: undefined,
+      detail: a.spec.kind === 'when' && !a.filled
+        ? tl('its tab closed or reloaded before its condition was met')
+        : a.spec.kind === 'twap'
+        ? tlf('its tab closed or reloaded after {0} of {1} slices', a.lotsDone, a.lotsTotal)
+        : tl('its tab closed or reloaded'),
+    }));
+    if (!cut.length) return;
+    try {
+      // Another tab's, not yet shown, are kept beside this one's.
+      localStorage.setItem(CUT_KEY, JSON.stringify([...readCut().filter((a) => !cut.some((c) => c.id === a.id)), ...cut]));
+    } catch {
+      // Storage full or closed: the algos stop as before, unrecorded.
+    }
   });
   const bar = document.createElement('div');
   document.body.append(bar);

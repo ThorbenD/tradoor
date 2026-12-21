@@ -164,6 +164,33 @@ Deno.test('a TWAP sends its slices over its time and fills the whole size', asyn
   assertEquals(f.log.filter((l) => l.startsWith('place Ioc sell')).length, 4);
 });
 
+Deno.test('a TWAP slice whose answer was lost, but which filled, is counted once it shows: not bought twice', async () => {
+  const f = new Fake();
+  const place = f.conn.childPlace;
+  let n = 0;
+  f.conn.childPlace = async (cs, w) => {
+    const no = await place(cs, w);
+    return ++n === 2 ? "tradoor's server could not be reached" : no;
+  };
+  const { last } = run(f, { ...base, kind: 'twap', buy: true, size: 0.5, minutes: 0.02, lots: 4, jitter: 0, irregular: 0, bounds: null, slice: 'market', timeout: 0.5, onTimeout: 'market' });
+  await wait(3500);
+  assertEquals(last()?.status, 'done');
+  assertAlmostEquals(last()!.filled, 0.5, 1e-9);
+  const sent = f.log.filter((l) => l.startsWith('place Ioc buy')).reduce((s, l) => s + Number(l.split(' ')[3]), 0);
+  assertAlmostEquals(sent, 0.5, 1e-5);
+});
+
+Deno.test('a refused last slice is tried again: the TWAP fills its whole size, not "done" short of it', async () => {
+  const f = new Fake();
+  const place = f.conn.childPlace;
+  let n = 0;
+  f.conn.childPlace = async (cs, w) => (++n === 4 ? "tradoor's server could not be reached" : place(cs, w));
+  const { last } = run(f, { ...base, kind: 'twap', buy: false, size: 0.5, minutes: 0.02, lots: 4, jitter: 0, irregular: 0, bounds: null, slice: 'market', timeout: 0.5, onTimeout: 'market' });
+  await wait(3500);
+  assertEquals(last()?.status, 'done');
+  assertAlmostEquals(last()!.filled, 0.5, 1e-9);
+});
+
 Deno.test('a TWAP outside its bounds waits, and goes on once the price is back', async () => {
   const f = new Fake();
   f.move(90, 90.5);
