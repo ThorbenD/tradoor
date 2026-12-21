@@ -260,6 +260,14 @@ reject 'SHA256SUMS nennt' 'an empty SHA256SUMS was accepted'
 publish; mv "$FIX/$arch_name" "$FIX/tradoor-v0.14.2-linux-aarch64-gen3.tar.gz"; (cd "$FIX" && sha256sum tradoor-v0.14.2-linux-aarch64-gen3.tar.gz > SHA256SUMS)
 reject 'SHA256SUMS nennt weder' 'an archive of a newer generation was fetched'
 rm -f "$FIX/tradoor-v0.14.2-linux-aarch64-gen3.tar.gz"
+# A later updater (generation 3) still installs this generation's archives.
+publish
+fetch_gen3() { rm -rf "$OUT/v0.14.2"; ( ARCHIVE_GEN=3; cmd__fetch v0.14.2 "$sha" ) >"$work/fetch.log" 2>&1; }
+fetch_gen3 || fail "an updater of generation 3 rejected a generation-2 archive: $(cat "$work/fetch.log")"
+grep -q "Lade $arch_name" "$work/fetch.log" || fail 'generation 3 fetched another archive'
+listing=$(ARCHIVE_GEN=3; set_releases "$(release_json v0.14.2 "$old" 1)"; list_releases)
+grep -qE "^v0.14.2 [0-9]+ 1$" <<<"$listing" || fail "generation 3 does not count a generation-2 release as complete: $listing"
+ok 'an updater of a later generation still lists and fetches older generations'
 publish; sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$FIX/SHA256SUMS" > "$FIX/s" && mv "$FIX/s" "$FIX/SHA256SUMS"
 reject 'Prüfsumme falsch' 'a wrong sum line was accepted'
 ok 'cmd__fetch rejects an empty or wrong SHA256SUMS'

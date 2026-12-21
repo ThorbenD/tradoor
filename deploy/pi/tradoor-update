@@ -98,7 +98,7 @@ archive_name() { echo "tradoor-$1-linux-aarch64-gen$ARCHIVE_GEN.tar.gz"; }
 legacy_archive_name() { echo "tradoor-$1-linux-aarch64.tar.gz"; }   # Releases bis v0.14.1.1, vor den Generationen
 
 list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete"
-  # complete=1: ein Archiv dieser Generation (oder eines von vor den Generationen) und SHA256SUMS hängen am Release;
+  # complete=1: ein Archiv dieser oder einer älteren Generation (auch von vor den Generationen) und SHA256SUMS hängen am Release;
   # complete=new: nur ein Archiv einer neueren Generation, der Release braucht einen neueren Updater; sonst 0.
   ghcurl -fsS -m 30 --max-filesize 5000000 -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/releases?per_page=40" |
@@ -109,7 +109,7 @@ list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch comp
                         | ltrimstr($a + "-gen") | rtrimstr(".tar.gz") | select(test("^[1-9][0-9]{0,5}$")) | tonumber] as $gens
                 | "\($r.tag_name) \($r.published_at|fromdateiso8601) \(
                     if ($n | index("SHA256SUMS")) == null then 0
-                    elif ($gens | index($gen)) != null or ($n | index($a + ".tar.gz")) != null then 1
+                    elif any($gens[]; . <= $gen) or ($n | index($a + ".tar.gz")) != null then 1
                     elif any($gens[]; . > $gen) then "new"
                     else 0 end)"' |
     sort -k2,2nr
@@ -207,14 +207,18 @@ cmd__fetch() {  # intern: tag sha  (Exit 75: Download nicht möglich, kein Prüf
   base="https://github.com/$REPO/releases/download/$tag"
   rm -rf "$o"; mkdir -p "$o/dl"
   ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
-  # Das Archiv dieser Generation; ein Release von vor den Generationen hat den Namen ohne Generation.
-  arch=$(archive_name "$tag"); legacy=$(legacy_archive_name "$tag")
-  line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
-  if [ -z "$line" ]; then
-    arch=$legacy
-    line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
-  fi
-  [ -n "$line" ] || die "SHA256SUMS nennt weder $(archive_name "$tag") noch $legacy"
+  # Das Archiv der höchsten Generation bis zu dieser; ein Release von vor den Generationen hat den Namen ohne Generation.
+  legacy=$(legacy_archive_name "$tag")
+  arch=$(awk -v pre="tradoor-$tag-linux-aarch64-gen" -v max="$ARCHIVE_GEN" -v legacy="$legacy" '
+    NF == 2 && $2 == legacy && best == "" { best = $2 }
+    NF == 2 && index($2, pre) == 1 && substr($2, length($2) - 6) == ".tar.gz" {
+      g = substr($2, length(pre) + 1, length($2) - length(pre) - 7)
+      if (g ~ /^[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?$/ && g + 0 <= max && g + 0 > top) { top = g + 0; gen = $2 }
+    }
+    END { print (gen != "" ? gen : best) }' "$o/dl/SHA256SUMS")
+  line=""
+  [ -z "$arch" ] || line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
+  [ -n "$line" ] || die "SHA256SUMS nennt weder ein Archiv der Generation $ARCHIVE_GEN oder älter noch $legacy"
   log "Lade $arch …"
   ghcurl -fsSL -m 900 --max-filesize 400000000 -o "$o/dl/$arch" "$base/$arch" || { log "Download nicht möglich: $arch"; exit 75; }
   (cd "$o/dl" && echo "$line" | sha256sum -c --quiet -) || die "Prüfsumme falsch: $arch"
