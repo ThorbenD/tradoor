@@ -558,10 +558,12 @@ function OrderCells(props: { a: AccountRef; o: OpenOrder }) {
   return (
     <>
       <Coin a={props.a} coin={o().coin} />
-      <td data-l={tl('Kind')}>
-        {o().kind}
-        {o().reduceOnly ? <span class="dim"> · {tl('reduce')}</span> : ''}
-        {o().tif === 'Alo' ? <span class="dim"> · {tl('post')}</span> : ''}
+      <td class="om-kind" data-l={tl('Kind')}>
+        <span>
+          {o().kind}
+          {o().reduceOnly ? <span class="dim"> · {tl('reduce')}</span> : ''}
+          {o().tif === 'Alo' ? <span class="dim"> · {tl('post')}</span> : ''}
+        </span>
       </td>
       <td data-l={tl('Side')} classList={{ bull: o().buy, bear: !o().buy }}>{o().buy ? tl('Buy') : tl('Sell')}</td>
       <td class="num" data-l={tl('Price')}>{/market/i.test(o().kind) ? tl('Market') : price(o().price)}</td>

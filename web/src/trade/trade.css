@@ -690,9 +690,16 @@ a.om-wallet { text-decoration: none; }
   .om-positions td, .om-orders td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0; border: 0; text-align: right; }
   .om-positions td[data-l]::before, .om-orders td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .625rem; font-weight: 400; text-align: left; text-box: trim-both cap alphabetic; }
   .om-positions td.om-coin, .om-orders td.om-coin { order: -2; justify-content: flex-start; padding-left: 8px; }
+  /* The coin line stays in its half of the card: the account's name gives way first, to an ellipsis. */
+  .om-positions td.om-coin .om-coinline, .om-orders td.om-coin .om-coinline { min-width: 0; max-width: 100%; }
+  .om-coinline > :not(.om-owner) { flex: none; }
+  .om-coinline > .om-owner { min-width: 0; }
   .om-positions td.om-pnl { order: -1; justify-content: flex-end; font-size: .75rem; }
   .om-orders td.om-time { order: -1; justify-content: flex-end; }
   .om-orders td.om-time::before { content: none; }
+  /* An order's kind is one value ("Take Profit Market · reduce"): a row of its own, wrapping if a language makes it longer still. */
+  .om-orders td.om-kind { grid-column: 1 / -1; }
+  .om-orders td.om-kind > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .om-positions td.om-tpsl-cell { grid-column: 1 / -1; justify-content: stretch; }
   .om-positions td.om-tpsl-cell > .om-tpsl { width: 100%; }
   .om-positions td.om-acts, .om-orders td.om-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
