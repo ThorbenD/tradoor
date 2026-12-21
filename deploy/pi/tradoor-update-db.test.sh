@@ -93,3 +93,70 @@ grep -q "Sie liegt in ${DB_NAME}_failed_20261221_210001. prune behält" "$work/a
 [ "$(db_psql "$DB_NAME" -c 'SELECT count(*) FROM heatmap_block WHERE start = 600000')" = 0 ]
 [ "$(pg "SELECT count(*) FROM pg_database WHERE left(datname, length('${DB_NAME}_failed_')) = '${DB_NAME}_failed_' AND NOT datallowconn")" = 2 ]
 echo 'ok failed HD import logs the loss and the automatic rollback restores service'
+
+# ---- a rollback without the database: v0.14.1.1 cannot start on migrations it does not know ----
+units_log="$work/units.log"
+stop_units() { echo stop >>"$units_log"; }
+start_units() { echo "start $(current_rel)" >>"$units_log"; }
+db_psql "$DB_NAME" -c "CREATE TABLE refinery_schema_history (version int4 PRIMARY KEY, name varchar(255), applied_on varchar(255), checksum varchar(255));
+  INSERT INTO refinery_schema_history SELECT v, 'm' || v, '', '' FROM generate_series(1, 67) v;"
+pg "CREATE DATABASE \"$snap\" WITH TEMPLATE \"$DB_NAME\""
+pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false"
+db_psql "$DB_NAME" -c "INSERT INTO refinery_schema_history SELECT v, 'm' || v, '', '' FROM generate_series(68, 71) v;"
+switch_to "$new"
+echo "$old" >"$STATE/previous"
+printf '%s %s %s\n' "$snap" "$old" "$new" >"$STATE/last_snapshot"
+: >"$STATE/skip"; : >"$units_log"
+if (cmd_rollback) >"$work/binary.log" 2>&1; then
+  echo 'a binary rollback onto a newer schema unexpectedly succeeded' >&2
+  exit 1
+fi
+grep -q 'Schema V71, v0.14.1.1 kennt nur bis V67' "$work/binary.log"
+grep -q 'sudo tradoor-update rollback --with-db' "$work/binary.log"
+[ "$(current_rel)" = "$new" ]
+[ ! -s "$units_log" ]
+if is_skipped "$new"; then exit 1; fi
+[ "$(pg "SELECT datallowconn FROM pg_database WHERE datname = '$snap'")" = f ]
+echo 'ok a binary rollback onto a schema the old release cannot run is refused before the services stop'
+
+# The same without a matching snapshot: still refused, with the schema from the old release's RELEASE.
+printf 'tag=%s\nschema=67\n' "$old" >"$RELEASES/$old/RELEASE"
+: >"$STATE/last_snapshot"
+if (cmd_rollback) >"$work/binary.log" 2>&1; then
+  echo 'a binary rollback without a snapshot unexpectedly succeeded' >&2
+  exit 1
+fi
+grep -q 'keinen passenden DB-Snapshot' "$work/binary.log"
+[ "$(current_rel)" = "$new" ]
+[ ! -s "$units_log" ]
+echo 'ok the schema from RELEASE refuses it as well when no snapshot matches'
+
+# A schema the old release knows: the binary rollback goes ahead.
+printf 'tag=%s\nschema=71\n' "$old" >"$RELEASES/$old/RELEASE"
+cmd_rollback >"$work/binary.log" 2>&1
+[ "$(current_rel)" = "$old" ]
+is_skipped "$new"
+[ "$(cat "$units_log")" = "stop
+start $old" ]
+echo 'ok a binary rollback onto a schema the old release knows goes ahead'
+
+# Schema unknown, and the old release does not come up: the current one is started again.
+switch_to "$new"
+echo "$old" >"$STATE/previous"
+rm -f "$RELEASES/$old/RELEASE"
+: >"$STATE/skip"; : >"$units_log"
+health_ok() { [ "$(current_rel)" = "$new" ]; }
+if (cmd_rollback) >"$work/binary.log" 2>&1; then
+  echo 'an unhealthy binary rollback unexpectedly succeeded' >&2
+  exit 1
+fi
+grep -q 'Schema von v0.14.1.1 unbekannt' "$work/binary.log"
+grep -q 'v0.15.0.1 läuft wieder' "$work/binary.log"
+[ "$(current_rel)" = "$new" ]
+[ "$(previous_rel)" = "$old" ]
+if is_skipped "$new"; then exit 1; fi
+[ "$(cat "$units_log")" = "stop
+start $old
+stop
+start $new" ]
+echo 'ok an unhealthy binary rollback switches back and starts the current release again'

@@ -81,6 +81,10 @@ current_rel() { local t; t=$(readlink "$APP_DIR/current" 2>/dev/null) || return 
 previous_rel() { cat "$STATE/previous" 2>/dev/null || true; }
 
 is_skipped() { grep -qxF "$1" "$STATE/skip" 2>/dev/null; }
+unskip_tag() {
+  if [ -f "$STATE/skip" ]; then grep -vxF "$1" "$STATE/skip" >"$STATE/skip.new" || true; mv "$STATE/skip.new" "$STATE/skip"; fi
+  rm -f "$STATE/fails.$1"
+}
 mark_skip() { is_skipped "$1" || echo "$1" >>"$STATE/skip"; log "$1 auf die Skip-Liste gesetzt"; }
 
 # ---------- Release-Auswahl ----------
@@ -459,16 +463,53 @@ deploy_release() {  # tag [force]
   return 1
 }
 
+db_schema() {  # höchste angewandte Migration einer DB (0 ohne Migrationstabelle)
+  local exists
+  exists=$(db_psql "$1" -c "SELECT to_regclass('public.refinery_schema_history') IS NOT NULL") || return 1
+  [ "$exists" = t ] || { echo 0; return 0; }
+  db_psql "$1" -c "SELECT COALESCE(max(version), 0) FROM public.refinery_schema_history"
+}
+
+snap_schema() {  # wie db_schema, für einen gesperrten Snapshot
+  local snap=$1 v rc=0
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
+  v=$(db_schema "$snap") || rc=1
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false" || rc=1
+  (( rc == 0 )) && echo "$v"
+}
+
+target_schema() {  # prev cur – das neueste Schema, mit dem prev startet; leer, wenn unbekannt
+  local prev=$1 cur=$2 v snap="" s_old="" s_new=""
+  v=$(rel_field "$RELEASES/$prev" schema)
+  [[ $v =~ ^[0-9]+$ ]] && { echo "$v"; return 0; }
+  # Releases bis v0.15.0.1 nennen ihr Schema nicht: Der Snapshot vor dem Update auf cur hat es.
+  read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
+  [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] || return 0
+  snap_schema "$snap" || true
+}
+
 cmd_rollback() {
-  local with_db=0 cur prev snap="" s_old="" s_new=""
+  local with_db=0 cur prev snap="" s_old="" s_new="" active target
   [ "${1:-}" = --with-db ] && with_db=1
   cur=$(current_rel) || die "keine Release-Struktur"
   prev=$(previous_rel); [ -n "$prev" ] && [ -d "$RELEASES/$prev/bin" ] || die "kein vorheriger Release vorhanden"
+  read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
+  [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] || snap=""
   if (( with_db )); then
-    read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
-    [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] ||
-      die "kein passender DB-Snapshot für $cur → $prev"
+    [ -n "$snap" ] || die "kein passender DB-Snapshot für $cur → $prev"
     log "Datenbankstand von $snap mit aktueller HD-Heatmap wird wiederhergestellt. Die aktuelle DB bleibt als *_failed_* erhalten."
+  else
+    # Ein älterer Release startet nicht auf einem Schema mit Migrationen, die er nicht kennt (refinery bricht ab).
+    active=$(db_schema "$DB_NAME") || die "Schema der Datenbank $DB_NAME nicht lesbar – Rollback abgebrochen, Dienste unverändert"
+    target=$(target_schema "$prev" "$cur")
+    if [ -z "$target" ]; then
+      log "Schema von $prev unbekannt. Startet $prev nicht, läuft danach wieder $cur."
+    elif (( active > target )); then
+      if [ -n "$snap" ]; then
+        die "Rollback ohne Datenbank abgebrochen: $DB_NAME hat Schema V$active, $prev kennt nur bis V$target und würde nicht starten. Dienste laufen unverändert. Zurück inkl. Datenbank (HD-Heatmap bleibt erhalten): sudo tradoor-update rollback --with-db"
+      fi
+      die "Rollback ohne Datenbank abgebrochen: $DB_NAME hat Schema V$active, $prev kennt nur bis V$target und würde nicht starten. Dienste laufen unverändert. Es gibt keinen passenden DB-Snapshot für $cur → $prev."
+    fi
   fi
   CYCLE=$(cycle_units)
   PHASE=stopped
@@ -481,7 +522,24 @@ cmd_rollback() {
   switch_to "$prev"
   echo "$cur" >"$STATE/previous"
   mark_skip "$cur"
-  start_units && health_ok || { PHASE=""; tg "🚨 Manueller Rollback auf $prev nicht gesund"; die "Rollback nicht gesund"; }
+  if ! { start_units && health_ok; }; then
+    if (( with_db )); then PHASE=""; tg "🚨 Manueller Rollback auf $prev (inkl. DB) nicht gesund"; die "Rollback nicht gesund"; fi
+    # Die Datenbank ist unverändert, also läuft cur darauf wieder.
+    log "$prev ist nicht gesund – schalte zurück auf $cur"
+    journalctl -u tradoor-server -n 60 --no-pager -o cat >&2 || true
+    stop_units
+    switch_to "$cur" || true
+    echo "$prev" >"$STATE/previous"
+    unskip_tag "$cur"
+    if start_units && health_ok; then
+      PHASE=""
+      tg "⚠️ Manueller Rollback auf $prev nicht gesund – $cur läuft wieder."
+      die "Rollback auf $prev nicht gesund, $cur läuft wieder"
+    fi
+    PHASE=""
+    tg "🚨 Manueller Rollback auf $prev nicht gesund, und $cur startet auch nicht mehr – bitte sofort prüfen!"
+    die "Rollback nicht gesund, $cur startet auch nicht"
+  fi
   PHASE=""
   tg "↩️ Manuell zurückgerollt: $cur → $prev$( (( with_db )) && echo " (inkl. DB)")"
   log "Zurück auf $prev. $cur steht auf der Skip-Liste ('unskip $cur' gibt ihn wieder frei)."
@@ -555,9 +613,7 @@ main() {
     rollback) need_root; lock; cmd_rollback "${1:-}" ;;
     hold)     need_root; echo "${*:-manuell} (seit $(date '+%d.%m.%Y %H:%M'))" >"$STATE/hold"; echo "Automatische Updates pausiert." ;;
     unhold)   need_root; rm -f "$STATE/hold"; echo "Automatische Updates wieder aktiv." ;;
-    unskip)   need_root; t=${1:?Aufruf: unskip <tag>}
-              if [ -f "$STATE/skip" ]; then grep -vxF "$t" "$STATE/skip" >"$STATE/skip.new" || true; mv "$STATE/skip.new" "$STATE/skip"; fi
-              rm -f "$STATE/fails.$t"; echo "$t wieder zugelassen." ;;
+    unskip)   need_root; t=${1:?Aufruf: unskip <tag>}; unskip_tag "$t"; echo "$t wieder zugelassen." ;;
     adopt)    need_root; lock; cmd_adopt "${1:-}" ;;
     prune)    need_root; lock; prune ;;
     *)        sed -n '2,17p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
