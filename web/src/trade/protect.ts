@@ -27,6 +27,8 @@ import type { AccountRef, OpenOrder, Position } from './protocol';
 const KEY = 'liqGuards';
 let placed: Record<string, number> = (readJson(KEY) as Record<string, number> | null) ?? {};
 const keep = () => writePref(KEY, JSON.stringify(placed));
+/** The positions this tab has warned of, and armed, in sessionStorage. */
+const SEEN_KEY = 'tradoor:protectSeen';
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.0005;
 
 /** Whether an open order is a guard stop tradoor placed: its line is named so on the chart. */
@@ -52,12 +54,32 @@ export function startProtect(): void {
   // Held until the tab closes; the guards placed are read again on taking over (another tab placed them).
   void navigator.locks?.request('tradoor-protect', () => new Promise<void>(() => ((leader = true), (placed = (readJson(KEY) as Record<string, number> | null) ?? {}))));
   createRoot(() => {
-    const warned = new Set<string>();
+    // Kept for the tab's life: every reload warned of the same positions again, and on a phone three
+    // warnings stacked over Buy and Sell; one armed before a reload stays armed.
+    const seen = (() => {
+      try {
+        return (JSON.parse(sessionStorage.getItem(SEEN_KEY) ?? 'null') as Record<string, string[]> | null) ?? {};
+      } catch {
+        return {};
+      }
+    })();
+    const warned = new Set<string>(seen.warned);
     /** Positions the price has been outside the act distance of, since they opened: only those are acted on.
      *  One opened inside it (50× and over, at the defaults) was cut by a quarter a second after opening,
      *  three times over; it keeps its guard stop, and the warning says why nothing more acts. */
-    const armed = new Set<string>();
-    const inside = new Set<string>();
+    const armed = new Set<string>(seen.armed);
+    const inside = new Set<string>(seen.inside);
+    let wrote = '';
+    const remember = () => {
+      const now = JSON.stringify({ warned: [...warned], armed: [...armed], inside: [...inside] });
+      if (now === wrote) return;
+      wrote = now;
+      try {
+        sessionStorage.setItem(SEEN_KEY, now);
+      } catch {
+        // Storage full or closed: warnings may repeat after a reload, nothing worse.
+      }
+    };
     const acted = new Map<string, { n: number; at: number }>();
     const busy = new Set<string>();
     /** A guard just sent, until the exchange lists it: not sent again meanwhile. */
@@ -185,7 +207,7 @@ export function startProtect(): void {
             }
           }
         }
-        for (const key of [...armed, ...inside]) if (key.startsWith(`${a.id}|`) && !open.has(key.slice(a.id.length + 1))) armed.delete(key), inside.delete(key);
+        for (const key of [...armed, ...inside, ...warned]) if (key.startsWith(`${a.id}|`) && !open.has(key.slice(a.id.length + 1))) armed.delete(key), inside.delete(key), warned.delete(key);
         // A guard whose position is gone is taken off.
         if (leader) for (const key of Object.keys(placed)) {
           const [id, coin] = key.split('|') as [string, string];
@@ -198,6 +220,6 @@ export function startProtect(): void {
         }
       }
     };
-    setInterval(check, 2_000);
+    setInterval(() => (check(), remember()), 2_000);
   });
 }

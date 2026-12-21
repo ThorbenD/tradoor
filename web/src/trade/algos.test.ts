@@ -81,6 +81,22 @@ function run(fake: Fake, spec: AlgoSpec, g = GUARDS) {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const base = { account: 'a', coin: 'BTC', reduceOnly: false } as const;
 
+Deno.test('an algorithm on a coin with no book yet asks for its price first, and starts', async () => {
+  const f = new Fake();
+  delete (f.books as Record<string, unknown>).BTC;
+  const spec: AlgoSpec = { ...base, kind: 'twap', buy: true, size: 0.5, minutes: 0.02, lots: 2, jitter: 0, irregular: 0, bounds: null, slice: 'market', timeout: 0.5, onTimeout: 'market' };
+  const runner = new Runner(f.place, () => {});
+  assertEquals(runner.start(spec, GUARDS), 'No price to order at', 'as it was');
+  const asked: string[] = [];
+  f.place.best = async (_a, coin) => (asked.push(coin), { bid: 100, ask: 100.1 });
+  await runner.prime(spec);
+  assertEquals(asked, ['BTC']);
+  assertEquals(runner.start(spec, GUARDS), null);
+  await runner.prime(spec);
+  assertEquals(asked, ['BTC'], 'a coin with a book is not asked again');
+  await runner.stopAccount(null);
+});
+
 Deno.test('a chase joins the bid, follows it up, and is done when the price comes down to it', async () => {
   const f = new Fake();
   const { runner, last } = run(f, { ...base, kind: 'chase', buy: true, size: 1, aggressive: false, offset: 0, stalk: null, chaseTo: 0, minutes: 0, onEnd: 'cancel' });

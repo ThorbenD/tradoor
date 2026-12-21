@@ -54,6 +54,11 @@ const runner = new Runner(
     market: (id, coin) => hubFor(id)?.markets.get(coin),
     want: (id, owner, coins) => hubFor(id)?.want(owner, coins),
     candles: async (id, coin, tf, count) => (await hubFor(id)?.candles(coin, tf, count)) ?? [],
+    best: async (id, coin) => {
+      const hub = hubFor(id);
+      if (!hub?.best) throw new Error('no book');
+      return hub.best(coin);
+    },
   },
   say,
 );
@@ -440,6 +445,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       }
     }
     case 'algo':
+      await runner.prime(m.spec);
       return { error: runner.start(m.spec, m.guards) };
     case 'algoStop':
       return void (await runner.stop(m.algo));

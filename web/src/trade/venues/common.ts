@@ -29,6 +29,8 @@ export interface Hub {
   want(owner: string, coins: string[]): void;
   /** The latest candles, oldest first: their start, prices and volume in dollars. */
   candles(coin: string, tf: string, count: number): Promise<Candle[]>;
+  /** The best bid and ask now, asked of the exchange when the stream has none yet (where the venue can). */
+  best?(coin: string): Promise<{ bid: number; ask: number }>;
   close(): void;
 }
 

@@ -50,6 +50,8 @@ export interface Place {
   /** Coins an algorithm watches, on the account's venue; an empty list lets go. */
   want(account: string, owner: string, coins: string[]): void;
   candles(account: string, coin: string, tf: string, count: number): Promise<Candle[]>;
+  /** The best bid and ask now, asked of the exchange when the book has none yet. */
+  best?(account: string, coin: string): Promise<{ bid: number; ask: number }>;
 }
 
 const MIN_MOVE_MS = 400;
@@ -618,6 +620,22 @@ export class Runner {
   ) {}
 
   /** Starts one; the reason it may not, or null. */
+  /**
+   * The books an algorithm starts from, asked for first where there are none: a coin on no chart or ticket (a
+   * training coin opened only here, a basket's) had no price, and every TWAP, chase and swarm on it was refused.
+   */
+  async prime(spec: AlgoSpec): Promise<void> {
+    const books = this.place.books(spec.account);
+    const coins = new Set([spec.coin]);
+    if (spec.kind === 'when') for (const c of spec.conditions) if (c.kind === 'price' || c.kind === 'ratio') coins.add(c.coin), c.kind === 'ratio' && coins.add(c.of);
+    await Promise.all(
+      [...coins].filter((c) => !(books[c] && books[c].bid > 0 && books[c].ask > 0)).map(async (c) => {
+        const b = await this.place.best?.(spec.account, c).catch(() => null);
+        if (b && b.bid > 0 && b.ask > 0 && !(books[c] && books[c].bid > 0)) books[c] = b;
+      }),
+    );
+  }
+
   start(spec: AlgoSpec, g: Guards): string | null {
     const m = this.place.market(spec.account, spec.coin);
     const conn = this.place.conn(spec.account);
