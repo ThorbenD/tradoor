@@ -1263,14 +1263,14 @@ fn price_field(b: &Map<String, Value>, key: &str) -> ApiResult<Option<f64>> {
 }
 
 /// A take profit and stop loss make sense for a position this way at `price`:
-/// the profit past it, the stop short of it.
-fn check_exits(side: Side, price: f64, tp: Option<f64>, sl: Option<f64>) -> ApiResult<()> {
+/// the profit past it, the stop short of it. `what` names the price in the answer: its entry, or the price now.
+fn check_exits(side: Side, price: f64, what: &str, tp: Option<f64>, sl: Option<f64>) -> ApiResult<()> {
     let dir = side.dir();
     if tp.is_some_and(|tp| (tp - price) * dir <= 0.0) {
-        return Err(ApiError::bad_request(format!("a {}'s take profit is {} its entry", side.id(), if dir > 0.0 { "above" } else { "below" })));
+        return Err(ApiError::bad_request(format!("a {}'s take profit is {} {what}", side.id(), if dir > 0.0 { "above" } else { "below" })));
     }
     if sl.is_some_and(|sl| (sl - price) * dir >= 0.0) {
-        return Err(ApiError::bad_request(format!("a {}'s stop loss is {} its entry", side.id(), if dir > 0.0 { "below" } else { "above" })));
+        return Err(ApiError::bad_request(format!("a {}'s stop loss is {} {what}", side.id(), if dir > 0.0 { "below" } else { "above" })));
     }
     Ok(())
 }
@@ -1436,7 +1436,7 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     // A take profit and stop loss go with what the order opens or adds to. A stop past where the position
     // would be liquidated is taken, as the exchanges take it: the liquidation simply comes first.
     if opens > 0.0 && (tp.is_some() || sl.is_some()) {
-        check_exits(Side::of_order(buy), fill_at, tp, sl)?;
+        check_exits(Side::of_order(buy), fill_at, "its entry", tp, sl)?;
     }
     let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
     let mut o = Resting {
@@ -1609,12 +1609,13 @@ pub async fn close(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     let symbol = symbol_of(&symbol)?;
     let body = body.map_or(Value::Null, |Json(b)| b);
     let part = body.as_object().map(|b| price_field(b, "qty")).transpose()?.flatten();
-    let last = last_of(&state.training, &symbol)?;
     let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
+    // Its price after the position: a coin not held is "no position", not "no price yet".
+    let last = last_of(&state.training, &symbol)?;
     let qty = part.map_or(p.qty, |q| q.min(p.qty));
     let id: i64 = tx.query_one("SELECT nextval('training_order_id_seq')", &[]).await?.get(0);
     let mut o = market(id, &symbol, p.side == Side::Short, qty, true);
@@ -1643,7 +1644,6 @@ fn turn_cost(p: &Position, price: f64) -> (f64, f64) {
 pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let symbol = symbol_of(&symbol)?;
-    let last = last_of(&state.training, &symbol)?;
     let mut client = state.pool.get().await?;
     account_only(&client, &owner).await?;
     let tx = client.transaction().await?;
@@ -1651,6 +1651,7 @@ pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(sym
     // Read here, in the fill's own transaction: a stop or a partial close a
     // moment before leaves a different size to turn than the page last saw.
     let p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
+    let last = last_of(&state.training, &symbol)?;
     // Turned at the best price on the side it takes from: a long sells to the bid.
     let last = state.training.quote(&symbol).map_or(last, |q| q.touch(p.side == Side::Short, now_ms()));
     if p.qty * last < MIN_NOTIONAL {
@@ -1690,7 +1691,7 @@ pub async fn exits(State(state): State<AppState>, headers: HeaderMap, Path(symbo
         p.sl = price_field(b, "sl")?;
     }
     let reference = state.training.quote(&symbol).map_or(p.entry, |q| q.last);
-    check_exits(p.side, reference, p.tp, p.sl)?;
+    check_exits(p.side, reference, "the price now", p.tp, p.sl)?;
     // A stop past the liquidation price is taken, as in `order`: the liquidation simply comes first.
     save(&tx, &owner, &symbol, Some(&p)).await?;
     tx.commit().await?;
@@ -2109,10 +2110,10 @@ mod tests {
 
     #[test]
     fn exits_sit_on_the_right_sides() {
-        assert!(check_exits(Side::Long, 100.0, Some(110.0), Some(90.0)).is_ok());
-        assert!(check_exits(Side::Long, 100.0, Some(90.0), None).is_err());
-        assert!(check_exits(Side::Short, 100.0, Some(90.0), Some(110.0)).is_ok());
-        assert!(check_exits(Side::Short, 100.0, None, Some(95.0)).is_err());
+        assert!(check_exits(Side::Long, 100.0, "its entry", Some(110.0), Some(90.0)).is_ok());
+        assert!(check_exits(Side::Long, 100.0, "its entry", Some(90.0), None).is_err());
+        assert!(check_exits(Side::Short, 100.0, "its entry", Some(90.0), Some(110.0)).is_ok());
+        assert!(check_exits(Side::Short, 100.0, "its entry", None, Some(95.0)).is_err());
     }
 
     #[test]
