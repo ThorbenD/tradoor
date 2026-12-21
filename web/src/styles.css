@@ -2160,6 +2160,8 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-curve polyline.bear { stroke: var(--bear); }
 .tr-curve .tr-zero { stroke: var(--border); stroke-dasharray: 3 3; }
 .tr-venue { padding: 0 6px; font-size: .625rem; }
+/* The coin search: as tall as the coins beside it, a line of their text, the icon in its middle. */
+.tb.tr-coins svg { margin-block: calc((1lh - 13px) / 2); }
 .tr-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 /* Training's mark where the order system shows its account. */
 .venue-owl { flex: none; border-radius: 50%; }

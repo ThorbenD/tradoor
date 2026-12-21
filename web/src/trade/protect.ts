@@ -20,7 +20,7 @@ import { toast } from '../lib/toasts';
 import { tlf } from '../lib/i18n';
 import { addMargin, cancel, flatten, liqOf, move, order, placeOf, protectPrefs, trade, type ProtectPrefs } from './client';
 import { price } from './format';
-import { covers, distance, guardPrice, markOf, stopsOf } from './liq';
+import { covers, distance, guardAt, inGuardRange, markOf, stopsOf } from './liq';
 import type { AccountRef, OpenOrder, Position } from './protocol';
 
 /** The guard stops placed, by account and coin, and their triggers: kept so a reload still knows its own. */
@@ -88,9 +88,11 @@ export function startProtect(): void {
     const guard = (a: AccountRef, orders: OpenOrder[], p: Position, liq: number, mark: number, o: ProtectPrefs) => {
       const key = `${a.id}|${p.coin}`;
       const long = p.size > 0;
-      const at = Number(guardPrice(long, liq, o.buffer / 100).toPrecision(5));
-      // Already past the guard's place: nothing to put there; the warning and the act take it from here.
-      if (long ? at >= mark : at <= mark) return;
+      // The buffer short of liquidation, never nearer the mark than halfway (liq.ts): one there is kept while it is
+      // still between the two, not chased after the mark.
+      const g = guardAt(long, liq, mark, o.buffer / 100);
+      if (!g) return;
+      const { at, tight } = g;
       const stops = stopsOf(orders, p.coin, long);
       const mine = stops.find((s) => placed[key] !== undefined && near(placed[key]!, s.trigger!));
       if (!mine && stops.some((s) => covers(s, long, at))) return;
@@ -98,7 +100,7 @@ export function startProtect(): void {
       const size = Math.abs(p.size);
       void run(key, async () => {
         if (mine && mine.size >= size * 0.99) {
-          if (Math.abs(mine.trigger! - at) / mark <= 0.0025) return;
+          if (Math.abs(mine.trigger! - at) / mark <= 0.0025 || (tight && inGuardRange(long, liq, mark, mine.trigger!))) return;
           const no = await move(a.id, mine, at);
           if (no) return rest(key, no, p.coin);
         } else {

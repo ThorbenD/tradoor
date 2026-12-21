@@ -1,6 +1,5 @@
 /**
- * Training: paper trading on Binance's BTC, ETH and SOL perpetuals at their
- * live prices, the account kept by the server (bins/server/src/training.rs) —
+ * Training: paper trading on Binance's USDT perpetuals at their live prices, the account kept by the server (bins/server/src/training.rs) —
  * one position a coin, isolated margin, Binance's fees, liquidation and
  * funding. What the page adds: the account's worth at the price it sees, the
  * positions drawn on the chart, and the statistics, read with the journal's.
@@ -10,7 +9,10 @@ import { json } from '../lib/api';
 import type { Style } from '../lib/drawing-style';
 import type { Trade } from '../journal/model';
 
+/** The coins a button away; every other Binance USDT perpetual is a search away. */
 export const TRAINING_MARKETS = ['binance-perp:BTCUSDT', 'binance-perp:ETHUSDT', 'binance-perp:SOLUSDT'] as const;
+/** A market training trades: one of Binance's USDT perpetuals. */
+export const isTrainingMarket = (market: string): boolean => /^binance-perp:[A-Z0-9]{1,20}USDT$/.test(market);
 export const symbolOfMarket = (market: string): string => market.split(':')[1] ?? market;
 export const marketOfSymbol = (symbol: string): string => `binance-perp:${symbol}`;
 /** `BTC` for `BTCUSDT`. */

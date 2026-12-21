@@ -255,6 +255,8 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/training/positions/{symbol}/close", axum::routing::post(training::close))
         .route("/training/positions/{symbol}/reverse", axum::routing::post(training::reverse))
         .route("/training/leverage/{symbol}", axum::routing::put(training::leverage))
+        .route("/training/markets", get(training::markets))
+        .route("/training/watch/{symbol}", axum::routing::post(training::watch))
         .route("/training/reset", axum::routing::post(training::reset))
         .route("/training/trades", get(training::history))
         .route("/relay/rest", get(relay::rest).post(relay::rest_post))

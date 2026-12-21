@@ -88,6 +88,10 @@ export class Follows {
     else this.wanted.delete(owner);
     this.run();
   }
+  /** The same panels again: for a venue whose list of markets has grown. */
+  refresh() {
+    this.run();
+  }
   private run() {
     const [coins, tickets, ladders] = this.last;
     this.apply([...new Set([...coins, ...[...this.wanted.values()].flat()])], tickets, ladders);

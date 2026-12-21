@@ -16,7 +16,8 @@
 //! 100,000, its open positions and orders gone; the runs before it stay, to
 //! look back on.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -37,16 +38,19 @@ use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::dns::Doh;
 use crate::trades;
 
-/// The coins trained on: Binance's perpetuals, by Binance's own names.
+/// The coins always followed: Binance's perpetuals, by Binance's own names. Every other USDT perpetual Binance
+/// lists trades too, followed while someone has it on a chart or holds an order or a position in it.
 pub const SYMBOLS: [&str; 3] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const START: f64 = 100_000.0;
 const MAKER: f64 = 0.0002;
 const TAKER: f64 = 0.0005;
 const MAX_LEVERAGE: i64 = 100;
+/// The most another coin takes: Binance's own cap for most of them is 50 to 75, and far lower for thin ones.
+const ALT_MAX_LEVERAGE: i64 = 50;
 const DEFAULT_LEVERAGE: i64 = 20;
 /// Binance turns down an order worth less than this.
 const MIN_NOTIONAL: f64 = 5.0;
-const MAX_ORDERS: i64 = 50;
+const MAX_ORDERS: i64 = 200;
 /// Closed trades one run lists.
 const MAX_TRADES: i64 = 5_000;
 /// Fills and funding payments one read lists.
@@ -56,19 +60,56 @@ const MAX_PAST: i64 = 200;
 /// Coins under this are none: what float arithmetic leaves of a whole close.
 const DUST: f64 = 1e-9;
 
+/// A size added to or taken off, kept to eight decimals: 456.4 less nothing stays 456.4, not 456.39999999999986
+/// (Binance's finest size step is 0.001, so nothing real is lost).
+fn tidy(qty: f64) -> f64 {
+    (qty * 1e8).round() / 1e8
+}
+
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
 /// Nothing at all from Binance for this long means the socket is gone.
 const SILENCE: Duration = Duration::from_secs(60);
 /// The open orders and positions are read again this often, besides whenever the API changes them.
 const RELOAD: Duration = Duration::from_secs(5);
+/// A coin asked for (its chart open, an order sent) stays followed this long after the last ask.
+const WANT_MS: i64 = 10 * 60_000;
+/// The most coins followed at once: two streams each on one socket, under Binance's 1024.
+const MOST_FOLLOWED: usize = 400;
+/// The least time between two changes to what a socket follows: Binance closes one sent over ten messages a second.
+const RESUBSCRIBE: Duration = Duration::from_millis(500);
+/// How long an order on a coin not followed yet waits for its first price.
+const FIRST_PRICE: Duration = Duration::from_secs(5);
 
-/// Binance's maintenance margin rate for a position's first tier.
+/// Binance's maintenance margin rate for a position's first tier: another coin's is taken at 1%, as most are.
 fn mmr(symbol: &str) -> f64 {
-    if symbol == "BTCUSDT" { 0.004 } else { 0.005 }
+    match symbol {
+        "BTCUSDT" => 0.004,
+        "ETHUSDT" | "SOLUSDT" => 0.005,
+        _ => 0.01,
+    }
+}
+
+/// The most leverage a coin takes.
+fn max_leverage(symbol: &str) -> i64 {
+    if known(symbol) { MAX_LEVERAGE } else { ALT_MAX_LEVERAGE }
 }
 
 fn known(symbol: &str) -> bool {
     SYMBOLS.contains(&symbol)
+}
+
+/// The SUBSCRIBE and UNSUBSCRIBE frames that take a socket from the coins it follows to `want`, each coin's
+/// `streams` (`aggTrade`, `markPrice@1s`), a hundred streams a frame.
+fn resubscribe(have: &BTreeSet<String>, want: &BTreeSet<String>, streams: &[&str], id: &mut u64) -> Vec<String> {
+    let names = |coins: Vec<&String>| -> Vec<String> { coins.iter().flat_map(|c| streams.iter().map(move |st| format!("\"{}@{st}\"", c.to_lowercase()))).collect() };
+    let mut out = Vec::new();
+    for (method, list) in [("UNSUBSCRIBE", names(have.difference(want).collect())), ("SUBSCRIBE", names(want.difference(have).collect()))] {
+        for chunk in list.chunks(100) {
+            *id += 1;
+            out.push(format!("{{\"method\":\"{method}\",\"params\":[{}],\"id\":{id}}}", chunk.join(",")));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- prices
@@ -118,13 +159,19 @@ pub struct Live {
     quotes: RwLock<HashMap<String, Quote>>,
     changed: Notify,
     versions: Mutex<HashMap<String, u64>>,
+    /// The coins asked for, and when last: a chart on one, an order sent on one.
+    wanted: Mutex<HashMap<String, i64>>,
+    /// The coins with an open order or a position, of any account.
+    held: Mutex<BTreeSet<String>>,
+    /// Counts each change to the coins followed, for the sockets to catch up with.
+    follow: AtomicU64,
     /// Where the counts start: another each time the server does, so a page never takes a fresh start for no change.
     epoch: u64,
 }
 
 impl Live {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { quotes: RwLock::default(), changed: Notify::new(), versions: Mutex::default(), epoch: now_ms().max(0) as u64 })
+        Arc::new(Self { quotes: RwLock::default(), changed: Notify::new(), versions: Mutex::default(), wanted: Mutex::default(), held: Mutex::default(), follow: AtomicU64::new(1), epoch: now_ms().max(0) as u64 })
     }
 
     /// Something of `owner`'s account changed.
@@ -144,6 +191,50 @@ impl Live {
 
     fn quotes(&self) -> HashMap<String, Quote> {
         self.quotes.read().map(|q| q.clone()).unwrap_or_default()
+    }
+
+    /// A coin asked for now: followed from the next frame, for `WANT_MS` after this.
+    fn want(&self, symbol: &str) {
+        let now = now_ms();
+        let Ok(mut wanted) = self.wanted.lock() else { return };
+        if wanted.insert(symbol.to_owned(), now).is_none_or(|was| now - was > WANT_MS) {
+            self.follow.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The coins with orders or positions now.
+    fn hold(&self, coins: BTreeSet<String>) {
+        let Ok(mut held) = self.held.lock() else { return };
+        if *held != coins {
+            *held = coins;
+            self.follow.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The coins to follow: the three always, those held, those asked for lately, the latest first past the most.
+    fn followed(&self) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = SYMBOLS.iter().map(|s| (*s).to_owned()).collect();
+        out.extend(self.held.lock().map(|h| h.clone()).unwrap_or_default());
+        let now = now_ms();
+        if let Ok(mut wanted) = self.wanted.lock() {
+            wanted.retain(|_, at| now - *at <= WANT_MS);
+            let mut recent: Vec<(&String, &i64)> = wanted.iter().collect();
+            recent.sort_by(|a, b| b.1.cmp(a.1));
+            for (s, _) in recent {
+                if out.len() >= MOST_FOLLOWED {
+                    break;
+                }
+                out.insert(s.clone());
+            }
+        }
+        out
+    }
+
+    /// A coin no longer followed: its prices go, so nothing fills or is priced at a stale one.
+    fn forget(&self, symbol: &str) {
+        if let Ok(mut quotes) = self.quotes.write() {
+            quotes.remove(symbol);
+        }
     }
 
     fn update(&self, symbol: &str, f: impl FnOnce(&mut Quote)) {
@@ -307,7 +398,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
     match pos {
         None => Outcome { position: Some(open(qty)), closed: None, cash: -fee_of(qty), pnl: 0.0 },
         Some(mut p) if p.side == side => {
-            let held = p.qty + qty;
+            let held = tidy(p.qty + qty);
             p.entry = (p.entry * p.qty + price * qty) / held;
             p.margin += qty * price / p.leverage as f64;
             p.qty = held;
@@ -326,7 +417,8 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
             p.closed_qty += off;
             p.closed_value += off * price;
             p.margin -= p.margin * off / p.qty;
-            p.qty -= off;
+            p.qty = tidy(p.qty - off);
+            p.closed_qty = tidy(p.closed_qty);
             let cash = pnl - fee;
             if p.qty > DUST {
                 return Outcome { position: Some(p), closed: None, cash, pnl };
@@ -348,7 +440,7 @@ pub fn fill(pos: Option<Position>, buy: bool, qty: f64, price: f64, fee_rate: f6
                 sl: p.sl,
                 opened_at: p.opened_at,
             };
-            let rest = qty - off;
+            let rest = tidy(qty - off);
             if rest > DUST {
                 Outcome { position: Some(open(rest)), closed: Some(closed), cash: cash - fee_of(rest), pnl }
             } else {
@@ -513,7 +605,7 @@ impl Account {
     }
 
     fn leverage_of(&self, symbol: &str) -> i64 {
-        self.leverage.get(symbol).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE, |l| l.clamp(1, MAX_LEVERAGE))
+        self.leverage.get(symbol).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE.min(max_leverage(symbol)), |l| l.clamp(1, max_leverage(symbol)))
     }
 }
 
@@ -602,20 +694,27 @@ async fn record(tx: &tokio_postgres::Transaction<'_>, owner: &str, run: i32, sym
     Ok(())
 }
 
-/// The ids a position's own take profit and stop loss go by in the order
-/// system: below zero, a pair for each coin.
+/// The ids a position's own take profit and stop loss go by in the order system: below zero, a pair for each
+/// coin. The three always followed keep -1 to -6; another coin's pair comes from its name (FNV-1a, 40 bits), the
+/// same on every server and well inside what a page's numbers hold exactly.
 pub fn exit_oid(symbol: &str, tp: bool) -> i64 {
-    let at = SYMBOLS.iter().position(|s| *s == symbol).unwrap_or(0) as i64;
+    let at = SYMBOLS.iter().position(|s| *s == symbol).map_or_else(
+        || {
+            let hash = symbol.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+            SYMBOLS.len() as i64 + (hash & ((1 << 40) - 1)) as i64
+        },
+        |i| i as i64,
+    );
     -(at * 2 + if tp { 1 } else { 2 })
 }
 
-/// The coin and the exit (take profit: true) such an id names.
-fn exit_of_oid(oid: i64) -> Option<(&'static str, bool)> {
+/// The coin and the exit (take profit: true) such an id names, of the coins `held`.
+fn exit_of_oid(oid: i64, held: &[String]) -> Option<(String, bool)> {
     if oid >= 0 {
         return None;
     }
-    let n = -oid - 1;
-    Some((SYMBOLS.get(usize::try_from(n / 2).ok()?)?, n % 2 == 0))
+    let tp = (-oid - 1) % 2 == 0;
+    held.iter().find(|s| exit_oid(s, tp) == oid).map(|s| (s.clone(), tp))
 }
 
 /// What an account has free to put up: its cash, less the margin its
@@ -882,9 +981,18 @@ const BOOK_STREAMS: [&str; 2] = ["wss://fstream.binance.com/public/ws", "wss://f
 /// post only must not cross. A book gone quiet goes stale on its own (`BOOK_STALE_MS`): the last trade stands in.
 async fn books(url: &str, doh: &Doh, live: &Live) -> anyhow::Result<()> {
     let mut ws = tokio::time::timeout(Duration::from_secs(15), doh.connect_ws(url)).await.map_err(|_| anyhow::anyhow!("connecting timed out"))??;
-    let params: Vec<String> = SYMBOLS.iter().map(|s| format!("\"{}@bookTicker\"", s.to_lowercase())).collect();
-    ws.send(Message::text(format!("{{\"method\":\"SUBSCRIBE\",\"params\":[{}],\"id\":3}}", params.join(",")))).await?;
+    // The coins followed, caught up with at each frame the count of changes moved, and every few seconds besides.
+    let (mut have, mut seen, mut checked, mut id) = (BTreeSet::new(), 0, Instant::now() - RELOAD, 1000);
     loop {
+        let v = live.follow.load(Ordering::Relaxed);
+        if (v != seen && checked.elapsed() >= RESUBSCRIBE) || checked.elapsed() >= RELOAD {
+            (seen, checked) = (v, Instant::now());
+            let want = live.followed();
+            for frame in resubscribe(&have, &want, &["bookTicker"], &mut id) {
+                ws.send(Message::text(frame)).await?;
+            }
+            have = want;
+        }
         let frame = tokio::time::timeout(SILENCE, ws.next()).await.map_err(|_| anyhow::anyhow!("nothing heard for {} seconds", SILENCE.as_secs()))?;
         let Some(frame) = frame else { return Ok(()) };
         let text = match frame? {
@@ -905,19 +1013,27 @@ async fn books(url: &str, doh: &Doh, live: &Live) -> anyhow::Result<()> {
 
 async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Live) -> anyhow::Result<()> {
     let mut ws = tokio::time::timeout(Duration::from_secs(15), doh.connect_ws(url)).await.map_err(|_| anyhow::anyhow!("connecting timed out"))??;
-    let symbols: Vec<String> = SYMBOLS.iter().map(|s| (*s).to_owned()).collect();
-    for frame in trades::subscribe(Venue::BinancePerp, &symbols) {
-        ws.send(Message::text(frame)).await?;
-    }
-    let marks: Vec<String> = SYMBOLS.iter().map(|s| format!("\"{}@markPrice@1s\"", s.to_lowercase())).collect();
-    ws.send(Message::text(format!("{{\"method\":\"SUBSCRIBE\",\"params\":[{}],\"id\":2}}", marks.join(",")))).await?;
     tracing::info!(url, "training on Binance's live prices");
 
-    let mut watch = Watch::load(pool).await?;
-    let mut reload = tokio::time::interval(RELOAD);
-    reload.reset();
+    let mut watch = reload(pool, live).await?;
+    let mut reload_at = tokio::time::interval(RELOAD);
+    reload_at.reset();
     let mut heard = Instant::now();
+    // The coins followed: each one's trades and mark, caught up with as the count of changes moves.
+    let (mut have, mut seen, mut checked, mut id) = (BTreeSet::new(), 0, Instant::now() - RELOAD, 10);
     loop {
+        let v = live.follow.load(Ordering::Relaxed);
+        if (v != seen && checked.elapsed() >= RESUBSCRIBE) || checked.elapsed() >= RELOAD {
+            (seen, checked) = (v, Instant::now());
+            let want = live.followed();
+            for frame in resubscribe(&have, &want, &["aggTrade", "markPrice@1s"], &mut id) {
+                ws.send(Message::text(frame)).await?;
+            }
+            for gone in have.difference(&want) {
+                live.forget(gone);
+            }
+            have = want;
+        }
         tokio::select! {
             frame = ws.next() => {
                 let Some(frame) = frame else { return Ok(()) };
@@ -942,11 +1058,16 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
                     }
                 }
                 if acted {
-                    watch = Watch::load(pool).await?;
+                    watch = reload(pool, live).await?;
                 }
                 if let Some((symbol, mark, rate, next)) = mark_update(&text) {
                     let before = live.quote(&symbol).unwrap_or_default();
                     live.update(&symbol, |q| {
+                        // A coin just followed, no trade yet: its mark stands for its price until one prints.
+                        if q.last <= 0.0 {
+                            q.last = mark;
+                            q.at = now;
+                        }
                         q.mark = mark;
                         q.funding = rate;
                         q.next_funding = next;
@@ -965,15 +1086,22 @@ async fn session(url: &str, pool: &deadpool_postgres::Pool, doh: &Doh, live: &Li
                         act(pool, live, trigger).await;
                     }
                     if !due.is_empty() {
-                        watch = Watch::load(pool).await?;
+                        watch = reload(pool, live).await?;
                     }
                 }
             }
-            () = live.changed.notified() => watch = Watch::load(pool).await?,
-            _ = reload.tick() => watch = Watch::load(pool).await?,
+            () = live.changed.notified() => watch = reload(pool, live).await?,
+            _ = reload_at.tick() => watch = reload(pool, live).await?,
             () = sleep_until(heard + SILENCE) => bail!("nothing heard for {} seconds", SILENCE.as_secs()),
         }
     }
+}
+
+/// The open orders and positions read again, and their coins followed.
+async fn reload(pool: &deadpool_postgres::Pool, live: &Live) -> anyhow::Result<Watch> {
+    let watch = Watch::load(pool).await?;
+    live.hold(watch.orders.iter().map(|o| o.symbol.clone()).chain(watch.positions.iter().map(|p| p.symbol.clone())).collect());
+    Ok(watch)
 }
 
 /// Fill what the price reached, if it is still there to fill: the account
@@ -1090,9 +1218,40 @@ async fn account_only(client: &tokio_postgres::Client, owner: &str) -> ApiResult
     if ok { Ok(()) } else { Err(ApiError::forbidden(SIGN_IN_FIRST)) }
 }
 
+/// A coin named as Binance names it, upper case: the shape alone. For what is already held (closed, its exits
+/// moved), which a coin Binance has since delisted still is.
 fn symbol_of(raw: &str) -> ApiResult<String> {
-    let s = raw.to_uppercase();
-    if known(&s) { Ok(s) } else { Err(ApiError::bad_request(format!("training trades {} only", SYMBOLS.join(", ")))) }
+    let s = raw.trim().to_uppercase();
+    if s.len() >= 5 && s.len() <= 24 && s.ends_with("USDT") && s.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(s)
+    } else {
+        Err(ApiError::bad_request(format!("{s} is not a coin training knows")))
+    }
+}
+
+/// A coin to open on: one of Binance's USDT perpetuals trading now.
+async fn tradable(state: &AppState, raw: &str) -> ApiResult<String> {
+    let s = symbol_of(raw)?;
+    if known(&s) || state.catalog.perp_rules().await.contains_key(&s) {
+        Ok(s)
+    } else {
+        Err(ApiError::bad_request(format!("{s} is not one of Binance's USDT perpetuals trading now")))
+    }
+}
+
+/// A coin's price, waited for while its first comes in: a coin no one followed is followed from now on.
+async fn first_price(live: &Live, symbol: &str) -> ApiResult<f64> {
+    live.want(symbol);
+    let until = Instant::now() + FIRST_PRICE;
+    loop {
+        if let Some(q) = live.quote(symbol) {
+            return Ok(q.last);
+        }
+        if Instant::now() >= until {
+            return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("no live price for {symbol} yet — try again in a moment")));
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// A positive finite number from the body, or `None` when absent or null.
@@ -1116,14 +1275,14 @@ fn check_exits(side: Side, price: f64, tp: Option<f64>, sl: Option<f64>) -> ApiR
     Ok(())
 }
 
-fn quotes_json(live: &Live) -> Value {
+fn quotes_json(live: &Live, symbols: &BTreeSet<String>) -> Value {
     let quotes = live.quotes();
     Value::Object(
-        SYMBOLS
+        symbols
             .iter()
             .filter_map(|s| {
-                let q = quotes.get(*s)?;
-                Some(((*s).to_owned(), json!({ "last": q.last, "mark": q.mark, "bid": q.bid, "ask": q.ask, "funding": q.funding, "nextFunding": q.next_funding, "at": q.at })))
+                let q = quotes.get(s)?;
+                Some((s.clone(), json!({ "last": q.last, "mark": q.mark, "bid": q.bid, "ask": q.ask, "funding": q.funding, "nextFunding": q.next_funding, "at": q.at })))
             })
             .collect(),
     )
@@ -1158,18 +1317,17 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
     let a = client.query_one("SELECT run, wallet, started_at, leverage, isolated FROM training_account WHERE owner = $1", &[&owner]).await?;
     let wallet: f64 = a.get(1);
     let isolated = a.get::<_, Value>(4).as_object().cloned().unwrap_or_default();
-    let cross: Map<String, Value> = SYMBOLS.iter().map(|s| ((*s).to_owned(), json!(isolated.get(*s).and_then(Value::as_bool) != Some(true)))).collect();
-    let leverage = a.get::<_, Value>(3).as_object().cloned().unwrap_or_default();
-    let leverage: Map<String, Value> = SYMBOLS
-        .iter()
-        .map(|s| ((*s).to_owned(), json!(leverage.get(*s).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE, |l| l.clamp(1, MAX_LEVERAGE)))))
-        .collect();
+    let set = a.get::<_, Value>(3).as_object().cloned().unwrap_or_default();
+    // The coins followed, and every one this account has set, held or ordered.
+    let mut symbols = state.training.followed();
+    symbols.extend(set.keys().chain(isolated.keys()).cloned());
     let held: Vec<(String, Position)> = client
         .query(&format!("SELECT {POSITION_COLUMNS}, symbol FROM training_position WHERE owner = $1 ORDER BY symbol"), &[&owner])
         .await?
         .iter()
         .filter_map(|r| Some((r.get(15), position_of(r)?)))
         .collect();
+    symbols.extend(held.iter().map(|(s, _)| s.clone()));
     let marks = state.training.quotes();
     let positions: Vec<Value> = held
         .iter()
@@ -1189,11 +1347,14 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
         .iter()
         .map(|r| order_json(&resting_of(r)))
         .collect();
-    let mmrs: Map<String, Value> = SYMBOLS.iter().map(|s| ((*s).to_owned(), json!(mmr(s)))).collect();
+    symbols.extend(orders.iter().filter_map(|o| o["symbol"].as_str().map(str::to_owned)));
+    let cross: Map<String, Value> = symbols.iter().map(|s| (s.clone(), json!(isolated.get(s).and_then(Value::as_bool) != Some(true)))).collect();
+    let leverage: Map<String, Value> = symbols.iter().map(|s| (s.clone(), json!(set.get(s).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE.min(max_leverage(s)), |l| l.clamp(1, max_leverage(s)))))).collect();
+    let mmrs: Map<String, Value> = symbols.iter().map(|s| (s.clone(), json!(mmr(s)))).collect();
     Ok(Json(json!({
         "run": a.get::<_, i32>(0), "wallet": wallet, "startedAt": a.get::<_, i64>(2), "start": START,
         "leverage": leverage, "cross": cross, "maxLeverage": MAX_LEVERAGE, "maker": MAKER, "taker": TAKER, "mmr": mmrs, "minNotional": MIN_NOTIONAL,
-        "positions": positions, "orders": orders, "quotes": quotes_json(&state.training), "v": state.training.version(&owner),
+        "positions": positions, "orders": orders, "quotes": quotes_json(&state.training, &symbols), "v": state.training.version(&owner),
     })))
 }
 
@@ -1216,7 +1377,7 @@ fn cloid_field(b: &Map<String, Value>) -> ApiResult<Option<String>> {
 pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<(StatusCode, Json<Value>)> {
     let owner = owner(&headers)?;
     let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
-    let symbol = symbol_of(b.get("symbol").and_then(Value::as_str).unwrap_or(""))?;
+    let symbol = tradable(&state, b.get("symbol").and_then(Value::as_str).unwrap_or("")).await?;
     let buy = match b.get("side").and_then(Value::as_str) {
         Some("buy") => true,
         Some("sell") => false,
@@ -1235,7 +1396,7 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     let cloid = cloid_field(b)?;
     let qty = price_field(b, "qty")?.ok_or_else(|| ApiError::bad_request("qty must be a positive number"))?;
     let (tp, sl) = (price_field(b, "tp")?, price_field(b, "sl")?);
-    let last = last_of(&state.training, &symbol)?;
+    let last = first_price(&state.training, &symbol).await?;
     let quote = state.training.quote(&symbol).unwrap_or_default();
     // What a taker gets now: the ask for a buy, the bid for a sell.
     let taker = quote.touch(buy, now_ms());
@@ -1398,7 +1559,8 @@ pub async fn cancel(State(state): State<AppState>, headers: HeaderMap, Path(id):
     account_only(&client, &owner).await?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
-    if let Some((symbol, tp)) = exit_of_oid(id) {
+    let held: Vec<String> = if id < 0 { tx.query("SELECT symbol FROM training_position WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect() } else { Vec::new() };
+    if let Some((symbol, tp)) = exit_of_oid(id, &held) {
         let column = if tp { "tp" } else { "sl" };
         let n = tx.execute(&format!("UPDATE training_position SET {column} = NULL WHERE owner = $1 AND symbol = $2 AND {column} IS NOT NULL"), &[&owner, &symbol]).await?;
         if n == 0 {
@@ -1564,12 +1726,34 @@ pub async fn margin(State(state): State<AppState>, headers: HeaderMap, Path(symb
     Ok(Json(json!({ "margin": p.margin, "liquidation": p.liquidation(mmr(&symbol)) })))
 }
 
+/// `GET /api/training/markets`: every coin training trades, with Binance's steps for its orders and training's
+/// least order, leverage and maintenance for it (one least order for all: Binance's own is up to 100 on a few).
+pub async fn markets(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let rules = state.catalog.perp_rules().await;
+    let mut list: Vec<&tradoor_venues::binance::PerpRules> = rules.values().collect();
+    list.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    let markets: Vec<Value> = list
+        .iter()
+        .map(|r| json!({ "symbol": r.symbol, "coin": r.base, "tick": r.tick, "step": r.step, "minQty": r.min_qty, "minNotional": MIN_NOTIONAL, "maxLeverage": max_leverage(&r.symbol), "mmr": mmr(&r.symbol) }))
+        .collect();
+    Ok(Json(json!({ "markets": markets })))
+}
+
+/// `POST /api/training/watch/{symbol}`: a coin on a chart, followed for the next ten minutes; its price once in.
+pub async fn watch(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>) -> ApiResult<Json<Value>> {
+    owner(&headers)?;
+    let symbol = tradable(&state, &symbol).await?;
+    first_price(&state.training, &symbol).await?;
+    Ok(Json(quotes_json(&state.training, &BTreeSet::from([symbol]))))
+}
+
 /// `PUT /api/training/leverage/{symbol}` `{leverage, cross?}`: a coin's leverage, 1 to
 /// 100, and its margin, cross or isolated, set while it has no position; its resting limits take margin at it.
 pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    let symbol = symbol_of(&symbol)?;
-    let lev = body.get("leverage").and_then(Value::as_i64).filter(|l| (1..=MAX_LEVERAGE).contains(l)).ok_or_else(|| ApiError::bad_request(format!("leverage is 1 to {MAX_LEVERAGE}")))?;
+    let symbol = tradable(&state, &symbol).await?;
+    let most = max_leverage(&symbol);
+    let lev = body.get("leverage").and_then(Value::as_i64).filter(|l| (1..=most).contains(l)).ok_or_else(|| ApiError::bad_request(format!("leverage is 1 to {most}")))?;
     let cross = match body.get("cross") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_bool().ok_or_else(|| ApiError::bad_request("cross is true or false"))?),
@@ -1878,14 +2062,49 @@ mod tests {
 
     #[test]
     fn a_positions_exits_have_ids_of_their_own() {
-        for s in SYMBOLS {
+        let held: Vec<String> = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "1000PEPEUSDT", "DOGEUSDT", "XAUUSDT"].map(String::from).to_vec();
+        let mut seen = std::collections::HashSet::new();
+        for s in &held {
             for tp in [true, false] {
-                assert!(exit_oid(s, tp) < 0);
-                assert_eq!(exit_of_oid(exit_oid(s, tp)), Some((s, tp)));
+                let id = exit_oid(s, tp);
+                assert!(id < 0 && id > -(1_i64 << 53), "a page reads it exactly");
+                assert!(seen.insert(id), "each its own");
+                assert_eq!(exit_of_oid(id, &held), Some((s.clone(), tp)));
             }
         }
-        assert_eq!(exit_of_oid(5), None);
-        assert_eq!(exit_of_oid(-7), None);
+        assert_eq!((exit_oid("BTCUSDT", true), exit_oid("SOLUSDT", false)), (-1, -6), "the first three keep theirs");
+        assert_eq!(exit_of_oid(5, &held), None);
+        assert_eq!(exit_of_oid(-7, &held), None);
+        assert_eq!(exit_of_oid(exit_oid("DOGEUSDT", true), &held[..3]), None, "a coin not held");
+    }
+
+    #[test]
+    fn a_socket_follows_the_coins_wanted() {
+        let set = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<String>>();
+        let mut id = 0;
+        let frames = resubscribe(&set(&["BTCUSDT", "XRPUSDT"]), &set(&["BTCUSDT", "DOGEUSDT"]), &["aggTrade", "markPrice@1s"], &mut id);
+        assert_eq!(frames, [
+            r#"{"method":"UNSUBSCRIBE","params":["xrpusdt@aggTrade","xrpusdt@markPrice@1s"],"id":1}"#,
+            r#"{"method":"SUBSCRIBE","params":["dogeusdt@aggTrade","dogeusdt@markPrice@1s"],"id":2}"#,
+        ]);
+        let many: BTreeSet<String> = (0..120).map(|i| format!("C{i}USDT")).collect();
+        assert_eq!(resubscribe(&BTreeSet::new(), &many, &["aggTrade", "markPrice@1s"], &mut id).len(), 3, "a hundred streams a frame");
+        assert!(resubscribe(&many, &many, &["bookTicker"], &mut id).is_empty());
+    }
+
+    #[test]
+    fn sizes_added_and_taken_off_stay_on_their_steps() {
+        let mut p = fill(None, false, 912.8, 0.1, TAKER, 20, None, None, 0).position;
+        for (buy, q) in [(true, 456.4), (false, 0.1), (false, 0.2), (true, 0.3)] {
+            p = fill(p, buy, q, 0.1, TAKER, 20, None, None, 0).position;
+        }
+        assert_eq!(p.map(|p| p.qty), Some(456.4));
+    }
+
+    #[test]
+    fn another_coin_is_held_to_its_own_rates() {
+        assert_eq!((mmr("BTCUSDT"), mmr("SOLUSDT"), mmr("DOGEUSDT")), (0.004, 0.005, 0.01));
+        assert_eq!((max_leverage("ETHUSDT"), max_leverage("DOGEUSDT")), (100, 50));
     }
 
     #[test]

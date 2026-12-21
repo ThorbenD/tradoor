@@ -1,6 +1,6 @@
 /**
- * Training as a venue of the order system: paper trading on Binance's BTC,
- * ETH and SOL perpetuals, the account kept by tradoor's server
+ * Training as a venue of the order system: paper trading on Binance's USDT
+ * perpetuals, any of them, the account kept by tradoor's server
  * (bins/server/src/training.rs), which fills its orders, stops and
  * liquidations on Binance's own trades with no browser open.
  *
@@ -15,7 +15,8 @@ import { emptyState, Follows, guard, isPartial, partialSize, throttle, TF_MS, tp
 
 export const PAPER_REF: AccountRef = { id: PAPER_ID, venue: 'paper', network: 'testnet', owner: 'training', label: 'Training', mode: 'trade', agent: null, validUntil: 0, created: 0 };
 
-/** The coins trained on, as Binance names them and as the order system does. */
+/** The coins always followed, as Binance names them and as the order system does; every other USDT perpetual
+ *  comes with its rules from the server (`/api/training/markets`). */
 const COINS: { coin: string; symbol: string; szDecimals: number; pxDecimals: number }[] = [
   { coin: 'BTC', symbol: 'BTCUSDT', szDecimals: 3, pxDecimals: 1 },
   { coin: 'ETH', symbol: 'ETHUSDT', szDecimals: 3, pxDecimals: 2 },
@@ -23,6 +24,12 @@ const COINS: { coin: string; symbol: string; szDecimals: number; pxDecimals: num
 ];
 const SYMBOL = new Map(COINS.map((c) => [c.coin, c.symbol]));
 const COIN = new Map(COINS.map((c) => [c.symbol, c.coin]));
+/** `DOGE` for `DOGEUSDT`, listed or not (a coin since delisted is still held). */
+const coinOfSymbol = (symbol: string): string => COIN.get(symbol) ?? symbol.replace(/USDT$/, '');
+/** The decimals a step of 0.0005 or 0.1 or 1 is written to. */
+export const decimalsOf = (step: number): number => (step >= 1 ? 0 : Math.min(10, Math.ceil(-Math.log10(step) - 1e-9)));
+/** A coin on a ticket is followed by the server this long after it is asked (training.rs keeps it ten minutes). */
+const WATCH_MS = 4 * 60_000;
 
 const SOCKETS = ['wss://fstream.binance.com/public/ws', 'wss://fstream.binance.com/ws'];
 const REST = 'https://fapi.binance.com/fapi/v1';
@@ -58,6 +65,28 @@ export class PaperHub implements Hub {
   async start() {
     this.env.say({ t: 'markets', venue: 'paper', network: this.network, markets: [...this.markets.values()] });
     this.connect();
+    void this.load();
+    this.rewatch = setInterval(() => this.tickets.forEach((c) => this.watch(c)), WATCH_MS) as unknown as number;
+  }
+
+  /** Every coin training trades, with Binance's steps and least order, asked of the server until it answers. */
+  private async load(tries = 0) {
+    try {
+      const res = await fetch('/api/training/markets');
+      if (!res.ok) throw new Error(String(res.status));
+      const list = ((await res.json()) as { markets: { symbol: string; tick: number; step: number; minNotional: number; maxLeverage: number }[] }).markets;
+      if (!list.length) throw new Error('no coins yet');
+      for (const m of list) {
+        const coin = m.symbol.replace(/USDT$/, '');
+        SYMBOL.set(coin, m.symbol);
+        COIN.set(m.symbol, coin);
+        this.markets.set(coin, { coin, szDecimals: decimalsOf(m.step), pxDecimals: decimalsOf(m.tick), maxLeverage: m.maxLeverage, minUsd: m.minNotional });
+      }
+      this.env.say({ t: 'markets', venue: 'paper', network: this.network, markets: [...this.markets.values()] });
+      this.follows.refresh();
+    } catch {
+      if (!this.closed && tries < 6) setTimeout(() => void this.load(tries + 1), 5_000 * (tries + 1));
+    }
   }
 
   add(conn: Conn) {
@@ -73,6 +102,7 @@ export class PaperHub implements Hub {
 
   close() {
     this.closed = true;
+    clearInterval(this.rewatch);
     this.ws?.close();
     this.ws = null;
     for (const c of this.conns.values()) c.unsubscribe();
@@ -133,9 +163,37 @@ export class PaperHub implements Hub {
     this.follows.want(owner, coins);
   }
 
-  /** Each coin's best prices, followed always — three coins, and every position needs its own — and a book of twenty levels a side for a ladder. */
-  private apply(_coins: string[], _tickets: { account: string; coin: string }[], ladders: string[]) {
-    const next = new Set(COINS.map((c) => `${c.symbol.toLowerCase()}@bookTicker`));
+  /** The coins the account has an order or a position on, whose prices it needs wherever the charts are. */
+  hold(coins: string[]) {
+    const key = [...coins].sort().join();
+    if (key === this.heldKey) return;
+    this.heldKey = key;
+    this.follows.want('paper:held', coins);
+  }
+  private heldKey = '';
+  /** The coins on a ticket now, and when the server was last asked to follow each. */
+  private tickets: string[] = [];
+  private watched = new Map<string, number>();
+  private rewatch = 0;
+
+  /** A coin on a ticket, followed by the server too, so its first order has a price waiting. */
+  private watch(coin: string) {
+    const symbol = SYMBOL.get(coin);
+    if (!symbol || COINS.some((c) => c.coin === coin) || Date.now() - (this.watched.get(coin) ?? 0) < WATCH_MS) return;
+    this.watched.set(coin, Date.now());
+    void fetch(`/api/training/watch/${symbol}`, { method: 'POST', headers: this.env.auth() }).catch(() => {});
+  }
+
+  /** Each coin's best prices — the three always, those on a chart or ticket, and every one held, each position
+   *  needing its own — and a book of twenty levels a side for a ladder. */
+  private apply(coins: string[], tickets: { account: string; coin: string }[], ladders: string[]) {
+    const next = new Set<string>();
+    for (const c of [...COINS.map((x) => x.coin), ...coins, ...tickets.map((t) => t.coin)]) {
+      const symbol = SYMBOL.get(c);
+      if (symbol) next.add(`${symbol.toLowerCase()}@bookTicker`);
+    }
+    this.tickets = [...new Set(tickets.filter((t) => t.account === PAPER_ID).map((t) => t.coin))];
+    this.tickets.forEach((c) => this.watch(c));
     for (const l of ladders) if (SYMBOL.has(l)) next.add(`${SYMBOL.get(l)!.toLowerCase()}@depth20@100ms`);
     this.send('UNSUBSCRIBE', [...this.streams].filter((s) => !next.has(s)));
     this.send('SUBSCRIBE', [...next].filter((s) => !this.streams.has(s)));
@@ -346,7 +404,7 @@ export class PaperConn implements Conn {
   }
 
   private fillOf(x: ServerFill): Fill {
-    return { coin: COIN.get(x.symbol) ?? x.symbol, price: x.price, size: x.qty, buy: x.buy, time: x.at, dir: x.dir, pnl: x.pnl, fee: x.fee, oid: x.oid, tid: x.id, crossed: x.crossed, ...(x.cloid ? { cloid: x.cloid } : {}) };
+    return { coin: coinOfSymbol(x.symbol), price: x.price, size: x.qty, buy: x.buy, time: x.at, dir: x.dir, pnl: x.pnl, fee: x.fee, oid: x.oid, tid: x.id, crossed: x.crossed, ...(x.cloid ? { cloid: x.cloid } : {}) };
   }
 
   /** The price a position is worth at: the book's middle, or the last trade the server saw. */
@@ -364,7 +422,7 @@ export class PaperConn implements Conn {
   private figure() {
     const s = this.server!;
     const positions: Position[] = s.positions.map((p) => {
-      const coin = COIN.get(p.symbol) ?? p.symbol;
+      const coin = coinOfSymbol(p.symbol);
       const size = p.side === 'long' ? p.qty : -p.qty;
       const at = this.mid(coin) || p.entry;
       const pnl = (at - p.entry) * size;
@@ -372,7 +430,7 @@ export class PaperConn implements Conn {
       return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: liq > 0 ? liq : null, leverage: p.leverage, cross: p.cross, margin: p.margin, funding: p.funding };
     });
     const orders: OpenOrder[] = s.orders.map((o) => {
-      const coin = COIN.get(o.symbol) ?? o.symbol;
+      const coin = coinOfSymbol(o.symbol);
       const trigger = o.kind === 'stop' || o.kind === 'stop_limit' ? (o.trigger ?? o.price) : null;
       return {
         coin,
@@ -393,12 +451,13 @@ export class PaperConn implements Conn {
     });
     // A position's own take profit and stop loss, as the exchanges list theirs: for all of it.
     for (const p of s.positions) {
-      const coin = COIN.get(p.symbol) ?? p.symbol;
+      const coin = coinOfSymbol(p.symbol);
       for (const [tp, at, oid] of [[true, p.tp, p.tpId], [false, p.sl, p.slId]] as [boolean, number | null, number][]) {
         if (at === null) continue;
         orders.push({ coin, oid, cloid: null, buy: p.side === 'short', price: at, size: p.qty, origSize: p.qty, kind: tp ? 'Take Profit Market' : 'Stop Market', trigger: at, triggerCondition: `Price ${(p.side === 'long') === tp ? 'above' : 'below'} ${at}`, reduceOnly: true, positionTpsl: true, tif: null, time: p.openedAt });
       }
     }
+    this.hub.hold([...new Set(orders.map((o) => o.coin).concat(positions.map((p) => p.coin)))]);
     // What is free: the cash less the margin held and what resting limits would take, as the server reckons it.
     const left = new Map(s.positions.map((p) => [p.symbol, { long: p.side === 'long', qty: p.qty }]));
     let used = s.positions.reduce((n, p) => n + p.margin, 0);
@@ -441,7 +500,7 @@ export class PaperConn implements Conn {
     for (const q of s.positions) {
       if (!q.cross) backing -= q.margin;
       else if (q.symbol !== p.symbol) {
-        const at = this.mid(COIN.get(q.symbol) ?? q.symbol) || q.entry;
+        const at = this.mid(coinOfSymbol(q.symbol)) || q.entry;
         backing += (at - q.entry) * (q.side === 'long' ? 1 : -1) * q.qty - at * q.qty * mmr(q.symbol);
       }
     }
@@ -466,7 +525,7 @@ export class PaperConn implements Conn {
   async place(req: OrderRequest): Promise<string | null> {
     const m = this.hub.markets.get(req.coin);
     const symbol = SYMBOL.get(req.coin);
-    if (!m || !symbol) return `${req.coin} is not traded in training: BTC, ETH and SOL are`;
+    if (!m || !symbol) return `${req.coin} is not traded in training: Binance's USDT perpetuals are`;
     const book = await this.hub.best(req.coin).catch(() => this.hub.books[req.coin]);
     const size = this.round(req.coin, req.size);
     const stop = req.kind === 'stop' || req.kind === 'stopLimit';
@@ -550,7 +609,7 @@ export class PaperConn implements Conn {
     const now = await this.api('GET', '');
     if (now.error || !now.data) return "tradoor's server could not be reached: nothing was closed";
     const srv = now.data as ServerState;
-    const mine = (symbol: string) => coin === null || COIN.get(symbol) === coin;
+    const mine = (symbol: string) => coin === null || coinOfSymbol(symbol) === coin;
     const errors: string[] = [];
     // The orders off first, all at once, so none rests to open a position again once its coin is closed;
     // then the positions, all at once (one after another, two positions took 2 s).
@@ -562,7 +621,7 @@ export class PaperConn implements Conn {
     );
     await Promise.all(
       srv.positions.filter((x) => x.qty !== 0 && mine(x.symbol)).map(async (x) => {
-        const c = COIN.get(x.symbol) ?? x.symbol;
+        const c = coinOfSymbol(x.symbol);
         const r = await this.asked(`Close ${c} at market`, 'POST', `/positions/${x.symbol}/close`, {});
         if (r.error) errors.push(`${c}: ${r.error}`);
       }),
@@ -577,7 +636,7 @@ export class PaperConn implements Conn {
     return (r.data.orders as (ServerOrder & { status: string; statusAt: number })[]).map((o) => {
       const trigger = o.trigger ?? null;
       return {
-        coin: COIN.get(o.symbol) ?? o.symbol,
+        coin: coinOfSymbol(o.symbol),
         oid: o.id,
         cloid: o.cloid,
         buy: o.side === 'buy',
@@ -602,7 +661,7 @@ export class PaperConn implements Conn {
   async fundingHistory(since: number): Promise<FundingPay[]> {
     const r = await this.api('GET', `/funding?since=${Math.floor(since)}`);
     if (r.error) throw new Error(r.error);
-    return (r.data.funding as { symbol: string; at: number; amount: number; rate: number; qty: number }[]).map((f) => ({ coin: COIN.get(f.symbol) ?? f.symbol, time: f.at, amount: f.amount, rate: f.rate, size: f.qty }));
+    return (r.data.funding as { symbol: string; at: number; amount: number; rate: number; qty: number }[]).map((f) => ({ coin: coinOfSymbol(f.symbol), time: f.at, amount: f.amount, rate: f.rate, size: f.qty }));
   }
 
   // ---- an algorithm's own orders, by their cloid

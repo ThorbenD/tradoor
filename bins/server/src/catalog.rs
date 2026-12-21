@@ -46,6 +46,11 @@ pub struct Catalog {
     refreshing: Mutex<()>,
     /// The series this server works out, listed under the `index` venue.
     indices: std::sync::OnceLock<Arc<crate::indices::Indices>>,
+    /// Binance's USDT perpetuals and their order rules, by symbol: what training trades. Kept from the last read
+    /// that had them, so a failed refresh leaves the coins tradable.
+    perp_rules: std::sync::RwLock<Arc<HashMap<String, binance::PerpRules>>>,
+    /// Held while the rules alone are read, before the first refresh has them.
+    reading_rules: Mutex<()>,
 }
 
 struct Cached {
@@ -86,7 +91,7 @@ struct Response<'a> {
 impl Catalog {
     pub fn new(binance_spot_rest: String, doh: &std::sync::Arc<crate::dns::Doh>) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
-        Ok(Self { http, binance_spot_rest, state: Mutex::new(None), refreshing: Mutex::new(()), indices: std::sync::OnceLock::new() })
+        Ok(Self { http, binance_spot_rest, state: Mutex::new(None), refreshing: Mutex::new(()), indices: std::sync::OnceLock::new(), perp_rules: std::sync::RwLock::default(), reading_rules: Mutex::new(()) })
     }
 
     /// Reads the lists now and again before each goes stale, for as long as
@@ -265,7 +270,11 @@ impl Catalog {
                 let base = if venue == Venue::BinanceSpot { self.binance_spot_rest.as_str() } else { binance::PERP_REST };
                 let (info_url, tickers_url) = (binance::exchange_info_url(base, venue), binance::tickers_url(base, venue));
                 let (info, tickers) = tokio::join!(self.text(&info_url), self.text(&tickers_url));
-                binance::parse_products(venue, &info?, tickers.ok().as_deref()).map_err(|e| e.to_string())
+                let info = info?;
+                if venue == Venue::BinancePerp {
+                    self.keep_rules(&info);
+                }
+                binance::parse_products(venue, &info, tickers.ok().as_deref()).map_err(|e| e.to_string())
             }
             Exchange::Bybit => {
                 let tickers = self.text(&bybit::tickers_url(bybit::REST, venue)).await.ok();
@@ -303,6 +312,38 @@ impl Catalog {
                 (symbol.clone(), native)
             })
             .collect()
+    }
+
+    /// Binance's USDT perpetuals trading now, by symbol, with their order rules: kept from each refresh, and read
+    /// on their own (one request, not every exchange's lists) when none are kept yet, just after a start.
+    pub async fn perp_rules(&self) -> Arc<HashMap<String, binance::PerpRules>> {
+        let kept = self.kept_rules();
+        if !kept.is_empty() {
+            return kept;
+        }
+        let _one = self.reading_rules.lock().await;
+        let kept = self.kept_rules();
+        if !kept.is_empty() {
+            return kept;
+        }
+        if let Ok(info) = self.text(&binance::exchange_info_url(binance::PERP_REST, Venue::BinancePerp)).await {
+            self.keep_rules(&info);
+        }
+        self.kept_rules()
+    }
+
+    fn kept_rules(&self) -> Arc<HashMap<String, binance::PerpRules>> {
+        self.perp_rules.read().map(|r| r.clone()).unwrap_or_default()
+    }
+
+    /// The rules in an `exchangeInfo`, kept unless it had none.
+    fn keep_rules(&self, info: &str) {
+        if let Ok(rules) = binance::parse_perp_rules(info)
+            && !rules.is_empty()
+            && let Ok(mut kept) = self.perp_rules.write()
+        {
+            *kept = Arc::new(rules.into_iter().map(|r| (r.symbol.clone(), r)).collect());
+        }
     }
 
     /// Those of `markets` (`bybit-perp:BTCUSDT`) an exchange lists, in their order.

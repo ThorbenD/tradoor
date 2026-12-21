@@ -1,5 +1,5 @@
 /**
- * Training, over the workspace: paper trading on Binance's BTC, ETH and SOL
+ * Training, over the workspace: paper trading on Binance's USDT perpetuals,
  * perpetuals at their live prices, through the order system itself — its
  * Trade panel, its positions, orders, history and fills, its lines on the
  * chart — on Training's account, which tradoor's server keeps
@@ -15,6 +15,7 @@
 import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import { createStore } from 'solid-js/store';
+import { Portal } from 'solid-js/web';
 import { setTrainingOpen, TRAINING_CHART } from '../app/ui';
 import { AccountCard } from '../components/Account';
 import { api, errorText, type AccountStatus } from '../lib/api';
@@ -28,8 +29,9 @@ import { DEFAULT_STUDIES, type ChartPanelState, type DomPanelState, type Positio
 import { readStyles } from '../lib/study-style';
 import { detached, holdDetached, setPanelMarket } from '../workspace/store';
 import { isChartTimeframe, isTradeBars, tfMs } from '../lib/timeframes';
-import { asJournal, candleOf, coinOf, coins, marked, percent, price as fmt, REASON_LABEL, shapes, symbolOfMarket, TRAINING_MARKETS, trainingApi, usd, type History } from './model';
+import { asJournal, candleOf, coinOf, coins, marked, percent, price as fmt, REASON_LABEL, shapes, isTrainingMarket, symbolOfMarket, TRAINING_MARKETS, trainingApi, usd, type History } from './model';
 import { tl } from '../lib/i18n';
+import { priceDecimals } from '../lib/format';
 
 /** The chart's own settings, kept in this browser: its coin, indicators and view. */
 const PANEL_KEY = 'trainingChart';
@@ -38,6 +40,7 @@ const DOM_KEY = 'trainingDom';
 
 // Fetched when Training shows them, not with Training itself.
 const DomPanel = lazy(() => import('../panels/DomPanel').then((m) => ({ default: m.DomPanel })));
+const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
 // The order system's panels by the one module the workspace loads them by: no chunk of their own to list at start-up.
 const Trading = lazy(() => import('../panels/trading'));
 type PhoneView = 'chart' | 'trade' | 'positions';
@@ -48,12 +51,13 @@ const PHONE_VIEWS: { id: PhoneView; label: string }[] = [
 ];
 /** Training's account in the order system (trade/protocol's PAPER_ID): not imported, which would split protocol off as a chunk of its own. */
 const PAPER_ID = 'paper';
-/** Price decimals per coin, as Binance quotes them. */
+/** Price decimals per coin, as Binance quotes them; another coin's, by its price. */
 const DECIMALS: Record<string, number> = { BTCUSDT: 1, ETHUSDT: 2, SOLUSDT: 3 };
+const decimals = (symbol: string, price: number) => DECIMALS[symbol] ?? priceDecimals(price);
 
 function startPanel(): ChartPanelState {
   const saved = (readJson(PANEL_KEY) ?? {}) as Partial<ChartPanelState>;
-  const market = TRAINING_MARKETS.find((m) => m === saved.market) ?? TRAINING_MARKETS[0];
+  const market = typeof saved.market === 'string' && isTrainingMarket(saved.market) ? saved.market : TRAINING_MARKETS[0];
   return {
     id: TRAINING_CHART,
     type: 'chart',
@@ -117,7 +121,6 @@ export function Training(props: { chart: typeof ChartPanel }) {
     writePref(PANEL_KEY, JSON.stringify({ market: p.market, timeframe: p.timeframe, studies: p.studies, hidden: p.hidden, removed: p.removed, studyStyles: p.studyStyles, log: p.log, paneWeights: p.paneWeights, legendShut: p.legendShut }));
   });
   const symbol = () => symbolOfMarket(panel().market);
-  const decimals = (s: string) => DECIMALS[s] ?? 2;
 
   // The order system's panels on Training's account and the chart's coin; their settings are this browser's.
   const [ticket, setTicket] = createStore<TradePanelState>({ id: 'training-trade', type: 'trade', link: null, market: panel().market, timeframe: '1m' });
@@ -173,7 +176,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
       const last = seen;
       if (announce && last !== null) {
         for (const t of h.trades.filter((x) => x.id > last).reverse()) {
-          toast({ title: `${coinOf(t.symbol)} ${tl(t.side)} — ${tl(REASON_LABEL[t.reason]).toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
+          toast({ title: `${coinOf(t.symbol)} ${tl(t.side)} — ${tl(REASON_LABEL[t.reason]).toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol, t.exit))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
         }
       }
       seen = Math.max(seen ?? 0, ...h.trades.map((t) => t.id));
@@ -216,6 +219,8 @@ export function Training(props: { chart: typeof ChartPanel }) {
 
   // ---------------------------------------------------------------- the chart
 
+  const [searching, setSearching] = createSignal(false);
+  const other = () => !(TRAINING_MARKETS as readonly string[]).includes(panel().market);
   const toolbar = (
     <>
       <For each={TRAINING_MARKETS}>
@@ -225,8 +230,34 @@ export function Training(props: { chart: typeof ChartPanel }) {
           </button>
         )}
       </For>
+      <Show when={other()}>
+        <button class="tb on" onClick={() => setSearching(true)}>
+          <span>{coinOf(symbol())}</span>
+        </button>
+      </Show>
+      <button class="tb tr-coins" aria-label={tl('Other coins')} data-tip="Any of Binance's USDT perpetuals" onClick={() => setSearching(true)}>
+        <Icon name="search" size={13} />
+      </button>
       <span class="dim tr-venue">{tl('Binance perp')}</span>
       <span class="sep" />
+      <Show when={searching()}>
+        <Portal>
+          <SymbolSearch
+            initial=""
+            title={tl('Training coin')}
+            current={panel().market}
+            timeframe={panel().timeframe}
+            exchange="binance"
+            perp
+            only={(p) => isTrainingMarket(p.market)}
+            onClose={() => setSearching(false)}
+            onSelect={(m) => {
+              setSearching(false);
+              if (isTrainingMarket(m)) setPanelMarket(TRAINING_CHART, m);
+            }}
+          />
+        </Portal>
+      </Show>
     </>
   );
   const tools = (
@@ -246,7 +277,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
   const hover = (time: number) => {
     const list = marked(runTrades(), symbol(), candleOf(time, step()), step());
     if (list.length === 0) return null;
-    const d = decimals(symbol());
+    const d = decimals(symbol(), list[0]!.entry);
     return (
       <For each={list}>
         {(t) => (
@@ -356,7 +387,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
               <div class="jr-gate">
                 <h2>{tl('Sign in with Telegram to train')}</h2>
                 <p class="muted">
-                  {tl("Training trades Binance's BTC, ETH and SOL perpetuals at their live prices, with 100,000 USDT to start and up to 100x, on tradoor's own order system: market, limit and stop orders, TWAP, chase and scale, a take profit and stop loss, liquidation, fees and funding as Binance has them. Every trade is kept with your account, to look back on.")}
+                  {tl("Training trades any of Binance's USDT perpetuals at their live prices, with 100,000 USDT to start and up to 100x, on tradoor's own order system: market, limit and stop orders, TWAP, chase and scale, a take profit and stop loss, liquidation, fees and funding as Binance has them. Every trade is kept with your account, to look back on.")}
                 </p>
                 <AccountCard onSignedIn={() => void readAccount()} />
               </div>
