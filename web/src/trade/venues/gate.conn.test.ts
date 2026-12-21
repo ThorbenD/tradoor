@@ -6,8 +6,8 @@
  */
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { BROKER } from '../broker.ts';
-import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OrderRequest } from '../protocol.ts';
-import { GateConn } from './gate.ts';
+import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OpenOrder, type OrderRequest } from '../protocol.ts';
+import { FLATTEN_AT_ONCE, GateConn } from './gate.ts';
 
 // Timers the connection keeps (its throttled notices, a request's timeout) outlive a test by design.
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
@@ -191,6 +191,25 @@ test('the kill switch takes the entries off first, then closes, then the reduce-
     ['futures.order_place', true],
     ['futures.order_cancel', '4872461'],
   ]);
+});
+
+test('the kill switch sends at most FLATTEN_AT_ONCE requests at a time, and every entry is off before the close', async () => {
+  const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.onMessage(update('futures.orders', Array.from({ length: 30 }, (_, i) => ({ ...ORDER, id: 5_000_000 + i, id_string: String(5_000_000 + i), text: `t-e${i}` }))));
+  let out = 0, most = 0;
+  const log: string[] = [];
+  const slow = async (what: string) => {
+    most = Math.max(most, ++out);
+    await new Promise((r) => setTimeout(r, 2));
+    out--;
+    log.push(what);
+    return null;
+  };
+  c.cancel = (os: OpenOrder[]) => slow(`cancel ${os[0].oid}`);
+  c.place = () => slow('close');
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals([most, log.filter((x) => x.startsWith('cancel')).length, log.indexOf('close')], [FLATTEN_AT_ONCE, 30, 30]);
 });
 
 test("a stop-limit moved by its trigger takes its limit along, the gap kept; a market stop's limit stays 0", async () => {

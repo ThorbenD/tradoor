@@ -342,6 +342,18 @@ const WHY: Record<string, string> = {
   auto_deleveraged: 'the position was auto-deleveraged',
 };
 
+/** How many of the kill switch's requests are out at once: quick, and well inside Gate's rate limit. */
+export const FLATTEN_AT_ONCE = 10;
+
+/** `run` over every item, at most `n` at a time; done when all are. */
+async function pooled<T>(items: T[], n: number, run: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await run(items[next++] as T);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+}
+
 export class GateConn implements Conn {
   state = emptyState();
   private ws: WebSocket | null = null;
@@ -927,20 +939,19 @@ export class GateConn implements Conn {
 
   async flatten(coin: string | null, g: Guards): Promise<string | null> {
     const errors: string[] = [];
-    const off = async (list: OpenOrder[]) =>
-      void (await Promise.all(list.map(async (o) => {
+    const off = (list: OpenOrder[]) =>
+      pooled(list, FLATTEN_AT_ONCE, async (o) => {
         const no = await this.cancel([o]);
         if (no && !/no such order/i.test(no)) errors.push(no);
-      })));
+      });
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
-    // closed could fill and open one again. Every step at once: one after another, many orders took seconds.
+    // closed could fill and open one again. Each step a few at a time: one after another, many orders took seconds;
+    // all at once, Gate takes a request per order, and hundreds would run into its rate limit.
     if (coin === null) await off(this.state.orders.filter((x) => !x.reduceOnly));
-    await Promise.all(
-      this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)).map(async (p) => {
-        const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
-        if (no) errors.push(`${p.coin}: ${no}`);
-      }),
-    );
+    await pooled(this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)), FLATTEN_AT_ONCE, async (p) => {
+      const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
+      if (no) errors.push(`${p.coin}: ${no}`);
+    });
     // Then the exits, once the closes are through: the rest of the orders, or one coin's reduce-only ones and TP / SL.
     await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly)));
     return errors.length ? errors.join('; ') : null;
