@@ -42,10 +42,10 @@ Deno.test('the wider range records distant bid and ask walls using the same numb
 Deno.test('a wide Spot archive uses its own depth, and wide Perpetuals can fall back to standard history', () => {
   const spot = 'binance-spot:BTCUSDT';
   const perp = 'binance-perp:BTCUSDT';
-  const steps = new Map([[spot, 25], [`wide/${spot}`, 100], [perp, 25]]);
-  assertEquals(heatArchive(`wide/${spot}`, steps), { market: `wide/${spot}`, step: 100, target: 100 });
-  assertEquals(heatArchive(`wide/${perp}`, steps), { market: perp, step: 25, target: 100 });
-  assertEquals(heatArchive(spot, steps), { market: spot, step: 25, target: 25 });
+  const steps = new Map([[spot, 5], [`wide/${spot}`, 20], [perp, 5]]);
+  assertEquals(heatArchive(`wide/${spot}`, steps), { market: `wide/${spot}`, step: 20, target: 20 });
+  assertEquals(heatArchive(`wide/${perp}`, steps), { market: perp, step: 5, target: 20 });
+  assertEquals(heatArchive(spot, steps), { market: spot, step: 5, target: 5 });
   assertEquals(heatArchive('binance-spot:ETHUSDT', steps), undefined);
 });
 

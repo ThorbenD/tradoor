@@ -56,8 +56,10 @@ pub(crate) const PERPETUAL_MARKETS: [Market; 3] = [
     Market { market: "binance-perp:SOLUSDT", hd_key: "binance-perp:SOLUSDT~hd", symbol: "SOLUSDT", step: 0.01, legacy_step: 0.05 },
 ];
 
-const BTC_SPOT: Market = Market { market: "binance-spot:BTCUSDT", hd_key: "binance-spot:BTCUSDT~hd", symbol: "BTCUSDT", step: 25.0, legacy_step: 25.0 };
-const BTC_SPOT_WIDE: Market = Market { market: "wide/binance-spot:BTCUSDT", hd_key: "wide/binance-spot:BTCUSDT~hd", symbol: "BTCUSDT", step: 100.0, legacy_step: 100.0 };
+/// Spot gets the perpetual's HD rows, and its wide grid stays the page's four standard rows a row:
+/// the same 1024-row reach as the perpetual (±2560 USD) and its wide view (±10240 USD).
+const BTC_SPOT: Market = Market { market: "binance-spot:BTCUSDT", hd_key: "binance-spot:BTCUSDT~hd", symbol: "BTCUSDT", step: 5.0, legacy_step: 25.0 };
+const BTC_SPOT_WIDE: Market = Market { market: "wide/binance-spot:BTCUSDT", hd_key: "wide/binance-spot:BTCUSDT~hd", symbol: "BTCUSDT", step: 20.0, legacy_step: 100.0 };
 
 fn markets() -> impl Iterator<Item = Market> {
     PERPETUAL_MARKETS.into_iter().chain([BTC_SPOT, BTC_SPOT_WIDE])
@@ -908,8 +910,8 @@ mod tests {
         assert_eq!(book.last, Some(102));
         let standard = book.column(1, BTC_SPOT.step).unwrap();
         let wide = book.column(1, BTC_SPOT_WIDE.step).unwrap();
-        assert_eq!(standard.base, 1_840 - MID as i64);
-        assert!((heat::size_of(wide.q[(400 - wide.base) as usize]) - 10.0).abs() < 0.3);
+        assert_eq!(standard.base, 9_200 - MID as i64);
+        assert!((heat::size_of(wide.q[(2_000 - wide.base) as usize]) - 10.0).abs() < 0.3);
         assert!(!book.change(&json!({ "U": 104, "u": 105, "b": [], "a": [] })));
         assert!(book.column(2, BTC_SPOT.step).is_none());
     }
@@ -974,6 +976,26 @@ mod tests {
         assert_eq!(held[1], Column { k: 11, ..current.clone() });
         assert_eq!(folded(5), [Column { k: 4, ..current.clone() }]);
         assert!(unpack(&pack(&[current]), 25.0, m).is_none());
+    }
+
+    #[test]
+    fn spot_rows_match_the_perpetual_and_legacy_spot_history_regrids() {
+        let perp = PERPETUAL_MARKETS[0];
+        assert_eq!((BTC_SPOT.step, BTC_SPOT.legacy_step), (perp.step, perp.legacy_step));
+        assert_eq!((BTC_SPOT_WIDE.step, BTC_SPOT_WIDE.legacy_step), (4.0 * perp.step, 4.0 * perp.legacy_step));
+        for m in [BTC_SPOT, BTC_SPOT_WIDE] {
+            // The legacy wall is 30 coins in old row 2402: five new rows from 12010 on, at the same price.
+            let mut history = History::new(20, 20, 1);
+            history.add_block(&legacy_wall(20), m.legacy_step, m, Source::Database);
+            let held = history.finish(m);
+            assert_eq!(held.len(), 1, "{}", m.market);
+            let column = &held[0];
+            assert_eq!(column.q.len(), ROWS);
+            let filled: Vec<i64> = column.q.iter().enumerate().filter(|&(_, &q)| q > 0).map(|(r, _)| column.base + r as i64).collect();
+            assert_eq!(filled, (12_010..12_015).collect::<Vec<_>>(), "{}", m.market);
+            assert!((12_010.0 * m.step - 2_402.0 * m.legacy_step).abs() < 1e-9);
+            assert!((column.q.iter().map(|&q| heat::size_of(q)).sum::<f64>() - 30.0).abs() < 0.8, "{}", m.market);
+        }
     }
 
     fn legacy_wall(k: i64) -> Vec<u8> {

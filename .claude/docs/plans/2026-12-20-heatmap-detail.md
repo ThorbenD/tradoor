@@ -23,6 +23,10 @@ The chart draws exactly: `web/src/engine/heat-worker.ts` uses `imageSmoothingEna
 | binance-perp:BTCUSDT | 25 | 5 | +-2560 (~2.8 % at 90k) |
 | binance-perp:ETHUSDT | 1 | 0.2 | +-102 (~3.4 % at 3000) |
 | binance-perp:SOLUSDT | 0.05 | 0.01 | +-5.1 (~3.9 % at 130) |
+| binance-spot:BTCUSDT | 25 | 5 | +-2560, as the perpetual |
+| wide/binance-spot:BTCUSDT | 100 | 20 | +-10240, as the perpetual's wide view |
+
+BTC spot (decision Thorben, 2026-12-21) gets the perpetual's rows. Its wide grid is recorded by the server and stays four standard rows a row. Legacy spot blocks and files (25/100 USD, 256 rows) are regridded with the same `heat::regrid` as the perpetuals; the server keeps spot levels out to `REACH * 4`, which covers the wide reach while BTC is above about 43k USD.
 
 SD stays "4 rows a cell" (`group`), so it becomes 20 USD for BTC. `REACH` (0.06) in the server stays above the new reach.
 Cost: browser tape `COLUMNS * ROWS * 4 B` goes 3.7 MB -> 14.7 MB per tape; the chart picture (`HEIGHT = ROWS * 2`) goes 512 -> 2048 rows, `COLUMNS * HEIGHT * 4 B` = 7.4 MB -> 29.5 MB; the strip scratch `STRIP * HEIGHT * 4 B` = 2 MB. Server rows per column x4: measure bytes per column (was ~110 B, 64 deflated) and the size of `heatmap_block` before and after, and report it.
