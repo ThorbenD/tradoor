@@ -1049,12 +1049,21 @@ export class BitgetConn implements Conn {
 
   async flatten(coin: string | null, g: Guards): Promise<string | null> {
     const errors: string[] = [];
-    for (const p of this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin))) {
-      const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
-      if (no) errors.push(`${p.coin}: ${no}`);
+    // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
+    // closed could fill and open one again. One coin closed keeps its entries.
+    const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly).map(([orderId]) => ({ orderId })) : [];
+    if (entries.length) {
+      const no = await this.cancelIds(entries, 'Cancel every order');
+      if (no) errors.push(no);
     }
-    // The kill switch also takes every order off; one coin closed keeps its entries.
-    const orders = [...this.open.entries()].filter(([, o]) => (coin === null ? true : o.coin === coin && o.reduceOnly)).map(([orderId]) => ({ orderId }));
+    await Promise.all(
+      this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)).map(async (p) => {
+        const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
+        if (no) errors.push(`${p.coin}: ${no}`);
+      }),
+    );
+    // Then the reduce-only ones, once the closes are through.
+    const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && (coin === null || o.coin === coin)).map(([orderId]) => ({ orderId }));
     if (orders.length) {
       const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`);
       if (no) errors.push(no);

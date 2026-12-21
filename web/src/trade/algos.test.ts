@@ -2,7 +2,7 @@
 // The algorithms against a pretend exchange: a book moved by hand, post-only orders that rest
 // and fill when the other side reaches them, IOC slices that fill at once.
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { Runner, split, type Place } from './algos.ts';
+import { Runner, split, unanswered, type Place } from './algos.ts';
 import type { AlgoSpec, AlgoState, Books, Guards, MarketInfo } from './protocol.ts';
 import type { Child, Conn } from './venues/common.ts';
 
@@ -189,6 +189,11 @@ Deno.test('a refused last slice is tried again: the TWAP fills its whole size, n
   await wait(3500);
   assertEquals(last()?.status, 'done');
   assertAlmostEquals(last()!.filled, 0.5, 1e-9);
+});
+
+Deno.test("every venue's words for an answer that never came are read as such; a refusal is not", () => {
+  for (const no of ["tradoor's server could not be reached", 'Bitget did not answer in 10 s: check the order before sending it again', 'Gate did not answer in 10 s: check the order before sending it again', 'No answer from Hyperliquid in 10 s', 'The connection closed', 'Hyperliquid answered 502', 'Lighter answered 504', 'Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) assert(unanswered(no), no);
+  for (const no of ['Post only order would have immediately matched', 'Insufficient margin to place order.', 'Lighter answered 429', 'Reduce only order would increase position', 'Price too far from oracle']) assert(!unanswered(no), no);
 });
 
 Deno.test('a TWAP outside its bounds waits, and goes on once the price is back', async () => {

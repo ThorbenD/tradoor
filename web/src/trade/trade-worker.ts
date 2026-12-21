@@ -429,7 +429,10 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       // An account not attached yet (just after a load) closes nothing: said so, never taken for done.
       if (m.account && !conn(m.account)) return { error: 'That account is still connecting: nothing was closed. Try again in a moment.' };
       const targets = m.account ? [conn(m.account)].filter(Boolean) : [...conns.values()].filter((c) => c.ref.mode === 'trade' && c.ref.venue !== 'paper');
-      const errors = (await Promise.all(targets.map((c) => c!.flatten(m.coin, m.guards)))).filter(Boolean);
+      // Attached but nothing read from the exchange yet: its positions are an empty list, and closing them all
+      // would close nothing and say done (Training did, 2026-12-20). Training reads its server itself.
+      const unread = targets.filter((c) => c!.ref.venue !== 'paper' && !c!.state.at).map((c) => `${c!.ref.label}: not loaded yet, nothing was closed. Try again in a moment.`);
+      const errors = [...unread, ...(await Promise.all(targets.filter((c) => c!.ref.venue === 'paper' || c!.state.at).map((c) => c!.flatten(m.coin, m.guards))))].filter(Boolean);
       return { error: errors.length ? errors.join('; ') : null };
     }
     case 'history': {

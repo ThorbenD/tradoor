@@ -181,6 +181,34 @@ test('an order is moved and cancelled on the socket by its id; a TP / SL is plac
   assertEquals([gone!.method, gone!.path], ['DELETE', '/price_orders/77']);
 });
 
+test('the kill switch takes the entries off first, then closes, then the reduce-only orders: no entry fills mid-close', async () => {
+  const { c, sent } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.onMessage(update('futures.orders', [ORDER, { ...ORDER, id: 4_872_461, id_string: '4872461', text: 't-ro', is_reduce_only: true, size: -100, left: 100, price: 47_000 }]));
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals(sent.map((m) => [m.channel, m.payload.req_param.order_id ?? m.payload.req_param.reduce_only]), [
+    ['futures.order_cancel', '4872460'],
+    ['futures.order_place', true],
+    ['futures.order_cancel', '4872461'],
+  ]);
+});
+
+test("a stop-limit moved by its trigger takes its limit along, the gap kept; a market stop's limit stays 0", async () => {
+  const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.readTriggers([
+    { id: 81, status: 'open', create_time: 1, initial: { contract: 'BTC_USDT', size: 100, price: '46010', tif: 'gtc', text: 't-sl' }, trigger: { strategy_type: 0, price_type: 0, price: '46000', rule: 1 } },
+    { id: 82, status: 'open', create_time: 2, initial: { contract: 'BTC_USDT', size: 100, price: '0', tif: 'ioc', text: 't-sm' }, trigger: { strategy_type: 0, price_type: 0, price: '46500', rule: 1 } },
+  ], true);
+  const stopLimit = c.state.orders.find((o: any) => o.trigger === 46_000);
+  const stopMarket = c.state.orders.find((o: any) => o.trigger === 46_500);
+  rest.length = 0;
+  assertEquals(await c.move(stopLimit, 45_500), null);
+  assertEquals(await c.move(stopMarket, 45_800), null);
+  const placed = rest.filter((r) => r.method === 'POST').map((r) => [r.json.trigger.price, r.json.initial.price]);
+  assertEquals(placed, [['45500.0', '45510.0'], ['45800.0', '0']]);
+});
+
 test("a position's TP / SL: the whole one closes all of it; a part of it is its contracts, reduce-only", async () => {
   const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
   await c.readAccount();

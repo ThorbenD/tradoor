@@ -63,7 +63,11 @@ const PENDING_MS = 5_000;
  * an order is kept and looked for, as one placed, until the account shows it or the wait runs out: sent again
  * unseen, a TWAP slice or a chase's order whose answer was lost could fill twice.
  */
-export const unanswered = (no: string): boolean => /could not be reached|did not answer|timed? ?out|failed to fetch|network/i.test(no);
+export const unanswered = (no: string): boolean =>
+  // Each venue's words for it: Bitget and Gate "did not answer in 10 s", Hyperliquid's socket "No answer … in 10 s"
+  // and "The connection closed", a gateway's 5xx ("Hyperliquid answered 502"), the browser's own failed fetch
+  // (Chrome "Failed to fetch", Safari "Load failed", Firefox "NetworkError").
+  /could not be reached|did not answer|no answer|connection closed|answered 5\d\d|timed? ?out|failed to fetch|load failed|network/i.test(no);
 
 abstract class Algo {
   state: AlgoState;
