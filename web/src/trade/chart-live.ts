@@ -28,6 +28,7 @@ import { CHART_THEME } from '../lib/theme';
 import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
+import { positionFills } from './position-fills';
 import { coins, pct, price, usd } from './format';
 import { isExit, VENUE_INFO, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
 
@@ -372,12 +373,14 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const mine = algos.filter((x) => x.spec.account === a.id);
     // The last day's, and one picked in the Trades tab however old: it is looked for on the chart.
     const picked = fillOnChart();
-    const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid);
+    // And the fills of a position still held, however old: its opening arrow stays while it is open.
+    const held = new Set(s.positions.filter((p) => p.size !== 0).flatMap((p) => [...positionFills(s.fills, p.coin, p.size)]));
+    const recent = s.fills.filter((f) => now - f.time < DAY || String(f.tid) === picked?.tid || held.has(f.tid));
     const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => String(f.tid) === picked?.tid).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
       const markets = chartsOf(index, venue, coin, a.network, a.venue === 'paper');
       if (!markets.length) continue;
-      const list = shapesOf(a, coin, s, recent, mine, { now, bull, bear, warn, accent, who, net, ground });
+      const list = shapesOf(a, coin, s, recent, held, mine, { now, bull, bear, warn, accent, who, net, ground });
       for (const m of markets) (out[m] ??= []).push(...list);
     }
   }
@@ -389,6 +392,7 @@ function shapesOf(
   coin: string,
   s: NonNullable<ReturnType<typeof trade.states>[string]>,
   recent: Fill[],
+  held: Set<number>,
   algos: AlgoState[],
   c: { now: number; bull: string; bear: string; warn: string; accent: string; who: string; net: string; ground: string },
 ): Shape[] {
@@ -402,7 +406,7 @@ function shapesOf(
   // Off from the chart's right-click menu: none at all.
   const picked = fillOnChart()?.tid;
   const mine = recent.filter((x) => x.coin === coin);
-  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => String(x.tid) === picked)]) {
+  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => String(x.tid) === picked || held.has(x.tid))]) {
     const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
     out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id, tid: String(f.tid), coin, n: 1 } });
   }
