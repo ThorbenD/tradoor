@@ -489,7 +489,8 @@ a.om-wallet { text-decoration: none; }
 .om-sc-stop .om-wheel { flex: 1; min-width: 0; }
 .om-sc-stop .om-wheel > span { flex-basis: 34px; }
 /* The size of the Buy and Sell buttons: in the tab's column, flex: 1 had shrunk it to its text. */
-.om-sc-place { flex: none; height: 32px; }
+.om-sc-place { flex: none; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.om-sc-place > span { text-box: trim-both cap alphabetic; }
 /* Cancelling this coin's orders: each kind with its count, a click that asks, a second that sends. */
 .om-sc-cancel { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .om-sc-pos + .om-sc-cancel { border-top: 0; padding-top: 0; }

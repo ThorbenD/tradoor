@@ -459,6 +459,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   const [more, setMore] = createSignal(false);
   const setModeTo = (m: 'price' | 'chart') => (setMode(m), writePref('scalerMode', JSON.stringify(m)), arm(m === 'chart'));
   const placing = () => chartLadders().reduce((n, l) => n + l.rungs.length, 0);
+  // A phone shows no tips: the button says how, where the mouse's tip did.
+  const fingers = matchMedia('(pointer: coarse)').matches;
   const clicked = () => picks().length > 0 || !!ends().buy || !!ends().sell;
   const hasOrders = () => (state()?.orders ?? []).some((o) => o.coin === props.coin);
   const problem = () => {
@@ -600,7 +602,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         }
       >
         <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing() || !!problem()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
-          {placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : tl('Click the chart')}
+          <span>{placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : fingers ? tl('Tap the chart twice: the two ends') : tl('Click the chart')}</span>
         </button>
       </Show>
 
