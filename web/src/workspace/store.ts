@@ -10,7 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
-import { firstWorkspace } from './presets';
+import { firstWorkspace } from './first';
 import { aheadOf, keepMarkets, merge, merge3, moveTo, pack, sameDoc, unpack } from './desktops';
 import { allTimeframes } from '../lib/timeframes';
 

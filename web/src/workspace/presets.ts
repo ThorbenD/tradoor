@@ -10,6 +10,7 @@
  * watchlists.
  */
 import { DEFAULT_MARKET } from '../lib/markets';
+import { tradingAdvanced } from './first';
 import { bareChart, defaultWorkspace, LINK_COLORS, newPanel, tabsFor, uid, type ChartPanelState, type LayoutNode, type LinkColor, type LinkState, type Panel, type WatchlistPanelState, type WorkspaceDoc } from './model';
 
 export interface LayoutPreset {
@@ -21,6 +22,7 @@ export interface LayoutPreset {
   trading?: boolean;
   build(): Pick<WorkspaceDoc, 'root' | 'panels' | 'links' | 'sync'>;
 }
+
 
 const split = (dir: 'row' | 'column', sizes: number[], children: LayoutNode[]): LayoutNode => ({ kind: 'split', id: uid('split'), dir, sizes, children });
 const links = (green: LinkState): Record<LinkColor, LinkState> => Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? green : { market: DEFAULT_MARKET, timeframe: '1h' }])) as Record<LinkColor, LinkState>;
@@ -149,48 +151,9 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     name: 'Trading advanced',
     note: 'A five-minute chart beside a fifteen-minute footprint, over your positions; the DOM to click orders on, and the order ticket over the tape',
     trading: true,
-    build: () => {
-      // The five-minute chart holds the green link; the footprint follows its ticker (symbols in step) at its own timeframe.
-      const green = { market: DEFAULT_MARKET, timeframe: '5m' };
-      const at = { link: 'green' as const, ...green };
-      const chart: ChartPanelState = { ...bareChart(at), hidden: 'ribbon,ema200', legendShut: false };
-      const footprint: ChartPanelState = { ...bareChart({ link: null, market: DEFAULT_MARKET, timeframe: '15m' }), footprint: true };
-      const positions = newPanel('positions', at);
-      const alerts = newPanel('alerts', at);
-      const dom = newPanel('dom', at);
-      const trade = newPanel('trade', at);
-      const tape = newPanel('tape', at);
-      const watchlist = newPanel('watchlist', at);
-      const liquidations = newPanel('liquidations', at);
-      return {
-        root: split('row', [0.57, 0.19, 0.24], [
-          split('column', [0.7, 0.3], [split('row', [0.5, 0.5], [tabsFor(chart), tabsFor(footprint)]), tabsFor(positions, alerts)]),
-          tabsFor(dom),
-          split('column', [0.58, 0.42], [tabsFor(trade), tabsFor(tape, watchlist, liquidations)]),
-        ]),
-        panels: byId(chart, footprint, positions, alerts, dom, trade, tape, watchlist, liquidations),
-        links: links(green),
-        sync: { symbol: true, interval: false, crosshair: false, time: false },
-      };
-    },
+    build: () => ({ ...tradingAdvanced(), links: links({ market: DEFAULT_MARKET, timeframe: '5m' }), sync: { symbol: true, interval: false, crosshair: false, time: false } }),
   },
 ];
-
-/**
- * What a first visit opens: two desktops, "Trading" laid out as Trading
- * advanced, then "Main" as Classic.
- */
-export function firstWorkspace(): WorkspaceDoc {
-  const doc = defaultWorkspace();
-  const classic = { root: doc.root, panels: doc.panels };
-  const advanced = LAYOUTS.find((l) => l.id === 'trading-advanced')!;
-  Object.assign(doc, advanced.build(), { name: advanced.name });
-  doc.desktops = [
-    { id: uid('desk'), name: 'Trading', savedAt: 0, root: doc.root, panels: doc.panels, theme: doc.theme },
-    { id: uid('desk'), name: 'Main', savedAt: 0, ...classic, theme: {} },
-  ];
-  return doc;
-}
 
 /** Lays the workspace out as `preset`, keeping its theme, favourite timeframes and watchlists. */
 export function applyLayout(doc: WorkspaceDoc, preset: LayoutPreset): void {

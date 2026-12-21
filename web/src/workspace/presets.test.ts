@@ -1,7 +1,8 @@
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { defaultWorkspace, validate, type LayoutNode, type WorkspaceDoc } from './model.ts';
 import { unpack } from './desktops.ts';
-import { applyLayout, firstWorkspace, LAYOUTS } from './presets.ts';
+import { firstWorkspace } from './first.ts';
+import { applyLayout, LAYOUTS } from './presets.ts';
 
 const placed = (node: LayoutNode): string[] => (node.kind === 'tabs' ? node.panels : node.children.flatMap(placed));
 const preset = (id: string) => LAYOUTS.find((l) => l.id === id)!;
