@@ -394,10 +394,11 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
   );
 }
 
-/** Where the favourites bar was left, from the window's top left. */
+/** Where the favourites bar was left, from the window's top left. Its first place is under the chart's own toolbar
+ *  with Training's row above it too: at 72 px it covered Training's Indicators button. */
 const savedAt = readJson('favBarAt');
 const [barAt, setBarAt] = createSignal<{ x: number; y: number }>(
-  savedAt && typeof savedAt === 'object' && Number.isFinite((savedAt as { x: number }).x) ? (savedAt as { x: number; y: number }) : { x: 420, y: 72 },
+  savedAt && typeof savedAt === 'object' && Number.isFinite((savedAt as { x: number }).x) ? (savedAt as { x: number; y: number }) : { x: 420, y: 100 },
 );
 
 /** A wide screen's starred tools in a small bar over the chart, dragged by its
