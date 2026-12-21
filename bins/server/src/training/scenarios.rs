@@ -13,6 +13,8 @@ static MIGRATED: OnceCell<()> = OnceCell::const_new();
 
 async fn database() -> Option<deadpool_postgres::Pool> {
     let Some(url) = std::env::var("TRADOOR_TEST_DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
+        // CI must run them: a skip there would pass as green.
+        assert!(std::env::var_os("CI").is_none(), "CI runs the Training scenarios: TRADOOR_TEST_DATABASE_URL must name its database");
         eprintln!("TRADOOR_TEST_DATABASE_URL is not set: the Training scenarios are skipped");
         return None;
     };
