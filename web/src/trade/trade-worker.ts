@@ -320,6 +320,46 @@ async function lighterImport(network: Network, owner: string, label: string, key
   }
 }
 
+// ---- whose keys --------------------------------------------------------------
+
+/**
+ * The keys opened are the signed-in account's alone: the server names it
+ * (`holder`). Signed out, or with the server not answering, none are.
+ */
+async function holderNow(): Promise<string | null> {
+  if (!auth['x-tradoor-session']) return null;
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      const res = await fetch(new URL('/api/account', self.location.href), { headers: auth, credentials: 'same-origin' });
+      if (res.ok) {
+        const h = ((await res.json()) as { holder?: unknown }).holder;
+        return typeof h === 'string' && /^[0-9a-f]{32}$/.test(h) ? h : null;
+      }
+      if (res.status < 500) return null;
+    } catch {
+      // Not reached: once more, a little later.
+    }
+    await new Promise((r) => setTimeout(r, 1000 * (tries + 1)));
+  }
+  return null;
+}
+
+/** The keystore opened for whoever is signed in now; the accounts of anyone before, let go. */
+async function openFor(): Promise<void> {
+  const before = new Set((await keys.listAccounts()).map((a) => a.id));
+  await keys.setHolder(await holderNow());
+  const now = new Set((await keys.listAccounts()).map((a) => a.id));
+  for (const id of before) {
+    if (now.has(id)) continue;
+    await runner.stopAccount(id);
+    const c = conns.get(id);
+    if (c) hubs.get(`${c.ref.venue}:${c.ref.network}`)?.remove(id);
+    conns.delete(id);
+  }
+  for (const a of await keys.listAccounts()) if (!before.has(a.id)) attachSoon(a);
+  say({ t: 'vault', vault: await keys.vaultState() });
+}
+
 // ---- the page's asks --------------------------------------------------------
 
 const conn = (id: string | null) => (id ? conns.get(id) : undefined);
@@ -335,15 +375,18 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'start': {
       urls = m.signers;
       auth = m.auth ?? {};
-      say({ t: 'vault', vault: await keys.vaultState() });
-      const list = await keys.listAccounts();
+      await openFor();
       say({ t: 'accounts', accounts: await allAccounts() });
-      for (const a of list) attachSoon(a);
       return;
     }
     case 'paper': {
       // Signed in since the worker started: the server knows the browser by its session now.
+      const was = auth['x-tradoor-session'];
       auth = m.auth;
+      if (auth['x-tradoor-session'] !== was) {
+        await openFor();
+        await sayAccounts();
+      }
       if (m.on === paperOn) return;
       paperOn = m.on;
       if (m.on) attachSoon(PAPER_REF);

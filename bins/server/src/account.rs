@@ -215,6 +215,9 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         "local": state.local.as_ref().map(|l| json!({ "password": l.has_password() })),
         // Every exchange of the order system is the admin's alone for now; the page offers the others Bitget alone.
         "trader": account.is_some() && admin,
+        // Whose trading keys this browser may open: the account's, never the
+        // browser's own id (which alone opens its drawings), one-way.
+        "holder": account.map(|_| trade_holder(&owner)),
         "account": account.map(|r| json!({
             "name": r.get::<_, Option<String>>(1),
             "since": r.get::<_, i64>(2),
@@ -225,6 +228,14 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
             "keys": keys.iter().map(|k| json!({ "provider": k.get::<_, String>(0), "name": k.get::<_, Option<String>>(1), "since": k.get::<_, i64>(2) })).collect::<Vec<_>>(),
         })),
     })))
+}
+
+/// The name a browser's trading keys are kept under for an account: the same
+/// on every sign-in to it, and of no use to open anything else.
+fn trade_holder(owner: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("tradoor trade holder\0{owner}").as_bytes());
+    hash[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `POST /api/account/signin`: a sign-in code and the bot link that spends
@@ -440,6 +451,15 @@ pub async fn unlink(State(state): State<AppState>, headers: HeaderMap, Path(prov
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trade_holder_is_the_same_for_one_account_and_gives_nothing_of_it_away() {
+        let a = trade_holder("0123456789abcdef0123456789abcdef");
+        assert_eq!(a, trade_holder("0123456789abcdef0123456789abcdef"));
+        assert_ne!(a, trade_holder("0123456789abcdef0123456789abcdee"));
+        assert_eq!(a.len(), 32);
+        assert!(!a.contains("0123456789abcdef"));
+    }
 
     fn signed_in(c: Option<Confirmed>) -> Option<String> {
         match c {

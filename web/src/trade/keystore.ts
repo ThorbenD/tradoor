@@ -16,6 +16,12 @@
  *      after a while with no order.
  *
  * A key is decrypted for one signature and wiped after it, its own key too.
+ *
+ * Each account is kept for the tradoor account signed in when it was added
+ * (`holder`, a one-way name the server gives): listed, opened and locked only
+ * while that account is signed in here, with a lock password of its own.
+ * Signed out, none is. Keys kept before this belonged to no one and are
+ * cleared.
  */
 import type { AccountRef, VaultState } from './protocol';
 
@@ -101,11 +107,30 @@ async function passKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey>
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: ROUNDS }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
-const meta = async (): Promise<VaultMeta> => (await tx<VaultMeta | undefined>(META, 'readonly', (s) => s.get('vault'))) ?? { kind: 'device', autoLock: 0 };
-const writeMeta = (m: VaultMeta) => tx(META, 'readwrite', (s) => s.put(m, 'vault'));
+/** The tradoor account signed in here, as the server names it for keys; null signed out. */
+let holder: string | null = null;
+
+/** Each holder's lock settings of their own. */
+const metaKey = () => `vault:${holder}`;
+const meta = async (): Promise<VaultMeta> => (holder ? await tx<VaultMeta | undefined>(META, 'readonly', (s) => s.get(metaKey())) : undefined) ?? { kind: 'device', autoLock: 0 };
+const writeMeta = (m: VaultMeta) => tx(META, 'readwrite', (s) => s.put(m, metaKey()));
 
 /** The passphrase's key while unlocked; null when locked, or with no passphrase. */
 let unlocked: CryptoKey | null = null;
+
+/**
+ * Whose keys are open here from now on: the signed-in account's, or none.
+ * Keys kept for no one (from before holders) are cleared on the way.
+ */
+export async function setHolder(next: string | null): Promise<void> {
+  if (next !== holder) unlocked = null;
+  holder = next;
+  const unheld = (await stored()).filter((a) => !a.holder);
+  for (const a of unheld) await drop(a.id);
+  if (unheld.length) await tx(META, 'readwrite', (s) => s.delete('vault'));
+}
+
+export const signedIn = (): boolean => holder !== null;
 
 export async function vaultState(): Promise<VaultState> {
   const m = await meta();
@@ -180,6 +205,7 @@ async function layer(secret: Uint8Array, wrap: (raw: Uint8Array) => Promise<Seal
 
 /** A passphrase put on the keys, or changed: every key sealed again with it. */
 export async function setPassphrase(passphrase: string, autoLock: number): Promise<string | null> {
+  if (!holder) return SIGN_IN;
   if (passphrase.length < 8) return 'A lock password of 8 characters at least';
   const m = await meta();
   if (m.kind === 'passphrase' && !unlocked) return 'Unlock first';
@@ -195,7 +221,7 @@ export async function setPassphrase(passphrase: string, autoLock: number): Promi
 /** The passphrase taken off: the keys kept by this device alone again. */
 export async function clearPassphrase(): Promise<string | null> {
   const m = await meta();
-  if (m.kind !== 'passphrase') return null;
+  if (m.kind !== 'passphrase' || !holder) return null;
   if (!unlocked) return 'Unlock first';
   const device = await deviceKey();
   await reseal((plain) => layer(plain, (raw) => seal(device, raw)), { kind: 'device', autoLock: 0 });
@@ -204,6 +230,7 @@ export async function clearPassphrase(): Promise<string | null> {
 }
 
 export async function setAutoLock(minutes: number): Promise<void> {
+  if (!holder) return;
   await writeMeta({ ...(await meta()), autoLock: Math.max(0, Math.round(minutes)) });
 }
 
@@ -216,9 +243,27 @@ const encode = (s: Sealed) => {
 };
 const decode = (b: Uint8Array): Sealed => ({ iv: b.slice(0, 12), data: b.slice(12) });
 
-export const listAccounts = async (): Promise<AccountRef[]> => ((await tx<AccountRef[]>(ACCOUNTS, 'readonly', (s) => s.getAll())) ?? []).sort((a, b) => a.created - b.created);
+const SIGN_IN = 'Sign in to keep a trading account';
+
+/** Every account in this browser, whoever's. */
+const stored = async (): Promise<AccountRef[]> => (await tx<AccountRef[]>(ACCOUNTS, 'readonly', (s) => s.getAll())) ?? [];
+
+/** Whether the account is the signed-in holder's. */
+const mine = async (id: string): Promise<boolean> => !!holder && (await tx<AccountRef | undefined>(ACCOUNTS, 'readonly', (s) => s.get(id)))?.holder === holder;
+
+async function drop(id: string): Promise<void> {
+  await tx(SECRETS, 'readwrite', (s) => s.delete(id));
+  await tx(ACCOUNTS, 'readwrite', (s) => s.delete(id));
+}
+
+/** The signed-in holder's accounts; none signed out. */
+export const listAccounts = async (): Promise<AccountRef[]> => (holder ? (await stored()).filter((a) => a.holder === holder) : []).sort((a, b) => a.created - b.created);
 
 export async function saveAccount(ref: AccountRef, secret?: Uint8Array): Promise<string | null> {
+  if (!holder) return SIGN_IN;
+  const there = await tx<AccountRef | undefined>(ACCOUNTS, 'readonly', (s) => s.get(ref.id));
+  if (there && there.holder !== holder) return 'That account is kept for another sign-in';
+  ref = { ...ref, holder };
   if (secret) {
     const m = await meta();
     if (m.kind === 'passphrase' && !unlocked) return 'Unlock the keys first';
@@ -230,15 +275,14 @@ export async function saveAccount(ref: AccountRef, secret?: Uint8Array): Promise
 }
 
 export async function deleteAccount(id: string): Promise<void> {
-  await tx(SECRETS, 'readwrite', (s) => s.delete(id));
-  await tx(ACCOUNTS, 'readwrite', (s) => s.delete(id));
+  if (await mine(id)) await drop(id);
 }
 
-/** Every account and key in this browser, gone. The device's own key stays: it guards nothing then. */
+/** Every account and key of the signed-in holder, gone, and their lock password. Others' stay; so does the device's own key. */
 export async function deleteAll(): Promise<void> {
-  await tx(SECRETS, 'readwrite', (s) => s.clear());
-  await tx(ACCOUNTS, 'readwrite', (s) => s.clear());
-  await writeMeta({ kind: 'device', autoLock: 0 });
+  if (!holder) return;
+  for (const a of await listAccounts()) await drop(a.id);
+  await tx(META, 'readwrite', (s) => s.delete(metaKey()));
   unlocked = null;
 }
 
@@ -247,6 +291,7 @@ export async function deleteAll(): Promise<void> {
  * Null when it has none; throws when the keys are locked.
  */
 export async function readSecret(id: string): Promise<Uint8Array | null> {
+  if (!(await mine(id))) return null;
   const sealed = await tx<Sealed | Layered | null | undefined>(SECRETS, 'readonly', (s) => s.get(id));
   if (!sealed) return null;
   const m = await meta();

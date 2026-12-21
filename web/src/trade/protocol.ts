@@ -78,6 +78,8 @@ export interface AccountRef {
   /** When the exchange stops taking the key, ms; 0 for never. */
   validUntil: number;
   created: number;
+  /** The tradoor account it is kept for (the server's one-way name of it): shown and opened only while that account is signed in. */
+  holder?: string;
 }
 
 /** A market of a venue, by its coin: what sizes and prices it takes. */
