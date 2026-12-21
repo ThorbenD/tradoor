@@ -339,3 +339,24 @@ test('a fill reads the balance again, for the margin in use and what is free', a
   assertEquals(rest.some((r) => r.path === '/api/v3/account/assets'), true);
   assertEquals([state().value, state().marginUsed, state().withdrawable], [4.82, 1.43, 3.39]);
 });
+
+test("removing a position's TP keeps its SL: the order holding both cancelled, the SL placed again alone", async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  // Set one at a time, as the user did: Bitget's one order for the whole position holds both.
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '901', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+  const tp = c.state.orders.find((o: any) => o.kind === 'Take Profit Market');
+  assertEquals(await c.cancel([{ coin: 'BTC', oid: tp.oid }]), null);
+  const posts = rest.filter((r) => r.method === 'POST');
+  assertEquals(posts.map((r) => r.path), ['/api/v3/trade/cancel-strategy-order', '/api/v3/trade/place-strategy-order']);
+  const again = posts[1]!.params;
+  assertEquals([again.tpslMode, again.stopLoss, again.takeProfit, again.posSide, again.type], ['full', '44000.0', undefined, 'long', 'tpsl']);
+});
+
+test('removing both legs places nothing again', async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '902', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+  await c.cancel(c.state.orders.filter((o: any) => o.trigger !== null).map((o: any) => ({ coin: 'BTC', oid: o.oid })));
+  assertEquals(rest.filter((r) => r.method === 'POST').map((r) => r.path), ['/api/v3/trade/cancel-strategy-order']);
+});

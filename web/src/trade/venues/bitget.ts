@@ -965,16 +965,37 @@ export class BitgetConn implements Conn {
 
   async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
     const ids = orders.flatMap((o) => (this.orderIds.has(o.oid) && !this.isExit(o.oid) ? [this.orderIds.get(o.oid)!] : []));
-    // A TP / SL is a strategy order of Bitget's: REST only. Both legs of one order go with it.
-    const exits = [...new Set(orders.flatMap((o) => (this.isExit(o.oid) ? [this.orderIds.get(o.oid)!.split(':')[0]!] : [])))];
+    // A TP / SL is a strategy order of Bitget's: REST only. One order may hold both legs: the one cancelled goes, the
+    // other is placed again on its own, as it was (Bitget documents no way to clear one leg of it).
+    const legs = orders.flatMap((o) => (this.isExit(o.oid) ? [this.orderIds.get(o.oid)!] : []));
+    const exits = [...new Set(legs.map((k) => k.split(':')[0]!))];
     let first: string | null = null;
-    for (const orderId of exits) first ??= (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId })).error;
+    for (const orderId of exits) {
+      const kept = ['tp', 'sl'].map((leg) => `${orderId}:${leg}`).filter((k) => this.exitsOpen.has(k) && !legs.includes(k)).map((k) => this.exitsOpen.get(k)!);
+      const no = (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId })).error;
+      first ??= no;
+      if (!no && kept.length) first ??= await this.placeAgain(kept[0]!);
+    }
     if (ids.length) first ??= await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${ids.length} orders`);
     if (exits.length) void this.snapshot(false);
     return first;
   }
 
   private isExit = (oid: number) => this.exitsOpen.has(this.orderIds.get(oid) ?? '');
+
+  /** A TP or SL placed again alone, as it was: the other leg of its order was cancelled. Said so if it fails. */
+  private async placeAgain(o: OpenOrder): Promise<string | null> {
+    const m = this.hub.byCoin.get(o.coin);
+    const p = [...this.positions.values()].find((x) => x.coin === o.coin && x.size !== 0);
+    if (!m || !p || o.trigger === null) return null;
+    const tp = /take profit/i.test(o.kind);
+    const leg = tp ? { tpTriggerBy: 'mark', tpOrderType: 'market', takeProfit: this.px(m, o.trigger) } : { slTriggerBy: 'mark', slOrderType: 'market', stopLoss: this.px(m, o.trigger) };
+    const r = await this.rested(`${o.coin} ${tp ? 'TP' : 'SL'} ${o.trigger} kept`, '/api/v3/trade/place-strategy-order', {
+      category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', type: 'tpsl', clientOid: clientOid(), ...leg,
+      ...(o.positionTpsl ? { tpslMode: 'full' } : { tpslMode: 'partial', qty: this.qty(m, o.size) }),
+    });
+    return r.error ? `The ${tp ? 'take profit' : 'stop loss'} at ${o.trigger} went with it and could not be placed again: set it again. ${r.error}` : null;
+  }
 
   /** Cancels twenty to a batch, as many batches as it takes. */
   private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false): Promise<string | null> {
