@@ -176,6 +176,22 @@ export const LAYOUTS: readonly LayoutPreset[] = [
   },
 ];
 
+/**
+ * What a first visit opens: two desktops, "Trading" laid out as Trading
+ * advanced, then "Main" as Classic.
+ */
+export function firstWorkspace(): WorkspaceDoc {
+  const doc = defaultWorkspace();
+  const classic = { root: doc.root, panels: doc.panels };
+  const advanced = LAYOUTS.find((l) => l.id === 'trading-advanced')!;
+  Object.assign(doc, advanced.build(), { name: advanced.name });
+  doc.desktops = [
+    { id: uid('desk'), name: 'Trading', savedAt: 0, root: doc.root, panels: doc.panels, theme: doc.theme },
+    { id: uid('desk'), name: 'Main', savedAt: 0, ...classic, theme: {} },
+  ];
+  return doc;
+}
+
 /** Lays the workspace out as `preset`, keeping its theme, favourite timeframes and watchlists. */
 export function applyLayout(doc: WorkspaceDoc, preset: LayoutPreset): void {
   const lists = watchlists(doc);
