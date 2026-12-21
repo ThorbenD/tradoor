@@ -1748,8 +1748,15 @@ pub async fn watch(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     Ok(Json(quotes_json(&state.training, &BTreeSet::from([symbol]))))
 }
 
+/// A position's margin at a new leverage: cross, what its size at its entry takes at it; isolated, raised only,
+/// the margin it has (the rest stays behind it, as on Binance).
+fn relevered_margin(p: &Position, lev: i64) -> f64 {
+    if p.cross { p.entry * p.qty / lev as f64 } else { p.margin }
+}
+
 /// `PUT /api/training/leverage/{symbol}` `{leverage, cross?}`: a coin's leverage, 1 to
-/// 100, and its margin, cross or isolated, set while it has no position; its resting limits take margin at it.
+/// 100, and its margin, cross or isolated; its resting limits take margin at it. With a position open the
+/// leverage changes (see `relevered_margin`), the margin mode does not.
 pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(symbol): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let symbol = tradable(&state, &symbol).await?;
@@ -1765,12 +1772,25 @@ pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(sy
     let tx = client.transaction().await?;
     let mut account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let cross = cross.unwrap_or_else(|| account.cross_of(&symbol));
-    if position(&tx, &owner, &symbol).await?.is_some() {
-        return Err(ApiError::bad_request(format!("close the {symbol} position to change its leverage or margin")));
+    // With a position open its leverage changes as on Binance: its margin mode stays; a cross position's margin
+    // is worked out again at the new leverage; an isolated one keeps its margin when raised and is not lowered.
+    let held = position(&tx, &owner, &symbol).await?;
+    let open = held.is_some();
+    if let Some(mut p) = held {
+        if p.cross != cross {
+            return Err(ApiError::bad_request(format!("close the {symbol} position to change its margin to {}", if cross { "cross" } else { "isolated" })));
+        }
+        if !p.cross && lev < p.leverage {
+            return Err(ApiError::bad_request(format!("an isolated position's leverage is not lowered while it is open: add margin to {symbol} instead")));
+        }
+        p.margin = relevered_margin(&p, lev);
+        p.leverage = lev;
+        save(&tx, &owner, &symbol, Some(&p)).await?;
     }
     account.leverage.insert(symbol.clone(), json!(lev));
     if available(&tx, &owner, &account).await? < -1e-6 {
-        return Err(ApiError::bad_request("the resting orders would take more margin than is free at that leverage"));
+        let what = if open { "position and orders" } else { "resting orders" };
+        return Err(ApiError::bad_request(format!("at {lev}×, the {symbol} {what} take more margin than is free")));
     }
     tx.execute(
         "UPDATE training_account SET leverage = jsonb_set(leverage, ARRAY[$2], to_jsonb($3::int)), isolated = jsonb_set(isolated, ARRAY[$2], to_jsonb($4::bool)) WHERE owner = $1",
@@ -2114,6 +2134,24 @@ mod tests {
         assert!(check_exits(Side::Long, 100.0, "its entry", Some(90.0), None).is_err());
         assert!(check_exits(Side::Short, 100.0, "its entry", Some(90.0), Some(110.0)).is_ok());
         assert!(check_exits(Side::Short, 100.0, "its entry", None, Some(95.0)).is_err());
+    }
+
+    #[test]
+    fn leverage_changed_on_an_open_position() {
+        // Cross: the margin is the size at its entry over the new leverage, either way.
+        let mut p = long(2.0, 100.0, 10);
+        p.cross = true;
+        assert_eq!(relevered_margin(&p, 20), 10.0);
+        assert_eq!(relevered_margin(&p, 5), 40.0);
+        // Isolated, raised: its margin stays behind it, and so does its liquidation.
+        let q = long(2.0, 100.0, 10);
+        assert_eq!(q.margin, 20.0);
+        assert_eq!(relevered_margin(&q, 25), 20.0);
+        // An add after the change takes margin at the new leverage.
+        let mut r = q.clone();
+        r.leverage = 25;
+        let added = fill(Some(r), true, 1.0, 100.0, 0.0, 25, None, None, 1).position.unwrap();
+        assert_eq!(added.margin, 24.0);
     }
 
     #[test]
