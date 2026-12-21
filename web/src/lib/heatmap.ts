@@ -13,7 +13,7 @@ export const SAMPLE_MS = 3_000;
 /** Columns kept a market: three hours of them. */
 export const COLUMNS = (3 * 3_600_000) / SAMPLE_MS;
 /** Price rows a column holds, centred on the price when it was taken. */
-export const ROWS = 256;
+export const ROWS = 1024;
 /** The row the price is in: under it bids alone, over it asks alone (the book never crosses), in it both. */
 export const MID = ROWS / 2;
 
@@ -31,12 +31,12 @@ export function heatArchive(market: string, steps: ReadonlyMap<string, number>) 
 }
 
 /**
- * A row's height in price, rounded for the market. Wide uses bigger rows
- * to record roughly four times the price span in the same number of rows.
+ * A row's height is about 0.008% of the price, rounded for the market and
+ * never finer than its tick. Wide covers about four times the price span.
  */
 export function heatStep(price: number, tick = 0, range: HeatPriceRange = 'standard'): number {
   if (!(price > 0)) return 0;
-  const want = Math.max(price * (range === 'wide' ? WIDE_FACTOR * 0.0004 : 0.0004), tick);
+  const want = Math.max(price * 0.00008 * (range === 'wide' ? WIDE_FACTOR : 1), tick);
   const pow = 10 ** Math.floor(Math.log10(want));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= want * 0.999) ?? 10 * pow;
   return tick > 0 ? Math.max(tick, Math.round(step / tick) * tick) : step;
@@ -55,6 +55,12 @@ export interface Column {
 
 type Levels = Iterable<[number, number]>;
 
+/** Decimal steps can put an exact tick boundary a rounding error below its row. */
+function priceRow(price: number, step: number): number {
+  const row = price / step;
+  return Math.floor(row + row * Number.EPSILON);
+}
+
 /**
  * Books' levels summed into rows of `step`, the price `mid` in the middle row:
  * one book, or several — the same coin on other exchanges, aggregated. Sizes
@@ -65,7 +71,7 @@ type Levels = Iterable<[number, number]>;
  * understate the actual liquidity because some books are shallower.
  */
 export function sample(books: readonly { bids: Levels; asks: Levels }[], step: number, mid: number): Column {
-  const base = Math.floor(mid / step) - ROWS / 2;
+  const base = priceRow(mid, step) - MID;
   const sizes = new Float32Array(ROWS);
   let [lo, hi] = [-Infinity, Infinity];
   let bid = 0;
@@ -77,7 +83,7 @@ export function sample(books: readonly { bids: Levels; asks: Levels }[], step: n
         if (!(size > 0)) continue;
         if (bids && price < low) low = price;
         if (!bids && price > high) high = price;
-        const r = Math.floor(price / step) - base;
+        const r = priceRow(price, step) - base;
         if (r >= 0 && r < ROWS) {
           sizes[r]! += size;
           if (r === MID && bids) bid += size;

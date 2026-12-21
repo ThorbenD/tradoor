@@ -17,7 +17,7 @@
 //! told apart in every column.
 //!
 //! ```text
-//! 0, SIDED                           varints: the format with the middle row's bids (none: the first one)
+//! 0, GRID                            varints: the 1024-row format with the middle row's bids
 //! count                              varint
 //! a column each:
 //!   gap                              varint: columns skipped since the one before (the first: its index k)
@@ -27,16 +27,18 @@
 //!   bid                              signed varint: the middle row's bids, change from the one before's
 //! ```
 //!
-//! Measured on Binance's BTC perpetual: some 110 bytes a column, 64 deflated.
+//! The previous 256-row BTC grid (25 USD) measured some 110 bytes a column,
+//! 64 deflated. Storage on the finer grid depends on the number of changed levels.
 
 use crate::varint::{self, Reader};
 
 /// Rows a column holds.
-pub const ROWS: usize = 256;
+pub const ROWS: usize = 1_024;
 /// The row the price was in when the column was taken: under it bids, over it asks.
 pub const MID: usize = ROWS / 2;
-/// Marks the format that keeps the middle row's bids.
-const SIDED: u64 = 1;
+const LEGACY_ROWS: usize = 256;
+const LEGACY_SIDED: u64 = 1;
+const GRID: u64 = 2;
 /// Log steps a doubling of size.
 const PER_DOUBLING: f64 = 16.0;
 /// The smallest size told apart from none: a hundredth of a coin.
@@ -70,7 +72,7 @@ impl Column {
     /// Row `r`'s bids and asks, in coins.
     pub fn sides(&self, r: usize) -> (f64, f64) {
         let size = size_of(self.q.get(r).copied().unwrap_or(0));
-        match r.cmp(&MID) {
+        match r.cmp(&(self.q.len() / 2)) {
             std::cmp::Ordering::Less => (size, 0.0),
             std::cmp::Ordering::Greater => (0.0, size),
             std::cmp::Ordering::Equal => {
@@ -89,7 +91,7 @@ pub fn encode(columns: &[Column]) -> Vec<u8> {
         return out;
     }
     varint::put_u(&mut out, 0);
-    varint::put_u(&mut out, SIDED);
+    varint::put_u(&mut out, GRID);
     varint::put_u(&mut out, columns.len() as u64);
     let mut before: Option<&Column> = None;
     for c in columns {
@@ -122,15 +124,26 @@ pub fn encode(columns: &[Column]) -> Vec<u8> {
 
 /// What `encode` wrote, or none where the bytes are not a whole set of columns.
 pub fn decode(bytes: &[u8]) -> Option<Vec<Column>> {
+    decode_rows(bytes, ROWS, GRID)
+}
+
+/// Read a stored 256-row block before moving it to the current grid.
+pub fn decode_legacy(bytes: &[u8]) -> Option<Vec<Column>> {
+    decode_rows(bytes, LEGACY_ROWS, LEGACY_SIDED)
+}
+
+fn decode_rows(bytes: &[u8], rows: usize, format: u64) -> Option<Vec<Column>> {
     let mut r = Reader::new(bytes);
     let mut count = r.u()? as usize;
     // Written before the middle row's bids were kept: a count alone, that row taken as half each.
     let sided = count == 0 && !r.is_empty();
     if sided {
-        if r.u()? != SIDED {
+        if r.u()? != format {
             return None;
         }
         count = r.u()? as usize;
+    } else if count != 0 && format != LEGACY_SIDED {
+        return None;
     }
     let mut out: Vec<Column> = Vec::with_capacity(count.min(1 << 16));
     for _ in 0..count {
@@ -139,16 +152,16 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Column>> {
             Some(b) => (b.k + 1 + gap, b.base + r.i()?),
             None => (gap, r.i()?),
         };
-        let mut q = vec![0u32; ROWS];
+        let mut q = vec![0u32; rows];
         let before = out.last();
         let mut row = 0usize;
-        while row < ROWS {
+        while row < rows {
             let run = r.u()? as usize;
-            for (i, slot) in q.iter_mut().enumerate().skip(row).take(run.min(ROWS - row)) {
+            for (i, slot) in q.iter_mut().enumerate().skip(row).take(run.min(rows - row)) {
                 *slot = before.map_or(0, |b| row_at(b, base + i as i64));
             }
             row = row.saturating_add(run);
-            if row >= ROWS {
+            if row >= rows {
                 break;
             }
             let was = before.map_or(0, |b| row_at(b, base + row as i64));
@@ -156,7 +169,7 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Column>> {
             row += 1;
         }
         // Half the row: a doubling is PER_DOUBLING steps down.
-        let bid = if sided { (i64::from(before.map_or(0, |b| b.bid)) + r.i()?) as u32 } else { q[MID].saturating_sub(PER_DOUBLING as u32) };
+        let bid = if sided { (i64::from(before.map_or(0, |b| b.bid)) + r.i()?) as u32 } else { q[rows / 2].saturating_sub(PER_DOUBLING as u32) };
         out.push(Column { k, base, q, bid });
     }
     r.is_empty().then_some(out)
@@ -165,7 +178,62 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Column>> {
 /// A column's kept size at global row `g`, 0 outside it.
 fn row_at(c: &Column, g: i64) -> u32 {
     let r = g - c.base;
-    if (0..ROWS as i64).contains(&r) { c.q.get(r as usize).copied().unwrap_or(0) } else { 0 }
+    c.q.get(r as usize).copied().unwrap_or(0)
+}
+
+/// Spread each coarse row over the fine rows at the same prices. In the mixed
+/// row, place bids below asks, meeting where the bid share ends. The old block
+/// has no midprice within that row. An empty mixed row is centred geometrically.
+pub fn regrid(column: &Column, from_step: f64, to_step: f64) -> Option<Column> {
+    let ratio = from_step / to_step;
+    let rounded = ratio.round();
+    if !(from_step > 0.0 && to_step > 0.0 && (1.0..=ROWS as f64).contains(&rounded))
+        || (ratio - rounded).abs() > 1e-9
+    {
+        return None;
+    }
+    let ratio = rounded as i64;
+    let old_mid = column.q.len() / 2;
+    let (bids, asks) = column.sides(old_mid);
+    let per_row = (bids + asks) / ratio as f64;
+    let bid_row = if per_row > 0.0 { bids / per_row } else { ratio as f64 / 2.0 };
+    let mid_offset = (bid_row.floor() as i64).min(ratio - 1);
+    let first = column.base.checked_mul(ratio)?;
+    let base = first.checked_add(old_mid as i64 * ratio + mid_offset - MID as i64)?;
+    let end = base.checked_add(ROWS as i64)?;
+    let mut q = vec![0; ROWS];
+    let mut bid = 0;
+    let min_size = size_of(1);
+    for (r, &size) in column.q.iter().enumerate().filter(|&(_, &size)| size > 0) {
+        let start = first.checked_add(r as i64 * ratio)?;
+        let stop = start.checked_add(ratio)?;
+        let share = size_of(size) / ratio as f64;
+        // Carry rounding error across subrows, especially when shares are
+        // smaller than the codec's smallest positive size.
+        let mut error = 0.0;
+        let mut bid_error = 0.0;
+        for g in start.max(base)..stop.min(end) {
+            let i = (g - base) as usize;
+            let bid_share = if r == old_mid {
+                (bids - (g - start) as f64 * share).clamp(0.0, share)
+            } else {
+                0.0
+            };
+            let ask_wanted = share - bid_share + error;
+            let bid_wanted = bid_share + bid_error;
+            let ask_part = if bid_share < share && ask_wanted >= min_size / 2.0 { quantize(ask_wanted) } else { 0 };
+            let bid_part = if bid_share > 0.0 && bid_wanted >= min_size / 2.0 { quantize(bid_wanted) } else { 0 };
+            error = ask_wanted - size_of(ask_part);
+            bid_error = bid_wanted - size_of(bid_part);
+            q[i] = if ask_part == 0 { bid_part } else if bid_part == 0 { ask_part } else {
+                quantize(size_of(ask_part) + size_of(bid_part))
+            };
+            if i == MID {
+                bid = bid_part.min(q[i]);
+            }
+        }
+    }
+    Some(Column { k: column.k, base, q, bid })
 }
 
 /// Columns folded into wider ones `by` of them across, each the book as it
@@ -217,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_row_keeps_its_bids_and_older_columns_still_read() {
+    fn the_middle_row_keeps_its_bids_and_unsided_legacy_columns_still_read() {
         let mut a = column(7, 500, |r| if r == MID { 9.0 } else { 1.0 });
         a.bid = quantize(6.0);
         let b = Column { k: 8, bid: quantize(2.0), ..a.clone() };
@@ -228,11 +296,13 @@ mod tests {
         assert_eq!(back[0].sides(MID - 1).1, 0.0, "under the price: bids alone");
         assert_eq!(back[0].sides(MID + 1).0, 0.0, "over it: asks alone");
         // The format before: a count, then the columns, no bids.
-        let mut old = vec![1u8];
-        old.extend_from_slice(&encode(&[Column { bid: 0, ..a.clone() }])[3..]);
-        assert_eq!(old.pop(), Some(0), "no change of bids: a zero");
-        let was = decode(&old).unwrap();
-        assert_eq!(&was[0].q, &a.q);
+        let mut old = vec![1, 7];
+        varint::put_i(&mut old, 500);
+        varint::put_u(&mut old, 128);
+        varint::put_i(&mut old, i64::from(a.q[MID]));
+        varint::put_u(&mut old, 127);
+        let was = decode_legacy(&old).unwrap();
+        assert_eq!(was[0].q[128], a.q[MID]);
         assert!((size_of(was[0].bid) / size_of(a.q[MID]) - 0.5).abs() < 0.03, "half the row taken as bids");
         assert!(decode(&[0, 9, 0]).is_none(), "a format not known");
     }
@@ -247,5 +317,59 @@ mod tests {
         assert_eq!((f[0].k, f[1].k), (1, 2));
         // a's wall was eaten before the wider column closed: gone from it.
         assert_eq!((f[0].base, &f[0].q), (b.base, &b.q));
+    }
+
+    #[test]
+    fn legacy_width_and_middle_bids_are_read_before_regridding() {
+        // Two 256-row columns at $25, with the second shifted up one row.
+        // The first has a mixed $60,000 row and a $60,025 ask wall.
+        let mut bytes = vec![0, 1, 2, 7];
+        varint::put_i(&mut bytes, 2_400 - 128);
+        for (run, size) in [(128, 10.0), (0, 40.0)] {
+            varint::put_u(&mut bytes, run);
+            varint::put_i(&mut bytes, i64::from(quantize(size)));
+        }
+        varint::put_u(&mut bytes, 126);
+        varint::put_i(&mut bytes, i64::from(quantize(6.5)));
+        bytes.extend_from_slice(&[0, 2, 0x80, 2, 0]);
+
+        assert!(decode(&bytes).is_none());
+        let old = decode_legacy(&bytes).unwrap();
+        assert_eq!((old[1].base, old[1].q[127], old[1].q[128]), (2_273, quantize(10.0), quantize(40.0)));
+        let fine = regrid(&old[0], 25.0, 5.0).unwrap();
+        assert_eq!((fine.k, fine.base + MID as i64), (7, 12_003));
+        let wall = (12_005 - fine.base) as usize;
+        assert_eq!(fine.q[wall - 6], 0);
+        assert_eq!(fine.q[wall + 5], 0);
+        let wall_share = size_of(old[0].q[129]) / 5.0;
+        assert!(fine.q[wall..wall + 5].iter().all(|&q| (size_of(q) - wall_share).abs() < 0.4));
+        let (bids, asks) = (0..ROWS).map(|r| fine.sides(r)).fold((0.0, 0.0), |(b, a), (bid, ask)| (b + bid, a + ask));
+        let (old_bid, old_ask) = old[0].sides(128);
+        assert!((bids - old_bid).abs() < 0.1);
+        assert!((asks - old_ask - size_of(old[0].q[129])).abs() < 0.3);
+    }
+
+    #[test]
+    fn regridding_clips_edges_and_preserves_a_subquantum_split() {
+        let mut old = Column { k: 7, base: 2_272, q: vec![0; 256], bid: 0 };
+        old.q[0] = quantize(100.0);
+        old.q[127] = 1;
+        old.q[255] = quantize(100.0);
+        let fine = regrid(&old, 25.0, 5.0).unwrap();
+        assert_eq!(fine.q.iter().copied().sum::<u32>(), 1);
+        assert_eq!(fine.base + fine.q.iter().position(|&q| q > 0).unwrap() as i64, 11_997);
+        assert!(regrid(&old, 25.0, 4.0).is_none());
+        assert!(regrid(&old, 25.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn regridding_small_mixed_sizes_keeps_their_bid_amount() {
+        let mut old = Column { k: 7, base: 2_272, q: vec![0; 256], bid: 1 };
+        old.q[128] = 4;
+        let fine = regrid(&old, 25.0, 5.0).unwrap();
+        let sums = (0..ROWS).map(|r| fine.sides(r)).fold((0.0, 0.0), |(b, a), (bid, ask)| (b + bid, a + ask));
+        let legacy = old.sides(128);
+        assert_eq!(sums.0, legacy.0);
+        assert!((sums.1 - legacy.1).abs() <= size_of(1) / 2.0);
     }
 }

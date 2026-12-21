@@ -2,12 +2,17 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
 
-Deno.test('rows are a round step near 0.04% of the price, never finer than a tick', () => {
-  assertEquals(heatStep(60_000), 25);
-  assertEquals(heatStep(3_000), 2);
-  assertEquals(heatStep(0.5), 0.0002);
+Deno.test('rows are a round step near 0.008% of the price, never finer than a tick', () => {
+  assertEquals(heatStep(60_000), 5);
+  assertEquals(heatStep(3_000), 0.25);
+  assertEquals(heatStep(0.5), 0.00005);
   assertEquals(heatStep(60_000, 50), 50);
   assertEquals(heatStep(0), 0);
+});
+
+Deno.test('decimal tick prices on a row boundary go in that row', () => {
+  const c = sample([{ bids: [[3_000.2, 1]], asks: [[3_000.4, 2]] }], 0.2, 3_000.3);
+  assertEquals([c.base, c.sizes[MID], c.sizes[MID + 1], c.bid], [15_001 - MID, 1, 2, 1]);
 });
 
 Deno.test('a sample sums both sides into rows around the price', () => {
@@ -26,10 +31,12 @@ Deno.test('a sample sums both sides into rows around the price', () => {
 Deno.test('the wider range records distant bid and ask walls using the same number of rows', () => {
   const book = { bids: [[59_995, 1], [51_000, 10]], asks: [[60_005, 1], [70_000, 12]] } satisfies { bids: [number, number][]; asks: [number, number][] };
   const standard = sample([book], heatStep(60_000), 60_000);
-  const wide = sample([book], heatStep(60_000, 0, 'wide'), 60_000);
+  const wideStep = heatStep(60_000, 0, 'wide');
+  assertEquals(wideStep, 20);
+  const wide = sample([book], wideStep, 60_000);
   assertEquals(standard.sizes.reduce((a, b) => a + b), 2);
   assertEquals(wide.sizes.length, ROWS);
-  assertEquals([wide.sizes[510 - wide.base], wide.sizes[700 - wide.base]], [10, 12]);
+  assertEquals([wide.sizes[51_000 / wideStep - wide.base], wide.sizes[70_000 / wideStep - wide.base]], [10, 12]);
 });
 
 Deno.test('a wide Spot archive uses its own depth, and wide Perpetuals can fall back to standard history', () => {

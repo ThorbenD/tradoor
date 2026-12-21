@@ -19,6 +19,7 @@ import { parseMarket, venueLabel, VENUES, type Venue } from '../lib/markets';
 import { resolveOther } from '../lib/other-markets';
 import { CHART_THEME } from '../lib/theme';
 import { recorderSettings } from '../lib/fp-settings';
+import { HOUR_COLUMNS, prune } from '../engine/heat-store';
 import { doc, marketOf, patchPanel, timeframeOf } from '../workspace/store';
 import type { ChartPanelState } from '../workspace/model';
 import { tfMs } from '../lib/timeframes';
@@ -34,6 +35,7 @@ const layerName = { combined: 'Heatmap', spot: 'Spot', perp: 'Perpetuals' } as c
 const DOLLAR_QUOTES = /^(USD[CT]?|FDUSD|BUSD)$/;
 const BOUND_LABEL = { min: 'Minimum', max: 'Maximum' } as const;
 type Bound = keyof typeof BOUND_LABEL;
+let serverSteps: Map<string, number> | undefined;
 
 function heat(): Worker {
   if (worker) return worker;
@@ -42,20 +44,13 @@ function heat(): Worker {
     const m = e.data;
     if (m.t === 'hover') hovers.get(m.id)?.(m.cells);
     else if (m.t === 'levels') levelsOf.get(m.id)?.(m);
+    else if (m.t === 'steps') serverSteps = m.steps;
   };
   return worker;
 }
 const post = (m: HeatIn, transfer: Transferable[] = []) => heat().postMessage(m, transfer);
 
 const STEPS = 'tradoor-heat-steps';
-
-/** The markets the server records, and their rows' height: sampled here at the same, so both line up. */
-let served: Promise<Map<string, number>> | null = null;
-const servedSteps = () =>
-  (served ??= fetch('/api/heatmap/markets')
-    .then((r) => (r.ok ? r.json() : { markets: [] }))
-    .then((b: { markets?: { market: string; step: number }[] }) => new Map((b.markets ?? []).map((m) => [m.market, m.step])))
-    .catch(() => new Map()));
 
 /** The rows' height a market was recorded at before, while it still suits the price; else `fresh`, kept for next time. */
 function rowsOf(market: string, fresh: number): number {
@@ -93,14 +88,8 @@ function record(markets: readonly string[], range: HeatPriceRange): () => void {
   if (!r) {
     const flows = markets.map((m) => holdBook(m, wide));
     let step = 0;
-    let server: number | undefined;
-    let ready = false;
-    void servedSteps().then((m) => {
-      server = heatArchive(ownKey, m)?.target;
-      ready = true;
-    });
     const timer = setInterval(() => {
-      if (!ready) return;
+      if (!serverSteps) return;
       const live = flows.filter((f) => f.state.book === 'live' && f.book.synced && f.book.bids.size > 0 && f.book.asks.size > 0);
       if (live.length === 0) return;
       // The price from the chart's own book where it is live, else the first that is.
@@ -108,7 +97,7 @@ function record(markets: readonly string[], range: HeatPriceRange): () => void {
       const mid = (bestBid(lead.book.bids) + bestAsk(lead.book.asks)) / 2;
       if (!(mid > 0)) return;
       // The rows' height is set by the first sample and kept, across reloads too: the columns kept from before line up only at the same rows.
-      step ||= server ?? rowsOf(ownKey, heatStep(mid, lead.tick(), range));
+      step = heatArchive(ownKey, serverSteps)?.target ?? (step || rowsOf(ownKey, heatStep(mid, lead.tick(), range)));
       const now = Date.now();
       const { base, sizes, bid, reach } = sample(live.map((f) => f.book), step, mid);
       post({ t: 'col', market: key, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);

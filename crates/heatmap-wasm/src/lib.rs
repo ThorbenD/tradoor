@@ -6,7 +6,7 @@
 //! pointer for the magnifier.
 //!
 //! A column is the book as it stood: the page samples it every `SAMPLE_MS`
-//! into `ROWS` rows of a price step around the price (web/src/lib/heatmap.ts),
+//! into `ROWS` (1,024) rows of a price step around the price (web/src/lib/heatmap.ts),
 //! and a wider column is the book at its last sample — a snapshot just before
 //! it closes. The newest column follows the book as it moves, so liquidity
 //! filled or pulled fades from the right edge as it goes from the book, while
@@ -31,7 +31,8 @@
 //! tape_new(ms) -> id, tape_free(id)   a tape of columns `ms` wide
 //! tape_put(id, time, step, base, mid, bid)  a sample from heat_input: its column is the book as it now stands;
 //!                                     `bid` how much of the middle row (ROWS / 2, the price's) is bids
-//! tape_history_in(id, len, step, target) -> n the reply's columns, as wide as the tape's, behind what is held
+//! tape_history_in(id, len, step, replace, target) -> n the reply's columns, as wide as the tape's,
+//!                                     with explicit grid replacement only after complete decoding
 //! tape_newest/oldest/step(id)
 //! tape_pack(id, k0, n) -> len         3 s columns from k0 packed as the server packs them, at heat_bytes_at(),
 //!                                     for the browser's database
@@ -62,14 +63,14 @@ pub const SAMPLE_MS: f64 = 3_000.0;
 /// Columns kept a tape.
 pub const COLUMNS: usize = 3_600;
 /// Price rows a column holds, centred on the price when it was taken.
-pub const ROWS: usize = 256;
+pub use tradoor_codec::heat::ROWS;
 /// The row the price was in: under it bids alone, over it asks alone, in it both.
 const MID: usize = ROWS / 2;
 /// Rows of a chart's picture: room for the price to wander before it is made again.
 pub const HEIGHT: usize = ROWS * 2;
 /// Columns coloured a call, at most.
 pub const STRIP: usize = 256;
-/// Room for what a call answers with: cells' values the most of it.
+/// Initial room for draw and hover results. Dense cell labels can grow it.
 pub const OUT: usize = 6 * 1_500;
 /// Colours a colormap.
 pub const LUT: usize = 256;
@@ -99,22 +100,29 @@ pub struct Tape {
     data: Vec<f32>,
     has: Vec<u8>,
     pub newest: i64,
+    /// First live column on this grid, protected from browser history.
+    live_from: i64,
     pub step: f64,
     pub ms: f64,
 }
 
 impl Tape {
     pub fn new(ms: f64) -> Self {
-        Self { base: vec![0; COLUMNS], mid: vec![0.0; COLUMNS], bid: vec![0.0; COLUMNS], data: vec![0.0; COLUMNS * ROWS], has: vec![0; COLUMNS], newest: -1, step: 0.0, ms: ms.max(SAMPLE_MS) }
+        Self { base: vec![0; COLUMNS], mid: vec![0.0; COLUMNS], bid: vec![0.0; COLUMNS], data: vec![0.0; COLUMNS * ROWS], has: vec![0; COLUMNS], newest: -1, live_from: i64::MAX, step: 0.0, ms: ms.max(SAMPLE_MS) }
+    }
+
+    fn align(&mut self, step: f64) {
+        if step != self.step {
+            self.has.fill(0);
+            self.newest = -1;
+            self.live_from = i64::MAX;
+            self.step = step;
+        }
     }
 
     /// Column `k` as the book stood, its first row `base` (rows are `floor(price / step)`). Another step starts the tape again.
     pub fn put(&mut self, k: i64, step: f64, base: i32, mid: f64, bid: f32, sizes: &[f32]) {
-        if step != self.step {
-            self.has.fill(0);
-            self.newest = -1;
-            self.step = step;
-        }
+        self.align(step);
         if k < 0 || k <= self.newest - COLS {
             return;
         }
@@ -617,7 +625,7 @@ impl Chart {
     /// colour. Columns narrower than `min_w` — a minute chart's three-second ones, say — are
     /// taken a few together (up to MAX_CELL_SPAN), on fixed boundaries so the figures stand
     /// still as the chart pans, each the book at its group's last column, as a wider column is.
-    pub fn cell_ops(&self, tape: &Tape, min_w: f64, min_h: f64, out: &mut [f64]) -> usize {
+    pub fn cell_ops(&self, tape: &Tape, min_w: f64, min_h: f64, out: &mut Vec<f64>) -> usize {
         let Some(v) = self.view.filter(|_| self.built && tape.newest >= 0) else { return 0 };
         let (ms, step) = (tape.ms, tape.step);
         let column = v.x(ms) - v.x(0.0);
@@ -643,7 +651,7 @@ impl Chart {
             self.cells(tape, last, &mut col);
             for &(g0, s, _) in col.iter().filter(|c| c.0 + self.group > g_lo && c.0 <= g_hi) {
                 if (n + 1) * 6 > out.len() {
-                    return n;
+                    out.resize(out.len().max(6) * 2, 0.0);
                 }
                 let (x0, y0) = (v.x(start as f64 * ms), v.y((g0 + self.group) as f64 * step).min(v.y(g0 as f64 * step)));
                 out[n * 6..(n + 1) * 6].copy_from_slice(&[x0, y0, cw, ch, s, f64::from(shade(s, lo, hi, self.gamma))]);
@@ -841,8 +849,16 @@ fn with_tape<R>(id: u32, none: R, f: impl FnOnce(&mut Tape, &mut State) -> R) ->
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn tape_align(id: u32, step: f64) {
+    with_tape(id, (), |t, _| t.align(step));
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn tape_put(id: u32, time: f64, step: f64, base: i32, mid: f64, bid: f64) {
-    with_tape(id, (), |t, s| t.sample(time, step, base, mid, bid as f32, &s.input));
+    with_tape(id, (), |t, s| {
+        t.sample(time, step, base, mid, bid as f32, &s.input);
+        t.live_from = t.live_from.min(t.column_of(time));
+    });
 }
 
 /// Recorded sizes have only their source row's price precision. Place each row at its
@@ -877,15 +893,21 @@ fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, s
 }
 
 /// A reply of the server's (crates/codec heat, inflated) from heat_bytes into the tape: its
-/// columns as wide as the tape's. Behind what this page recorded, never over it. The columns read, or -1.
+/// columns as wide as the tape's. A changed grid is applied only once the
+/// entire reply has been decoded. The columns read, or -1.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, target: f64) -> f64 {
+pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, replace: u32, target: f64) -> f64 {
     with_tape(id, -1.0, |t, s| {
-        let Some(columns) = tradoor_codec::heat::decode(&s.bytes[..len.min(s.bytes.len())]) else { return -1.0 };
         let grid = if target > 0.0 { target } else { step };
-        if t.step != 0.0 && t.step != grid {
+        if !step.is_finite() || step <= 0.0 || !grid.is_finite() || grid < step
+            || (replace == 0 && t.step != 0.0 && t.step != grid) {
             return -1.0;
         }
+        let Some(columns) = s.bytes.get(..len).and_then(tradoor_codec::heat::decode) else { return -1.0 };
+        if columns.is_empty() {
+            return 0.0;
+        }
+        t.align(grid);
         for c in &columns {
             if !t.holds(c.k) {
                 put_recorded(t, c.k, c, step, grid);
@@ -952,8 +974,9 @@ pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32, target
         }
         let newest = t.newest;
         for c in &columns {
-            let k = t.column_of(c.k as f64 * SAMPLE_MS);
-            if over == 0 && newest >= 0 && k >= newest {
+            let time = c.k as f64 * SAMPLE_MS;
+            let k = t.column_of(time);
+            if k >= t.live_from || (over == 0 && newest >= 0 && k >= newest) {
                 continue;
             }
             put_recorded(t, k, c, step, grid);
@@ -976,7 +999,7 @@ pub extern "C" fn chart_free(id: u32) {
     });
 }
 
-fn with_chart<R>(id: u32, none: R, f: impl FnOnce(&mut Chart, &Tape, &mut Vec<f64>, &mut [u32], &mut [f64]) -> R) -> R {
+fn with_chart<R>(id: u32, none: R, f: impl FnOnce(&mut Chart, &Tape, &mut Vec<f64>, &mut [u32], &mut Vec<f64>) -> R) -> R {
     S.with_borrow_mut(|s| {
         let State { tapes, charts, cells, scratch, out, .. } = s;
         let Some(chart) = charts.get_mut(id as usize).and_then(Option::as_mut) else { return none };
@@ -1091,6 +1114,8 @@ pub extern "C" fn chart_hover(id: u32, x: f64, y: f64, size: u32) -> u32 {
 mod tests {
     use super::*;
 
+    const BTC_BASE: i32 = 2_400 - MID as i32;
+
     fn column(around: i32, size: f32) -> Vec<f32> {
         (0..ROWS).map(|r| if r as i32 == around { size * 10.0 } else { size }).collect()
     }
@@ -1103,18 +1128,18 @@ mod tests {
     #[test]
     fn a_tape_keeps_three_hours_marks_gaps_and_follows_the_book() {
         let mut t = Tape::new(SAMPLE_MS);
-        t.put(1000, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
-        t.put(1003, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
+        t.put(1000, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
+        t.put(1003, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
         assert!(t.holds(1000) && !t.holds(1001) && !t.holds(1002) && t.holds(1003));
-        assert_eq!(t.at(1003, 2272 + 128), 10.0);
+        assert_eq!(t.at(1003, i64::from(BTC_BASE) + MID as i64), 10.0);
         assert_eq!(t.oldest(), 1000);
-        t.put(1000 + COLS, 25.0, 2272, 60_000.0, 0.0, &column(0, 1.0));
+        t.put(1000 + COLS, 25.0, BTC_BASE, 60_000.0, 0.0, &column(0, 1.0));
         assert!(!t.holds(1000) && t.holds(1003));
         // A column a minute wide is the book as it last stood: a wall eaten inside it is gone.
         let mut m = Tape::new(60_000.0);
-        m.sample(60_000.0, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
-        m.sample(90_000.0, 25.0, 2272, 60_000.0, 0.0, &column(0, 1.0));
-        assert_eq!((m.newest, m.at(1, 2272 + 128), m.at(1, 2272)), (1, 1.0, 10.0));
+        m.sample(60_000.0, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
+        m.sample(90_000.0, 25.0, BTC_BASE, 60_000.0, 0.0, &column(0, 1.0));
+        assert_eq!((m.newest, m.at(1, i64::from(BTC_BASE) + MID as i64), m.at(1, i64::from(BTC_BASE))), (1, 1.0, 10.0));
         // A sample at other rows starts it again.
         t.put(5000, 50.0, 1136, 60_000.0, 0.0, &column(0, 1.0));
         assert_eq!((t.oldest(), t.newest, t.step), (5000, 5000, 50.0));
@@ -1151,7 +1176,7 @@ mod tests {
     fn a_chart_colours_closed_columns_draws_the_live_one_and_carries_it_on() {
         let mut t = Tape::new(SAMPLE_MS);
         for k in 0..30 {
-            t.put(10_000 + k, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
+            t.put(10_000 + k, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
         }
         let mut c = Chart::new(0);
         c.colormap(&lut());
@@ -1166,11 +1191,11 @@ mod tests {
         }
         assert_eq!(columns, 29, "every column but the live one");
         assert!(c.fresh && c.range().0 > 0.0);
-        // The wall at row 128 is the top of the colormap, in the last run's last column.
-        let wall = (c.g_top - (2272 + 128)) as usize;
+        // The wall at MID is the top of the colormap, in the last run's last column.
+        let wall = (c.g_top - 2400) as usize;
         assert_eq!(px[wall * last.1 + last.1 - 1], 256);
         // A new column closes the one before: one run of one.
-        t.put(10_030, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
+        t.put(10_030, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
         assert_eq!(c.sync(&t, &mut cells, &mut px), Some((slot(10_029), 1)));
         assert!(c.sync(&t, &mut cells, &mut px).is_none());
         assert!(c.live_column(&t, &mut px));
@@ -1199,7 +1224,7 @@ mod tests {
         assert_eq!(c.cell_ops(&t, 5_000.0, 20.0, &mut out), 0, "too many columns to a figure: none");
         assert_eq!(c.cell_ops(&t, 5.0, 5_000.0, &mut out), 0, "rows too short: none");
         let v = c.view.unwrap();
-        assert!(c.hover(&t, v.x(10_015.5 * SAMPLE_MS), v.y((2272.0 + 128.5) * 25.0), 5, &mut out));
+        assert!(c.hover(&t, v.x(10_015.5 * SAMPLE_MS), v.y((f64::from(BTC_BASE) + MID as f64 + 0.5) * 25.0), 5, &mut out));
         // 5 times, span, 5 prices, step, 25 sizes, 25 colours, mid: the middle cell is the wall.
         assert_eq!(out[12 + 12], 10.0);
         assert_eq!(out[12 + 25 + 12], 255.0);
@@ -1238,7 +1263,7 @@ mod tests {
     fn an_inverted_view_draws_the_same_cells_and_book_mirrored() {
         let mut t = Tape::new(SAMPLE_MS);
         for k in 0..30 {
-            t.put(10_000 + k, 25.0, 2272, 60_000.0, 0.0, &column(128, 1.0));
+            t.put(10_000 + k, 25.0, BTC_BASE, 60_000.0, 0.0, &column(MID as i32, 1.0));
         }
         let mut c = Chart::new(0);
         c.colormap(&lut());
@@ -1281,28 +1306,66 @@ mod tests {
     }
 
     #[test]
+    fn a_thin_wall_is_one_five_dollar_row_or_one_twenty_dollar_cell() {
+        let mut t = Tape::new(SAMPLE_MS);
+        let mut sizes = vec![0.0; ROWS];
+        sizes[MID + 1] = 10.0;
+        t.put(1, 5.0, 12_000 - MID as i32, 60_000.0, 0.0, &sizes);
+        let mut c = Chart::new(0);
+        let mut col = Vec::new();
+        c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        c.cells(&t, 1, &mut col);
+        assert_eq!(col.len(), 1);
+        assert_eq!((col[0].0, col[0].1), (12_001, 10.0));
+        assert_eq!(c.cell_at(&t, 1, 12_002).0, 0.0);
+        c.set(0.0, 0.0, 1.0, false, 4, 1, Sides::Summed);
+        c.cells(&t, 1, &mut col);
+        assert_eq!(col.len(), 1);
+        assert_eq!((col[0].0, col[0].1), (12_000, 10.0));
+        assert_eq!(c.cell_at(&t, 1, 12_003).0, 10.0);
+        assert_eq!(c.cell_at(&t, 1, 12_004).0, 0.0);
+    }
+
+    #[test]
+    fn dense_cell_values_extend_to_the_right_edge() {
+        let mut t = Tape::new(SAMPLE_MS);
+        for k in 100..132 {
+            t.put(k, 5.0, 12_000 - MID as i32, 60_000.0, 0.0, &vec![1.0; ROWS]);
+        }
+        let mut c = Chart::new(0);
+        c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        let (mut cells, mut px) = (Vec::new(), vec![0; STRIP * HEIGHT]);
+        while c.sync(&t, &mut cells, &mut px).is_some() {}
+        c.set_view(View::new(0.0, 1.0, 100.0 * SAMPLE_MS, 131.0 * SAMPLE_MS, 60_150.0, 59_935.71428571428, 59_721.42857142857, 1_020.0, 700.0, SAMPLE_MS, 0.0));
+        let mut out = vec![0.0; OUT];
+        let n = c.cell_ops(&t, 30.0, 11.0, &mut out);
+        assert!(n > 1_500, "{n}");
+        assert!(out[(n - 1) * 6] > 950.0, "last label near the right edge");
+    }
+
+    #[test]
     fn sides_apart_or_alone() {
         let mut t = Tape::new(SAMPLE_MS);
         // A wall of 10 in the price's row, 4 of it bids; 1 in every other row.
-        t.put(1, 25.0, 2272, 60_000.0, 4.0, &column(MID as i32, 1.0));
+        t.put(1, 25.0, BTC_BASE, 60_000.0, 4.0, &column(MID as i32, 1.0));
         let mut c = Chart::new(0);
         c.colormap(&lut());
         let mut col = Vec::new();
         let at = |col: &[(i64, f64, f64)], g: i64| col.iter().find(|c| c.0 == g).map(|c| (c.1, c.2));
         c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Bids);
         c.cells(&t, 1, &mut col);
-        assert_eq!(at(&col, 2272 + 128), Some((4.0, 2.0)), "the price's row: its bids alone");
-        assert_eq!(at(&col, 2272 + 129), None, "over the price: no bids");
-        assert_eq!(at(&col, 2272 + 127), Some((1.0, -1.0)));
+        assert_eq!(at(&col, i64::from(BTC_BASE) + MID as i64), Some((4.0, 2.0)), "the price's row: its bids alone");
+        assert_eq!(at(&col, i64::from(BTC_BASE) + MID as i64 + 1), None, "over the price: no bids");
+        assert_eq!(at(&col, i64::from(BTC_BASE) + MID as i64 - 1), Some((1.0, -1.0)));
         c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Asks);
         c.cells(&t, 1, &mut col);
-        assert_eq!((at(&col, 2272 + 128).unwrap().0, at(&col, 2272 + 127)), (6.0, None));
+        assert_eq!((at(&col, i64::from(BTC_BASE) + MID as i64).unwrap().0, at(&col, i64::from(BTC_BASE) + MID as i64 - 1)), (6.0, None));
         // Apart: each row in its side's ramp, the price's row in the asks', the more of it.
         c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Apart);
         assert_eq!((c.colour(3, -1.0), c.colour(3, 2.0)), (1_000 + 3, 1_000 + LUT as u32 + 3));
         c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
         assert_eq!(c.colour(3, 2.0), 4, "summed: the colormap");
-        assert_eq!(t.sides_at(1, 2272 + 128), (4.0, 6.0));
+        assert_eq!(t.sides_at(1, i64::from(BTC_BASE) + MID as i64), (4.0, 6.0));
     }
 
     #[test]
@@ -1310,16 +1373,16 @@ mod tests {
         use tradoor_codec::heat::{encode, quantize, Column};
         let t = tape_new(60_000.0);
         S.with_borrow_mut(|s| s.input.copy_from_slice(&column(0, 9.0)));
-        tape_put(t, 11.0 * 60_000.0, 25.0, 2272, 60_000.0, 0.0);
-        let bytes = encode(&[Column { k: 10, base: 2272, q: vec![quantize(3.0); ROWS], bid: 0 }, Column { k: 11, base: 2272, q: vec![quantize(3.0); ROWS], bid: 0 }]);
+        tape_put(t, 11.0 * 60_000.0, 25.0, BTC_BASE, 60_000.0, 0.0);
+        let bytes = encode(&[Column { k: 10, base: i64::from(BTC_BASE), q: vec![quantize(3.0); ROWS], bid: 0 }, Column { k: 11, base: i64::from(BTC_BASE), q: vec![quantize(3.0); ROWS], bid: 0 }]);
         let p = heat_bytes(bytes.len());
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
-        assert_eq!(tape_history_in(t, bytes.len(), 25.0, 0.0), 2.0);
+        assert_eq!(tape_history_in(t, bytes.len(), 25.0, 0, 0.0), 2.0);
         with_tape(t, (), |t, _| {
             assert!((t.at(10, 2300) - 3.0).abs() < 0.1, "the server's minute");
             assert_eq!(t.at(11, 2300), 9.0, "this page's own minute stays");
         });
-        assert_eq!(tape_history_in(t, 3, 25.0, 0.0), -1.0);
+        assert_eq!(tape_history_in(t, 3, 25.0, 0, 0.0), -1.0);
     }
 
     #[test]
@@ -1339,14 +1402,14 @@ mod tests {
         let server = encode(&[Column { k: 9, base: 2400 - MID as i64, q: around_price, bid }]);
         let p = heat_bytes(server.len());
         unsafe { std::ptr::copy_nonoverlapping(server.as_ptr(), p, server.len()) };
-        assert_eq!(tape_history_in(standard, server.len(), 25.0, 25.0), 1.0);
+        assert_eq!(tape_history_in(standard, server.len(), 25.0, 0, 25.0), 1.0);
         with_tape(standard, (), |t, _| {
             assert_eq!(t.step, 25.0);
             assert!(t.holds(9) && t.holds(10));
         });
 
         let wide = tape_new(60_000.0);
-        assert_eq!(tape_history_in(wide, server.len(), 25.0, 100.0), 1.0);
+        assert_eq!(tape_history_in(wide, server.len(), 25.0, 0, 100.0), 1.0);
         with_tape(wide, (), |t, _| {
             let (bids, asks) = t.sides_at(9, 600);
             assert_eq!(t.step, 100.0);
@@ -1379,5 +1442,9 @@ mod tests {
         assert_eq!(tape_newest(m), 2.0);
         with_tape(m, (), |t, _| assert!((t.at(2, 110) - 20.0).abs() < 0.5));
         assert_eq!(tape_fine_in(m, packed.len(), 50.0, 0, 0.0), -1.0, "another row height: passed over");
+        S.with_borrow_mut(|s| s.input.copy_from_slice(&column(10, 4.0)));
+        tape_put(m, 43.0 * SAMPLE_MS, 25.0, 100, 1.0, 0.5);
+        assert_eq!(tape_fine_in(m, packed.len(), 25.0, 1, 0.0), 2.0);
+        with_tape(m, (), |t, _| assert_eq!(t.at(2, 110), 40.0, "restored aggregation leaves the live column alone"));
     }
 }

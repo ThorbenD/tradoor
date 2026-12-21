@@ -15,12 +15,12 @@
     {
       "name": "app js",
       "path": ["dist/assets/index-*.js", "dist/assets/solid-*.js", "dist/assets/store-*.js", "dist/assets/api-*.js", "dist/assets/markets-*.js", "dist/assets/prefs-*.js"],
-      "limit": "80.3 kB"
+      "limit": "80.8 kB"
     },
     {
       "name": "engine worker js",
       "path": "dist/assets/worker-*.js",
-      "limit": "32.5 kB"
+      "limit": "32.9 kB"
     },
     {
       "name": "history worker js",
@@ -30,7 +30,7 @@
     {
       "name": "heatmap worker js",
       "path": "dist/assets/heat-worker-*.js",
-      "limit": "4.5 kB"
+      "limit": "4.9 kB"
     },
     {
       "name": "heatmap wasm",

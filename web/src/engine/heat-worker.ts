@@ -13,11 +13,15 @@
  */
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
 import { COLUMNS, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
-import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour } from './heat-store';
+import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour, storedGrid } from './heat-store';
+import { readServerHistory } from './heat-history';
+import { drawHeatStrips } from './heat-rows';
 import { loadWasm } from '../lib/wasm-load';
 
 /** Rows of a chart's picture (HEIGHT in the Rust). */
 const HEIGHT = ROWS * 2;
+// Paint calls are synchronous, so all charts can share the downsampling canvas.
+const downsample = new OffscreenCanvas(1, 1).getContext('2d')!;
 /** The time axis under the price pane, as the engine draws it. */
 const TIME_AXIS = 22;
 
@@ -68,7 +72,8 @@ export interface HeatLevels {
 
 export type HeatOut =
   | { t: 'hover'; id: string; cells: HeatHover[] }
-  | { t: 'levels'; id: string; layer: HeatLayer; market: string; levels: HeatLevels };
+  | { t: 'levels'; id: string; layer: HeatLayer; market: string; levels: HeatLevels }
+  | { t: 'steps'; steps: Map<string, number> };
 
 interface Heat {
   memory: WebAssembly.Memory;
@@ -79,8 +84,9 @@ interface Heat {
   tape_new(ms: number): number;
   heat_bytes(len: number): number;
   heat_bytes_at(): number;
-  tape_history_in(id: number, len: number, step: number, target: number): number;
+  tape_history_in(id: number, len: number, step: number, replace: number, target: number): number;
   tape_free(id: number): void;
+  tape_align(id: number, step: number): void;
   tape_put(id: number, time: number, step: number, base: number, mid: number, bid: number): void;
   tape_newest(id: number): number;
   tape_step(id: number): number;
@@ -115,10 +121,14 @@ const WIDTHS = [SAMPLE_MS, 15_000, 60_000, 300_000, 900_000, 3_600_000];
 const widthFor = (barMs: number) => WIDTHS.find((w) => w >= barMs / 20) ?? WIDTHS[WIDTHS.length - 1]!;
 
 /** The markets the server records, and their rows' height: their history comes from it. */
-const served: Promise<Map<string, number>> = fetch('/api/heatmap/markets')
+const serverSteps = new Map<string, number>();
+const publishSteps = () => say({ t: 'steps', steps: serverSteps });
+const served = fetch('/api/heatmap/markets', { signal: AbortSignal.timeout(5_000) })
   .then((r) => (r.ok ? r.json() : { markets: [] }))
-  .then((b: { markets?: { market: string; step: number }[] }) => new Map((b.markets ?? []).map((m) => [m.market, m.step])))
-  .catch(() => new Map());
+  .then((b: { markets?: { market: string; step: number }[] }) => {
+    for (const { market, step } of b.markets ?? []) if (Number.isFinite(step) && step > 0) serverSteps.set(market, step);
+  }).catch(() => {}).then(publishSteps);
+const ownMarket = (market: string) => market.split('+')[0]!;
 
 /** A market's tapes in the module, by `market|width`. */
 const tapes = new Map<string, { id: number }>();
@@ -128,11 +138,12 @@ let keeping = { on: true, days: 7 };
 const DAY_COLUMNS = 86_400_000 / SAMPLE_MS;
 /** The 3 s tapes whose kept hours are in: an hour is saved only once they are, or it would be saved without them. */
 const ready = new Set<number>();
+const history = new Map<number, { own: string; reload: () => void; filled: () => void }>();
 /** Saves one after another, so an older one never lands over a newer. */
 let saving: Promise<void> = Promise.resolve();
 
-/** What this browser kept older than its days, gone. */
-const tidy = () => void prune(Math.floor((Math.floor(Date.now() / SAMPLE_MS) - keeping.days * DAY_COLUMNS) / HOUR_COLUMNS));
+/** Drop browser history beyond the retention setting, in the worker that stores it. */
+const tidy = () => void prune(Math.floor((Date.now() - keeping.days * 86_400_000) / (SAMPLE_MS * HOUR_COLUMNS)));
 
 /** Bytes into the module's buffer: room first, then the view, as making room can grow the memory and leave a view made before it on the old. */
 function bytesIn(bytes: Uint8Array): void {
@@ -154,35 +165,59 @@ function tapeOf(market: string, ms: number): number {
     for (const c of charts.values()) c.rebuild(tape);
   };
   // An aggregated tape (markets joined by `+`) shows its own market's history where it has none of its own.
-  const own = market.split('+')[0]!;
-  void (async () => {
-    // Choose the live grid before either source can initialize the tape at an old price step.
-    const archive = heatArchive(own, await served);
-    if (!alive()) return;
-    const target = archive?.target ?? 0;
+  const own = ownMarket(market);
+  const remote = async () => {
+    const archive = heatArchive(own, serverSteps);
+    if (!archive) return;
+    const url = `/api/heatmap?market=${encodeURIComponent(archive.market)}&from=${now - COLUMNS * ms}&to=${now}&every=${ms}`;
+    const result = await readServerHistory(await fetch(url).catch(() => null));
+    if (!result || !alive()) return;
+    const { step, bytes } = result;
+    const current = serverSteps.get(archive.market);
+    const changed = current !== step;
+    if (changed && current !== archive.step) return;
+    const target = step * (archive.target / archive.step);
+    const replace = changed || x!.tape_step(tape) !== target;
+    bytesIn(bytes);
+    if (x!.tape_history_in(tape, bytes.length, step, Number(replace), target) <= 0) return;
+    if (changed) {
+      // Only a fully decoded reply can update the sampler and other tapes.
+      serverSteps.set(archive.market, step);
+      publishSteps();
+      for (const [other, job] of history) {
+        if (other === tape) continue;
+        const grid = heatArchive(job.own, serverSteps);
+        if (grid?.market !== archive.market || x!.tape_step(other) === grid.target) continue;
+        x!.tape_align(other, grid.target);
+        job.filled();
+        job.reload();
+      }
+    }
+    filled();
+  };
+  history.set(tape, { own, reload: remote, filled });
+  void served.then(async () => {
     const since = Math.max(nowK - Math.round((COLUMNS * ms) / SAMPLE_MS) + 1, nowK - keeping.days * DAY_COLUMNS);
-    // What this browser kept: the chart's own market's first, then this tape's own laid over it.
-    for (const [name, over] of own === market ? ([[market, 0]] as const) : ([[own, 0], [market, 1]] as const)) {
-      for (const hour of await loadHours(name, Math.floor(since / HOUR_COLUMNS))) {
+    const names = own === market ? [own] : [own, market];
+    const stored = await Promise.all(names.map((name) => loadHours(name, Math.floor(since / HOUR_COLUMNS))));
+    if (!alive()) return;
+    const step = heatArchive(own, serverSteps)?.target ?? (x!.tape_step(tape) || await storedGrid(stored));
+    // The own market's history first, then this tape's own laid over it.
+    for (const [over, hours] of stored.entries()) {
+      for (const hour of hours) {
+        if (hour.step !== step) continue;
         const bytes = await inflate(hour.data).catch(() => null);
         if (!alive()) return;
         if (!bytes) continue;
         bytesIn(bytes);
-        x!.tape_fine_in(tape, bytes.length, hour.step, over, target);
+        x!.tape_fine_in(tape, bytes.length, hour.step, over, step);
       }
     }
     if (!alive()) return;
     ready.add(tape);
     filled();
-    // And what the server recorded of the chart's own market, folded to this width, behind both.
-    if (!archive) return;
-    const res = await fetch(`/api/heatmap?market=${encodeURIComponent(archive.market)}&from=${now - COLUMNS * ms}&to=${now}&every=${ms}`).catch(() => null);
-    if (!res?.ok || !res.body) return;
-    const bytes = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().catch(() => new ArrayBuffer(0)));
-    if (!alive() || bytes.length === 0) return;
-    bytesIn(bytes);
-    if (x!.tape_history_in(tape, bytes.length, archive.step, target) > 0) filled();
-  })();
+    await remote();
+  });
   return tape;
 }
 
@@ -191,10 +226,8 @@ function tapeOf(market: string, ms: number): number {
  * hour starts: packed in Rust, deflated here. Not for the markets the server
  * records (it keeps their 3 s columns a week itself), nor when Settings say not.
  */
-async function keep(market: string, tape: number, k: number, before: number): Promise<void> {
-  const kFine = key(market, SAMPLE_MS);
-  const entry = tapes.get(kFine);
-  if (!keeping.on || !ready.has(tape) || (await served).has(market) || tapes.get(kFine) !== entry) return;
+function keep(market: string, tape: number, k: number, before: number): void {
+  if (!keeping.on || !ready.has(tape) || serverSteps.has(market)) return;
   const save = (h: number) => {
     const len = x!.tape_pack(tape, h * HOUR_COLUMNS, HOUR_COLUMNS);
     if (len === 0) return;
@@ -259,23 +292,10 @@ class Layer {
     return x!.tape_newest(this.tape) >= 0;
   }
 
-  paint(ctx: OffscreenCanvasRenderingContext2D, opacity: number): void {
-    ctx.imageSmoothingEnabled = false;
+  paint(ctx: OffscreenCanvasRenderingContext2D, opacity: number, dpr: number): void {
     ctx.globalAlpha = opacity;
     const n = x!.chart_heat_ops(this.id);
-    const o = f64(x!.heat_out(), n * 8);
-    for (let i = 0; i < n * 8; i += 8) {
-      const live = o[i]! < 0;
-      const [sx, sy, sw, sh, dx, dy, dw, dh] = [live ? 0 : o[i]!, o[i + 1]!, o[i + 2]!, o[i + 3]!, o[i + 4]!, o[i + 5]!, o[i + 6]!, o[i + 7]!];
-      // An inverted price scale mirrors the image.
-      if (dh < 0) {
-        ctx.save();
-        ctx.translate(0, dy);
-        ctx.scale(1, -1);
-        ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, 0, dw, -dh);
-        ctx.restore();
-      } else ctx.drawImage(live ? this.live : this.pic, sx, sy, sw, sh, dx, dy, dw, dh);
-    }
+    drawHeatStrips(ctx, downsample, this.pic, this.live, f64(x!.heat_out(), n * 8), dpr);
     ctx.globalAlpha = 1;
   }
 
@@ -466,7 +486,7 @@ class Chart {
     ctx.clip();
     // Keep the chart's own market on top, with the other book visible through it.
     for (let i = this.shown.length - 1; i >= 0; i--) {
-      this.shown[i]!.paint(ctx, s.opacity * (i === 0 && this.shown.length > 1 ? 0.75 : 1));
+      this.shown[i]!.paint(ctx, s.opacity * (i === 0 && this.shown.length > 1 ? 0.75 : 1), dpr);
     }
     if (s.cellValues) lead.values(ctx, s.compact);
     if (s.show === 'both') lead.book(ctx, v, sides);
@@ -502,6 +522,7 @@ function freeTapes(): void {
     if (fine.has(k) || shown.has(tape.id)) continue;
     x!.tape_free(tape.id);
     ready.delete(tape.id);
+    history.delete(tape.id);
     tapes.delete(k);
     if (k.endsWith(`|${SAMPLE_MS}`)) reaches.delete(k.slice(0, k.lastIndexOf('|')));
   }
@@ -517,12 +538,14 @@ function handle(m: HeatIn): void {
     charts.get(m.id)?.set(m);
     freeTapes();
   } else if (m.t === 'col') {
+    const advertised = heatArchive(ownMarket(m.market), serverSteps)?.target;
+    if (advertised !== undefined && advertised !== m.step) return;
     const fine = tapeOf(m.market, SAMPLE_MS);
     const before = x!.tape_newest(fine);
     new Float32Array(x!.memory.buffer, x!.heat_input(), ROWS).set(m.sizes.subarray(0, ROWS));
     // Into every width of it shown: a wider column takes its latest sample.
     for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape.id, m.time, m.step, m.base, m.mid, m.bid);
-    void keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
+    keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
     if (m.reach) reaches.set(m.market, m.reach);
     else reaches.delete(m.market);
     for (const c of charts.values()) if ([...c.layers.values()].some((layer) => layer.market === m.market)) c.draw();

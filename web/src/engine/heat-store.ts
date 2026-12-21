@@ -4,9 +4,11 @@
  * so a reload or a chart opened again picks up where it left off — for any
  * coin, the server's recorded ones or not. An hour of 3 s columns a record,
  * keyed by market and hour, packed as the server packs its own (crates/codec
- * heat) and deflated: a megabyte or two a coin a day. Where the browser keeps
- * no database — a private window may not — nothing is kept and nothing breaks.
+ * heat) and deflated. Storage depends on how many price rows change between
+ * samples. Where the browser keeps no database, no hours are kept.
  */
+
+import { currentGrid, inflateStream } from './heat-history.ts';
 
 /** 3 s columns an hour: a record's. */
 export const HOUR_COLUMNS = 1_200;
@@ -82,8 +84,19 @@ export async function prune(before: number): Promise<void> {
 }
 
 /** Bytes deflated or inflated, as the browser does it. */
-export const deflate = async (bytes: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
-export const inflate = async (bytes: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+export const deflate = async (bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+export const inflate = (bytes: Uint8Array) => inflateStream(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream());
+
+/** When the book is offline, prefer the newest current-format hour from the
+ * tape itself, then its fallback market. Version 1 has a different row count. */
+export async function storedGrid(groups: readonly HourRecord[][]): Promise<number> {
+  for (const hour of groups.flat().reverse()) {
+    if (!Number.isFinite(hour.step) || hour.step <= 0) continue;
+    const bytes = await inflate(hour.data).catch(() => null);
+    if (bytes && currentGrid(bytes)) return hour.step;
+  }
+  return 0;
+}
 
 /** Every hour kept, gone: Settings' Delete all. */
 export async function forgetHeat(): Promise<void> {
