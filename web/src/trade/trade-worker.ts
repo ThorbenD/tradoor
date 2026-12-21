@@ -324,16 +324,19 @@ async function lighterImport(network: Network, owner: string, label: string, key
 
 /**
  * The keys opened are the signed-in account's alone: the server names it
- * (`holder`). Signed out, or with the server not answering, none are.
+ * (`holder`) and hands its key, the layer they are sealed with. Signed out,
+ * or with the server not answering, none are.
  */
-async function holderNow(): Promise<string | null> {
+async function holderNow(): Promise<{ holder: string; key: Uint8Array } | null> {
   if (!auth['x-tradoor-session']) return null;
   for (let tries = 0; tries < 3; tries++) {
     try {
-      const res = await fetch(new URL('/api/account', self.location.href), { headers: auth, credentials: 'same-origin' });
+      const res = await fetch(new URL('/api/account/trade-key', self.location.href), { headers: auth, credentials: 'same-origin', cache: 'no-store' });
       if (res.ok) {
-        const h = ((await res.json()) as { holder?: unknown }).holder;
-        return typeof h === 'string' && /^[0-9a-f]{32}$/.test(h) ? h : null;
+        const { holder, key } = (await res.json()) as { holder?: unknown; key?: unknown };
+        if (typeof holder !== 'string' || !/^[0-9a-f]{32}$/.test(holder) || typeof key !== 'string') return null;
+        const bin = atob(key);
+        return { holder, key: Uint8Array.from(bin, (c) => c.charCodeAt(0)) };
       }
       if (res.status < 500) return null;
     } catch {

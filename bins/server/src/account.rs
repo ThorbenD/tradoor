@@ -238,6 +238,32 @@ fn trade_holder(owner: &str) -> String {
     hash[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `GET /api/account/trade-key`: the signed-in account's key for the trading
+/// keys its browsers keep (made the first time), and the name they are kept
+/// under. A session only: a browser's own id, or no sign-in, gets nothing.
+/// The trading keys never come here, so this key alone opens none of them.
+pub async fn trade_key(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    use base64::Engine;
+    let owner = owner(&headers)?;
+    if session_hash(&headers).is_none() {
+        return Err(ApiError(axum::http::StatusCode::FORBIDDEN, "sign in first".into()));
+    }
+    let client = state.pool.get().await?;
+    if client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_none() {
+        return Err(ApiError(axum::http::StatusCode::FORBIDDEN, "sign in first".into()));
+    }
+    let mut fresh = [0u8; 32];
+    getrandom::fill(&mut fresh).map_err(|e| ApiError(axum::http::StatusCode::SERVICE_UNAVAILABLE, format!("no randomness: {e}")))?;
+    // Made once: two browsers asking at the same moment get the same key.
+    client
+        .execute("INSERT INTO trade_key (owner, secret, created_at) VALUES ($1, $2, $3) ON CONFLICT (owner) DO NOTHING", &[&owner, &fresh.as_slice(), &now_ms()])
+        .await?;
+    fresh.fill(0);
+    let secret: Vec<u8> = client.query_one("SELECT secret FROM trade_key WHERE owner = $1", &[&owner]).await?.get(0);
+    let body = Json(json!({ "holder": trade_holder(&owner), "key": base64::engine::general_purpose::STANDARD.encode(&secret) }));
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], body).into_response())
+}
+
 /// `POST /api/account/signin`: a sign-in code and the bot link that spends
 /// it. The body carries the reader's clock, for the chat the account's alerts
 /// go to.
@@ -382,6 +408,8 @@ pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token
     tx.execute("UPDATE account_username_past SET owner = $1 WHERE owner = $2", &[&keep, &drop]).await?;
     tx.execute("INSERT INTO account_username_past (name, owner, released_at) SELECT lower(name), $1, $3 FROM account_username WHERE owner = $2 ON CONFLICT (name) DO NOTHING", &[&keep, &drop, &now_ms()]).await?;
     tx.execute("DELETE FROM account_username WHERE owner = $1", &[&drop]).await?;
+    // Trading keys kept for the joined account open with its key alone, under its own name: they go with it.
+    tx.execute("DELETE FROM trade_key WHERE owner = $1", &[&drop]).await?;
     tx.execute("INSERT INTO account_merged (owner, into_owner, at) VALUES ($1, $2, $3) ON CONFLICT (owner) DO UPDATE SET into_owner = $2, at = $3", &[&drop, &keep, &now_ms()]).await?;
     tx.execute("UPDATE account_merged SET into_owner = $1 WHERE into_owner = $2", &[&keep, &drop]).await?;
     tx.commit().await?;
