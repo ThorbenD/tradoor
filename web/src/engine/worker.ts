@@ -295,6 +295,7 @@ class Slot {
   private foldedLast = Number.NEGATIVE_INFINITY;
   /** The newest closed bar REST is still to vouch for, and the timer that keeps asking. */
   private owed = Number.NEGATIVE_INFINITY;
+  private checked = 0;
   private owedTimer: ReturnType<typeof setTimeout> | undefined;
   private asks = 0;
   private live: Bar | null = null;
@@ -1111,6 +1112,8 @@ class Slot {
           const k = combine ? combine(m) : m;
           // A bar folded from shorter ones hears only the last of them: the exchange's history says it.
           if (!combine && m.buy !== undefined) this.takers.set(m.openTime, m.buy);
+          // The exchange's final word on a bar the tape already left: the feed drops it.
+          if (!combine && m.closed && this.live && m.openTime < this.live.time) this.finalize(m);
           changed = k !== null && feed.apply_kline(k.openTime, k.open, k.high, k.low, k.close, k.volume, k.lastTradeId, k.closed);
         } else {
           changed = m.kind === 'trade' && feed.apply_trade(m.time, m.price, m.qty, m.lastTradeId);
@@ -1237,11 +1240,32 @@ class Slot {
     this.ask();
   }
 
+  /** The exchange's closing kline for a bar already rolled past: it replaces what the stream had seen of it. */
+  private finalize(m: Extract<StreamMsg, { kind: 'kline' }>): void {
+    const i = this.extra.findIndex((b) => b.time === m.openTime);
+    if (i < 0) return;
+    const { open, high, low, close, volume, buy } = m;
+    const done = (this.extra[i] = { time: m.openTime, open, high, low, close, volume, buy, closed: true });
+    const n = this.closed.time.length;
+    if (this.candlesIn && this.closed.time[n - 1] === m.openTime) {
+      this.closed = concatCols([sliceCols(this.closed, 0, n - 1), barCols([done])]);
+      if (this.replayAt === null) this.pushCandles();
+    }
+  }
+
   private ask(): void {
     clearTimeout(this.owedTimer);
     this.owedTimer = undefined;
     const series = this.series;
-    if (!series || this.foldedLast >= this.owed) return;
+    if (!series) return;
+    if (this.foldedLast >= this.owed) {
+      // Answered once: the exchange may have given the bar before it was final, so once more.
+      if (this.checked !== this.owed) {
+        this.checked = this.owed;
+        this.owedTimer = setTimeout(() => void series.refreshTail(true).catch(() => undefined), 3_000);
+      }
+      return;
+    }
     void series.refreshTail(true).catch(() => undefined);
     this.owedTimer = setTimeout(() => this.ask(), ASK_MS[Math.min(this.asks, ASK_MS.length - 1)]);
     this.asks += 1;

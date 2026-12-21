@@ -215,6 +215,8 @@ const MAX_TAIL_PAGES = 12;
 /** Between the chunks of history loaded behind a chart's first screen. */
 const BACKFILL_PAUSE_MS = 500;
 const TAIL_THROTTLE_MS = 30_000;
+/** A bar closed this recently is read again: the exchange may not have had it final. */
+const YOUNG_BAR_MS = 10_000;
 /** A series nobody reads is dropped after this long — a deep 1m history is large. */
 /** How long a series with no chart on it is kept: long enough that going back
  *  to a market, or to a tab left open, costs nothing. */
@@ -343,9 +345,9 @@ export class Series {
     if (!force && Date.now() - this.tailAt < TAIL_THROTTLE_MS) return Promise.resolve();
     this.tailAt = Date.now();
     return this.run(async () => {
-      const before = this.cols.time.length;
+      const was = this.cols;
       await this.tail();
-      if (this.cols.time.length !== before) this.emit();
+      if (this.cols !== was) this.emit();
     });
   }
 
@@ -440,7 +442,10 @@ export class Series {
   private async tail(): Promise<void> {
     const times = this.cols.time;
     if (times.length === 0) return;
-    const from = intervalEnd(this.interval, times[times.length - 1]!);
+    const last = times[times.length - 1]!;
+    // A bar that closed seconds ago may have been read before the exchange had it
+    // final: asked for again, the newer copy wins (joinCols).
+    const from = Date.now() - intervalEnd(this.interval, last) < YOUNG_BAR_MS ? last : intervalEnd(this.interval, last);
     const tail = await this.tailFrom(from);
     this.cols = joinCols(this.cols, sliceCols(tail, lowerBound(tail.time, from)));
   }
