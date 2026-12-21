@@ -263,8 +263,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     return sides.map(priceLadder).filter((l): l is Ladder => !!l);
   };
 
-  /** The Size slider's top: what the account can open at its leverage, $1000 at least. */
-  const sizeTop = () => Math.max(1000, Math.round((state()?.value ?? 0) * (data()?.leverage || 1)));
+  /** The Order value slider's top, as the Limit ticket's: the margin available times the leverage, or less where
+   *  the exchange caps it; $1000 while the account is not read yet. */
+  const sizeTop = () => {
+    const px = mid();
+    const top = (state()?.withdrawable ?? 0) * (data()?.leverage || 1);
+    return Math.max(1000, Math.round(Math.min(top, data()?.maxBuy && px > 0 ? data()!.maxBuy * px : Infinity)));
+  };
 
   /** What the ladders would cost and risk, against the account. */
   const sum = (ls: Ladder[]) => {
@@ -285,7 +290,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const maxUsd = guardsFor(a()).maxUsd;
     for (const l of ls)
       for (const [i, r] of l.rungs.entries()) {
-        if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Size', i + 1, usd(r.usd)), over: [] };
+        if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Order value', i + 1, usd(r.usd)), over: [] };
         if (min && r.usd < min * 0.999) return { no: tlf('Order {0} is {1}, under {2}’s {3} smallest order', i + 1, usd(r.usd), VENUE_NAME[a().venue], usd(min)), over: [] };
         if (maxUsd && r.usd > maxUsd) return { no: tlf('Order {0} is {1}, over your {2} guard for one order', i + 1, usd(r.usd), usd(maxUsd)), over: [] };
       }
@@ -542,7 +547,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
 
       <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown('both')}>
         <Show when={!byRisk()} fallback={<WheelNum label="Risk" tip="What the stop loses once every order has filled, as a share of the account" value={riskPct()} set={setRiskPct} step={0.1} min={0.05} max={20} digits={2} unit="%" slide={{ min: 0.1, max: 5 }} />}>
-          <WheelNum label="Size" tip="All the ladder's orders together" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), log: true, marks: true }} />
+          <WheelNum label="Order value" tip="All the ladder's orders together; the slider runs to the margin available times the leverage" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), marks: true }} />
         </Show>
         <div class="om-sc-stop" classList={{ off: !stopOn() }}>
           <input type="checkbox" data-pick="" checked={stopOn()} data-tip="A stop with every order" onChange={(e) => (setStopOn(e.currentTarget.checked), e.currentTarget.checked || setByRisk(false))} />
@@ -568,7 +573,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
             >
               <div class="om-sc-tiles num">
                 <div>
-                  <span>{tl('Size')}</span>
+                  <span>{tl('Order value')}</span>
                   <b>{usd(h().s.usd)}</b>
                   <i>{tlf('{0} orders', h().ls.reduce((n, l) => n + l.rungs.length, 0))}</i>
                 </div>
