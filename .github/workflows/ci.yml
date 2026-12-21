@@ -31,6 +31,18 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # Training's engine is tested against a real database: a random day of orders, stops and liquidations,
+    # every account audited after each step (bins/server/src/training/scenarios.rs). The same Postgres as the VPS.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: tradoor
+          POSTGRES_PASSWORD: tradoor
+          POSTGRES_DB: tradoor_scenarios
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tradoor" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -56,6 +68,8 @@ jobs:
           sudo tar -xzf bn.tar.gz -C /usr/local/bin --strip-components=2 "binaryen-${BINARYEN}/bin/wasm-opt"
 
       - name: Rust tests
+        env:
+          TRADOOR_TEST_DATABASE_URL: postgres://tradoor:tradoor@localhost:5432/tradoor_scenarios
         run: cargo test --workspace --exclude tradoor-wasm --locked
 
       - name: Chart engine (WASM)

@@ -1945,6 +1945,9 @@ pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q)
 }
 
 #[cfg(test)]
+mod scenarios;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
