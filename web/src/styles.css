@@ -1861,6 +1861,11 @@ table.venues tr.off td { color: var(--dim); }
 .not-loaded { position: fixed; top: 64px; left: 50%; translate: -50% 0; z-index: 90; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: .75rem; }
 .jr-fail { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .jr-fail .tb, .not-loaded .tb { flex: none; border: 1px solid var(--border); color: var(--text); }
+.tr-fail-host { position: relative; height: 0; z-index: 6; }
+.tr-fail-host > .banner { position: absolute; top: 0; left: 0; right: 0; background: color-mix(in oklab, var(--bear) 12%, var(--bg)); }
+.tr-fail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.tr-fail-host .tb { display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px; }
+.tr-fail-host .tb > span { text-box: trim-both cap alphabetic; }
 .jr-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: .6875rem; }
 .jr-title { font-weight: 600; color: var(--text); letter-spacing: 0.02em; }
 .jr-head .tab-strip { align-self: stretch; padding: 0; border: 0; }

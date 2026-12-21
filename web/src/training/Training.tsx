@@ -369,16 +369,19 @@ export function Training(props: { chart: typeof ChartPanel }) {
           <Icon name="close" size={15} />
         </button>
       </header>
-      <Show when={error()}>
-        {(e) => (
-          <div class="banner jr-fail">
-            <span>▲ {e()}</span>
-            <button class="tb" onClick={() => void (signedIn() ? loadHistory(false) : readAccount())}>
-              <span>{tl('Try again')}</span>
-            </button>
-          </div>
-        )}
-      </Show>
+      {/* Over the top of Training, not in its flow: coming and going, it moved the chart and ticket 28 px each time. */}
+      <div class="tr-fail-host">
+        <Show when={error()}>
+          {(e) => (
+            <div class="banner jr-fail" role="alert">
+              <span class="tr-fail-text">▲ {e()}</span>
+              <button class="tb" onClick={() => void (signedIn() ? loadHistory(false) : readAccount())}>
+                <span>{tl('Try again')}</span>
+              </button>
+            </div>
+          )}
+        </Show>
+      </div>
       <Show when={account()} fallback={<p class="jr-empty muted">{error() ? tl('Not read yet. Asking again shortly…') : tl('Reading…')}</p>}>
         <Show
           when={signedIn()}
