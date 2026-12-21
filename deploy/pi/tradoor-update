@@ -73,7 +73,8 @@ tg() {  # Telegram-Nachricht; Token taucht nicht in der Prozessliste auf (curl -
 need_root() { [ "$(id -u)" -eq 0 ] || die "bitte mit sudo ausführen"; }
 lock() { exec 9>/run/lock/tradoor-update.lock; flock -n 9 || die "läuft bereits"; }
 
-pg() { runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -qAt -d postgres -c "$1"; }
+db_psql() { local db=$1; shift; runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -qAt -d "$db" "$@"; }
+pg() { db_psql postgres -c "$1"; }
 
 rel_field() { sed -n "s/^$2=//p" "$1/RELEASE" 2>/dev/null | head -1; }
 current_rel() { local t; t=$(readlink "$APP_DIR/current" 2>/dev/null) || return 1; basename "$t"; }
@@ -311,14 +312,38 @@ db_snapshot() {
   echo "$snap"
 }
 
+db_keep_hd() (  # die Dienste stehen; nur die separat gespeicherten HD-Blöcke übernehmen
+  local snap=$1 staged exists copy rc=0
+  exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
+  [ "$exists" = t ] || return 0
+  staged=$(db_psql "$DB_NAME" -c "SELECT EXISTS (SELECT 1 FROM public.heatmap_block WHERE market LIKE '%~hd')") || return 1
+  [ "$staged" = t ] || return 0
+  log "Übernehme HD-Heatmap-Blöcke nach $snap …"
+  copy=$(mktemp "$STATE/heatmap-rollback.XXXXXXXX") || return 1
+  trap 'rm -f -- "$copy"' EXIT
+  # Erst einen vollständigen Export abwarten. Bei einem I/O-Fehler bleibt der Snapshot unverändert.
+  db_psql "$DB_NAME" -c "COPY (SELECT market, res, start, step, data FROM public.heatmap_block
+      WHERE market LIKE '%~hd') TO STDOUT (FORMAT binary)" >"$copy" || return 1
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
+  db_psql "$snap" --single-transaction \
+    -c 'CREATE TEMP TABLE rollback_heatmap (LIKE public.heatmap_block) ON COMMIT DROP' \
+    -c 'COPY rollback_heatmap (market, res, start, step, data) FROM STDIN (FORMAT binary)' \
+    -c 'INSERT INTO public.heatmap_block AS held (market, res, start, step, data)
+        SELECT market, res, start, step, data FROM rollback_heatmap
+        ON CONFLICT (market, res, start) DO UPDATE SET step = EXCLUDED.step, data = EXCLUDED.data
+        WHERE (held.step, held.data) IS DISTINCT FROM (EXCLUDED.step, EXCLUDED.data)' <"$copy" || rc=$?
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false" || return 1
+  return "$rc"
+)
+
 db_restore() {  # snap wird wieder $DB_NAME; die ersetzte DB bleibt als *_failed_* liegen
   local snap=$1 failed="${DB_NAME}_failed_$(date +%Y%m%d_%H%M%S)"
   log "Stelle Datenbank aus $snap wieder her (aktuelle → $failed) …"
-  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
-  pg "ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\"" || return 1
-  pg "ALTER DATABASE \"$failed\" WITH ALLOW_CONNECTIONS false" || true
-  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
-  pg "ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\"" || return 1
+  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null || return 1
+  pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS false;
+      ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\";
+      ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\";
+      ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true;"
 }
 
 prune() {
@@ -351,7 +376,7 @@ on_exit() {
 trap on_exit EXIT
 
 deploy_release() {  # tag [force]
-  local tag=$1 force=${2:-0} cur snap busy t0
+  local tag=$1 force=${2:-0} cur snap busy t0 hd_warning=""
   cur=$(current_rel) || die "keine Release-Struktur – zuerst adopt"
   [ "$tag" != "$cur" ] || { log "$tag ist bereits installiert"; return 0; }
   [ -d "$RELEASES/$tag/bin" ] || die "$tag ist nicht bereitgestellt – zuerst 'tradoor-update build $tag'"
@@ -390,16 +415,20 @@ deploy_release() {  # tag [force]
   journalctl -u tradoor-server -n 60 --no-pager -o cat >&2 || true
   mark_skip "$tag"
   stop_units
+  if ! db_keep_hd "$snap"; then
+    hd_warning=" HD-Heatmap seit dem Update fehlt im aktiven Stand. Die Datenbank des fehlgeschlagenen Updates bleibt als *_failed_* erhalten."
+    log "WARNUNG: Übernahme der HD-Heatmap fehlgeschlagen. Rollback wird fortgesetzt.$hd_warning"
+  fi
   db_restore "$snap" || { PHASE=""; tg "🚨 Rollback: DB-Restore aus $snap fehlgeschlagen – Dienste gestoppt, manuell eingreifen!"; return 1; }
   switch_to "$cur" || true
   echo "$tag" >"$STATE/previous"
   : >"$STATE/last_snapshot"
   if start_units && health_ok; then
     PHASE=""
-    tg "↩️ $tag ist beim Health-Check durchgefallen → automatisch auf $cur zurückgerollt (DB aus Snapshot). $tag steht auf der Skip-Liste."
+    tg "↩️ $tag ist beim Health-Check durchgefallen → automatisch auf $cur zurückgerollt (DB aus Snapshot). $tag steht auf der Skip-Liste.$hd_warning"
   else
     PHASE=""
-    tg "🚨 Rollback auf $cur ebenfalls nicht gesund – bitte sofort prüfen!"
+    tg "🚨 Rollback auf $cur ebenfalls nicht gesund – bitte sofort prüfen!$hd_warning"
   fi
   return 1
 }
@@ -413,12 +442,16 @@ cmd_rollback() {
     read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
     [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] ||
       die "kein passender DB-Snapshot für $cur → $prev"
-    log "Achtung: Daten seit dem Update ($snap) gehen verloren; die aktuelle DB bleibt als *_failed_* erhalten."
+    log "Datenbankstand von $snap mit aktueller HD-Heatmap wird wiederhergestellt. Die aktuelle DB bleibt als *_failed_* erhalten."
   fi
   CYCLE=$(cycle_units)
   PHASE=stopped
   stop_units
-  if (( with_db )); then db_restore "$snap" || die "DB-Restore fehlgeschlagen"; : >"$STATE/last_snapshot"; fi
+  if (( with_db )); then
+    db_keep_hd "$snap" || die "Übernahme der HD-Heatmap fehlgeschlagen. DB-Rollback vor dem Datenbankwechsel abgebrochen."
+    db_restore "$snap" || die "DB-Restore fehlgeschlagen"
+    : >"$STATE/last_snapshot"
+  fi
   switch_to "$prev"
   echo "$cur" >"$STATE/previous"
   mark_skip "$cur"

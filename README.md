@@ -452,7 +452,7 @@ sudo tradoor-update rollback [--with-db]   # back to the previous release, optio
 sudo tradoor-update hold "reason"          # pause the nightly updates; `unhold` resumes them
 ```
 
-To return to a specific published build, set a hold, stage it with `sudo tradoor-update build v0.14.1.1`, and install it with `sudo tradoor-update deploy v0.14.1.1 --force`. The version must have the aarch64 archive and checksum attached. For a database that needs to go back too, the previous release can use `rollback --with-db` when its matching snapshot is available. The restore takes the database back to that snapshot.
+To return to a specific published build, set a hold, stage it with `sudo tradoor-update build v0.14.1.1`, and install it with `sudo tradoor-update deploy v0.14.1.1 --force`. The version must have the aarch64 archive and checksum attached. Both the automatic health-check rollback and `rollback --with-db` copy the newer HD heatmap blocks into the matching database snapshot before restoring it. If the copy fails, the automatic rollback logs the missing history and continues. The manual command stops before switching databases. Heatmap archive files live outside the database and retain their separate HD files throughout the rollback.
 
 The web app bakes in the site's public address (canonical URL, sitemap). Set it as the repository variable `SITE_URL` before releasing, as for the Docker image. With `MODE=stage` in `/etc/tradoor-update.conf` the Pi only downloads and reports; `MODE=auto` installs as well.
 

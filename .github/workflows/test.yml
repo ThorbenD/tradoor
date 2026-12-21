@@ -55,6 +55,12 @@ jobs:
 
       # On Linux with GNU tar, like the Pi: the release and updater scripts and their tests.
       - name: Script tests
+        env:
+          TRADOOR_UPDATE_TEST_POSTGRES: "1"
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: tradoor
+          PGPASSWORD: tradoor
         run: |
           set -euo pipefail
           for t in scripts/*.test.sh deploy/pi/*.test.sh; do
