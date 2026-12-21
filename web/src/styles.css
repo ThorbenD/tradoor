@@ -1563,6 +1563,11 @@ table.venues tr.off td { color: var(--dim); }
 }
 
 .toasts { position: fixed; right: 12px; bottom: 34px; z-index: 80; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
+/* A phone's bottom edge is its controls (Training's Chart / Trade / Positions, the panel dock, Buy and Sell):
+   an alert there sat over them for its whole life. Under the header instead. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .toasts { top: calc(env(safe-area-inset-top) + 34px); bottom: auto; left: 8px; right: 8px; width: auto; flex-direction: column-reverse; }
+}
 .toast { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--primary); background: var(--surface); box-shadow: 0 8px 28px #000c; font-size: .75rem; pointer-events: auto; animation: toast-in 0.18s ease-out; }
 .toast.alert { border-left-color: #22ab94; }
 .toast.warn { border-left-color: var(--warn); }
