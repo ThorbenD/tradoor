@@ -1213,9 +1213,10 @@ async fn settle(pool: &deadpool_postgres::Pool, live: &Live, symbol: &str, rate:
 /// What a browser not signed in is told.
 const SIGN_IN_FIRST: &str = "sign in with Telegram to train";
 
-async fn account_only(client: &tokio_postgres::Client, owner: &str) -> ApiResult<()> {
-    let ok: bool = client.query_one("SELECT EXISTS (SELECT 1 FROM account WHERE owner = $1)", &[&owner]).await?.get(0);
-    if ok { Ok(()) } else { Err(ApiError::forbidden(SIGN_IN_FIRST)) }
+/// Kept in memory with the sessions (`Sessions::is_account`), as every other account-only route asks: a query
+/// for it was one of five round trips in each read of the account, the read every open Training page makes.
+fn account_only(state: &AppState, owner: &str) -> ApiResult<()> {
+    if state.sessions.is_account(owner) { Ok(()) } else { Err(ApiError::forbidden(SIGN_IN_FIRST)) }
 }
 
 /// A coin named as Binance names it, upper case: the shape alone. For what is already held (closed, its exits
@@ -1312,21 +1313,28 @@ pub async fn version(State(state): State<AppState>, headers: HeaderMap) -> ApiRe
 pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
-    ensure(&client, &owner).await?;
-    let a = client.query_one("SELECT run, wallet, started_at, leverage, isolated FROM training_account WHERE owner = $1", &[&owner]).await?;
+    account_only(&state, &owner)?;
+    // The account, its positions and its orders asked for together, on one connection: the read every open
+    // Training page makes after each change, which under load queued for connections while the processor idled.
+    const ACCOUNT: &str = "SELECT run, wallet, started_at, leverage, isolated FROM training_account WHERE owner = $1";
+    let positions_sql = format!("SELECT {POSITION_COLUMNS}, symbol FROM training_position WHERE owner = $1 ORDER BY symbol");
+    let orders_sql = format!("SELECT {ORDER_COLUMNS} FROM training_order WHERE owner = $1 ORDER BY created_at, id");
+    let by: [&(dyn tokio_postgres::types::ToSql + Sync); 1] = [&owner];
+    let (a, held_rows, order_rows) = tokio::try_join!(client.query_opt(ACCOUNT, &by), client.query(&positions_sql, &by), client.query(&orders_sql, &by))?;
+    let a = match a {
+        Some(a) => a,
+        None => {
+            ensure(&client, &owner).await?;
+            client.query_one(ACCOUNT, &[&owner]).await?
+        }
+    };
     let wallet: f64 = a.get(1);
     let isolated = a.get::<_, Value>(4).as_object().cloned().unwrap_or_default();
     let set = a.get::<_, Value>(3).as_object().cloned().unwrap_or_default();
     // The coins followed, and every one this account has set, held or ordered.
     let mut symbols = state.training.followed();
     symbols.extend(set.keys().chain(isolated.keys()).cloned());
-    let held: Vec<(String, Position)> = client
-        .query(&format!("SELECT {POSITION_COLUMNS}, symbol FROM training_position WHERE owner = $1 ORDER BY symbol"), &[&owner])
-        .await?
-        .iter()
-        .filter_map(|r| Some((r.get(15), position_of(r)?)))
-        .collect();
+    let held: Vec<(String, Position)> = held_rows.iter().filter_map(|r| Some((r.get(15), position_of(r)?))).collect();
     symbols.extend(held.iter().map(|(s, _)| s.clone()));
     let marks = state.training.quotes();
     let positions: Vec<Value> = held
@@ -1341,12 +1349,7 @@ pub async fn state(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
             })
         })
         .collect();
-    let orders: Vec<Value> = client
-        .query(&format!("SELECT {ORDER_COLUMNS} FROM training_order WHERE owner = $1 ORDER BY created_at, id"), &[&owner])
-        .await?
-        .iter()
-        .map(|r| order_json(&resting_of(r)))
-        .collect();
+    let orders: Vec<Value> = order_rows.iter().map(|r| order_json(&resting_of(r))).collect();
     symbols.extend(orders.iter().filter_map(|o| o["symbol"].as_str().map(str::to_owned)));
     let cross: Map<String, Value> = symbols.iter().map(|s| (s.clone(), json!(isolated.get(s).and_then(Value::as_bool) != Some(true)))).collect();
     let leverage: Map<String, Value> = symbols.iter().map(|s| (s.clone(), json!(set.get(s).and_then(Value::as_i64).map_or(DEFAULT_LEVERAGE.min(max_leverage(s)), |l| l.clamp(1, max_leverage(s)))))).collect();
@@ -1423,7 +1426,7 @@ pub async fn order(State(state): State<AppState>, headers: HeaderMap, Json(body)
     }
 
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     ensure(&client, &owner).await?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
@@ -1493,7 +1496,7 @@ pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         return Err(ApiError::bad_request("give a price, a trigger or a qty"));
     }
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let mut o = tx
@@ -1556,7 +1559,7 @@ pub async fn amend(State(state): State<AppState>, headers: HeaderMap, Path(id): 
 pub async fn cancel(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let held: Vec<String> = if id < 0 { tx.query("SELECT symbol FROM training_position WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect() } else { Vec::new() };
@@ -1610,7 +1613,7 @@ pub async fn close(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     let body = body.map_or(Value::Null, |Json(b)| b);
     let part = body.as_object().map(|b| price_field(b, "qty")).transpose()?.flatten();
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
@@ -1645,7 +1648,7 @@ pub async fn reverse(State(state): State<AppState>, headers: HeaderMap, Path(sym
     let owner = owner(&headers)?;
     let symbol = symbol_of(&symbol)?;
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     // Read here, in the fill's own transaction: a stop or a partial close a
@@ -1680,7 +1683,7 @@ pub async fn exits(State(state): State<AppState>, headers: HeaderMap, Path(symbo
     let symbol = symbol_of(&symbol)?;
     let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let mut p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
@@ -1708,7 +1711,7 @@ pub async fn margin(State(state): State<AppState>, headers: HeaderMap, Path(symb
     let b = body.as_object().ok_or_else(|| ApiError::bad_request("body must be a JSON object"))?;
     let usd = price_field(b, "usd")?.ok_or_else(|| ApiError::bad_request("usd must be a positive number"))?;
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     let tx = client.transaction().await?;
     let account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
     let mut p = position(&tx, &owner, &symbol).await?.ok_or_else(|| ApiError::not_found(format!("no {symbol} position")))?;
@@ -1767,7 +1770,7 @@ pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(sy
         Some(v) => Some(v.as_bool().ok_or_else(|| ApiError::bad_request("cross is true or false"))?),
     };
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     ensure(&client, &owner).await?;
     let tx = client.transaction().await?;
     let mut account = lock(&tx, &owner).await?.ok_or_else(|| ApiError::not_found("no training account"))?;
@@ -1807,7 +1810,7 @@ pub async fn leverage(State(state): State<AppState>, headers: HeaderMap, Path(sy
 pub async fn reset(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let mut client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     ensure(&client, &owner).await?;
     let tx = client.transaction().await?;
     lock(&tx, &owner).await?;
@@ -1823,8 +1826,12 @@ pub async fn reset(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
     Ok(Json(json!({ "run": run })))
 }
 
-async fn current_run(client: &tokio_postgres::Client, owner: &str) -> ApiResult<i32> {
-    account_only(client, owner).await?;
+async fn current_run(state: &AppState, client: &tokio_postgres::Client, owner: &str) -> ApiResult<i32> {
+    account_only(state, owner)?;
+    // Made on the first read only: an insert at every read wrote to the table for nothing.
+    if let Some(r) = client.query_opt("SELECT run FROM training_account WHERE owner = $1", &[&owner]).await? {
+        return Ok(r.get(0));
+    }
     ensure(client, owner).await?;
     Ok(client.query_one("SELECT run FROM training_account WHERE owner = $1", &[&owner]).await?.get(0))
 }
@@ -1833,7 +1840,7 @@ async fn current_run(client: &tokio_postgres::Client, owner: &str) -> ApiResult<
 pub async fn fills(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    let run = current_run(&client, &owner).await?;
+    let run = current_run(&state, &client, &owner).await?;
     let fills: Vec<Value> = client
         .query("SELECT id, symbol, buy, price, qty, fee, pnl, dir, oid, cloid, crossed, at FROM training_fill WHERE owner = $1 AND run = $2 ORDER BY id DESC LIMIT $3", &[&owner, &run, &MAX_FILLS])
         .await?
@@ -1853,7 +1860,7 @@ pub async fn fills(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
 pub async fn past_orders(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    let run = current_run(&client, &owner).await?;
+    let run = current_run(&state, &client, &owner).await?;
     let orders: Vec<Value> = client
         .query(
             "SELECT id, symbol, side, kind, price, trig, qty, orig_qty, reduce_only, tif, cloid, status, created_at, status_at
@@ -1882,7 +1889,7 @@ pub struct SinceQuery {
 pub async fn funding(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<SinceQuery>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    let run = current_run(&client, &owner).await?;
+    let run = current_run(&state, &client, &owner).await?;
     let since = q.since.unwrap_or(0);
     let rows: Vec<Value> = client
         .query("SELECT symbol, at, amount, rate, qty FROM training_funding WHERE owner = $1 AND run = $2 AND at >= $3 ORDER BY at DESC LIMIT $4", &[&owner, &run, &since, &MAX_FILLS])
@@ -1903,7 +1910,7 @@ pub struct RunQuery {
 pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RunQuery>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    account_only(&client, &owner).await?;
+    account_only(&state, &owner)?;
     ensure(&client, &owner).await?;
     let current: i32 = client.query_one("SELECT run FROM training_account WHERE owner = $1", &[&owner]).await?.get(0);
     let run = q.run.unwrap_or(current);
