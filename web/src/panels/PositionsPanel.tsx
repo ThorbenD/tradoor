@@ -26,7 +26,7 @@ import { lastOf, watchDay } from '../lib/day-feed';
 import { isTestnetMarket } from '../lib/markets';
 import { reprice } from '../trade/reprice';
 import { setPanelMarket, targetChart } from '../workspace/store';
-import { fillFocus, setFillOnChart, setPositionsPanels, TRAINING_CHART } from '../app/ui';
+import { fillFocus, mobile, setFillOnChart, setPositionsPanels, TRAINING_CHART } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { VenueLogo } from '../trade/venue-logo';
@@ -81,14 +81,20 @@ const TABS: { id: Tab; label: string }[] = [
 /**
  * `extra`: a tab of the page's own after the panel's (Training's statistics).
  */
+/** The tab each panel shows, for the page's life: a phone's panel opens again on what was picked in this visit. */
+const visited = new Map<string, Tab>();
+
 export default function PositionsPanel(props: { panel: PositionsPanelState; extra?: { label: string; view: () => JSXElement } }) {
   onMount(start);
   // Kept in this browser: what loads first carries none of the order system.
   const tabKey = `positionsTab:${props.panel.id}`;
   const stored = readJson(tabKey) as Tab;
   const tabs = () => (props.extra ? [...TABS, { id: 'extra' as Tab, label: props.extra.label }] : TABS);
-  const [tab, setTab] = createSignal<Tab>(tabs().some((t) => t.id === stored) ? stored : 'positions');
-  const pickTab = (t: Tab) => (setTab(t), writePref(tabKey, JSON.stringify(t)));
+  // A phone opens on Positions after a load, not on the tab last used at the desk: its bottom button says
+  // "Positions 5" and showed an empty Algos tab half off the edge. Within a visit it keeps what was picked.
+  const first = mobile() ? visited.get(tabKey) ?? 'positions' : stored;
+  const [tab, setTab] = createSignal<Tab>(tabs().some((t) => t.id === first) ? first : 'positions');
+  const pickTab = (t: Tab) => (setTab(t), visited.set(tabKey, t), writePref(tabKey, JSON.stringify(t)));
   const { chosen, pick } = useAccount(props.panel.id);
   // All accounts are the real ones: training's shows where it is picked, and in Training.
   const shown = createMemo(() => trade.accounts().filter((a) => (chosen() ? a.id === chosen() : a.venue !== 'paper')));
@@ -169,7 +175,13 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
       <div class="toolbar">
         <For each={tabs()}>
           {(t) => (
-            <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
+            <button
+              class="tb"
+              classList={{ on: tab() === t.id }}
+              onClick={() => pickTab(t.id)}
+              // The tab shown, whole in view where the row scrolls (a phone's): never cut at the edge.
+              ref={(el) => queueMicrotask(() => tab() === t.id && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}
+            >
               <span>{tl(t.label)}</span>
               <Show when={t.id === 'positions' && positions().length > 0}>
                 <span class="om-n">{positions().length}</span>
