@@ -525,7 +525,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           </span>
           <span class="spacer" />
           <Show when={!isTrainingPanel(props.panel.id)}>
-            <button class="tb" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
+            <button class="tb om-dom-open" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
               DOM
             </button>
           </Show>

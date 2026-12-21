@@ -470,6 +470,8 @@ export class BitgetConn implements Conn {
   /** Orders seen leaving the open list this session, newest first (at most 100). */
   private closed: PastOrder[] = [];
   private hedge = false;
+  /** Each market's leverage and margin as set on Bitget (its account settings), by symbol: a coin with no position open keeps what was set. */
+  private setUp = new Map<string, { leverage: number; cross: boolean }>();
   private available = 0;
   private changed = throttle(50, () => {
     this.state.at = Date.now();
@@ -547,8 +549,9 @@ export class BitgetConn implements Conn {
     this.retry = 0;
     clearInterval(this.poller);
     this.poller = 0;
-    // What the socket does not push on subscribing: the orders and TP / SL already open, the latest fills.
-    void this.snapshot(false);
+    // What the socket does not push on subscribing: the orders and TP / SL already open, the latest fills, and the
+    // leverage each market is set to.
+    void this.snapshot(false, true);
     sock.send(JSON.stringify({ op: 'subscribe', args: ['account', 'position', 'order', 'fill'].map((topic) => ({ instType: 'UTA', topic })).concat([{ instType: 'UTA', topic: 'strategy-order', symbol: 'default' } as never]) }));
     clearInterval(this.ping);
     this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send('ping'), 25_000) as unknown as number;
@@ -566,7 +569,7 @@ export class BitgetConn implements Conn {
   }
 
   /** The account read over REST: its orders, TP / SL and fills; with `all`, its positions and balance too (the socket being down). */
-  private async snapshot(all: boolean) {
+  private async snapshot(all: boolean, withSettings = all) {
     if (this.ref.mode !== 'trade') return;
     const get = (path: string, q: Record<string, string>) => this.rest('GET', path, q).catch(() => ({ error: 'locked', data: null }));
     const [orders, exits, fills, positions, assets, settings] = await Promise.all([
@@ -575,11 +578,28 @@ export class BitgetConn implements Conn {
       get('/api/v3/trade/fills', { category: CATEGORY, limit: '100' }),
       all ? get('/api/v3/position/current-position', { category: CATEGORY }) : Promise.resolve(null),
       all ? get('/api/v3/account/assets', {}) : Promise.resolve(null),
-      all ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
+      withSettings ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
     ]);
     // The account's position mode, so an order is right with no position open to tell it.
     const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
     if (typeof mode === 'string') this.state.twoSided = this.hedge = /hedge/i.test(mode);
+    // The leverage each market is set to: shown and used for its sizes with no position open, not a 10× guess.
+    const configs = settings && !settings.error ? settings.data?.symbolConfigList : null;
+    if (Array.isArray(configs)) {
+      for (const c of configs) {
+        const leverage = num(c?.leverage);
+        if (c?.category !== CATEGORY || !(leverage > 0)) continue;
+        const cross = c.marginMode !== 'isolated';
+        this.setUp.set(String(c.symbol), { leverage, cross });
+        const m = this.hub.bySymbol.get(String(c.symbol));
+        // A position's own leverage, where one is open, is the one it is at.
+        if (!m || [...this.positions.values()].some((p) => p.coin === m.coin)) continue;
+        const prev = this.state.assetData[m.coin];
+        this.state.assetData[m.coin] = { leverage, cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
+      }
+      this.sizes(true);
+      this.changed();
+    }
     if (!orders.error) this.readOrders(orders.data?.list ?? [], true);
     if (!exits.error) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
     if (!fills.error) this.readFills(fills.data?.list ?? []);
@@ -819,17 +839,18 @@ export class BitgetConn implements Conn {
   }
 
   /** The most a buy or a sell can be, in coins, for each priced market: what is free times the leverage. */
-  private sizes(): boolean {
+  private sizes(force = false): boolean {
     let any = false;
     for (const [coin, b] of Object.entries(this.hub.books)) {
       const mid = b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : b.bid || b.ask;
       const m = this.hub.byCoin.get(coin);
       if (!(mid > 0) || !m) continue;
       const prev = this.state.assetData[coin];
-      const lev = prev?.leverage || Math.min(10, m.maxLeverage);
+      const set = this.setUp.get(m.symbol);
+      const lev = prev?.leverage || set?.leverage || Math.min(10, m.maxLeverage);
       const max = (this.available * lev) / mid;
-      if (prev && Math.abs(prev.maxBuy - max) < max * 1e-4) continue;
-      this.state.assetData[coin] = { leverage: lev, cross: prev?.cross ?? true, maxBuy: max, maxSell: max };
+      if (!force && prev && Math.abs(prev.maxBuy - max) < max * 1e-4) continue;
+      this.state.assetData[coin] = { leverage: lev, cross: prev?.cross ?? set?.cross ?? true, maxBuy: max, maxSell: max };
       any = true;
     }
     return any;
@@ -964,6 +985,7 @@ export class BitgetConn implements Conn {
     const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, '/api/v3/account/set-leverage', { category: CATEGORY, symbol: m.symbol, leverage: String(l), marginMode: cross ? 'crossed' : 'isolated', posSide: cross ? undefined : (pos?.posSide ?? 'long') });
     if (!r.error) {
       const prev = this.state.assetData[coin];
+      this.setUp.set(m.symbol, { leverage: l, cross });
       this.state.assetData[coin] = { leverage: l, cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
       this.sizes();
       this.changed();

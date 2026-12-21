@@ -374,6 +374,8 @@ a.om-wallet { text-decoration: none; }
   .om-tabs::-webkit-scrollbar { display: none; }
   .om-tabs button, .om-tabs .om-testnet { flex: none; }
   .om-tabs button { padding: 9px 11px; }
+  /* A DOM of its own tab is a desk's: a phone has no room beside the ticket for one. */
+  .om-dom-open { display: none; }
   /* The ticket scrolls down only: a finger dragging it never slides it sideways. */
   .om-ticket { overflow-x: hidden; overscroll-behavior: contain; }
   /* A phone zooms into a field whose text is under 16px when it is tapped. */

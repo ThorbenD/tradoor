@@ -294,3 +294,26 @@ test('the position mode is read from the account settings, with no position open
   await c.snapshot(true);
   assertEquals(state().twoSided, true);
 });
+
+test("a market's leverage is read from the account settings on connecting, with no position open", async () => {
+  const { c, state } = conn();
+  c.available = 1000;
+  const settings = { holdMode: 'one_way_mode', symbolConfigList: [{ category: 'USDT-FUTURES', symbol: 'BTCUSDT', marginMode: 'crossed', leverage: '150' }, { category: 'COIN-FUTURES', symbol: 'BTCUSD', marginMode: 'isolated', leverage: '3' }] };
+  c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? settings : { list: [] } });
+  // As on connecting: the socket up, the orders and fills read, and the settings with them.
+  await c.snapshot(false, true);
+  assertEquals(state().assetData.BTC?.leverage, 150);
+  assertEquals(state().assetData.BTC?.cross, true);
+  // Its sizes at that leverage, not at 10×.
+  assertEquals(Math.round(state().assetData.BTC!.maxBuy * 45_000.05), 150_000);
+});
+
+test('a leverage set stays after the account is read again', async () => {
+  const { c, state } = conn();
+  c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? { symbolConfigList: [{ category: 'USDT-FUTURES', symbol: 'BTCUSDT', marginMode: 'crossed', leverage: '150' }] } : { list: [] } });
+  await c.snapshot(false, true);
+  // A fresh state, as after the account's sizes are worked out anew: the setting still gives 150×.
+  c.state.assetData = {};
+  c.sizes();
+  assertEquals(state().assetData.BTC?.leverage, 150);
+});
