@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 sha=0123456789abcdef0123456789abcdef01234567
 
 mkdir "$work/stub" "$work/repo" "$work/assets"
-echo archive > "$work/assets/tradoor-v0.14.2.1-linux-aarch64.tar.gz"
+echo archive > "$work/assets/tradoor-v0.14.2.1-linux-aarch64-gen2.tar.gz"
 echo sums > "$work/assets/SHA256SUMS"
 
 # gh: the release list comes from STUB_RELEASES; writes are logged, one line each.
@@ -58,13 +58,13 @@ line_of() { grep -n -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
 revision() { printf '%s\n' "$1" > "$work/repo/FORK_REVISION"; }
 assets_for() {  # tags: a fresh assets directory with an archive for each
   rm -rf "$work/assets"; mkdir "$work/assets"; echo sums > "$work/assets/SHA256SUMS"
-  local t; for t in "$@"; do echo archive > "$work/assets/tradoor-$t-linux-aarch64.tar.gz"; done
+  local t; for t in "$@"; do echo archive > "$work/assets/tradoor-$t-linux-aarch64-gen2.tar.gz"; done
 }
 
 export RELEASE_ASSETS_DIR="$work/assets"
 
 run "$new_release" publish
-grep -q '^release create v0.14.2.1 .*--latest ' "$STUB_LOG" && grep -q 'tradoor-v0.14.2.1-linux-aarch64.tar.gz' "$STUB_LOG" && grep -q 'SHA256SUMS' "$STUB_LOG" || fail "publish did not attach the files: $(cat "$STUB_LOG")"
+grep -q '^release create v0.14.2.1 .*--latest ' "$STUB_LOG" && grep -q 'tradoor-v0.14.2.1-linux-aarch64-gen2.tar.gz' "$STUB_LOG" && grep -q 'SHA256SUMS' "$STUB_LOG" || fail "publish did not attach the files: $(cat "$STUB_LOG")"
 echo 'ok publish attaches the files to a new release, under the fork tag v0.14.2.1'
 
 run "$draft_release" publish

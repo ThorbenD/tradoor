@@ -49,6 +49,10 @@ CONF=${CONF:-/etc/tradoor-update.conf}
 [ -r "$CONF" ] && . "$CONF"
 
 STATE=${STATE:-/var/lib/tradoor-update}
+# Generation des Release-Archivs. Sie steht im Dateinamen (tradoor-<tag>-linux-aarch64-gen<N>.tar.gz), den
+# scripts/release-archive.sh aus dieser Zeile bildet. Braucht ein Release einen neueren Updater, steigt die
+# Zahl: Ein älterer Updater findet das Archiv dann nicht und installiert den Release nicht.
+ARCHIVE_GEN=2
 RELEASES=$APP_DIR/releases
 OUT=${OUT:-$BUILD_HOME/out}
 TAG_RE='^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(\.[1-9][0-9]{0,5})?$'   # vX.Y.Z oder vX.Y.Z.R (Fork-Revision R ≥ 1); höchstens sechs Stellen, damit der Vergleich exakt bleibt
@@ -90,14 +94,24 @@ mark_skip() { is_skipped "$1" || echo "$1" >>"$STATE/skip"; log "$1 auf die Skip
 # ---------- Release-Auswahl ----------
 ghcurl() { curl --proto '=https' --proto-redir '=https' "$@"; }
 
-list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete" (complete=1: Archiv und SHA256SUMS hängen am Release)
+archive_name() { echo "tradoor-$1-linux-aarch64-gen$ARCHIVE_GEN.tar.gz"; }
+legacy_archive_name() { echo "tradoor-$1-linux-aarch64.tar.gz"; }   # Releases bis v0.14.1.1, vor den Generationen
+
+list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete"
+  # complete=1: ein Archiv dieser Generation (oder eines von vor den Generationen) und SHA256SUMS hängen am Release;
+  # complete=new: nur ein Archiv einer neueren Generation, der Release braucht einen neueren Updater; sonst 0.
   ghcurl -fsS -m 30 --max-filesize 5000000 -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/releases?per_page=40" |
-    jq -r '.[] | select((.draft|not) and (.prerelease|not))
+    jq -r --argjson gen "$ARCHIVE_GEN" '.[] | select((.draft|not) and (.prerelease|not))
                 | . as $r | ([$r.assets[] | select(.state == "uploaded" and .size > 0) | .name]) as $n
+                | "tradoor-\($r.tag_name)-linux-aarch64" as $a
+                | [$n[] | select(startswith($a + "-gen") and endswith(".tar.gz"))
+                        | ltrimstr($a + "-gen") | rtrimstr(".tar.gz") | select(test("^[1-9][0-9]{0,5}$")) | tonumber] as $gens
                 | "\($r.tag_name) \($r.published_at|fromdateiso8601) \(
-                    if ($n | index("tradoor-\($r.tag_name)-linux-aarch64.tar.gz")) != null and ($n | index("SHA256SUMS")) != null
-                    then 1 else 0 end)"' |
+                    if ($n | index("SHA256SUMS")) == null then 0
+                    elif ($gens | index($gen)) != null or ($n | index($a + ".tar.gz")) != null then 1
+                    elif any($gens[]; . > $gen) then "new"
+                    else 0 end)"' |
     sort -k2,2nr
 }
 
@@ -131,6 +145,14 @@ decide() {
     [[ $t =~ $TAG_RE ]] || continue
     [ -n "$newest" ] || newest=$t
     if (( ts > cutoff )); then log "$t ist jünger als ${COOLDOWN_HOURS} h – wartet noch"; continue; fi
+    if [ "$complete" = new ]; then
+      log "$t braucht einen neueren tradoor-update (Archiv-Generation > $ARCHIVE_GEN) – deploy/pi/install.sh ausführen"
+      if [ ! -e "$STATE/updater.$t" ]; then
+        : >"$STATE/updater.$t"
+        tg "⏸ $t braucht einen neueren tradoor-update und wird nicht installiert. Auf dem Pi deploy/pi/install.sh aus dem Release-Stand ausführen, dann sudo tradoor-update check."
+      fi
+      continue
+    fi
     if [ "$complete" != 1 ]; then log "$t hat noch keinen Build (Archiv oder SHA256SUMS fehlt) – wartet"; continue; fi
     if is_skipped "$t"; then log "$t steht auf der Skip-Liste"; continue; fi
     if [ "$t" = "$cur" ]; then log "Installiert ist bereits $t – nichts zu tun"; return 1; fi
@@ -179,17 +201,22 @@ check_archive_listing() {  # archive – nur Dateien und Verzeichnisse, nur bin/
 }
 
 cmd__fetch() {  # intern: tag sha  (Exit 75: Download nicht möglich, kein Prüffehler)
-  local tag=$1 sha=$2 o=$OUT/$1 arch line base
-  arch=tradoor-$tag-linux-aarch64.tar.gz
+  local tag=$1 sha=$2 o=$OUT/$1 arch legacy line base
   [ "$(id -u)" -ne 0 ] && [ "$(id -un)" = "$BUILD_USER" ] || die "_fetch läuft nur als $BUILD_USER, nie als root"
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "ungültiges Repository: $REPO"
   base="https://github.com/$REPO/releases/download/$tag"
   rm -rf "$o"; mkdir -p "$o/dl"
+  ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
+  # Das Archiv dieser Generation; ein Release von vor den Generationen hat den Namen ohne Generation.
+  arch=$(archive_name "$tag"); legacy=$(legacy_archive_name "$tag")
+  line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
+  if [ -z "$line" ]; then
+    arch=$legacy
+    line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
+  fi
+  [ -n "$line" ] || die "SHA256SUMS nennt weder $(archive_name "$tag") noch $legacy"
   log "Lade $arch …"
   ghcurl -fsSL -m 900 --max-filesize 400000000 -o "$o/dl/$arch" "$base/$arch" || { log "Download nicht möglich: $arch"; exit 75; }
-  ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
-  line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
-  [ -n "$line" ] || die "SHA256SUMS nennt $arch nicht"
   (cd "$o/dl" && echo "$line" | sha256sum -c --quiet -) || die "Prüfsumme falsch: $arch"
   check_archive_listing "$o/dl/$arch" || die "Archiv abgelehnt"
   tar -xzf "$o/dl/$arch" -C "$o" --no-same-owner
