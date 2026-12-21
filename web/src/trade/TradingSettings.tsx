@@ -11,7 +11,10 @@ import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, 
 import { WheelNum } from './WheelNum';
 import { Group, Line } from './rows';
 import { Switch } from '../components/controls';
-import { ADDABLE, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
+import { addable, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
+import { everyExchange } from './present';
+import { session } from '../lib/owner';
+import { setSettingsSection } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import './trade.css';
@@ -85,7 +88,7 @@ export default function TradingSettings() {
                   </button>
                 }
               >
-                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc="Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key." />}>
+                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc={everyExchange() ? 'Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key.' : 'Add one to trade from a Trade panel: Bitget by an API key. Or learn the order system in Training first, on paper money.'} />}>
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
                 </Show>
               </Group>
@@ -99,9 +102,9 @@ export default function TradingSettings() {
                 <div class="om-step">
                   <h3>{tl('Which exchange?')}</h3>
                   <div class="om-venues">
-                    <For each={ADDABLE}>
+                    <For each={addable(everyExchange())}>
                       {(v) => (
-                        <button class="om-venue" onClick={() => setAdding(v)}>
+                        <button class="om-venue" onClick={() => (session() || import.meta.env.DEV ? setAdding(v) : setSettingsSection('account'))}>
                           <VenueLogo venue={v} size={30} />
                           <span class="om-venue-name">{VENUE_NAME[v]}</span>
                           <span class="dim">{tl(ABOUT[v])}</span>
@@ -109,6 +112,9 @@ export default function TradingSettings() {
                       )}
                     </For>
                   </div>
+                  <Show when={!session() && !import.meta.env.DEV}>
+                    <p class="dim">{tl('Sign in with Telegram to add a trading account.')}</p>
+                  </Show>
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back')}
                   </button>

@@ -23,7 +23,7 @@ import { catalog } from '../lib/api';
 import { isTestnetMarket, symbolOf } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { AccountsView } from '../trade/AccountsView';
+import { AccountsView, TryTraining } from '../trade/AccountsView';
 import { ALGO_KINDS, AlgoForm, type AlgoKind } from '../trade/AlgoForm';
 import { Basket, Hedge } from '../trade/Basket';
 import { Scaler } from '../trade/Scaler';
@@ -89,9 +89,12 @@ export default function TradePanel(props: { panel: TradePanelState }) {
           fallback={
             <div class="om-start">
               <p>{session() || import.meta.env.DEV ? tl('No trading account in this browser yet.') : tl('Sign in with Telegram to add a trading account.')}</p>
-              <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV), true)}>
-                {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
-              </button>
+              <div class="om-start-acts">
+                <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV), true)}>
+                  {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
+                </button>
+                <TryTraining />
+              </div>
               {/* While there is nothing to trade with, what each order type does, one after another. */}
               <GuideCarousel />
             </div>

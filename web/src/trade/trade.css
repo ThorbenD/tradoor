@@ -408,11 +408,15 @@ a.om-wallet { text-decoration: none; }
 .om-step > .tb { align-self: flex-start; }
 .om-step h3 { margin: 0; font-size: .875rem; }
 .om-step-head { display: flex; align-items: center; gap: 10px; }
-.om-venues { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.om-venues { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .om-venue { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; text-align: left; color: var(--text); }
 .om-venue:hover { border-color: var(--primary); background: var(--surface-2); }
 .om-venue-name { font-size: .875rem; font-weight: 700; }
 .om-venue .dim { font-size: .6875rem; line-height: 1.45; }
+
+/* Training offered beside adding an account: a small button under it. */
+.om-try { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); }
+.om-start-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* The passphrase, the keys' third layer: a card with its state, its fields, how soon it locks. */
 .om-pass { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }

@@ -151,8 +151,8 @@ mod tests {
 /// order system is for now.
 pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, None).await {
+        return Err(ApiError::forbidden("sign in to use the order system"));
     }
     let text: String = body["text"].as_str().unwrap_or_default().trim().chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
     if text.is_empty() {

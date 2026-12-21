@@ -12,9 +12,12 @@ import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { VenueLogo } from './venue-logo';
 import { API } from './hyperliquid';
-import { ADDABLE, netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
+import { addable, netName, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue } from './protocol';
 import { LIGHTER, TRADOOR_KEY_INDEX } from './venues/lighter';
 import { tl, tlf } from '../lib/i18n';
+import { everyExchange } from './present';
+import { closeOverlay, setJournalOpen, setTrainingOpen } from '../app/ui';
+import { Icon } from '../lib/icons';
 import { Group, Line } from './rows';
 
 const isAddress = (v: string) => /^0x[0-9a-fA-F]{40}$/.test(v.trim());
@@ -42,6 +45,16 @@ export function AccountsView(props: { onPick?: (id: string) => void }) {
       <Vault />
       <GuardsBox />
     </div>
+  );
+}
+
+/** Training, offered beside adding an account: the same order system on paper money, to learn it before real money. */
+export function TryTraining() {
+  return (
+    <button class="dbtn om-try" data-tip="The same order system on paper money at live Binance prices: nothing at risk" onClick={() => (closeOverlay(), setJournalOpen(false), setTrainingOpen(true))}>
+      <Icon name="indicators" size={13} />
+      <span>{tl('Try it in Training')}</span>
+    </button>
   );
 }
 
@@ -119,7 +132,7 @@ export type NetTag = { live: boolean; name: string };
 
 /** onDone: called once an account is added, so the page can go back to the list. */
 export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => void; onDone?: () => void } = {}) {
-  const [venue, setVenue] = createSignal<Venue>(props.venue ?? 'hyperliquid');
+  const [venue, setVenue] = createSignal<Venue>(props.venue ?? addable(everyExchange())[0] ?? 'bitget');
   const network = (): Network => NETWORKS[0] ?? 'testnet';
   const [label, setLabel] = createSignal('');
   const [days, setDays] = createSignal(30);
@@ -152,7 +165,11 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
     <section class="om-add">
       <Show when={!props.venue}>
         <h3>
-          {tl('Add an account')} <span class="om-testnet">Testnet</span>
+          {tl('Add an account')}
+          <Show when={VENUE_INFO[venue()].connect === 'wallet'}>
+            {' '}
+            <span class="om-testnet">Testnet</span>
+          </Show>
         </h3>
       </Show>
       <Show when={VENUE_INFO[venue()].connect === 'wallet'}>
@@ -160,7 +177,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
       </Show>
       <Show when={!props.venue}>
         <div class="om-seg" role="radiogroup" aria-label={tl('Exchange')}>
-          <For each={ADDABLE}>
+          <For each={addable(everyExchange())}>
             {(v) => (
               <button classList={{ on: venue() === v }} onClick={() => setVenue(v)}>
                 {VENUE_NAME[v]}

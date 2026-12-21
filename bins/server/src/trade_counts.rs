@@ -87,8 +87,8 @@ fn fill_ok(f: &Fill, now: i64) -> bool {
 /// the accounts the order system has connected, and fills of tradoor's own orders.
 /// For the order system's accounts alone, like the rest of it.
 pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Counts>) -> ApiResult<Json<Value>> {
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, None).await {
+        return Err(ApiError::forbidden("sign in to use the order system"));
     }
     let who = owner(&headers)?;
     if body.accounts.len() > MAX_ACCOUNTS || body.fills.len() > MAX_FILLS {

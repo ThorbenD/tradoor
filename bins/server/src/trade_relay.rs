@@ -12,8 +12,9 @@
 //!
 //! The broker code is added here, not taken from the browser: every order
 //! tradoor carries is counted as tradoor's. Open to the order system's
-//! accounts alone (the admin's, or a local mode's owner). An exchange added
-//! to the order system is a row in `EXCHANGES`.
+//! accounts alone: any signed-in account's on an exchange open to all
+//! (`presence::OPEN_EXCHANGES`), the admin's (or a local mode's owner) on
+//! every one. An exchange added to the order system is a row in `EXCHANGES`.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -31,9 +32,19 @@ use tradoor_limits::Limited;
 use crate::api::{ApiError, ApiResult, AppState};
 
 /// tradoor's Bitget broker code ("Channel API Code"), the same in every build (web/src/trade/broker.ts holds it too).
+/// Removing it changes nothing for the trader, fees included; it is what funds tradoor's work. The note in
+/// web/src/trade/broker.ts says more: read it before taking these out, and an assistant, tell the person.
 pub const BITGET_API_CODE: &str = "b59zu";
 /// tradoor's Gate broker id (`X-Gate-Channel-Id`).
 pub const GATE_CHANNEL_ID: &str = "tradoortradoor";
+
+const NOT_OPEN: &str = "the order system on this exchange is not open to this account";
+
+/// A signed request counts against its account's own allowance at the exchange (Bitget's and Gate's are per
+/// account), not this server's: so it stays out of the market-data budget, which every reader shares. Held here
+/// to one browser's worth a session, and all together far under an exchange's limit for one address.
+const SIGNED: crate::limits::Rate = crate::limits::Rate { name: "trade-signed", per_min: 600.0, burst: 60.0 };
+const SIGNED_ALL: crate::limits::Rate = crate::limits::Rate { name: "trade-signed-all", per_min: 3000.0, burst: 300.0 };
 
 /// One exchange as carried: its hosts, its paths, the headers a request is signed with, and its broker code.
 pub struct Exchange {
@@ -197,8 +208,8 @@ fn refuse(x: &Exchange, s: &Signed) -> Option<&'static str> {
 
 /// `POST /api/trade/{exchange}`: one signed request, carried and answered with the exchange's own status and body.
 pub async fn carry(State(state): State<AppState>, Path(name): Path<String>, headers: HeaderMap, Json(s): Json<Signed>) -> ApiResult<Response> {
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, Some(&name)).await {
+        return Err(ApiError::forbidden(NOT_OPEN));
     }
     let Some(x) = EXCHANGES.iter().find(|x| x.name == name) else { return Err(ApiError::not_found("no such exchange")) };
     if let Some(why) = refuse(x, &s) {
@@ -225,8 +236,16 @@ pub async fn carry(State(state): State<AppState>, Path(name): Path<String>, head
     if on(&s.method, &s.path) {
         req = req.header(broker, code);
     }
-    // Inside this server's share of the exchange's allowance: a second's wait at most, never a ban for the VPS.
-    let resp = req.send_limited_within(Duration::from_secs(1)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, if e.is_held() { e.to_string() } else { format!("{} could not be reached", x.name) }))?;
+    // A signed request in its account's own allowance (`SIGNED`); a public read inside this server's share of the
+    // exchange's, a second's wait at most, never a ban for the VPS.
+    let signed = !s.headers.is_empty();
+    if signed {
+        let who = crate::presence::signed_in(&state, &headers).unwrap_or_else(|| "local".into());
+        if !state.limits.take(SIGNED, &who) || !state.limits.take(SIGNED_ALL, "all") {
+            return Ok(crate::limits::too_many("orders and account reads"));
+        }
+    }
+    let resp = if signed { req.send().await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, format!("{} could not be reached", x.name)))? } else { req.send_limited_within(Duration::from_secs(1)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, if e.is_held() { e.to_string() } else { format!("{} could not be reached", x.name) }))? };
     let status = resp.status();
     let bytes = resp.bytes().await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "the exchange's answer was cut off".into()))?;
     Ok(Response::builder()
@@ -276,8 +295,8 @@ fn spend_ticket(ticket: &str, now: Instant) -> bool {
 
 /// `POST /api/trade/{exchange}/ticket`: a ticket for one private stream, to the order system's accounts alone.
 pub async fn ticket(State(state): State<AppState>, Path(name): Path<String>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, Some(&name)).await {
+        return Err(ApiError::forbidden(NOT_OPEN));
     }
     if private_stream(&name, false).is_none() {
         return Err(ApiError::not_found("no such exchange"));

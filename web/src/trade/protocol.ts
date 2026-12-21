@@ -47,6 +47,10 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
 
 /** The exchanges an account can be added for: training's is there for every signed-in browser on its own. */
 export const ADDABLE = (Object.keys(VENUE_INFO) as Venue[]).filter((v) => VENUE_INFO[v].connect !== 'none');
+/** The exchanges open to every account; the others are the admin's alone for now (the server's `OPEN_EXCHANGES`). */
+export const OPEN_VENUES: readonly Venue[] = ['bitget'];
+/** The exchanges an account may be added on here: all of them, or the open ones. */
+export const addable = (every: boolean): Venue[] => ADDABLE.filter((v) => every || OPEN_VENUES.includes(v));
 
 export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
 
