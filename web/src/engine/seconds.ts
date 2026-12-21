@@ -9,11 +9,15 @@
  * an hour after, so a 1s chart switched to 5s, or to 1m and back, keeps them.
  * The trades are read and folded in a worker of their own (seconds-worker),
  * started with the first seconds chart; this file too is fetched only then.
+ * Ticks and ranges (`BarSeries`) are cut there from the same trades: from
+ * the server's last day of them first, on the markets it keeps one of.
  */
 import type { CandleSeries, Cols } from './history';
 import type { SecondBar, SecondsIn, SecondsOut } from './seconds-worker';
 import type { SocketState, StreamListener } from './streams';
 import { KEYS } from './cols';
+import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
+import { MAX_BARS } from '../lib/tape';
 
 /** Seconds held per market at most: about two days. Past it the oldest go. */
 const MAX_HELD = 172_800;
@@ -22,13 +26,13 @@ const HOUR = 3_600_000;
 /** The server writes its seconds down this often: the gap before the live ones is asked for again once it has. */
 const SERVER_LAG_MS = 15_000;
 
-const registry = new Map<string, TradeSeries>();
+const registry = new Map<string, { hear(m: SecondsOut): void }>();
 let worker: Worker | null = null;
 
 function send(m: SecondsIn): void {
   if (!worker) {
     worker = new Worker(new URL('./seconds-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-seconds' });
-    worker.onmessage = (e: MessageEvent<SecondsOut>) => registry.get(e.data.market)?.hear(e.data);
+    worker.onmessage = (e: MessageEvent<SecondsOut>) => registry.get(e.data.key)?.hear(e.data);
   }
   worker.postMessage(m);
 }
@@ -61,7 +65,7 @@ export class TradeSeries implements CandleSeries {
   private evict: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly market: string) {
-    send({ t: 'open', market });
+    send({ t: 'open', key: market });
     // The seconds between the server's last write and the stream's first, once it has written them.
     setTimeout(() => void this.run(() => this.page(Date.now() - HOUR, Date.now())), SERVER_LAG_MS);
   }
@@ -75,7 +79,7 @@ export class TradeSeries implements CandleSeries {
       if (this.changed.size + this.lives.size === 0) {
         this.evict = setTimeout(() => {
           registry.delete(this.market);
-          send({ t: 'close', market: this.market });
+          send({ t: 'close', key: this.market });
         }, 900_000);
       }
     };
@@ -178,6 +182,7 @@ export class TradeSeries implements CandleSeries {
       for (const l of this.lives) l.state(m.state, false);
       return;
     }
+    if (m.t !== 'bar') return;
     const b = m.bar;
     this.seq += 1;
     this.bar = m.closed ? null : b;
@@ -214,10 +219,138 @@ export class TradeSeries implements CandleSeries {
 
 /** The market's seconds, shared by every chart on it. */
 export function openTrades(market: string): TradeSeries {
-  let series = registry.get(market);
+  let series = registry.get(market) as TradeSeries | undefined;
   if (!series) registry.set(market, (series = new TradeSeries(market)));
+  return series;
+}
+
+/** The server's day of trades is waited on this long at most before a chart of ticks shows what it has. */
+const REPLAY_MS = 20_000;
+
+/**
+ * A market's ticks or ranges (`100T`, `10R`), cut from its trades as they
+ * stream (seconds-worker). The exchanges keep too few trades to rebuild
+ * them: on the markets the server keeps a day of trades of (BTC, ETH, SOL,
+ * gold on Binance futures) the bars start a day back, anywhere else when
+ * the first chart of them opens. Kept while one reads them and a quarter of
+ * an hour after; nothing older is asked for.
+ */
+export class BarSeries implements CandleSeries {
+  readonly exhausted = true;
+  readonly interval = '1s';
+  readonly source = 'bars';
+  private store = make(4_096);
+  private held = 0;
+  cols = view(this.store, 0, 0);
+  private bar: SecondBar | null = null;
+  private seq = 0;
+  private state: SocketState = 'connecting';
+  private readonly changed = new Set<() => void>();
+  private readonly lives = new Set<StreamListener>();
+  private evict: ReturnType<typeof setTimeout> | undefined;
+  /** The worker's first word: the day replayed, or none to replay. */
+  private readonly loaded: Promise<void>;
+  private settle!: () => void;
+
+  constructor(private readonly key: string, step: number) {
+    this.loaded = new Promise((done) => (this.settle = done));
+    send({ t: 'open', key, step });
+  }
+
+  private hold<T>(set: Set<T>, item: T): () => void {
+    clearTimeout(this.evict);
+    set.add(item);
+    return () => {
+      set.delete(item);
+      if (this.changed.size + this.lives.size === 0) {
+        this.evict = setTimeout(() => {
+          registry.delete(this.key);
+          send({ t: 'close', key: this.key });
+        }, 900_000);
+      }
+    };
+  }
+
+  subscribe(listener: () => void): () => void {
+    return this.hold(this.changed, listener);
+  }
+
+  listen(listener: StreamListener): () => void {
+    listener.state(this.state, false);
+    if (this.bar) this.tell(listener, this.bar, false);
+    return this.hold(this.lives, listener);
+  }
+
+  ensure(): Promise<void> {
+    return Promise.race([this.loaded, new Promise<void>((done) => setTimeout(done, REPLAY_MS))]);
+  }
+
+  async older(): Promise<boolean> {
+    return false;
+  }
+
+  async refreshTail(): Promise<void> {}
+
+  private tell(l: StreamListener, b: SecondBar, closed: boolean): void {
+    l.message({ kind: 'kline', openTime: b[0], open: b[1], high: b[2], low: b[3], close: b[4], volume: b[5], buy: b[6], lastTradeId: this.seq, closed });
+  }
+
+  hear(m: SecondsOut): void {
+    if (m.t === 'state') {
+      this.state = m.state;
+      for (const l of this.lives) l.state(m.state, false);
+      return;
+    }
+    if (m.t !== 'cut') return;
+    this.settle();
+    // The closed ones in first: the forming bar then follows the newest of them, which the chart already holds.
+    if (m.closed.length > 0) {
+      for (const b of m.closed) this.push(b);
+      if (this.held > MAX_BARS + 1_000) {
+        const drop = this.held - MAX_BARS;
+        for (const k of KEYS) this.store[k].copyWithin(0, drop, this.held);
+        this.held = MAX_BARS;
+      }
+      this.cols = view(this.store, 0, this.held);
+      for (const l of [...this.changed]) l();
+    }
+    this.bar = m.bar;
+    if (!m.bar) return;
+    this.seq += 1;
+    for (const l of this.lives) this.tell(l, m.bar, false);
+  }
+
+  private push(b: SecondBar): void {
+    if (this.held === this.store.time.length) {
+      const grown = make(this.held * 2);
+      for (const k of KEYS) grown[k].set(this.store[k]);
+      this.store = grown;
+    }
+    KEYS.forEach((k, i) => (this.store[k][this.held] = b[i]!));
+    this.held += 1;
+  }
+}
+
+/** The market's price step, as fine as its recent minute prices are written: what a range bar counts in. */
+async function priceStep(minutes: CandleSeries): Promise<number> {
+  await minutes.ensure(500);
+  const c = minutes.cols;
+  let digits = 0;
+  for (let i = Math.max(0, c.time.length - 500); i < c.time.length; i += 1) {
+    digits = Math.max(digits, decimalsOf(c.open[i]!), decimalsOf(c.high[i]!), decimalsOf(c.low[i]!), decimalsOf(c.close[i]!));
+  }
+  return 10 ** -Math.min(digits, MAX_PRICE_DECIMALS);
+}
+
+/** A market's ticks or ranges, shared by every chart of the same ones. `minutes`: its minute bars, which a range's price step is read off. */
+export async function openBars(market: string, timeframe: string, minutes: () => Promise<CandleSeries>): Promise<BarSeries> {
+  const key = `${market}|${timeframe}`;
+  const step = timeframe.endsWith('R') && !registry.has(key) ? await priceStep(await minutes()) : 0;
+  let series = registry.get(key) as BarSeries | undefined;
+  if (!series) registry.set(key, (series = new BarSeries(key, step)));
   return series;
 }
 
 // Bundled as a file of its own (worker.ts), which keeps no exports: the engine finds it here.
 (self as unknown as { tradoorSeconds: typeof openTrades }).tradoorSeconds = openTrades;
+(self as unknown as { tradoorBars: typeof openBars }).tradoorBars = openBars;

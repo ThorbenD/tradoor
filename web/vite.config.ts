@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import solid from 'vite-plugin-solid';
 import { compress } from './compress.ts';
+import { hoverOnly } from './hover-only.ts';
 import { preload } from './preload.ts';
 import { scriptVersions } from './script-versions.ts';
 import { LEARN, site } from './site.ts';
@@ -18,6 +19,8 @@ const version = /^version = "(.+)"$/m.exec(new TextDecoder().decode(readFileSync
 export default defineConfig({
   define: { 'import.meta.env.VERSION': JSON.stringify(version) },
   plugins: [solid(), site(), preload(), compress(), scriptVersions()],
+  // Typed by hand in hover-only.ts (postcss is Vite's, not ours): the same plugin shape PostCSS takes.
+  css: { postcss: { plugins: [hoverOnly() as never] } },
   server: {
     port: 5173,
     // ws: the exchange stream relay for networks that block the exchanges.

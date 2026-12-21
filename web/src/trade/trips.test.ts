@@ -43,3 +43,20 @@ Deno.test('a position still held is an open trade', () => {
   assert(t[0]!.exit === undefined && t[0]!.closedAt === undefined);
   assertEquals([t[0]!.side, t[0]!.leverage], ['short', 5]);
 });
+
+Deno.test("a trip's fills: the entry, adds, and each part out a take or a cut by the average entry", () => {
+  const MIN = 60_000;
+  const t = tripsOf([fill(0, true, 1, 100), fill(1_000, true, 1, 100), fill(5 * MIN, true, 2, 90), fill(9 * MIN, false, 1, 80), fill(12 * MIN, false, 3, 110)], 0, 'k', M, 1);
+  assertEquals(t[0]!.fills, [
+    { kind: 'entry', price: 100, qty: 2, at: 0 },
+    { kind: 'add', price: 90, qty: 2, at: 5 * MIN },
+    { kind: 'cut', price: 80, qty: 1, at: 9 * MIN },
+    { kind: 'take', price: 110, qty: 3, at: 12 * MIN },
+  ]);
+  assertEquals([t[0]!.entry, t[0]!.qty], [95, 4], 'the average entry, every coin bought');
+});
+
+Deno.test("a TWAP's fills in one minute are one row", () => {
+  const t = tripsOf([fill(0, false, 1, 100), fill(10_000, false, 1, 102), fill(20_000, false, 2, 101)], -4, 'k', M, 1);
+  assertEquals(t[0]!.fills, [{ kind: 'entry', price: 101, qty: 4, at: 0 }]);
+});

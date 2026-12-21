@@ -1,0 +1,60 @@
+/* The screener (ScreenerPanel.tsx): a toolbar, then a table whose rows are drawn
+   only where they are in view. Loaded with the panel, not at start-up. */
+.scr { container-type: inline-size; }
+.scr-bar { gap: 6px; }
+.scr-search { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 140px; min-width: 70px; height: 20px; padding: 0 6px; border: 1px solid var(--border); color: var(--dim); background: var(--surface); }
+.scr-search input { flex: 1; min-width: 0; height: 18px; padding: 0; font: inherit; font-size: .6875rem; color: var(--text); background: none; border: 0; outline: none; }
+.scr-venues { display: inline-flex; align-items: center; gap: 1px; }
+.scr-venues .tb { padding: 3px 4px; }
+.scr-venues .tb.off { opacity: .3; filter: grayscale(1); }
+.scr-venues .tb:hover { background: var(--surface-3); }
+.scr-presets { display: inline-flex; align-items: center; border: 1px solid var(--border); }
+.scr-presets button { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; font-size: .625rem; color: var(--dim); }
+.scr-presets button + button { border-left: 1px solid var(--border); }
+.scr-presets button:hover { color: var(--text); }
+.scr-presets button.on { color: var(--bg); background: var(--primary); }
+.scr-count { display: inline-flex; align-items: center; font-size: .625rem; }
+.scr-presets button > span, .scr-count > span, .scr-head > * > span, .scr-head > .line { text-box: trim-both cap alphabetic; }
+
+/* Wide enough for every column; narrower panels scroll it sideways. */
+.scr-table { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.scr-head, .scr-row { display: grid; grid-template-columns: minmax(118px, 1.4fr) 64px minmax(74px, 1fr) repeat(3, 58px) repeat(2, 68px) 58px 72px; gap: 6px; align-items: center; min-width: 720px; padding: 0 8px; font-size: .6875rem; }
+.scr-head { flex: none; height: 22px; color: var(--dim); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.scr-head button { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; height: 100%; padding: 0; font: inherit; color: inherit; white-space: nowrap; }
+.scr-head button.sym { justify-content: flex-start; }
+.scr-head button:hover, .scr-head button.on { color: var(--text); }
+.scr-head i { font-style: normal; font-size: .5625rem; color: var(--primary); }
+.scr-head .line { display: inline-flex; align-items: center; }
+.scr-body { position: relative; flex: 1; min-height: 0; min-width: 720px; overflow-y: auto; overflow-x: hidden; }
+.scr-space { position: relative; }
+.scr-row { position: absolute; left: 0; right: 0; top: 0; height: 24px; cursor: pointer; user-select: none; contain: layout style; }
+.scr-row:hover { background: var(--surface-2); }
+.scr-row.active { background: var(--surface-3); }
+.scr-row.active .sym { color: var(--primary); }
+.scr-row.wait { cursor: default; }
+.scr-row .r, .scr-head .r { text-align: right; }
+.scr-row .sym { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.scr-row .sym .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-row .sym { margin-left: -6px; }
+.scr-row .star { display: inline-flex; flex: none; }
+.scr-row .star .tb { padding: 2px; color: var(--dim); visibility: hidden; }
+.scr-row:hover .star .tb, .scr-row .star .tb.in { visibility: visible; }
+.scr-row .star .tb:hover { color: var(--primary); }
+.scr-row .star .tb.in { color: var(--warn); }
+/* A phone has no hover: the star stays. */
+@media (hover: none) { .scr-row .star .tb { visibility: visible; } }
+.scr-row .line { display: flex; align-items: center; }
+.scr-row .line polyline { fill: none; stroke-width: 1.2; stroke-linejoin: round; }
+.scr-row .line polyline.up { stroke: var(--bull); }
+.scr-row .line polyline.down { stroke: var(--bear); }
+.scr-row .muted { color: var(--muted); }
+/* A price that just moved: its direction's colour for a moment, then back. No fade: a colour
+   that fades repaints its text every frame, and with live prices some row is always fading. */
+.scr-row .last.up { color: var(--bull); }
+.scr-row .last.down { color: var(--bear); }
+.scr-body > .empty { position: absolute; inset: 0 0 auto; }
+/* A narrow panel or a phone keeps every control: the bar scrolls sideways. */
+@container (max-width: 560px) { .scr-bar { overflow-x: auto; scrollbar-width: none; } .scr-bar > * { flex-shrink: 0; } .scr-search { flex-basis: 110px; } .scr-bar .spacer { display: none; } }
+/* A row on its way: faint bars in its cells' places. */
+.scr-row.wait .bar { height: 7px; margin: 0 6px; border-radius: 2px; background: color-mix(in oklab, var(--muted) 14%, transparent); }
+.scr-row.wait .bar.sym { width: 70px; margin-left: 22px; }

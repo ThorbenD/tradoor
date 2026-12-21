@@ -203,6 +203,48 @@ pub fn parse_products(venue: Venue, info: &str, tickers: Option<&str>) -> Result
         .collect())
 }
 
+/// What Binance holds a USDT perpetual's orders to: its price step, its size step and least size, and the
+/// least an order is worth. Training trades every one of them at these rules.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PerpRules {
+    pub symbol: String,
+    /// The coin, as charts name it: `BTC`, `1000PEPE`.
+    pub base: String,
+    pub tick: f64,
+    pub step: f64,
+    pub min_qty: f64,
+    pub min_notional: f64,
+}
+
+/// The USDT perpetuals trading now, and their rules, from the same `exchangeInfo` the catalogue reads.
+pub fn parse_perp_rules(info: &str) -> Result<Vec<PerpRules>, VenueError> {
+    let info: Value = serde_json::from_str(info)?;
+    if let Some(err) = api_error(&info) {
+        return Err(err);
+    }
+    let symbols = info.get("symbols").and_then(Value::as_array).ok_or_else(|| shape("exchangeInfo.symbols"))?;
+    let filter = |s: &Value, kind: &str, key: &str| -> Option<f64> {
+        s.get("filters")?.as_array()?.iter().find(|f| f.get("filterType").and_then(Value::as_str) == Some(kind))?.get(key)?.as_str()?.parse().ok()
+    };
+    Ok(symbols
+        .iter()
+        .filter(|s| s.get("status").and_then(Value::as_str) == Some("TRADING"))
+        .filter(|s| s.get("quoteAsset").and_then(Value::as_str) == Some("USDT"))
+        .filter(|s| matches!(s.get("contractType").and_then(Value::as_str), Some("PERPETUAL" | "TRADIFI_PERPETUAL")))
+        .filter_map(|s| {
+            let rules = PerpRules {
+                symbol: s.get("symbol")?.as_str()?.to_string(),
+                base: s.get("baseAsset")?.as_str()?.to_string(),
+                tick: filter(s, "PRICE_FILTER", "tickSize")?,
+                step: filter(s, "LOT_SIZE", "stepSize")?,
+                min_qty: filter(s, "LOT_SIZE", "minQty").unwrap_or(0.0),
+                min_notional: filter(s, "MIN_NOTIONAL", "notional").unwrap_or(5.0),
+            };
+            (rules.tick > 0.0 && rules.step > 0.0).then_some(rules)
+        })
+        .collect())
+}
+
 
 // ---------------------------------------------------------------- trades
 
@@ -283,6 +325,22 @@ pub(crate) mod liquidations {
 mod tests {
     use super::*;
     use tradoor_core::time::parse_iso;
+
+    #[test]
+    fn reads_a_perpetuals_rules_and_leaves_the_rest() {
+        let info = r#"{"symbols":[
+            {"symbol":"1000PEPEUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"1000PEPE","quoteAsset":"USDT","filters":[
+                {"filterType":"PRICE_FILTER","tickSize":"0.0000001","minPrice":"0.0000001"},{"filterType":"LOT_SIZE","stepSize":"1","minQty":"1"},{"filterType":"MIN_NOTIONAL","notional":"5"}]},
+            {"symbol":"BTCUSDT_261225","status":"TRADING","contractType":"CURRENT_QUARTER","baseAsset":"BTC","quoteAsset":"USDT","filters":[
+                {"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]},
+            {"symbol":"OLDUSDT","status":"SETTLING","contractType":"PERPETUAL","baseAsset":"OLD","quoteAsset":"USDT","filters":[]},
+            {"symbol":"BTCUSDC","status":"TRADING","contractType":"PERPETUAL","baseAsset":"BTC","quoteAsset":"USDC","filters":[
+                {"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        ]}"#;
+        let rules = parse_perp_rules(info).unwrap();
+        assert_eq!(rules, vec![PerpRules { symbol: "1000PEPEUSDT".into(), base: "1000PEPE".into(), tick: 0.0000001, step: 1.0, min_qty: 1.0, min_notional: 5.0 }]);
+        assert!(parse_perp_rules(r#"{"code":-1121,"msg":"Invalid symbol."}"#).is_err());
+    }
 
     #[test]
     fn urls() {

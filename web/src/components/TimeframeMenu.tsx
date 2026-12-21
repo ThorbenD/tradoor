@@ -8,6 +8,16 @@ import { tl, tlf } from '../lib/i18n';
 
 const BUILT_IN = new Map(TIMEFRAMES.map((t) => [t.value, t]));
 
+function tip(tf: string): string {
+  const built = BUILT_IN.get(tf);
+  const n = Number.parseInt(tf, 10);
+  if (tf.endsWith('T')) return tlf('A bar every {0} trades — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
+  if (tf.endsWith('R')) return tlf('A bar each {0} price steps of range — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
+  if (!built) return tlf('{0} — custom', tfName(tf));
+  if (tfGroup(tf) === 0) return tlf('{0} — built from live trades', built.name);
+  return built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name);
+}
+
 /** A timeframe of the reader's own into every chart's menu, or out of it and the bar. */
 function setCustomTimeframe(timeframe: string, on: boolean): void {
   update((d) => {
@@ -18,7 +28,7 @@ function setCustomTimeframe(timeframe: string, on: boolean): void {
 
 /**
  * Every timeframe, built in and the reader's own, a column each of seconds, minutes,
- * hours, days, weeks and months, with a star to keep one in the chart's bar
+ * hours, days, weeks, months, ticks and ranges, with a star to keep one in the chart's bar
  * and a row to add one of their own. Loaded the first time it opens.
  *
  * A phone (`up`) opens on the starred ones alone, a row of big buttons, the
@@ -72,7 +82,7 @@ export function TimeframeMenu(props: { current: string; up: boolean; pinned?: bo
         </button>
       </Show>
       <Show when={!folded()}>
-        <For each={[0, 1, 2, 3, 4, 5]}>
+        <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>
           {(group) => (
             <div class="group">
               <For each={all().filter((tf) => tfGroup(tf) === group)}>
@@ -84,7 +94,7 @@ export function TimeframeMenu(props: { current: string; up: boolean; pinned?: bo
                       <button
                         class="num"
                         classList={{ cur: tf === props.current }}
-                        data-tip={!built ? tlf('{0} — custom', tfName(tf)) : tfGroup(tf) === 0 ? tlf('{0} — built from live trades', built.name) : built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name)}
+                        data-tip={tip(tf)}
                         onClick={() => props.onPick(tf)}
                       >
                         {tl(tfLabel(tf))}

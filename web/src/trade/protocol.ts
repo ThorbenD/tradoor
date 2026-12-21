@@ -31,6 +31,8 @@ export interface VenueInfo {
   passphrase?: boolean;
   /** The base tier's fees, as fractions of an order's worth: what a P&L to come is shown after. */
   fee: { maker: number; taker: number };
+  /** Pretend money (training): no cap on what one order is worth; the price band and slippage still hold. */
+  uncapped?: boolean;
 }
 
 export const VENUE_INFO: Record<Venue, VenueInfo> = {
@@ -40,11 +42,15 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
   gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
   // Training: paper trading on Binance's prices, the account kept by tradoor's server (venues/paper.ts).
-  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 } },
+  paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 }, uncapped: true },
 };
 
 /** The exchanges an account can be added for: training's is there for every signed-in browser on its own. */
 export const ADDABLE = (Object.keys(VENUE_INFO) as Venue[]).filter((v) => VENUE_INFO[v].connect !== 'none');
+/** The exchanges open to every account; the others are the admin's alone for now (the server's `OPEN_EXCHANGES`). */
+export const OPEN_VENUES: readonly Venue[] = ['bitget'];
+/** The exchanges an account may be added on here: all of them, or the open ones. */
+export const addable = (every: boolean): Venue[] => ADDABLE.filter((v) => every || OPEN_VENUES.includes(v));
 
 export const VENUE_LIST = Object.keys(VENUE_INFO) as Venue[];
 
@@ -72,6 +78,8 @@ export interface AccountRef {
   /** When the exchange stops taking the key, ms; 0 for never. */
   validUntil: number;
   created: number;
+  /** The tradoor account it is kept for (the server's one-way name of it): shown and opened only while that account is signed in. */
+  holder?: string;
 }
 
 /** A market of a venue, by its coin: what sizes and prices it takes. */
@@ -149,6 +157,8 @@ export interface Fill {
   fee: number;
   oid: number;
   tid: number;
+  /** The exchange's own id of the fill, where `tid` is only this page's number for it. */
+  xid?: string;
   /** Taken from the book (taker), not rested on it. */
   crossed: boolean;
   /** tradoor's own id of the order, where the exchange gives it back. */

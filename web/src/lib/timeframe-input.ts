@@ -7,6 +7,8 @@ export const UNITS: readonly { unit: string; name: string }[] = [
   { unit: 'd', name: 'days' },
   { unit: 'w', name: 'weeks' },
   { unit: 'M', name: 'months' },
+  { unit: 'T', name: 'ticks' },
+  { unit: 'R', name: 'ranges' },
 ];
 
 /** The longest count: past it the calendar's arithmetic would run out. */

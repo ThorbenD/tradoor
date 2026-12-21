@@ -2,13 +2,15 @@
  * Layouts to start from, in the Layouts menu: Classic, the first visit's;
  * Multi-timeframe, one ticker at four timeframes; Order flow, the footprint
  * and its profile with the flow and liquidations under them; and DOM & Tape,
- * a one-minute chart beside the order book and every trade; and Trading, a
- * chart over its positions beside the DOM and the order ticket, listed only
- * where the order system is open. Picking one lays
+ * a one-minute chart beside the order book and every trade; Trading, a chart
+ * over its positions beside the order ticket; and Trading advanced, with a
+ * footprint beside the chart and the DOM, the two listed only where the order
+ * system is open. Picking one lays
  * out the panels; the workspace keeps its theme, favourite timeframes and
  * watchlists.
  */
 import { DEFAULT_MARKET } from '../lib/markets';
+import { tradingAdvanced } from './first';
 import { bareChart, defaultWorkspace, LINK_COLORS, newPanel, tabsFor, uid, type ChartPanelState, type LayoutNode, type LinkColor, type LinkState, type Panel, type WatchlistPanelState, type WorkspaceDoc } from './model';
 
 export interface LayoutPreset {
@@ -20,6 +22,7 @@ export interface LayoutPreset {
   trading?: boolean;
   build(): Pick<WorkspaceDoc, 'root' | 'panels' | 'links' | 'sync'>;
 }
+
 
 const split = (dir: 'row' | 'column', sizes: number[], children: LayoutNode[]): LayoutNode => ({ kind: 'split', id: uid('split'), dir, sizes, children });
 const links = (green: LinkState): Record<LinkColor, LinkState> => Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? green : { market: DEFAULT_MARKET, timeframe: '1h' }])) as Record<LinkColor, LinkState>;
@@ -119,31 +122,36 @@ export const LAYOUTS: readonly LayoutPreset[] = [
   {
     id: 'trading',
     name: 'Trading',
-    note: 'A five-minute chart over your positions, the DOM to click orders on, and the order ticket, with the tape and watchlist under it',
+    note: 'A five-minute chart over your positions, the order ticket beside it, with the watchlist, tape and liquidations under the ticket',
     trading: true,
     build: () => {
-      // All on the green link: a ticker picked anywhere is the one charted, booked and traded.
+      // All on the green link: a ticker picked anywhere is the one charted and traded.
       const green = { market: DEFAULT_MARKET, timeframe: '5m' };
       const at = { link: 'green' as const, ...green };
       const chart: ChartPanelState = { ...bareChart(at), hidden: 'ribbon,ema200', legendShut: false };
       const positions = newPanel('positions', at);
       const alerts = newPanel('alerts', at);
-      const dom = newPanel('dom', at);
       const trade = newPanel('trade', at);
-      const tape = newPanel('tape', at);
       const watchlist = newPanel('watchlist', at);
+      const tape = newPanel('tape', at);
       const liquidations = newPanel('liquidations', at);
       return {
-        root: split('row', [0.56, 0.2, 0.24], [
+        root: split('row', [0.7, 0.3], [
           split('column', [0.7, 0.3], [tabsFor(chart), tabsFor(positions, alerts)]),
-          tabsFor(dom),
-          split('column', [0.58, 0.42], [tabsFor(trade), tabsFor(tape, watchlist, liquidations)]),
+          split('column', [0.69, 0.31], [tabsFor(trade), tabsFor(watchlist, tape, liquidations)]),
         ]),
-        panels: byId(chart, positions, alerts, dom, trade, tape, watchlist, liquidations),
+        panels: byId(chart, positions, alerts, trade, watchlist, tape, liquidations),
         links: links(green),
         sync: { symbol: true, interval: false, crosshair: false, time: false },
       };
     },
+  },
+  {
+    id: 'trading-advanced',
+    name: 'Trading advanced',
+    note: 'A five-minute chart beside a fifteen-minute footprint, over your positions; the DOM to click orders on, and the order ticket over the tape',
+    trading: true,
+    build: () => ({ ...tradingAdvanced(), links: links({ market: DEFAULT_MARKET, timeframe: '5m' }), sync: { symbol: true, interval: false, crosshair: false, time: false } }),
   },
 ];
 

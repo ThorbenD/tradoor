@@ -150,7 +150,9 @@ pub struct Footprint {
 impl Footprint {
     pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, catalog: Arc<Catalog>) -> Arc<Self> {
         let it = Arc::new(Self { pool, doh, catalog, open: Mutex::new(HashMap::new()), filling: Mutex::new(std::collections::HashSet::new()), seconds: Default::default() });
-        for market in markets() {
+        let mut followed = markets();
+        followed.extend(crate::tape::MARKETS.iter().map(|m| m.to_string()).filter(|m| tick_of(m).is_none()));
+        for market in followed {
             tokio::spawn(follow(market, it.clone()));
         }
         tokio::spawn(keep(it.clone()));
@@ -171,8 +173,16 @@ impl Footprint {
         if !(print.price.is_finite() && print.price > 0.0 && print.qty.is_finite() && print.qty > 0.0) {
             return;
         }
-        // Seconds at the exchange's time, as the chart's stream stamps them.
-        self.seconds.add(market, if print.at > 0 { print.at } else { at }, print.price, print.qty, print.buy);
+        // Seconds and the tape at the exchange's time, as the chart's stream stamps them.
+        let traded = if print.at > 0 { print.at } else { at };
+        if let Some(tape) = crate::tape::get() {
+            tape.add(market, traded, print.price, print.qty, print.buy);
+        }
+        // A market followed for its tape alone (SOL) has no footprint.
+        if tick_of(market).is_none() {
+            return;
+        }
+        self.seconds.add(market, traded, print.price, print.qty, print.buy);
         let Ok(mut open) = self.open.lock() else { return };
         let minute = at - at.rem_euclid(60_000);
         open.entry(market.to_string()).or_default().entry(minute).or_default().add((print.price / tick).floor() as i64, print.qty, print.buy);

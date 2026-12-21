@@ -159,6 +159,12 @@ export function book(t: Pick<Trade, 'side' | 'fills'>): Book {
   return { bought, sold, held: Math.max(0, bought - sold), avgEntry, realized: (proceeds - avgEntry * sold) * (t.side === 'long' ? 1 : -1) };
 }
 
+/** Where it stands in: the average entry once an add has filled, else the entry. */
+export const entryOf = (t: Pick<Trade, 'side' | 'entry' | 'fills'>): number => (t.fills.some((f) => f.kind === 'add') ? book(t).avgEntry : t.entry);
+
+/** Every coin it bought, adds too; its entry's size where it kept no fills. */
+export const sizeOf = (t: Pick<Trade, 'side' | 'qty' | 'fills'>): number => (t.fills.length > 0 ? book(t).bought : t.qty);
+
 /** What the trade made, in the quote, fees off; null until it is closed. From its fills, or a
  *  trade that kept none, from its exit. */
 export function pnl(t: Trade): number | null {
@@ -418,8 +424,8 @@ export const QUESTIONS: { id: AnswerKey; badge: string; question: string; prompt
 export const STATUS_LABEL: Record<Status, string> = {
   planned: 'Planned',
   open: 'Open',
-  win: 'Target',
-  loss: 'Stopped',
+  win: 'Win',
+  loss: 'Loss',
   closed: 'Closed',
   breakeven: 'Break-even',
   cancelled: 'Cancelled',

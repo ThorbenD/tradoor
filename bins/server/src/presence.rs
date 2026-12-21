@@ -15,7 +15,7 @@
 //!
 //! The key alone is not enough: every admin request must also come from a
 //! live session of the admin account — signed in with Telegram, the account
-//! whose username is `@rsalianto` (a username is one account's for good) — so
+//! whose username is `@rsalianto` (that account cannot change it, and a name left stays its holder's) — so
 //! a leaked key opens nothing in another browser. The account is checked
 //! first, the key second. A server in local mode has one account, its owner's,
 //! and skips the account check.
@@ -337,6 +337,28 @@ pub fn is_admin(state: &AppState, username: Option<&str>, via: Option<&str>) -> 
 
 fn admin_by(local: bool, username: Option<&str>, via: Option<&str>) -> bool {
     local || (via == Some("telegram") && username.is_some_and(|u| u.eq_ignore_ascii_case(ADMIN_USERNAME)))
+}
+
+/// The exchanges of the order system open to every signed-in account; the
+/// others are the admin's alone for now.
+pub const OPEN_EXCHANGES: [&str; 1] = ["bitget"];
+
+/// The signed-in account this request is a live session of, if any.
+pub fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let token = headers.get(crate::session::SESSION_HEADER).and_then(|v| v.to_str().ok())?;
+    let owner = state.sessions.live_hash(&crate::session::hash(token))?;
+    state.sessions.is_account(&owner).then_some(owner)
+}
+
+/// Whether this request may use the order system: on `exchange`, or with
+/// `None`, its parts every exchange shares (the journal's sync, counts,
+/// notes to oneself). Any signed-in account on an open exchange; the admin on all.
+pub async fn may_trade(state: &AppState, headers: &HeaderMap, exchange: Option<&str>) -> bool {
+    if state.local.is_some() {
+        return true;
+    }
+    let open = exchange.is_none_or(|x| OPEN_EXCHANGES.contains(&x));
+    (open && signed_in(state, headers).is_some()) || admin_session(state, headers).await
 }
 
 /// Whether this request comes from a live Telegram session of the admin

@@ -4,12 +4,12 @@
  * (the DOM, the panel menus, Settings), without loading the order system to
  * find out. The client sets the account count as sessions come and go.
  *
- * Open, for now, only to the admin's account: the server says so in
- * `/api/account` (`trader`). A dev build, with no bot to sign in through, is
- * open as is. The last answer is kept so the page shows it at once, then asked
- * again. Hiding it here is not what keeps anyone out: trading goes from the
- * browser to the exchange with the reader's own keys, and the server routes
- * the order system uses refuse any other account.
+ * Open to everyone, its one switch kept here. Its exchanges are not all open:
+ * Bitget to every account, the others to the admin's alone for now, as the
+ * server says in `/api/account` (`trader`); a dev build signed out has them all. The last
+ * answer is kept so the page shows it at once, then asked again. Hiding them
+ * here is not what keeps anyone out: the server's routes for an exchange
+ * refuse an account it is not open to.
  */
 import { createSignal } from 'solid-js';
 import { api } from '../lib/api';
@@ -17,18 +17,21 @@ import { session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import type { PanelType } from '../workspace/model';
 
-const OPEN_KEY = 'tradingOpen';
-const [tradingOpen, setTradingOpen] = createSignal(import.meta.env.DEV || (!!session() && readJson(OPEN_KEY) === true));
-if (!import.meta.env.DEV && session()) {
+export const tradingOpen = (): boolean => true;
+
+const ALL_KEY = 'tradingAll';
+const [everyExchange, setEveryExchange] = createSignal(session() ? readJson(ALL_KEY) === true : import.meta.env.DEV);
+if (session()) {
   api.account().then(
     (s) => {
-      setTradingOpen(s.trader === true);
-      writePref(OPEN_KEY, JSON.stringify(s.trader === true));
+      setEveryExchange(s.trader === true);
+      writePref(ALL_KEY, JSON.stringify(s.trader === true));
     },
     () => {},
   );
 }
-export { tradingOpen };
+/** Every exchange offered to this account, not Bitget alone. */
+export { everyExchange };
 
 /** The order system's own panels. */
 export const isTradingPanel = (type: PanelType): boolean => type === 'trade' || type === 'positions';

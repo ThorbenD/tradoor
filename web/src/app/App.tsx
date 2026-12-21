@@ -26,6 +26,7 @@ import { insertMarket, isSection, visible } from '../lib/watchlist';
 import { referralCard, startReferral } from '../lib/referral';
 import { promo, promoVisible, startPromos } from '../lib/promo';
 import { editing, loadFormulas, setEditing } from '../lib/formulas';
+import { noteAccount } from '../lib/username';
 import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
 import { devUnread, online, tellPresence } from '../lib/presence';
@@ -614,6 +615,8 @@ export function App() {
       writePref('movedSignedIn', '');
       toast({ tone: 'info', title: 'tradoor moved to tradoorterminal.com', body: 'Sign in with Telegram again here: your account brings your layouts, drawings, journal and scripts along.', action: () => setOverlay({ kind: 'settings' }) }, 30_000);
     }
+    // A username that is the Telegram name: a notice, once a day, to change it (lib/username).
+    if (session()) api.account().then((s) => noteAccount(s.account), () => {});
     if (!IS_CRAWLER) {
       tellPresence();
       void loadFormulas();

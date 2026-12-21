@@ -23,9 +23,17 @@
 
 <p align="center">
   <a href="https://tradoorterminal.com/"><img alt="Open Tradoor Terminal" src="https://img.shields.io/badge/Open%20tradoor-tradoorterminal.com-aafd35?style=for-the-badge&labelColor=070907" height="36"></a>
-  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
-  <a href="https://t.me/tradoorterminal"><img alt="tradoor announcements on Telegram" src="https://img.shields.io/badge/Telegram-Announcements-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
-  <a href="https://t.me/+atMVUetB5DE5Y2E1"><img alt="tradoor chat on Telegram" src="https://img.shields.io/badge/Telegram-Join%20the%20chat-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/tradoorterminal"><img alt="tradoor announcements on Telegram" src="https://img.shields.io/badge/Telegram-News-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/+atMVUetB5DE5Y2E1"><img alt="tradoor chat on Telegram" src="https://img.shields.io/badge/Telegram-Chat-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/rsalianto"><img alt="Support tradoor on Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support%20tradoor-72A4F2?style=for-the-badge&logo=kofi&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://github.com/sponsors/rsalianto"><img alt="Support tradoor on GitHub" src="https://img.shields.io/badge/GitHub-Support%20tradoor-DB61A2?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=070907" height="36"></a>
 </p>
 
 <p align="center">
@@ -512,8 +520,8 @@ development time.
 
 Four ways to help, if you want to:
 
+- **[Support on Ko-fi](https://ko-fi.com/rsalianto)**, a one-off tip.
 - **[Sponsor on GitHub](https://github.com/sponsors/rsalianto)**, monthly or once.
-- **[Support on Trakteer](https://teer.id/rsalianto)**.
 - **Sign up on an exchange through tradoor's links** (Rewards, in the top bar).
   You pay the same fees or less; the exchange shares a part with tradoor.
 - **Star the repo and tell a trader friend.**

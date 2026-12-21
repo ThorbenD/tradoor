@@ -195,29 +195,73 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
     let client = state.pool.get().await?;
     let keys = client.query("SELECT provider, name, since FROM account WHERE owner = $1 ORDER BY since", &[&owner]).await?;
     let account = keys.first();
-    let username = if account.is_some() { crate::username::of(&client, &owner).await? } else { None };
+    let username = if account.is_some() { crate::username::ensure(&client, &owner).await? } else { None };
     // The key this browser came in with: unlinking it signs this browser out.
     let via: Option<String> = match session_hash(&headers) {
         Some(key) => client.query_opt("SELECT provider FROM account_session WHERE token_hash = $1", &[&key]).await?.map(|r| r.get(0)),
         None => None,
     };
+    let admin = crate::presence::is_admin(&state, username.as_deref(), via.as_deref());
+    // A username that is the Telegram name gives it away in the chat: the page asks to change it. Not the developer's, which stays.
+    let as_telegram = !admin
+        && username.as_deref().is_some_and(|u| {
+            keys.iter().any(|k| k.get::<_, String>(0) == "telegram" && k.get::<_, Option<String>>(1).is_some_and(|t| crate::username::as_telegram(u, &t)))
+        });
     Ok(Json(json!({
         "telegram": state.telegram.is_some(),
         "bot": state.telegram.as_ref().and_then(|t| t.bot()),
         "discord": state.discord.is_some(),
         // Local mode: the server's own account, and whether other devices need its password.
         "local": state.local.as_ref().map(|l| json!({ "password": l.has_password() })),
-        // The order system is the admin's alone for now: the page shows it only then.
-        "trader": account.is_some() && crate::presence::is_admin(&state, username.as_deref(), via.as_deref()),
+        // Every exchange of the order system is the admin's alone for now; the page offers the others Bitget alone.
+        "trader": account.is_some() && admin,
+        // Whose trading keys this browser may open: the account's, never the
+        // browser's own id (which alone opens its drawings), one-way.
+        "holder": account.map(|_| trade_holder(&owner)),
         "account": account.map(|r| json!({
             "name": r.get::<_, Option<String>>(1),
             "since": r.get::<_, i64>(2),
             "devices": state.sessions.count(&owner),
             "username": username,
+            "asTelegram": as_telegram,
             "via": via,
             "keys": keys.iter().map(|k| json!({ "provider": k.get::<_, String>(0), "name": k.get::<_, Option<String>>(1), "since": k.get::<_, i64>(2) })).collect::<Vec<_>>(),
         })),
     })))
+}
+
+/// The name a browser's trading keys are kept under for an account: the same
+/// on every sign-in to it, and of no use to open anything else.
+fn trade_holder(owner: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("tradoor trade holder\0{owner}").as_bytes());
+    hash[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `GET /api/account/trade-key`: the signed-in account's key for the trading
+/// keys its browsers keep (made the first time), and the name they are kept
+/// under. A session only: a browser's own id, or no sign-in, gets nothing.
+/// The trading keys never come here, so this key alone opens none of them.
+pub async fn trade_key(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    use base64::Engine;
+    let owner = owner(&headers)?;
+    if session_hash(&headers).is_none() {
+        return Err(ApiError(axum::http::StatusCode::FORBIDDEN, "sign in first".into()));
+    }
+    let client = state.pool.get().await?;
+    if client.query_opt("SELECT 1 FROM account WHERE owner = $1 LIMIT 1", &[&owner]).await?.is_none() {
+        return Err(ApiError(axum::http::StatusCode::FORBIDDEN, "sign in first".into()));
+    }
+    let mut fresh = [0u8; 32];
+    getrandom::fill(&mut fresh).map_err(|e| ApiError(axum::http::StatusCode::SERVICE_UNAVAILABLE, format!("no randomness: {e}")))?;
+    // Made once: two browsers asking at the same moment get the same key.
+    client
+        .execute("INSERT INTO trade_key (owner, secret, created_at) VALUES ($1, $2, $3) ON CONFLICT (owner) DO NOTHING", &[&owner, &fresh.as_slice(), &now_ms()])
+        .await?;
+    fresh.fill(0);
+    let secret: Vec<u8> = client.query_one("SELECT secret FROM trade_key WHERE owner = $1", &[&owner]).await?.get(0);
+    let body = Json(json!({ "holder": trade_holder(&owner), "key": base64::engine::general_purpose::STANDARD.encode(&secret) }));
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
 /// `POST /api/account/signin`: a sign-in code and the bot link that spends
@@ -360,6 +404,12 @@ pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token
     tx.execute("DELETE FROM discord_user WHERE owner = $1", &[&drop]).await?;
     tx.execute("UPDATE push_device SET owner = $1 WHERE owner = $2", &[&keep, &drop]).await?;
     tx.execute("UPDATE account_username SET owner = $1 WHERE owner = $2 AND NOT EXISTS (SELECT 1 FROM account_username WHERE owner = $1)", &[&keep, &drop]).await?;
+    // The joined account's names, past and the one it went by, stay the kept account's.
+    tx.execute("UPDATE account_username_past SET owner = $1 WHERE owner = $2", &[&keep, &drop]).await?;
+    tx.execute("INSERT INTO account_username_past (name, owner, released_at) SELECT lower(name), $1, $3 FROM account_username WHERE owner = $2 ON CONFLICT (name) DO NOTHING", &[&keep, &drop, &now_ms()]).await?;
+    tx.execute("DELETE FROM account_username WHERE owner = $1", &[&drop]).await?;
+    // Trading keys kept for the joined account open with its key alone, under its own name: they go with it.
+    tx.execute("DELETE FROM trade_key WHERE owner = $1", &[&drop]).await?;
     tx.execute("INSERT INTO account_merged (owner, into_owner, at) VALUES ($1, $2, $3) ON CONFLICT (owner) DO UPDATE SET into_owner = $2, at = $3", &[&drop, &keep, &now_ms()]).await?;
     tx.execute("UPDATE account_merged SET into_owner = $1 WHERE into_owner = $2", &[&keep, &drop]).await?;
     tx.commit().await?;
@@ -429,6 +479,15 @@ pub async fn unlink(State(state): State<AppState>, headers: HeaderMap, Path(prov
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trade_holder_is_the_same_for_one_account_and_gives_nothing_of_it_away() {
+        let a = trade_holder("0123456789abcdef0123456789abcdef");
+        assert_eq!(a, trade_holder("0123456789abcdef0123456789abcdef"));
+        assert_ne!(a, trade_holder("0123456789abcdef0123456789abcdee"));
+        assert_eq!(a.len(), 32);
+        assert!(!a.contains("0123456789abcdef"));
+    }
 
     fn signed_in(c: Option<Confirmed>) -> Option<String> {
         match c {

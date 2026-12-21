@@ -212,6 +212,21 @@ test("a position's TP / SL: the whole one placed, then changed where it is; a pa
   const [, changed, part] = rest.filter((r) => r.method === 'POST');
   assertEquals([changed!.path, changed!.params], ['/api/v3/trade/modify-strategy-order', { category: 'USDT-FUTURES', orderId: '900', qty: '0.0100', stopLoss: '44500.0' }]);
   assertEquals([part!.path, part!.params.tpslMode, part!.params.qty, part!.params.takeProfit, part!.params.stopLoss], ['/api/v3/trade/place-strategy-order', 'partial', '0.0050', '48000.0', undefined]);
+  assertEquals([part!.params.tpTriggerBy, part!.params.slTriggerBy, part!.params.slOrderType], ['mark', undefined, undefined], 'a TP alone carries no SL settings');
+});
+
+test("a position's SL alone, or TP alone, goes with its own settings only", async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'short', size: '0.02', avgPrice: '45000', marginMode: 'isolated' }], 'snapshot'));
+  await c.exits('BTC', null, 46_000);
+  const [sl] = rest.filter((r) => r.method === 'POST');
+  const { clientOid: _, ...alone } = sl!.params;
+  assertEquals(alone, { category: 'USDT-FUTURES', symbol: 'BTCUSDT', posSide: 'short', marginMode: 'isolated', slTriggerBy: 'mark', slOrderType: 'market', type: 'tpsl', tpslMode: 'full', stopLoss: '46000.0' });
+  const { c: c2, rest: rest2 } = conn();
+  c2.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  await c2.exits('BTC', 47_000, null);
+  const [tp] = rest2.filter((r) => r.method === 'POST');
+  assertEquals([tp!.params.takeProfit, tp!.params.tpTriggerBy, tp!.params.tpOrderType, tp!.params.stopLoss, tp!.params.slTriggerBy], ['47000.0', 'mark', 'market', undefined, undefined]);
 });
 
 test("an algo's orders: several at once as one batch, reduce-only ones one by one, each by tradoor's id", async () => {
@@ -278,4 +293,70 @@ test('the position mode is read from the account settings, with no position open
   c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? { holdMode: 'hedge_mode' } : { list: [] } });
   await c.snapshot(true);
   assertEquals(state().twoSided, true);
+});
+
+test("a market's leverage is read from the account settings on connecting, with no position open", async () => {
+  const { c, state } = conn();
+  c.available = 1000;
+  const settings = { holdMode: 'one_way_mode', symbolConfigList: [{ category: 'USDT-FUTURES', symbol: 'BTCUSDT', marginMode: 'crossed', leverage: '150' }, { category: 'COIN-FUTURES', symbol: 'BTCUSD', marginMode: 'isolated', leverage: '3' }] };
+  c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? settings : { list: [] } });
+  // As on connecting: the socket up, the orders and fills read, and the settings with them.
+  await c.snapshot(false, true);
+  assertEquals(state().assetData.BTC?.leverage, 150);
+  assertEquals(state().assetData.BTC?.cross, true);
+  // Its sizes at that leverage, not at 10×.
+  assertEquals(Math.round(state().assetData.BTC!.maxBuy * 45_000.05), 150_000);
+});
+
+test('a leverage set stays after the account is read again', async () => {
+  const { c, state } = conn();
+  c.rest = async (_m: string, path: string) => ({ error: null, data: path === '/api/v3/account/settings' ? { symbolConfigList: [{ category: 'USDT-FUTURES', symbol: 'BTCUSDT', marginMode: 'crossed', leverage: '150' }] } : { list: [] } });
+  await c.snapshot(false, true);
+  // A fresh state, as after the account's sizes are worked out anew: the setting still gives 150×.
+  c.state.assetData = {};
+  c.sizes();
+  assertEquals(state().assetData.BTC?.leverage, 150);
+});
+
+test('the equity follows a position as its price moves, between account pushes', () => {
+  const { c, state } = conn();
+  c.hub.marks = { BTC: 45_000 };
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', holdMode: 'one_way_mode', size: '0.1', avgPrice: '45000', markPrice: '45000', unrealisedPnl: '0', marginSize: '45', leverage: '100', marginMode: 'crossed' }], 'snapshot'));
+  c.onMessage(push('account', [{ totalEquity: '100', imr: '45', coin: [{ coin: 'USDT', available: '55' }] }], 'snapshot'));
+  assertEquals(state().value, 100);
+  // The mark up 100: the long 0.1 up 10, and the equity with it, with no account push.
+  c.hub.marks = { BTC: 45_100 };
+  c.priced();
+  assertEquals(Math.round(state().value * 100) / 100, 110);
+});
+
+test('a fill reads the balance again, for the margin in use and what is free', async () => {
+  const { c, state, rest } = conn();
+  c.stopped = false;
+  c.rest = async (_m: string, path: string) => (rest.push({ method: 'GET', path, params: {} }), { error: null, data: path === '/api/v3/account/assets' ? { accountEquity: '4.82', imr: '1.43', assets: [{ coin: 'USDT', available: '3.39' }] } : { list: [] } });
+  c.onMessage(push('fill', [{ symbol: 'BTCUSDT', orderId: '1', execId: '9', side: 'sell', execPrice: '45000', execQty: '0.0001', execTime: String(Date.now()), fee: [] }]));
+  await new Promise((r) => setTimeout(r, 1100));
+  assertEquals(rest.some((r) => r.path === '/api/v3/account/assets'), true);
+  assertEquals([state().value, state().marginUsed, state().withdrawable], [4.82, 1.43, 3.39]);
+});
+
+test("removing a position's TP keeps its SL: the order holding both cancelled, the SL placed again alone", async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  // Set one at a time, as the user did: Bitget's one order for the whole position holds both.
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '901', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+  const tp = c.state.orders.find((o: any) => o.kind === 'Take Profit Market');
+  assertEquals(await c.cancel([{ coin: 'BTC', oid: tp.oid }]), null);
+  const posts = rest.filter((r) => r.method === 'POST');
+  assertEquals(posts.map((r) => r.path), ['/api/v3/trade/cancel-strategy-order', '/api/v3/trade/place-strategy-order']);
+  const again = posts[1]!.params;
+  assertEquals([again.tpslMode, again.stopLoss, again.takeProfit, again.posSide, again.type], ['full', '44000.0', undefined, 'long', 'tpsl']);
+});
+
+test('removing both legs places nothing again', async () => {
+  const { c, rest } = conn();
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '902', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+  await c.cancel(c.state.orders.filter((o: any) => o.trigger !== null).map((o: any) => ({ coin: 'BTC', oid: o.oid })));
+  assertEquals(rest.filter((r) => r.method === 'POST').map((r) => r.path), ['/api/v3/trade/cancel-strategy-order']);
 });

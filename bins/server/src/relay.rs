@@ -38,7 +38,8 @@ const REST: [(&str, &[&str]); 30] = [
     ("api.bybit.com", &["/v5/market/kline", "/v5/market/time", "/v5/market/funding/history"]),
     // `instruments`: the coins in a swap contract, which its sizes count.
     ("www.okx.com", &["/api/v5/market/candles", "/api/v5/market/history-candles", "/api/v5/public/instruments", "/api/v5/public/funding-rate-history"]),
-    ("api.bitget.com", &["/api/v2/spot/market/candles", "/api/v2/spot/market/history-candles", "/api/v2/mix/market/candles", "/api/v2/mix/market/history-candles", "/api/v2/mix/market/history-fund-rate"]),
+    // The v3 three: the order system's markets, bars and ticker on Bitget's unified account.
+    ("api.bitget.com", &["/api/v2/spot/market/candles", "/api/v2/spot/market/history-candles", "/api/v2/mix/market/candles", "/api/v2/mix/market/history-candles", "/api/v2/mix/market/history-fund-rate", "/api/v3/market/instruments", "/api/v3/market/candles", "/api/v3/market/tickers"]),
     ("api.kraken.com", &["/0/public/OHLC"]),
     ("futures.kraken.com", &["/api/charts/v1/trade/"]),
     ("mainnet.zklighter.elliot.ai", &["/api/v1/candles"]),
@@ -103,6 +104,9 @@ fn stream_url(venue: &str) -> Option<&'static str> {
         "okx-business" => "wss://ws.okx.com/ws/v5/business",
         "okx-public" => "wss://ws.okx.com/ws/v5/public",
         "bitget" => "wss://ws.bitget.com/v2/ws/public",
+        // The order system's: Bitget's unified account (API v3), real and demo.
+        "bitget-uta" => "wss://ws.bitget.com/v3/ws/public",
+        "bitget-uta-demo" => "wss://wspap.bitget.com/v3/ws/public",
         "hyperliquid" => "wss://api.hyperliquid.xyz/ws",
         "kraken-spot" => "wss://ws.kraken.com/v2",
         "kraken-perp" => "wss://futures.kraken.com/ws/v1",
@@ -324,7 +328,7 @@ pub async fn ws(State(state): State<AppState>, headers: HeaderMap, Query(q): Que
 
 /// Frames both ways until either side closes. The browser's hub subscribes and
 /// pings as it would directly; this only carries.
-async fn pipe(client: WebSocket, doh: &Doh, url: &str) {
+pub(crate) async fn pipe(client: WebSocket, doh: &Doh, url: &str) {
     let upstream = match doh.connect_ws(url).await {
         Ok(ws) => ws,
         Err(e) => {

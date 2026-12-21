@@ -54,6 +54,11 @@ const runner = new Runner(
     market: (id, coin) => hubFor(id)?.markets.get(coin),
     want: (id, owner, coins) => hubFor(id)?.want(owner, coins),
     candles: async (id, coin, tf, count) => (await hubFor(id)?.candles(coin, tf, count)) ?? [],
+    best: async (id, coin) => {
+      const hub = hubFor(id);
+      if (!hub?.best) throw new Error('no book');
+      return hub.best(coin);
+    },
   },
   say,
 );
@@ -315,6 +320,49 @@ async function lighterImport(network: Network, owner: string, label: string, key
   }
 }
 
+// ---- whose keys --------------------------------------------------------------
+
+/**
+ * The keys opened are the signed-in account's alone: the server names it
+ * (`holder`) and hands its key, the layer they are sealed with. Signed out,
+ * or with the server not answering, none are.
+ */
+async function holderNow(): Promise<{ holder: string; key: Uint8Array } | null> {
+  if (!auth['x-tradoor-session']) return null;
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      const res = await fetch(new URL('/api/account/trade-key', self.location.href), { headers: auth, credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const { holder, key } = (await res.json()) as { holder?: unknown; key?: unknown };
+        if (typeof holder !== 'string' || !/^[0-9a-f]{32}$/.test(holder) || typeof key !== 'string') return null;
+        const bin = atob(key);
+        return { holder, key: Uint8Array.from(bin, (c) => c.charCodeAt(0)) };
+      }
+      if (res.status < 500) return null;
+    } catch {
+      // Not reached: once more, a little later.
+    }
+    await new Promise((r) => setTimeout(r, 1000 * (tries + 1)));
+  }
+  return null;
+}
+
+/** The keystore opened for whoever is signed in now; the accounts of anyone before, let go. */
+async function openFor(): Promise<void> {
+  const before = new Set((await keys.listAccounts()).map((a) => a.id));
+  await keys.setHolder(await holderNow());
+  const now = new Set((await keys.listAccounts()).map((a) => a.id));
+  for (const id of before) {
+    if (now.has(id)) continue;
+    await runner.stopAccount(id);
+    const c = conns.get(id);
+    if (c) hubs.get(`${c.ref.venue}:${c.ref.network}`)?.remove(id);
+    conns.delete(id);
+  }
+  for (const a of await keys.listAccounts()) if (!before.has(a.id)) attachSoon(a);
+  say({ t: 'vault', vault: await keys.vaultState() });
+}
+
 // ---- the page's asks --------------------------------------------------------
 
 const conn = (id: string | null) => (id ? conns.get(id) : undefined);
@@ -330,15 +378,18 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'start': {
       urls = m.signers;
       auth = m.auth ?? {};
-      say({ t: 'vault', vault: await keys.vaultState() });
-      const list = await keys.listAccounts();
+      await openFor();
       say({ t: 'accounts', accounts: await allAccounts() });
-      for (const a of list) attachSoon(a);
       return;
     }
     case 'paper': {
       // Signed in since the worker started: the server knows the browser by its session now.
+      const was = auth['x-tradoor-session'];
       auth = m.auth;
+      if (auth['x-tradoor-session'] !== was) {
+        await openFor();
+        await sayAccounts();
+      }
       if (m.on === paperOn) return;
       paperOn = m.on;
       if (m.on) attachSoon(PAPER_REF);
@@ -362,7 +413,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'importKey':
       return { error: m.venue === 'hyperliquid' ? await hlImport(m.network, m.owner.toLowerCase(), m.label, m.key) : await lighterImport(m.network, m.owner.toLowerCase(), m.label, m.key, m.accountIndex, m.apiKeyIndex ?? 128) };
     case 'apiKey':
-      if (m.venue === 'bitget') return { error: await (await import('./venues/bitget')).bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep) };
+      if (m.venue === 'bitget') return { error: await (await import('./venues/bitget')).bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep, env.auth) };
       if (m.venue === 'gate') return { error: await (await import('./venues/gate')).gateImport(m.network, m.label, m.apiKey, m.secret, keep) };
       return { error: 'This exchange connects with a wallet' };
     case 'lighterKey':
@@ -421,8 +472,13 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       // One account, or the kill switch: every account that trades. Its algos stop first.
       if (!m.coin) await runner.stopAccount(m.account);
       // The kill switch reaches the real accounts; training's is closed from training.
+      // An account not attached yet (just after a load) closes nothing: said so, never taken for done.
+      if (m.account && !conn(m.account)) return { error: 'That account is still connecting: nothing was closed. Try again in a moment.' };
       const targets = m.account ? [conn(m.account)].filter(Boolean) : [...conns.values()].filter((c) => c.ref.mode === 'trade' && c.ref.venue !== 'paper');
-      const errors = (await Promise.all(targets.map((c) => c!.flatten(m.coin, m.guards)))).filter(Boolean);
+      // Attached but nothing read from the exchange yet: its positions are an empty list, and closing them all
+      // would close nothing and say done (Training did, 2026-12-20). Training reads its server itself.
+      const unread = targets.filter((c) => c!.ref.venue !== 'paper' && !c!.state.at).map((c) => `${c!.ref.label}: not loaded yet, nothing was closed. Try again in a moment.`);
+      const errors = [...unread, ...(await Promise.all(targets.filter((c) => c!.ref.venue === 'paper' || c!.state.at).map((c) => c!.flatten(m.coin, m.guards))))].filter(Boolean);
       return { error: errors.length ? errors.join('; ') : null };
     }
     case 'history': {
@@ -438,6 +494,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       }
     }
     case 'algo':
+      await runner.prime(m.spec);
       return { error: runner.start(m.spec, m.guards) };
     case 'algoStop':
       return void (await runner.stop(m.algo));

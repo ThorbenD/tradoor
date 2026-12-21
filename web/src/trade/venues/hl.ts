@@ -477,7 +477,9 @@ export class HlConn implements Conn {
     const open = this.state.orders.find((o) => o.cloid === c.id);
     if (open) this.oids.set(c.id, open.oid);
     const oid = this.oids.get(c.id);
-    const fills = oid === undefined ? [] : this.state.fills.filter((f) => f.oid === oid);
+    // By its own id too, as on the other venues: an IOC slice that filled at once is never in the open list, and with
+    // its answer lost (a dropped socket) its oid is never learnt: its fills went unseen and the algo sent it again.
+    const fills = this.state.fills.filter((f) => (oid !== undefined && f.oid === oid) || f.cloid === c.id);
     let filled = fills.reduce((s, f) => s + f.size, 0);
     let avg = filled > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / filled : 0;
     const q = this.quick.get(c.id);

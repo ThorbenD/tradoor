@@ -24,6 +24,19 @@
 .om-note.warn { color: var(--warn); }
 .om-note.dim { color: var(--dim); }
 
+/* How to make an exchange's key: closed until asked for, then numbered steps in reading size. */
+details.om-howto { display: block; border: 1px solid var(--border); padding: 0; background: var(--surface-2); }
+details.om-howto > summary { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; cursor: pointer; list-style: none; color: var(--text); font-size: .75rem; user-select: none; }
+details.om-howto > summary::-webkit-details-marker { display: none; }
+details.om-howto > summary::before { content: ''; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .15s; }
+details.om-howto[open] > summary::before { transform: rotate(90deg); }
+details.om-howto > summary > span { text-box: trim-both cap alphabetic; }
+details.om-howto > summary:hover { background: var(--surface-3); }
+details.om-howto[open] > summary { margin: 0; border-bottom: 1px solid var(--border); }
+details.om-howto ol { margin: 0; padding: 10px 12px 10px 30px; display: flex; flex-direction: column; gap: 7px; font-size: .75rem; line-height: 1.5; color: var(--muted); }
+details.om-howto li::marker { color: var(--dim); }
+details.om-howto a { color: var(--text); }
+
 .om-connect { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; }
 .om-connect h3 { margin: 0; font-size: .8125rem; }
 .om-connect > p { margin: 0; color: var(--muted); line-height: 1.45; max-width: 52ch; }
@@ -89,7 +102,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
 .om-sizing .om-slide { min-width: 0; margin: 16px 10px 0 8px; }
 .om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
-.om-sized dt { color: var(--muted); text-box: trim-both cap alphabetic; }
+.om-sized dt { color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
 /* The size's share: a line with a ring at each quarter, the theme's colour up to the handle, its share in a
    bubble over it. Only the theme's own colours, so it follows every theme. The whole height takes the pointer. */
@@ -131,6 +144,18 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-table td { padding: 3px 6px; white-space: nowrap; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
 /* A heading sits as its column does: numbers to the right, words to the left. */
 .om-table td.num, .om-table th.num { text-align: right; }
+/* A heading that sorts its table (panels/sort-table): the whole cell is its button, as tall as a plain heading;
+   the arrow outside the words (left of a number's, right of a word's), shown on the column sorted by. */
+.om-table th.om-sortable { padding: 0; }
+.om-sorthead { display: flex; align-items: center; gap: 3px; width: 100%; min-height: calc(1lh + 8px); padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.om-sorthead.num { flex-direction: row-reverse; }
+.om-sorthead > span { text-box: trim-both cap alphabetic; }
+.om-sorthead.on { color: var(--text); }
+.om-sortmark { flex: none; opacity: 0; transition: opacity .12s, transform .12s; }
+.om-sorthead:hover .om-sortmark { opacity: .5; }
+.om-sorthead.on .om-sortmark { opacity: 1; }
+.om-sortmark.up { transform: rotate(180deg); }
+.om-sorthead:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
 .om-table tr:hover td { background: var(--surface-2); }
 .om-acts { text-align: right; }
 .om-acts .tb { border: 1px solid var(--border); margin-left: 2px; }
@@ -349,10 +374,24 @@ a.om-wallet { text-decoration: none; }
   .om-tabs::-webkit-scrollbar { display: none; }
   .om-tabs button, .om-tabs .om-testnet { flex: none; }
   .om-tabs button { padding: 9px 11px; }
+  /* A DOM of its own tab is a desk's: a phone has no room beside the ticket for one. */
+  .om-dom-open { display: none; }
   /* The ticket scrolls down only: a finger dragging it never slides it sideways. */
   .om-ticket { overflow-x: hidden; overscroll-behavior: contain; }
   /* A phone zooms into a field whose text is under 16px when it is tapped. */
   .om-settings .om-input { font-size: 1rem; }
+  /* The Scale tab on a phone: each field's name beside its box, not over it, the slider close under, the preview's
+     bars and figures shorter: it took the screen under a 300px chart. */
+  .om-scaler { gap: 5px; }
+  .om-scaler .om-sc-grid { gap: 4px 8px; }
+  .om-scaler .om-sc-grid .om-wheel { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 6px; row-gap: 0; }
+  .om-scaler .om-sc-grid .om-wheel > .om-slide { grid-column: 1 / -1; margin: 3px 6px 0; }
+  .om-scaler .om-sc-grid .om-wheel .om-input { height: 26px; }
+  .om-scaler .om-sc-grid .om-sc-stop input[type=checkbox] { top: 13px; transform: translateY(-50%); }
+  .om-sc-bars { gap: 8px; padding: 4px 6px; }
+  .om-sc-side { gap: 3px; }
+  .om-sc-rungs { height: 18px; }
+  .om-sc-tiles > div { padding: 3px 6px; }
 }
 .om-addbtn { width: 100%; padding: 10px; border: 1px dashed var(--border); border-radius: 6px; color: var(--text); font-weight: 600; letter-spacing: 0.04em; }
 .om-addbtn:hover { border-color: var(--primary); color: var(--primary); }
@@ -369,11 +408,15 @@ a.om-wallet { text-decoration: none; }
 .om-step > .tb { align-self: flex-start; }
 .om-step h3 { margin: 0; font-size: .875rem; }
 .om-step-head { display: flex; align-items: center; gap: 10px; }
-.om-venues { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.om-venues { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .om-venue { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; text-align: left; color: var(--text); }
 .om-venue:hover { border-color: var(--primary); background: var(--surface-2); }
 .om-venue-name { font-size: .875rem; font-weight: 700; }
 .om-venue .dim { font-size: .6875rem; line-height: 1.45; }
+
+/* Training offered beside adding an account: a small button under it. */
+.om-try { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); }
+.om-start-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* The passphrase, the keys' third layer: a card with its state, its fields, how soon it locks. */
 .om-pass { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
@@ -452,7 +495,8 @@ a.om-wallet { text-decoration: none; }
 .om-sc-stop .om-wheel { flex: 1; min-width: 0; }
 .om-sc-stop .om-wheel > span { flex-basis: 34px; }
 /* The size of the Buy and Sell buttons: in the tab's column, flex: 1 had shrunk it to its text. */
-.om-sc-place { flex: none; height: 32px; }
+.om-sc-place { flex: none; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.om-sc-place > span { text-box: trim-both cap alphabetic; }
 /* Cancelling this coin's orders: each kind with its count, a click that asks, a second that sends. */
 .om-sc-cancel { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .om-sc-pos + .om-sc-cancel { border-top: 0; padding-top: 0; }
@@ -517,7 +561,8 @@ a.om-wallet { text-decoration: none; }
 
 /* A position's TP and SL: what is set, each with what it makes or loses; a card to set them, under it. */
 .om-tpsl-cell { text-align: right; }
-.om-tpsl { display: inline-grid; grid-template-columns: auto auto auto; align-items: baseline; gap: 3px 6px; padding: 2px 4px; text-align: right; white-space: nowrap; }
+/* Its columns at least as wide as a BTC price and a loss: every row's TP and SL under each other's, set or not. */
+.om-tpsl { display: inline-grid; grid-template-columns: auto minmax(10ch, max-content) minmax(8ch, max-content); align-items: baseline; gap: 3px 8px; padding: 2px 4px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .om-tpsl b { justify-self: start; }
 .om-tpsl:not(:disabled):hover { background: var(--surface-3); }
 .om-tpsl b { font-size: .59375rem; letter-spacing: .06em; }
@@ -652,11 +697,21 @@ a.om-wallet { text-decoration: none; }
   .om-positions td, .om-orders td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0; border: 0; text-align: right; }
   .om-positions td[data-l]::before, .om-orders td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .625rem; font-weight: 400; text-align: left; text-box: trim-both cap alphabetic; }
   .om-positions td.om-coin, .om-orders td.om-coin { order: -2; justify-content: flex-start; padding-left: 8px; }
+  /* The coin line stays in its half of the card: the account's name gives way first, to an ellipsis. */
+  .om-positions td.om-coin .om-coinline, .om-orders td.om-coin .om-coinline { min-width: 0; max-width: 100%; }
+  .om-coinline > :not(.om-owner) { flex: none; }
+  .om-coinline > .om-owner { min-width: 0; }
   .om-positions td.om-pnl { order: -1; justify-content: flex-end; font-size: .75rem; }
   .om-orders td.om-time { order: -1; justify-content: flex-end; }
   .om-orders td.om-time::before { content: none; }
+  /* An order's kind is one value ("Take Profit Market · reduce"): a row of its own, wrapping if a language makes it longer still. */
+  .om-orders td.om-kind { grid-column: 1 / -1; }
+  .om-orders td.om-kind > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .om-positions td.om-tpsl-cell { grid-column: 1 / -1; justify-content: stretch; }
   .om-positions td.om-tpsl-cell > .om-tpsl { width: 100%; }
   .om-positions td.om-acts, .om-orders td.om-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
   .om-positions td.om-acts .tb, .om-orders td.om-acts .tb { min-height: 34px; padding: 0 14px; }
 }
+.om-remind { display: flex; gap: 6px; }
+.om-remind .dbtn { display: inline-flex; align-items: center; height: 26px; border-radius: 4px; white-space: nowrap; }
+.om-remind .dbtn > span { text-box: trim-both cap alphabetic; }

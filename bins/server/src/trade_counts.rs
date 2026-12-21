@@ -17,7 +17,8 @@ use crate::liquidations::DAY_MS;
 use crate::presence::refused;
 
 const VENUES: [&str; 4] = ["hyperliquid", "lighter", "bitget", "gate"];
-const NETWORKS: [&str; 2] = ["mainnet", "testnet"];
+/// Real money alone: testnets and demo accounts are not counted.
+const NETWORKS: [&str; 1] = ["mainnet"];
 const MAX_ACCOUNTS: usize = 50;
 const MAX_FILLS: usize = 2_000;
 /// The days of volume the status page shows.
@@ -46,15 +47,20 @@ pub struct Fill {
 pub struct Counts {
     #[serde(default)]
     accounts: Vec<Account>,
+    /// `accounts` is every account this browser has: the others it sent before were taken out.
+    #[serde(default)]
+    all: bool,
     #[serde(default)]
     fills: Vec<Fill>,
 }
 
-fn place(venue: &str, network: &str) -> ApiResult<()> {
-    if VENUES.contains(&venue) && NETWORKS.contains(&network) {
-        Ok(())
+/// Whether a row is counted: an exchange of the order system's, on real money.
+/// A testnet's, from a page not yet reloaded, is passed over.
+fn place(venue: &str, network: &str) -> ApiResult<bool> {
+    if VENUES.contains(&venue) {
+        Ok(NETWORKS.contains(&network))
     } else {
-        Err(ApiError::bad_request("venue or network unknown"))
+        Err(ApiError::bad_request("venue unknown"))
     }
 }
 
@@ -77,12 +83,12 @@ fn fill_ok(f: &Fill, now: i64) -> bool {
         && f.fee.abs() < 1e8
 }
 
-/// `POST /api/trade/counts` `{accounts: [{venue, network, account}], fills: [{venue, network, account, tid, at, notional, fee, taker}]}`:
+/// `POST /api/trade/counts` `{accounts: [{venue, network, account}], all, fills: [{venue, network, account, tid, at, notional, fee, taker}]}`:
 /// the accounts the order system has connected, and fills of tradoor's own orders.
 /// For the order system's accounts alone, like the rest of it.
 pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Counts>) -> ApiResult<Json<Value>> {
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, None).await {
+        return Err(ApiError::forbidden("sign in to use the order system"));
     }
     let who = owner(&headers)?;
     if body.accounts.len() > MAX_ACCOUNTS || body.fills.len() > MAX_FILLS {
@@ -90,21 +96,32 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
     }
     let now = now_ms();
     let client = state.pool.get().await?;
+    let mut kept = Vec::with_capacity(body.accounts.len());
     for a in &body.accounts {
-        place(&a.venue, &a.network)?;
+        if !place(&a.venue, &a.network)? {
+            continue;
+        }
         let account = hashed(&a.venue, &a.network, &a.account)?;
         client
             .execute(
                 "INSERT INTO trade_account (venue, network, account, owner, first_seen, last_seen) VALUES ($1, $2, $3, $4, $5, $5)
-                 ON CONFLICT (venue, network, account) DO UPDATE SET last_seen = $5",
+                 ON CONFLICT (venue, network, account) DO UPDATE SET last_seen = $5, owner = $4, removed_at = NULL",
                 &[&a.venue, &a.network, &account, &who, &now],
+            )
+            .await?;
+        kept.push(format!("{}:{}:{account}", a.venue, a.network));
+    }
+    if body.all {
+        client
+            .execute(
+                "UPDATE trade_account SET removed_at = $2 WHERE owner = $1 AND removed_at IS NULL AND NOT (venue || ':' || network || ':' || account = ANY($3))",
+                &[&who, &now, &kept],
             )
             .await?;
     }
     let mut added = 0;
     for f in &body.fills {
-        place(&f.venue, &f.network)?;
-        if !fill_ok(f, now) {
+        if !place(&f.venue, &f.network)? || !fill_ok(f, now) {
             continue;
         }
         let account = hashed(&f.venue, &f.network, &f.account)?;
@@ -150,7 +167,7 @@ pub async fn admin(State(state): State<AppState>, headers: HeaderMap, Query(q): 
         let accounts = client
             .query(
                 "SELECT venue, network, count(*), count(*) FILTER (WHERE first_seen >= $1 AND first_seen < $2), count(*) FILTER (WHERE last_seen >= $1), count(DISTINCT owner)
-                 FROM trade_account GROUP BY 1, 2",
+                 FROM trade_account WHERE removed_at IS NULL GROUP BY 1, 2",
                 &[&month, &end],
             )
             .await?;
@@ -224,10 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_four_exchanges_and_two_networks() {
-        assert!(place("gate", "testnet").is_ok());
+    fn only_the_four_exchanges_on_real_money() {
+        assert_eq!(place("gate", "mainnet").ok(), Some(true));
+        assert_eq!(place("gate", "testnet").ok(), Some(false), "passed over, not refused");
         assert!(place("binance", "mainnet").is_err());
-        assert!(place("lighter", "demo").is_err());
     }
 
     #[test]

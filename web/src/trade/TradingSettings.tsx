@@ -11,7 +11,10 @@ import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, 
 import { WheelNum } from './WheelNum';
 import { Group, Line } from './rows';
 import { Switch } from '../components/controls';
-import { ADDABLE, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
+import { addable, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
+import { everyExchange } from './present';
+import { session } from '../lib/owner';
+import { setSettingsSection } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import './trade.css';
@@ -41,6 +44,9 @@ export default function TradingSettings() {
   const [adding, setAdding] = createSignal<null | 'pick' | Venue>(null);
   /** The network the account being added goes on, shown by its exchange's name. */
   const [net, setNet] = createSignal<NetTag | null>(null);
+  /** An account just added while the keys have no passphrase: a word on the optional third layer, never turned on by itself. */
+  const [remind, setRemind] = createSignal(false);
+  const added = () => (setAdding(null), setRemind(trade.vault().kind !== 'passphrase'));
   // Opened from a Trade panel's "Add account": straight to the exchanges.
   onMount(() => addAccountAsked() && (setAdding('pick'), askAddAccount(false)));
   return (
@@ -60,6 +66,20 @@ export default function TradingSettings() {
           when={adding()}
           fallback={
             <div class="om-set">
+              <Show when={remind() && trade.vault().kind !== 'passphrase' && trade.accounts().some((a) => a.mode !== 'watch')}>
+                <Group title="Optional">
+                  <Line title="A lock password for this browser" desc="Your keys are already kept under two layers of encryption. An optional lock password adds a third and locks the keys after a while with no order: worth it on a shared or portable computer. It is not your exchange’s API passphrase.">
+                    <div class="om-remind">
+                      <button class="dbtn" onClick={() => setRemind(false)}>
+                        <span>{tl('Not now')}</span>
+                      </button>
+                      <button class="dbtn primary" onClick={() => (setRemind(false), setTab('keys'))}>
+                        <span>{tl('Set a lock password')}</span>
+                      </button>
+                    </div>
+                  </Line>
+                </Group>
+              </Show>
               <Group
                 title="Accounts"
                 aside={
@@ -68,7 +88,7 @@ export default function TradingSettings() {
                   </button>
                 }
               >
-                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc="Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key." />}>
+                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc={everyExchange() ? 'Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key.' : 'Add one to trade from a Trade panel: Bitget by an API key. Or learn the order system in Training first, on paper money.'} />}>
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
                 </Show>
               </Group>
@@ -82,9 +102,9 @@ export default function TradingSettings() {
                 <div class="om-step">
                   <h3>{tl('Which exchange?')}</h3>
                   <div class="om-venues">
-                    <For each={ADDABLE}>
+                    <For each={addable(everyExchange())}>
                       {(v) => (
-                        <button class="om-venue" onClick={() => setAdding(v)}>
+                        <button class="om-venue" onClick={() => (session() || import.meta.env.DEV ? setAdding(v) : setSettingsSection('account'))}>
                           <VenueLogo venue={v} size={30} />
                           <span class="om-venue-name">{VENUE_NAME[v]}</span>
                           <span class="dim">{tl(ABOUT[v])}</span>
@@ -92,6 +112,9 @@ export default function TradingSettings() {
                       )}
                     </For>
                   </div>
+                  <Show when={!session() && !import.meta.env.DEV}>
+                    <p class="dim">{tl('Sign in with Telegram to add a trading account.')}</p>
+                  </Show>
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back')}
                   </button>
@@ -109,7 +132,7 @@ export default function TradingSettings() {
                       {tl('Change')}
                     </button>
                   </div>
-                  <AddAccount venue={v()} onNetwork={setNet} onDone={() => setAdding(null)} />
+                  <AddAccount venue={v()} onNetwork={setNet} onDone={added} />
                   <button class="tb" onClick={() => setAdding(null)}>
                     ← {tl('Back to the accounts')}
                   </button>

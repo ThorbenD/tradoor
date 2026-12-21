@@ -4,12 +4,16 @@
  * side, at their average price, drawn as one fill is. Done per chart, as the bars are
  * its timeframe's: the order system sends each fill alone (trade/chart-live).
  */
+import { barStart } from './timeframes';
+
 /** A shape as the chart takes it (app/ui `ShownTrades` parts), what this reads of it. */
 type Shape = { kind: string; points: { time: number; price: number }[]; label?: string | null; style: Record<string, string | number | boolean | undefined> };
 
-/** Fills on one bar and one side as one mark, as one fill is drawn: B or S, or their average price. */
-export function collapseFills<T extends Shape>(list: readonly T[], barMs: number): T[] {
-  if (!(barMs > 0)) return [...list];
+/** Fills on one bar and one side as one mark, as one fill is drawn: B or S, or their average price; each its own
+ *  (`stack`) for the right-click menu's "Stack every fill". Every mark stands over the bar it was in, straight
+ *  above or below that candle, not part way along it: a TWAP's fills a minute apart ran across on a slant. A fill
+ *  keeps its own time (`style.at`), for its hover box. */
+export function collapseFills<T extends Shape>(list: readonly T[], tf: string, stack = false): T[] {
   const groups = new Map<string, T[]>();
   const out: (T | string)[] = [];
   for (const s of list) {
@@ -19,10 +23,13 @@ export function collapseFills<T extends Shape>(list: readonly T[], barMs: number
       out.push(s);
       continue;
     }
-    const key = `${s.style.account ?? ''}|${side}|${Math.floor(at.time / barMs)}`;
+    const time = barStart(at.time, tf);
+    const mark = { ...s, points: [{ time, price: at.price }], style: { ...s.style, at: at.time } };
+    const key = `${s.style.account ?? ''}|${side}|${time}`;
     const group = groups.get(key);
-    if (group) group.push(s);
-    else groups.set(key, [s]), out.push(key);
+    if (stack) out.push(mark);
+    else if (group) group.push(mark);
+    else groups.set(key, [mark]), out.push(key);
   }
   return out.map((x) => (typeof x === 'string' ? merged(groups.get(x)!) : x));
 }

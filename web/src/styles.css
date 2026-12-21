@@ -102,6 +102,13 @@ kbd { border: 1px solid var(--border); background: var(--surface-2); padding: 0 
 .topbar button.item.on { color: var(--bg); background: var(--primary); }
 /* A button that is only an icon, or the help's question mark: square to the bar, its mark in the middle. */
 .topbar .item.icon { justify-content: center; min-width: 34px; padding: 0 8px; }
+/* A tablet held upright, a narrow window: the bar's buttons are their icons (their words kept for screen readers,
+   out of sight), the clock without its zone; at full width the bar is ~950 px and Settings fell off its end. */
+@media (max-width: 1060px) {
+  .topbar > button.item:not(.icon, .held-alerts) > span, .topbar > .layout-at > button.item:not(.icon) > span, .topbar > span.item:not(.num) > span:not(.health) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .topbar .item > kbd, .topbar > span.item.num > .dim { display: none; }
+  .topbar > button.item:not(.icon, .held-alerts), .topbar > .layout-at > button.item:not(.icon), .topbar > span.item:not(.num) { justify-content: center; min-width: 34px; padding: 0 8px; }
+}
 /* Desktops: a small square a desktop, the one on screen lit, + for another. */
 .desktops { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-left: 1px solid var(--border); }
 .desktops button { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 3px; font-size: .625rem; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -627,7 +634,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .fp-menu .group .tb.on { background: var(--primary); color: var(--bg); }
 .tb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; font-size: .6875rem; color: var(--muted); }
 /* Only where there is a pointer to hover with: a finger's tap would leave it lit. */
-@media (hover: hover) { .tb:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); } }
+/* An active button keeps its fill under the pointer, a shade brighter: greyed, it read as switched off. */
+@media (hover: hover) { .tb:hover:not(:disabled, .on) { color: var(--primary); background: var(--surface-3); } .tb.on:hover:not(:disabled) { filter: brightness(1.12); } }
 .tb.on { background: var(--primary); color: var(--bg); }
 /* The chart's watchlist button: a star, filled once the market is in it. */
 /* The watchlist star: yellow and filled when the market is in it. */
@@ -1073,8 +1081,12 @@ table.venues tr.off td { color: var(--dim); }
 .mshell { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .mshell > .panelbody { flex: 1; min-height: 0; }
 .mdock { display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--surface); }
-.mdock-grip { display: flex; flex: 0 0 16px; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
-.mdock-grip i { width: 36px; height: 4px; background: var(--border); }
+/* The handle and the tabs under it drag the sheet: a thumb finds the whole strip, not a 16 px line. */
+.mdock-head { display: flex; flex: none; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mdock-grip { display: flex; flex: 0 0 22px; align-items: center; justify-content: center; width: 100%; padding: 0; background: none; cursor: ns-resize; -webkit-tap-highlight-color: transparent; }
+.mdock-grip i { width: 40px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .55; }
+.mdock-grip:active i { opacity: 1; }
+.mdock.folded > .panelbody { display: none; }
 .mdock-tabs { display: flex; flex: 0 0 34px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
 .mdock-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .mdock-tabs [role='tab'] > span:first-child, .mdock-n > span { text-box: trim-both cap alphabetic; }
@@ -1094,6 +1106,17 @@ table.venues tr.off td { color: var(--dim); }
 .mshell.sliding { position: relative; overflow: hidden; }
 .mshell.sliding > .panelbody { flex: none; height: var(--chart-h); }
 .mshell.sliding > .mdock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; will-change: transform; box-shadow: 0 -6px 16px rgb(0 0 0 / .35); }
+.mshell.sliding > .mdock.settling { transition: transform .16s cubic-bezier(.2, .8, .3, 1); }
+/* A phone on its side: the sheet beside the chart, its left edge the grip; the head is a column of tabs over the panel. */
+.mshell.side { flex-direction: row; }
+.mshell.side > .mdock { display: grid; grid-template-columns: 22px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0; border-top: 0; border-left: 1px solid var(--border); }
+.mshell.side > .mdock > .mdock-grip { grid-row: 1 / 3; width: 22px; height: auto; cursor: ew-resize; touch-action: none; }
+.mshell.side > .mdock > .mdock-grip i { width: 4px; height: 40px; }
+.mshell.side > .mdock > .mdock-head { grid-column: 2; min-width: 0; touch-action: auto; }
+.mshell.side > .mdock > .panelbody { grid-column: 2; }
+.mshell.side > .mdock.folded > .mdock-head { display: none; }
+.mshell.side.sliding > .panelbody { height: auto; width: var(--chart-h); }
+.mshell.side.sliding > .mdock { top: 0; left: auto; box-shadow: -6px 0 16px rgb(0 0 0 / .35); }
 /* Two charts on a phone, one over the other. */
 .mstack { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mstack > .panelbody { flex: 1; min-height: 0; }
@@ -1119,6 +1142,8 @@ table.venues tr.off td { color: var(--dim); }
      it, or the grid would hand the space to the row below. */
   .shell { grid-template-rows: minmax(0, 1fr) 22px; }
   .topbar { display: none; }
+  /* Nothing bounces: on iOS a list pulled past its end, or the page itself, rubber-banded the whole app with it. */
+  html, body, * { overscroll-behavior: none; }
   .statusbar .hint-key { display: none; }
   /* A toolbar wider than a phone scrolls sideways instead of cutting its end off. */
   .toolbar { flex: 0 0 34px; height: 34px; overflow-x: auto; scrollbar-width: none; }
@@ -1545,6 +1570,11 @@ table.venues tr.off td { color: var(--dim); }
 }
 
 .toasts { position: fixed; right: 12px; bottom: 34px; z-index: 80; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
+/* A phone's bottom edge is its controls (Training's Chart / Trade / Positions, the panel dock, Buy and Sell):
+   an alert there sat over them for its whole life. Under the header instead. */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .toasts { top: calc(env(safe-area-inset-top) + 34px); bottom: auto; left: 8px; right: 8px; width: auto; flex-direction: column-reverse; }
+}
 .toast { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--primary); background: var(--surface); box-shadow: 0 8px 28px #000c; font-size: .75rem; pointer-events: auto; animation: toast-in 0.18s ease-out; }
 .toast.alert { border-left-color: #22ab94; }
 .toast.warn { border-left-color: var(--warn); }
@@ -1645,12 +1675,15 @@ table.venues tr.off td { color: var(--dim); }
 .ref-card .x { display: flex; padding: 5px; color: var(--dim); }
 .ref-card .x:hover { color: var(--text); }
 .ref-card p { margin: 6px 12px 12px; color: var(--muted); line-height: 1.55; }
-.ref-sponsor.trakteer { --t: #e5484d; }
-.ref-sponsor:is(.trakteer, .crypto) { border-color: color-mix(in oklab, var(--t) 45%, transparent); background: color-mix(in oklab, var(--t) 7%, var(--surface-2)); }
-.ref-sponsor:is(.trakteer, .crypto):hover { border-color: var(--t); background: color-mix(in oklab, var(--t) 12%, var(--surface-2)); }
-.ref-sponsor:is(.trakteer, .crypto) .heart { background: color-mix(in oklab, var(--t) 18%, transparent); color: var(--t); }
-.ref-sponsor:is(.trakteer, .crypto) .go { border-color: color-mix(in oklab, var(--t) 55%, transparent); color: var(--t); }
-.ref-sponsor:is(.trakteer, .crypto):hover .go { background: var(--t); color: #fff; }
+.ref-sponsor.kofi { --t: #72a4f2; }
+.ref-sponsor.kofi .heart img { width: 17px; height: auto; }
+.ref-card .ref-sponsor.kofi .heart img { width: 14px; }
+.ref-sponsor:is(.kofi, .crypto) { border-color: color-mix(in oklab, var(--t) 45%, transparent); background: color-mix(in oklab, var(--t) 7%, var(--surface-2)); }
+.ref-sponsor:is(.kofi, .crypto):hover { border-color: var(--t); background: color-mix(in oklab, var(--t) 12%, var(--surface-2)); }
+.ref-sponsor:is(.kofi, .crypto) .heart { background: color-mix(in oklab, var(--t) 18%, transparent); color: var(--t); }
+.ref-sponsor.kofi .heart { background: var(--t); }
+.ref-sponsor:is(.kofi, .crypto) .go { border-color: color-mix(in oklab, var(--t) 55%, transparent); color: var(--t); }
+.ref-sponsor:is(.kofi, .crypto):hover .go { background: var(--t); color: #fff; }
 .ref-card .ref-sponsor { gap: 10px; margin: 0 12px; padding: 8px 10px; }
 .ref-card .ref-sponsor + .ref-sponsor { margin-top: 6px; }
 .ref-card .ref-crypto { margin: 6px 12px 0; }
@@ -1658,7 +1691,7 @@ table.venues tr.off td { color: var(--dim); }
 /* A phone keeps the words for the text: the buttons beside it show only their mark. */
 @media (max-width: 520px) { .ref .ref-sponsor .go { gap: 0; padding: 6px; font-size: 0; } }
 .ref-card .ref-rotor { width: calc(100% - 24px); margin: 0 12px 6px; }
-.ref-card .ref-sponsor:is(.trakteer, .crypto) > svg, .ref-card .ref-sponsor .chev { color: var(--t); }
+.ref-card .ref-sponsor:is(.kofi, .crypto) > svg, .ref-card .ref-sponsor .chev { color: var(--t); }
 .ref-card .ref-sponsor .chev { display: flex; flex: none; }
 .ref-card .ref-sponsor .heart { width: 24px; height: 24px; }
 .ref-card .ref-sponsor .heart svg { width: 13px; height: 13px; }
@@ -1813,6 +1846,9 @@ table.venues tr.off td { color: var(--dim); }
 .fl-menu .row .tb.on, .fl-menu .row .tb.on:hover { background: var(--primary); color: var(--bg); }
 /* A training trade's details over the candle it was entered or closed on. */
 .trade-card { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: 6px; width: 236px; pointer-events: none; }
+/* Under the pointer, or over it in the chart's lower half (a phone's chart is short, and the card was cut). */
+.trade-card { transform: translateY(14px); }
+.trade-card.up { transform: translateY(calc(-100% - 14px)); }
 .trade-card .tc { display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 4px 14px #0009; font-size: .6875rem; white-space: nowrap; }
 .trade-card .tc-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
 .trade-card .bull { color: var(--bull); }
@@ -1837,6 +1873,11 @@ table.venues tr.off td { color: var(--dim); }
 .not-loaded { position: fixed; top: 64px; left: 50%; translate: -50% 0; z-index: 90; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: .75rem; }
 .jr-fail { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .jr-fail .tb, .not-loaded .tb { flex: none; border: 1px solid var(--border); color: var(--text); }
+.tr-fail-host { position: relative; height: 0; z-index: 6; }
+.tr-fail-host > .banner { position: absolute; top: 0; left: 0; right: 0; background: color-mix(in oklab, var(--bear) 12%, var(--bg)); }
+.tr-fail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.tr-fail-host .tb { display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px; }
+.tr-fail-host .tb > span { text-box: trim-both cap alphabetic; }
 .jr-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: .6875rem; }
 .jr-title { font-weight: 600; color: var(--text); letter-spacing: 0.02em; }
 .jr-head .tab-strip { align-self: stretch; padding: 0; border: 0; }
@@ -2136,17 +2177,44 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-curve polyline.bear { stroke: var(--bear); }
 .tr-curve .tr-zero { stroke: var(--border); stroke-dasharray: 3 3; }
 .tr-venue { padding: 0 6px; font-size: .625rem; }
+/* The coin search: as tall as the coins beside it, a line of their text, the icon in its middle. */
+.tb.tr-coins svg { margin-block: calc((1lh - 13px) / 2); }
 .tr-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 /* Training's mark where the order system shows its account. */
 .venue-owl { flex: none; border-radius: 50%; }
+/* A tablet held upright: the chart across the top, the lists and the ticket side by side under it. Beside the
+   ticket's 440 px the chart was a third of the width, and half the ticket's column stood empty. */
+@media (min-width: 761px) and (max-width: 1060px) and (orientation: portrait) {
+  .tr-body { grid-template-columns: minmax(0, 1fr) minmax(360px, 52%); grid-template-rows: minmax(0, 1fr) minmax(320px, 44%); grid-template-areas: 'chart chart' 'tabs ticket'; }
+  .tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(200px, 28%) minmax(340px, 46%); grid-template-areas: 'chart chart chart' 'tabs dom ticket'; }
+}
+/* A phone's tabs along the bottom: the chart alone, or the ticket or the positions under it. */
+.tr-views { display: none; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-  .tr-body { display: flex; flex-direction: column; overflow-y: auto; }
-  .tr-chart { flex: none; height: 52dvh; }
+  /* Nothing scrolls but the ticket and the lists themselves: a swipe on the chart moves the chart. */
+  .tr-body { display: flex; flex-direction: column; overflow: hidden; }
+  .tr-chart { flex: none; height: 38dvh; }
   /* A phone has no room beside the chart for the book. */
   .tr-dom, .tr-dom-toggle { display: none; }
-  .tr-ticket { flex: none; border-left: 0; border-bottom: 1px solid var(--border); }
-  .tr-tabs { flex: none; min-height: 300px; }
+  .tr-ticket { border-left: 0; }
+  .tr-body.phone-chart .tr-chart { flex: 1; height: auto; border-bottom: 0; }
+  /* The chart above the ticket or the lists: its prices and lines, the studies' names and the drawing tools left to the Chart tab. */
+  .tr-body:not(.phone-chart) .tr-chart :is(.legend .layer, .pane-legend, .rangebar) { display: none; }
+  .tr-body:not(.phone-trade) .tr-ticket, .tr-body:not(.phone-positions) .tr-tabs { display: none; }
+  .tr-body.phone-trade .tr-ticket, .tr-body.phone-positions .tr-tabs { flex: 1; min-height: 0; }
   .training .tr-worth { display: none; }
+  .tr-views { display: flex; flex: none; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
+  .tr-views button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
+  .tr-views button.on { color: var(--text); box-shadow: inset 0 2px 0 var(--primary); }
+  .tr-views button > span:first-child, .tr-count > span { text-box: trim-both cap alphabetic; }
+  .tr-count { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in oklab, var(--primary) 22%, transparent); color: var(--text); font-size: .625rem; }
+  /* On its side: the ticket or the lists beside the chart, which keeps the whole height; shorter tabs under them. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    .tr-body { flex-direction: row; }
+    .tr-chart { flex: 1; height: auto; min-width: 0; border-bottom: 0; }
+    .tr-body.phone-trade .tr-ticket, .tr-body.phone-positions .tr-tabs { flex: 0 0 clamp(300px, 46%, 420px); border-left: 1px solid var(--border); }
+    .tr-views button { height: 34px; }
+  }
 }
 
 /* ---- formulas: the editor, and a built-in's source */
@@ -2186,8 +2254,11 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .uname-at { color: var(--dim); }
 .uname-input { width: 200px; height: 24px; padding: 0 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: .75rem; }
 .uname-input:focus { outline: none; border-color: var(--primary); }
-.uname-sure { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: .71875rem; color: var(--muted); }
-.uname-sure b { color: #8fd3ff; font-weight: 400; }
+.uname-row button { display: inline-flex; align-items: center; justify-content: center; }
+.uname-row .btn { height: 24px; padding: 0 10px; }
+.uname-row button > span { text-box: trim-both cap alphabetic; }
+.uname-done { font-size: .6875rem; color: var(--muted); }
+.set-username > .warn { font-size: .6875rem; }
 .uname .warn { font-size: .6875rem; }
 .fx-row { display: flex; gap: 8px; }
 .fx-row .fx-name { flex: 1; min-width: 0; }

@@ -4,6 +4,22 @@ import type { OpenOrder, Position } from './protocol';
 /** Where the guard stop goes: the buffer (a fraction of the price) before liquidation, on the position's side of it. */
 export const guardPrice = (long: boolean, liq: number, buffer: number): number => (long ? liq * (1 + buffer) : liq * (1 - buffer));
 
+/** Whether a stop at `x` is still between the mark and the liquidation. */
+export const inGuardRange = (long: boolean, liq: number, mark: number, x: number): boolean => (long ? x < mark && x > liq : x > mark && x < liq);
+
+/**
+ * Where the liquidation guard goes: `buffer` short of the liquidation, but never nearer the mark than halfway to it
+ * (`tight`): 50x on a coin whose maintenance is 1% has its liquidation 1% away, and a guard 1% short of that sat at
+ * the entry, closing the trade on its first tick. Null with no room between the two.
+ */
+export function guardAt(long: boolean, liq: number, mark: number, buffer: number): { at: number; tight: boolean } | null {
+  const spot = guardPrice(long, liq, buffer);
+  const half = (mark + liq) / 2;
+  const tight = long ? half < spot : half > spot;
+  const at = Number((tight ? half : spot).toPrecision(5));
+  return inGuardRange(long, liq, mark, at) ? { at, tight } : null;
+}
+
 /** How far the mark is from liquidation, as a fraction of the mark. */
 export const distance = (mark: number, liq: number): number => (mark > 0 ? Math.abs(mark - liq) / mark : 1);
 

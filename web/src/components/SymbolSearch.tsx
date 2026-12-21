@@ -88,6 +88,8 @@ export function SymbolSearch(props: {
   exchange?: string;
   /** Opens on perpetuals: what an order trades. */
   perp?: boolean;
+  /** Only the markets this keeps, as training's coins. */
+  only?: (p: Product) => boolean;
   onSelect(market: string): void;
   onClose(): void;
 }) {
@@ -113,7 +115,10 @@ export function SymbolSearch(props: {
   // What the page holds at once, then the server's latest prices once they come (lib/catalog-wire).
   const [markets, { mutate }] = createResource(() => catalog());
   void catalog(true).then((c) => markets.latest !== c && mutate(c), () => {});
-  const products = () => (markets.state === 'ready' ? markets()!.products : []);
+  const products = createMemo(() => {
+    const all = markets.state === 'ready' ? markets()!.products : [];
+    return props.only ? all.filter(props.only) : all;
+  });
   const pop = createMemo(() => popularity(products()));
   const rows = createMemo(() => rank(products(), query(), kind(), exchange(), sort(), pop(), EXCHANGE_IDS, category()));
   /** The groups the catalogue has markets in: a group with none is no tab. */
