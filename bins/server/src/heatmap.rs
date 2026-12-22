@@ -736,7 +736,21 @@ impl History {
             }
         }
     }
+
+    fn add_fine_block(&mut self, data: &[u8], step: f64, market: Market, source: Source, from: i64, to: i64) {
+        if let Some(columns) = unpack(data, step, market) {
+            // Blocks are ten minutes and UTC-aligned. Read newest first so the
+            // first sample offered for each minute is that minute's latest.
+            for mut column in columns.into_iter().rev().filter(|c| (from..=to).contains(&c.k)) {
+                column.k = column.k.div_euclid(MINUTE.ms / FINE.ms);
+                self.add(column, source, step);
+            }
+        }
+    }
 }
+
+const READ_HEAT_BLOCKS: &str =
+    "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start";
 
 /// `GET /api/heatmap?market=&from=&to=&every=`: the columns in that span, each
 /// `every` wide, packed as `tradoor_codec::heat` writes them and deflated; the
@@ -768,15 +782,33 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
             let r = res.ms as i32;
             let after = from - span;
             let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &r, &after, &to];
-            let rows = client.query_raw(
-                "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start",
-                params,
-            ).await?;
+            let rows = client.query_raw(READ_HEAT_BLOCKS, params).await?;
             futures_util::pin_mut!(rows);
             while let Some(row) = rows.next().await {
                 let row = row?;
                 history.add_block(row.get(1), row.get(0), m, source);
                 tokio::task::consume_budget().await;
+            }
+        }
+        // The minute blocks in PostgreSQL can lag the fine recording by ten
+        // minutes. Use the recent fine blocks so candle-width requests get
+        // those closes too, just as they do with the file archive.
+        if res.ms == MINUTE.ms {
+            let recent = from.max(now - 2 * MINUTE_FRAME_MS).div_euclid(MINUTE.ms) * MINUTE.ms;
+            let after = recent - FINE.block * FINE.ms;
+            let from_k = recent.div_euclid(FINE.ms);
+            let to_k = to.div_euclid(FINE.ms);
+            if from_k <= to_k {
+                for (market, source) in [(m.market, Source::Database), (m.hd_key, Source::HdDatabase)] {
+                    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &(FINE.ms as i32), &after, &to];
+                    let rows = client.query_raw(READ_HEAT_BLOCKS, params).await?;
+                    futures_util::pin_mut!(rows);
+                    while let Some(row) = rows.next().await {
+                        let row = row?;
+                        history.add_fine_block(row.get(1), row.get(0), m, source, from_k, to_k);
+                        tokio::task::consume_budget().await;
+                    }
+                }
             }
         }
     }
@@ -1010,6 +1042,17 @@ mod tests {
         let mut z = DeflateEncoder::new(Vec::new(), Compression::best());
         z.write_all(&old).unwrap();
         z.finish().unwrap()
+    }
+
+    #[test]
+    fn recent_fine_database_blocks_fill_minutes_at_the_last_sample() {
+        let m = PERPETUAL_MARKETS[0];
+        let packed = deflate(&[sample(1200, 1), sample(1219, 2), sample(1220, 3), sample(1224, 4)], Compression::fast());
+        let mut history = History::new(60, 61, 1);
+        history.add(sample(60, 9), Source::HdDatabase, m.step);
+        history.add_fine_block(&packed, m.step, m, Source::HdDatabase, 1200, 1223);
+        let columns = history.finish(m);
+        assert_eq!(columns, [sample(60, 9), sample(61, 3)]);
     }
 
     #[tokio::test]
