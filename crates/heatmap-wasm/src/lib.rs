@@ -69,7 +69,7 @@ const MID: usize = ROWS / 2;
 /// Rows of a chart's picture: room for the price to wander before it is made again.
 pub const HEIGHT: usize = ROWS * 2;
 /// Columns coloured a call, at most.
-pub const STRIP: usize = 256;
+pub const STRIP: usize = 64;
 /// Initial room for draw and hover results. Dense cell labels can grow it.
 pub const OUT: usize = 6 * 1_500;
 /// Colours a colormap.

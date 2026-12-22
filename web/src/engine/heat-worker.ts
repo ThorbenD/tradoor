@@ -239,14 +239,11 @@ function keep(market: string, tape: number, k: number, before: number): void {
 class Layer {
   private readonly id = x!.chart_new(0);
   /** The picture: a pixel a cell, in a canvas, so a frame is a copy of it on the GPU. */
-  private readonly pic = new OffscreenCanvas(COLUMNS, HEIGHT);
-  private readonly pctx = this.pic.getContext('2d')!;
-  private readonly live = new OffscreenCanvas(1, HEIGHT);
-  private readonly lctx = this.live.getContext('2d')!;
+  private readonly pctx = new OffscreenCanvas(COLUMNS, HEIGHT).getContext('2d')!;
+  private readonly lctx = new OffscreenCanvas(1, HEIGHT).getContext('2d')!;
   private levelsKey = '';
   market = '';
   tape = -1;
-  visible = true;
   private css: string[] = [];
 
   constructor(readonly layer: HeatLayer) {}
@@ -258,7 +255,6 @@ class Layer {
     if (m.market !== this.market) this.levelsKey = '';
     this.market = m.market;
     this.tape = tape;
-    this.visible = m.visible;
     this.css = m.colors;
     new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut);
     x!.chart_colormap(this.id);
@@ -270,18 +266,23 @@ class Layer {
     x!.chart_rebuild(this.id);
   }
 
-  prepare(view: number[], foot: number, barMs: number, extend: number, dpr: number, name: string): boolean {
+  prepare(view: number[], foot: number, barMs: number, extend: number, dpr: number, name: string, draw: () => void): boolean {
     const id = this.id;
     const [from, room, t0, tn, p0, p500, p1000, width] = view as [number, number, number, number, number, number, number, number];
     if (!x!.chart_view(id, from, room, t0, tn, p0, p500, p1000, width, foot, barMs, extend, dpr)) return false;
     // The columns closed since the last frame, coloured into the picture; the live one, as the book stands.
+    const deadline = performance.now() + 4;
     const pixels = (n: number) => new ImageData(new Uint8ClampedArray(x!.memory.buffer, x!.heat_scratch(), n * HEIGHT * 4), n, HEIGHT);
     for (;;) {
       const n = x!.chart_sync(id);
-      const [at = 0, fresh] = f64(x!.heat_out(), 2);
+      const [at, fresh] = f64(x!.heat_out(), 2);
       if (fresh) this.pctx.clearRect(0, 0, COLUMNS, HEIGHT);
       if (n === 0) break;
-      this.pctx.putImageData(pixels(n), at, 0);
+      this.pctx.putImageData(pixels(n), at!, 0);
+      if (performance.now() >= deadline) {
+        draw();
+        break;
+      }
     }
     if (x!.chart_live(id)) this.lctx.putImageData(pixels(1), 0, 0);
     this.levels(name);
@@ -290,7 +291,7 @@ class Layer {
 
   paint(ctx: OffscreenCanvasRenderingContext2D, dpr: number): void {
     const n = x!.chart_heat_ops(this.id);
-    drawHeatStrips(ctx, downsample, this.pic, this.live, f64(x!.heat_out(), n * 8), dpr);
+    drawHeatStrips(ctx, downsample, this.pctx.canvas, this.lctx.canvas, f64(x!.heat_out(), n * 8), dpr);
   }
 
   /** The book now against the right edge: each cell a bar as long as its size in the heatmap's colours, and the depth summed out from the price, asks upward and bids downward, in the bull and bear colours. */
@@ -399,7 +400,7 @@ class Layer {
   close(): void {
     x!.chart_free(this.id);
     // The picture's memory given back now, not whenever it is collected.
-    this.pic.width = this.pic.height = this.live.width = this.live.height = 0;
+    this.pctx.canvas.width = this.pctx.canvas.height = this.lctx.canvas.width = this.lctx.canvas.height = 0;
   }
 }
 
@@ -448,12 +449,12 @@ class Chart {
     }
   }
 
-  draw(): void {
+  draw = (): void => {
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
       this.paint();
     });
-  }
+  };
 
   private paint(): void {
     this.shown = [];
@@ -472,7 +473,7 @@ class Chart {
     const extend = s.extend === 'viewport' ? -1 : s.extend === 'bars' ? s.extendBars : 0;
     for (const style of layers) {
       const layer = this.layers.get(style.layer)!;
-      if (layer.visible && layer.prepare(v, foot, barMs, extend, dpr, id)) this.shown.push(layer);
+      if (style.visible && layer.prepare(v, foot, barMs, extend, dpr, id, this.draw)) this.shown.push(layer);
     }
     const lead = this.shown[0];
     if (!lead) return;
