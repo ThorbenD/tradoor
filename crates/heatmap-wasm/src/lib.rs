@@ -43,12 +43,12 @@
 //! chart_colormap(id)                  its colours from heat_lut
 //! chart_set(id, min, max, gamma, usd, group, sensitivity, sides)   0 min or max: worked out; group: rows a cell (SD);
 //!                                     sides: 0 summed, 1 apart (bids' and asks' colours), 2 bids alone, 3 asks alone
-//! chart_view(id, from, room, t0, tn, p0, p500, p1000, w, foot, bar_ms, extend) -> 1 when it reads;
+//! chart_view(id, from, room, t0, tn, p0, p500, p1000, w, foot, bar_ms, extend, dpr) -> 1 when it reads;
 //!                                     extend: 0 off, -1 to the right edge, n bars
 //! chart_sync(id) -> n                 n closed columns of pixels in the scratch for the picture at x out[0],
 //!                                     out[1] 1 to clear the picture first; called until it gives 0
 //! chart_live(id) -> 1 or 0            the live column's pixels in the scratch, one wide
-//! chart_levels(id)                    out: min, max in use; worked-out min, max; the least and most held
+//! chart_levels(id)                    out: min, max in use; worked-out min, max; the least and most held; rows per cell
 //! chart_heat_ops(id) -> n             n copies: source x (-1: the live column), y, w, h, then on the chart x, y, w, h
 //! chart_cell_ops(id, w, h) -> n       n cells at least w × h on screen: x, y, w, h, size, colour
 //! chart_profile_ops(id) -> n          n cells of the book now: x, y, w, h, side (1 ask), summed depth's x, shade (-1 below range)
@@ -84,6 +84,7 @@ const DEPTH_PX: f64 = 160.0;
 const MAX_CELL_SPAN: i64 = 12;
 /// A log scale is drawn in strips of this many rows, each straight enough.
 const LOG_STRIP: usize = 16;
+const MIN_CELL_PX: f64 = 2.0;
 
 const COLS: i64 = COLUMNS as i64;
 
@@ -328,6 +329,8 @@ pub struct Chart {
     usd: bool,
     /// Rows a cell: 1 at HD, more at SD.
     group: i64,
+    /// Additional grouping to keep zoomed-out cells legible.
+    fold: i64,
     sensitivity: u8,
     /// The worked-out range, and the least and most held, for the page's slider.
     auto: (f64, f64),
@@ -357,6 +360,7 @@ impl Chart {
             gamma: 1.0,
             usd: true,
             group: 1,
+            fold: 1,
             sensitivity: 1,
             auto: (0.0, 0.0),
             span: (0.0, 0.0),
@@ -408,8 +412,28 @@ impl Chart {
         self.end = self.cursor - 1;
     }
 
-    pub fn set_view(&mut self, view: Option<View>) {
+    fn rows(&self) -> i64 {
+        self.group.max(self.fold)
+    }
+
+    pub fn set_view(&mut self, view: Option<View>, step: f64, dpr: f64) {
         self.view = view;
+        if let Some(v) = view.filter(|_| step > 0.0 && dpr > 0.0) {
+            let p = v.price(v.foot / 2.0);
+            let row_px = (v.y(p) - v.y(p + step)).abs() * dpr;
+            let current = self.fold as f64 * row_px;
+            if current < MIN_CELL_PX * 0.8 || current >= MIN_CELL_PX * 2.5 {
+                let rows = self.rows();
+                self.fold = 1;
+                while self.fold < 64 && (self.fold as f64) * row_px < MIN_CELL_PX {
+                    self.fold *= 2;
+                }
+                if self.rows() != rows {
+                    self.auto = (0.0, 0.0);
+                    self.rebuild();
+                }
+            }
+        }
     }
 
     /// The range in use: what was asked for, else what was worked out.
@@ -433,10 +457,10 @@ impl Chart {
 
     /// A cell's size in the unit shown: coins, or the quote at the cell's price.
     fn value(&self, size: f64, g: i64, step: f64) -> f64 {
-        if self.usd { size * (g as f64 + 0.5 * self.group as f64) * step } else { size }
+        if self.usd { size * (g as f64 + 0.5 * self.rows() as f64) * step } else { size }
     }
 
-    /// Column `k`'s cells of the side(s) shown: each `group` rows summed, by the cell's lowest
+    /// Column `k`'s cells of the side(s) shown: each cell's rows summed, by the cell's lowest
     /// global row, with its asks less its bids (in coins) — which side it leans to.
     fn cells(&self, tape: &Tape, k: i64, out: &mut Vec<(i64, f64, f64)>) {
         self.cells_of(tape, k, self.sides, out);
@@ -448,13 +472,14 @@ impl Chart {
             return;
         }
         let (i, base) = (slot(k), tape.base_of(k));
+        let rows = self.rows();
         for r in 0..ROWS {
             let (b, a) = tape.sides(i, r);
             let s = sides.size(b, a);
             if s <= 0.0 {
                 continue;
             }
-            let g = (base + r as i64).div_euclid(self.group) * self.group;
+            let g = (base + r as i64).div_euclid(rows) * rows;
             let lean = f64::from(a - b);
             match out.last_mut() {
                 Some(last) if last.0 == g => (last.1, last.2) = (last.1 + f64::from(s), last.2 + lean),
@@ -468,9 +493,10 @@ impl Chart {
 
     /// The cell holding global row `g` in column `k`: its size, and which side it leans to.
     fn cell_at(&self, tape: &Tape, k: i64, g: i64) -> (f64, f64) {
-        let g0 = g.div_euclid(self.group) * self.group;
+        let rows = self.rows();
+        let g0 = g.div_euclid(rows) * rows;
         let (mut s, mut lean) = (0.0, 0.0);
-        for r in g0..g0 + self.group {
+        for r in g0..g0 + rows {
             let (b, a) = tape.sides_at(k, r);
             s += f64::from(self.sides.size(b, a));
             lean += f64::from(a - b);
@@ -562,7 +588,7 @@ impl Chart {
                 continue;
             }
             let colour = self.colour(s, lean);
-            for g in g0..g0 + self.group {
+            for g in g0..g0 + self.rows() {
                 let y = self.g_top - g;
                 if (0..HEIGHT as i64).contains(&y) {
                     px[y as usize * stride + x] = colour;
@@ -629,9 +655,13 @@ impl Chart {
         let Some(v) = self.view.filter(|_| self.built && tape.newest >= 0) else { return 0 };
         let (ms, step) = (tape.ms, tape.step);
         let column = v.x(ms) - v.x(0.0);
-        let ch = (v.y(0.0) - v.y(step * self.group as f64)).abs();
+        let rows = self.rows();
+        let p_foot = v.price(v.foot);
+        let p_top = v.price(0.0);
+        let p = p_top.min(p_foot);
+        let max_height = (v.y(p) - v.y(p + step * rows as f64)).abs();
         let span = ((min_w / column.max(1e-9)).ceil() as i64).max(1);
-        if ch < min_h || span > MAX_CELL_SPAN {
+        if max_height < min_h || span > MAX_CELL_SPAN {
             return 0;
         }
         let cw = column * span as f64;
@@ -639,7 +669,6 @@ impl Chart {
         let k0 = (tape.newest - COLS + 1).max(tape.column_of(v.time(0.0))).div_euclid(span) * span;
         let k1 = tape.newest.min(tape.column_of(v.time(v.w)));
         // On an inverted scale the foot is the top price: the rows on screen either way.
-        let (p_top, p_foot) = (v.price(0.0), v.price(v.foot));
         let (g_lo, g_hi) = ((p_top.min(p_foot) / step).floor() as i64, (p_top.max(p_foot) / step).ceil() as i64);
         let mut col = Vec::with_capacity(ROWS);
         let mut n = 0;
@@ -649,11 +678,16 @@ impl Chart {
             k += span;
             let Some(last) = (start..k).rev().find(|&j| tape.holds(j)) else { continue };
             self.cells(tape, last, &mut col);
-            for &(g0, s, _) in col.iter().filter(|c| c.0 + self.group > g_lo && c.0 <= g_hi) {
+            for &(g0, s, _) in col.iter().filter(|c| c.0 + rows > g_lo && c.0 <= g_hi) {
                 if (n + 1) * 6 > out.len() {
                     out.resize(out.len().max(6) * 2, 0.0);
                 }
-                let (x0, y0) = (v.x(start as f64 * ms), v.y((g0 + self.group) as f64 * step).min(v.y(g0 as f64 * step)));
+                let (a, b) = (v.y(g0 as f64 * step), v.y((g0 + rows) as f64 * step));
+                let ch = (b - a).abs();
+                if ch < min_h {
+                    continue;
+                }
+                let (x0, y0) = (v.x(start as f64 * ms), a.min(b));
                 out[n * 6..(n + 1) * 6].copy_from_slice(&[x0, y0, cw, ch, s, f64::from(shade(s, lo, hi, self.gamma))]);
                 n += 1;
             }
@@ -674,7 +708,7 @@ impl Chart {
         // Only what is on screen counts toward the longest bar and the deepest sum.
         // A cell's top and bottom on screen, whichever way up the scale is.
         let edges = |g0: i64| {
-            let (a, b) = (v.y((g0 + self.group) as f64 * step), v.y(g0 as f64 * step));
+            let (a, b) = (v.y((g0 + self.rows()) as f64 * step), v.y(g0 as f64 * step));
             (a.min(b), a.max(b))
         };
         let shown = |g0: i64| {
@@ -730,7 +764,7 @@ impl Chart {
         if k + group - 1 < tape.newest - COLS + 1 || k > tape.newest {
             return false;
         }
-        let rows = self.group;
+        let rows = self.rows();
         let g = ((v.price(y) / step).floor() as i64).div_euclid(rows) * rows;
         let cols: Vec<i64> = (-half..=half).map(|d| k + d * group).collect();
         let cells: Vec<i64> = (-half..=half).rev().map(|d| g + d * rows).collect();
@@ -1043,10 +1077,12 @@ pub extern "C" fn chart_rebuild(id: u32) {
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn chart_view(id: u32, from: f64, room: f64, t0: f64, tn: f64, p0: f64, p500: f64, p1000: f64, w: f64, foot: f64, bar_ms: f64, extend: f64) -> u32 {
+pub extern "C" fn chart_view(id: u32, from: f64, room: f64, t0: f64, tn: f64, p0: f64, p500: f64, p1000: f64, w: f64, foot: f64, bar_ms: f64, extend: f64, dpr: f64) -> u32 {
     let view = View::new(from, room, t0, tn, p0, p500, p1000, w, foot, bar_ms, extend);
-    chart_mut(id, |c, _| c.set_view(view));
-    u32::from(view.is_some())
+    with_chart(id, 0, |c, t, _, _, _| {
+        c.set_view(view, t.step, dpr);
+        u32::from(view.is_some())
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1075,7 +1111,7 @@ pub extern "C" fn chart_live(id: u32) -> u32 {
 pub extern "C" fn chart_levels(id: u32) {
     with_chart(id, (), |c, _, _, _, out| {
         let (lo, hi) = c.range();
-        out[..6].copy_from_slice(&[lo, hi, c.auto.0, c.auto.1, c.span.0, c.span.1]);
+        out[..7].copy_from_slice(&[lo, hi, c.auto.0, c.auto.1, c.span.0, c.span.1, c.rows() as f64]);
     });
 }
 
@@ -1202,7 +1238,7 @@ mod tests {
         assert!(c.live_column(&t, &mut px));
         // On screen, carried to the right edge.
         let tn = 10_030.0 * SAMPLE_MS;
-        c.set_view(View::new(0.0, 5.0, 10_000.0 * SAMPLE_MS, tn, 2410.0 * 25.0, 2400.0 * 25.0, 2390.0 * 25.0, 355.0, 1000.0, SAMPLE_MS, -1.0));
+        c.set_view(View::new(0.0, 5.0, 10_000.0 * SAMPLE_MS, tn, 2410.0 * 25.0, 2400.0 * 25.0, 2390.0 * 25.0, 355.0, 1000.0, SAMPLE_MS, -1.0), t.step, 1.0);
         let mut out = vec![0.0; OUT];
         let n = c.heat_ops(&t, &mut out);
         let live = &out[(n - 1) * 8..n * 8];
@@ -1254,7 +1290,7 @@ mod tests {
         let mut c = Chart::new(0);
         c.set(4.0, 6.0, 1.0, false, 1, 1, Sides::Summed);
         let tn = 10_000.0 * SAMPLE_MS;
-        c.set_view(View::new(0.0, 5.0, tn - SAMPLE_MS, tn, 60_250.0, 60_000.0, 59_750.0, 355.0, 1000.0, SAMPLE_MS, 0.0));
+        c.set_view(View::new(0.0, 5.0, tn - SAMPLE_MS, tn, 60_250.0, 60_000.0, 59_750.0, 355.0, 1000.0, SAMPLE_MS, 0.0), t.step, 1.0);
         let mut out = [0.0; 14];
         assert_eq!(c.profile_ops(&t, &mut out), 2);
         assert_eq!((out[6], out[13]), (-1.0, 255.0));
@@ -1275,7 +1311,7 @@ mod tests {
         let (top, mid, foot) = (2410.0 * 25.0, 2400.0 * 25.0, 2390.0 * 25.0);
         let mut out = vec![0.0; OUT];
         let mut ops = |c: &mut Chart, p0: f64, p1000: f64| {
-            c.set_view(View::new(0.0, 5.0, 10_000.0 * SAMPLE_MS, tn, p0, mid, p1000, 355.0, 1000.0, SAMPLE_MS, 0.0));
+            c.set_view(View::new(0.0, 5.0, 10_000.0 * SAMPLE_MS, tn, p0, mid, p1000, 355.0, 1000.0, SAMPLE_MS, 0.0), t.step, 1.0);
             let n = c.profile_ops(&t, &mut out);
             let book: Vec<Vec<f64>> = out[..n * 7].chunks(7).map(<[f64]>::to_vec).collect();
             let n = c.cell_ops(&t, 5.0, 20.0, &mut out);
@@ -1304,6 +1340,66 @@ mod tests {
         assert_eq!(col.len(), ROWS / 4);
         assert_eq!((col[32].0, col[32].1), (128, 13.0));
         assert_eq!(c.cell_at(&t, 1, 130).0, 13.0);
+    }
+
+    #[test]
+    fn row_folding_uses_device_pixels_and_hysteresis() {
+        let view = |px| View::new(0.0, 1.0, 0.0, 60_000.0, 65_000.0, 65_000.0 - 5_000.0 / px, 65_000.0 - 10_000.0 / px, 800.0, 700.0, 60_000.0, 0.0);
+        let mut c = Chart::new(0);
+        for (row_px, rows) in [(0.9, 4), (3.5, 1), (1.7, 1), (1.5, 2), (2.45, 2), (2.55, 1)] {
+            c.set_view(view(row_px), 5.0, 2.0);
+            assert_eq!(c.rows(), rows, "at {row_px} device px per row");
+        }
+        c.set(0.0, 0.0, 1.0, false, 4, 1, Sides::Summed);
+        c.set_view(view(0.9), 5.0, 2.0);
+        assert_eq!(c.rows(), 4);
+        c.set_view(view(0.3), 5.0, 2.0);
+        assert_eq!(c.rows(), 8);
+    }
+
+    #[test]
+    fn a_folded_wall_uses_the_same_price_and_sum_in_the_picture_labels_and_lens() {
+        let mut t = Tape::new(60_000.0);
+        let mut sizes = [0.0; ROWS];
+        sizes[MID + 1] = 10.0;
+        sizes[MID + 2] = 2.0;
+        for k in 0..2 {
+            t.put(k, 5.0, 12_000 - MID as i32, 60_000.0, 0.0, &sizes);
+        }
+        let mut c = Chart::new(0);
+        c.colormap(&lut());
+        c.set(1.0, 12.0, 1.0, false, 1, 1, Sides::Summed);
+        let wide = View::new(0.0, 1.0, 0.0, 60_000.0, 66_000.0, 60_000.0, 54_000.0, 800.0, 1000.0, 60_000.0, 0.0);
+        let v = wide.unwrap();
+        c.set_view(wide, t.step, 2.0);
+        assert_eq!(c.rows(), 4);
+        let (mut cells, mut px) = (Vec::new(), vec![0; STRIP * HEIGHT]);
+        assert_eq!(c.sync(&t, &mut cells, &mut px), Some((0, 1)));
+        let y = (c.g_top - 12_000) as usize;
+        assert_eq!(&px[y - 3..=y], &[256; 4]);
+        assert_eq!((px[y - 4], px[y + 1]), (0, 0));
+        assert_eq!(c.auto.0, 12.0);
+        let mut out = vec![0.0; OUT];
+        assert!(c.cell_ops(&t, 1.0, 1.0, &mut out) > 0);
+        assert!((out[1] - v.y(60_020.0)).abs() < 1e-8);
+        assert_eq!(out[4], 12.0);
+        assert!(c.hover(&t, v.x(30_000.0), v.y(60_005.0), 3, &mut out));
+        assert_eq!((out[5], out[7], out[12]), (60_000.0, 20.0, 12.0));
+
+        c.set_view(wide, t.step, 16.0);
+        assert_eq!(c.rows(), 1);
+        assert_eq!(c.sync(&t, &mut cells, &mut px), Some((0, 1)));
+        assert_eq!(c.auto.0, 2.0);
+    }
+
+    #[test]
+    fn log_folding_uses_the_middle_of_the_pane_in_both_directions() {
+        for (top, bottom) in [(1_000.0f64, 1.0f64), (1.0, 1_000.0)] {
+            let v = View::new(0.0, 1.0, 0.0, 60_000.0, top, (top * bottom).sqrt(), bottom, 800.0, 1000.0, 60_000.0, 0.0);
+            let mut c = Chart::new(0);
+            c.set_view(v, 0.1, 2.0);
+            assert_eq!(c.rows(), 4);
+        }
     }
 
     #[test]
@@ -1337,7 +1433,7 @@ mod tests {
         c.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
         let (mut cells, mut px) = (Vec::new(), vec![0; STRIP * HEIGHT]);
         while c.sync(&t, &mut cells, &mut px).is_some() {}
-        c.set_view(View::new(0.0, 1.0, 100.0 * SAMPLE_MS, 131.0 * SAMPLE_MS, 60_150.0, 59_935.71428571428, 59_721.42857142857, 1_020.0, 700.0, SAMPLE_MS, 0.0));
+        c.set_view(View::new(0.0, 1.0, 100.0 * SAMPLE_MS, 131.0 * SAMPLE_MS, 60_150.0, 59_935.71428571428, 59_721.42857142857, 1_020.0, 700.0, SAMPLE_MS, 0.0), t.step, 1.0);
         let mut out = vec![0.0; OUT];
         let n = c.cell_ops(&t, 30.0, 11.0, &mut out);
         assert!(n > 1_500, "{n}");

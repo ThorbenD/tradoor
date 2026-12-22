@@ -68,6 +68,7 @@ export interface HeatLevels {
   least: number;
   most: number;
   priceStep: number;
+  rows: number;
 }
 
 export type HeatOut =
@@ -97,7 +98,7 @@ interface Heat {
   chart_tape(id: number, tape: number): void;
   chart_colormap(id: number): void;
   chart_set(id: number, min: number, max: number, gamma: number, usd: number, group: number, sensitivity: number, sides: number): void;
-  chart_view(id: number, from: number, room: number, t0: number, tn: number, p0: number, p500: number, p1000: number, w: number, foot: number, barMs: number, extend: number): number;
+  chart_view(id: number, from: number, room: number, t0: number, tn: number, p0: number, p500: number, p1000: number, w: number, foot: number, barMs: number, extend: number, dpr: number): number;
   chart_live(id: number): number;
   chart_levels(id: number): void;
   chart_cell_ops(id: number, w: number, h: number): number;
@@ -274,10 +275,10 @@ class Layer {
     x!.chart_rebuild(this.id);
   }
 
-  prepare(view: number[], foot: number, barMs: number, extend: number, name: string): boolean {
+  prepare(view: number[], foot: number, barMs: number, extend: number, dpr: number, name: string): boolean {
     const id = this.id;
     const [from, room, t0, tn, p0, p500, p1000, width] = view as [number, number, number, number, number, number, number, number];
-    if (!x!.chart_view(id, from, room, t0, tn, p0, p500, p1000, width, foot, barMs, extend)) return false;
+    if (!x!.chart_view(id, from, room, t0, tn, p0, p500, p1000, width, foot, barMs, extend, dpr)) return false;
     // The columns closed since the last frame, coloured into the picture; the live one, as the book stands.
     const pixels = (n: number) => new ImageData(new Uint8ClampedArray(x!.memory.buffer, x!.heat_scratch(), n * HEIGHT * 4), n, HEIGHT);
     for (;;) {
@@ -384,11 +385,13 @@ class Layer {
   /** The intensity range to the page, for its slider, when it changed. */
   private levels(name: string): void {
     x!.chart_levels(this.id);
-    const [min = 0, max = 0, autoMin = 0, autoMax = 0, least = 0, most = 0] = f64(x!.heat_out(), 6);
-    const levels = { min, max, autoMin, autoMax, least, most, priceStep: x!.tape_step(this.tape) };
-    const key = JSON.stringify(levels);
+    const values = f64(x!.heat_out(), 7);
+    const priceStep = x!.tape_step(this.tape);
+    const key = `${values},${priceStep}`;
     if (key === this.levelsKey) return;
     this.levelsKey = key;
+    const [min, max, autoMin, autoMax, least, most, rows] = values;
+    const levels = { min: min!, max: max!, autoMin: autoMin!, autoMax: autoMax!, least: least!, most: most!, rows: rows!, priceStep };
     say({ t: 'levels', id: name, layer: this.layer, market: this.market, levels });
   }
 
@@ -476,7 +479,7 @@ class Chart {
     const extend = s.extend === 'viewport' ? -1 : s.extend === 'bars' ? s.extendBars : 0;
     for (const style of layers) {
       const layer = this.layers.get(style.layer)!;
-      if (layer.visible && layer.prepare(v, foot, barMs, extend, id)) this.shown.push(layer);
+      if (layer.visible && layer.prepare(v, foot, barMs, extend, dpr, id)) this.shown.push(layer);
     }
     const lead = this.shown[0];
     if (!lead) return;

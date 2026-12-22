@@ -580,7 +580,10 @@ export function Heatmap(own: HeatmapProps) {
     />
   );
   const Scale = (p: { layer: HeatLayer }) => {
-    const rowSize = () => (levels(p.layer)?.priceStep ?? 0) * (settings().resolution === 'sd' ? 4 : 1);
+    const rowSize = () => {
+      const current = levels(p.layer);
+      return current ? current.priceStep * current.rows : 0;
+    };
     return (
       <div class="heat-scale-settings">
         <Swatches layer={p.layer} />
