@@ -721,6 +721,12 @@ enum Source {
     HdFile,
 }
 
+impl Source {
+    fn is_hd_recording(self) -> bool {
+        self >= Self::HdDatabase
+    }
+}
+
 /// Keep only the winning sample in each requested column. The latest time wins,
 /// with real recordings ahead of coarse bands where their timestamps coincide.
 struct History {
@@ -728,13 +734,14 @@ struct History {
     to: i64,
     every: i64,
     held: BTreeMap<i64, (Source, bool, Column, f64)>,
-    /// Confirmed HD minute rows, even when the response groups several minutes.
-    closed: BTreeSet<i64>,
+    /// Confirmed minute rows by recording grid, before grouping the response.
+    closed_hd: BTreeSet<i64>,
+    closed_legacy: BTreeSet<i64>,
 }
 
 impl History {
     fn new(from: i64, to: i64, every: i64) -> Self {
-        Self { from, to, every, held: BTreeMap::new(), closed: BTreeSet::new() }
+        Self { from, to, every, held: BTreeMap::new(), closed_hd: BTreeSet::new(), closed_legacy: BTreeSet::new() }
     }
 
     fn add(&mut self, column: Column, source: Source, step: f64) {
@@ -751,7 +758,7 @@ impl History {
             std::collections::btree_map::Entry::Occupied(mut slot) => {
                 let (before, was_close, held, _) = slot.get();
                 // On either price grid a close outranks a partial sample.
-                let rank = |k, source, close| (k, source >= Source::HdDatabase, close, source);
+                let rank = |k, source: Source, close| (k, source.is_hd_recording(), close, source);
                 if rank(column.k, source, close) > rank(held.k, *before, *was_close) {
                     slot.insert((source, close, column, step));
                 }
@@ -783,29 +790,35 @@ impl History {
         for column in columns {
             // Older writers also flushed the running minute. Only the
             // tail can be provisional when a block was written as a whole.
-            let close = source == Source::HdDatabase && Some(column.k) != last;
+            let close = matches!(source, Source::Database | Source::HdDatabase) && Some(column.k) != last;
             self.add_minute(column, source, step, close);
         }
     }
 
     fn add_minute(&mut self, column: Column, source: Source, step: f64, close: bool) {
-        if close && source >= Source::HdDatabase && (self.from..=self.to).contains(&column.k) {
-            self.closed.insert(column.k);
+        if close && (self.from..=self.to).contains(&column.k) {
+            let closed = if source.is_hd_recording() { &mut self.closed_hd } else { &mut self.closed_legacy };
+            closed.insert(column.k);
         }
         self.add_ranked(column, source, step, close);
     }
 
-    fn fine_window(&self, from: i64, to: i64) -> Option<(i64, i64)> {
-        let first = (from..=to).find(|k| !self.closed.contains(k))?;
-        let last = (first..=to).rfind(|k| !self.closed.contains(k))?;
+    fn has_close(&self, minute: i64, source: Source) -> bool {
+        // An HD close also makes legacy fine data at that minute redundant.
+        self.closed_hd.contains(&minute) || (!source.is_hd_recording() && self.closed_legacy.contains(&minute))
+    }
+
+    fn fine_window(&self, from: i64, to: i64, source: Source) -> Option<(i64, i64)> {
+        let first = (from..=to).find(|&k| !self.has_close(k, source))?;
+        let last = (first..=to).rfind(|&k| !self.has_close(k, source))?;
         Some((first, last))
     }
 
-    fn missing_fine_blocks(&self, from: i64, to: i64) -> Vec<i64> {
+    fn missing_fine_blocks(&self, from: i64, to: i64, source: Source) -> Vec<i64> {
         let mut blocks = Vec::new();
         for minute in from..=to {
             let start = FINE.start(minute * (MINUTE.ms / FINE.ms));
-            if blocks.last() != Some(&start) && !self.closed.contains(&minute) {
+            if blocks.last() != Some(&start) && !self.has_close(minute, source) {
                 blocks.push(start);
             }
         }
@@ -816,7 +829,7 @@ impl History {
         let by = MINUTE.ms / FINE.ms;
         let close = column.k.rem_euclid(by) == by - 1;
         column.k = column.k.div_euclid(by);
-        if self.closed.contains(&column.k) {
+        if self.has_close(column.k, source) {
             return;
         }
         self.add_minute(column, source, step, close);
@@ -847,9 +860,10 @@ impl History {
                 tracing::warn!(market = key, error = %e, "reading heatmap archive files");
             }
         }
-        if minutes && let Some((first, last)) = self.fine_window(recent, self.to) {
-            let through = to.min((last + 1) * MINUTE.ms - 1);
+        if minutes {
             for (key, source, step, legacy) in sources {
+                let Some((first, last)) = self.fine_window(recent, self.to, source) else { continue };
+                let through = to.min((last + 1) * MINUTE.ms - 1);
                 let result = files.last_fine_per_minute(key, first * MINUTE.ms, through, legacy, |column| self.add_fine(column, step, source));
                 if let Err(e) = result {
                     tracing::warn!(market = key, error = %e, "reading the latest heatmap minutes");
@@ -937,7 +951,14 @@ impl Heatmap {
         // recorder's tail. Read only retained fine blocks with unresolved minutes.
         let fine_from = if self.files.is_some() { from.max(now - FINE.kept_ms) } else { recent };
         let first = fine_from.div_euclid(MINUTE.ms);
-        let blocks = if minutes && fine_from <= to { history.missing_fine_blocks(first, history.to) } else { Vec::new() };
+        let (hd_blocks, legacy_blocks) = if minutes && fine_from <= to {
+            (
+                history.missing_fine_blocks(first, history.to, Source::HdDatabase),
+                history.missing_fine_blocks(first, history.to, Source::Database),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let (send, mut recv) = tokio::sync::mpsc::channel::<tokio_postgres::Row>(2);
         let body = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -949,14 +970,13 @@ impl Heatmap {
             }
             deflate(&history.finish(m), Compression::fast())
         });
-        if !blocks.is_empty() {
-            let markets = [m.hd_key, m.market];
+        if !hd_blocks.is_empty() || !legacy_blocks.is_empty() {
             let fine_ms = FINE.ms as i32;
             let client = pool.get().await?;
-            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&m.hd_key, &&markets[..], &fine_ms, &blocks];
+            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 5] = [&m.hd_key, &m.market, &fine_ms, &hd_blocks, &legacy_blocks];
             let rows = client.query_raw(
                 "SELECT market = $1 AS hd, step, data FROM heatmap_block
-                 WHERE market = ANY($2) AND res = $3 AND start = ANY($4)
+                 WHERE res = $3 AND ((market = $1 AND start = ANY($4)) OR (market = $2 AND start = ANY($5)))
                  ORDER BY market DESC, start",
                 params,
             ).await?;
@@ -1193,10 +1213,26 @@ mod tests {
         let minute = deflate(&[sample(60, 20), sample(61, 30)], Compression::fast());
         let mut history = History::new(60, 60, 1);
         history.add_minute_block(&minute, m.step, m, Source::HdDatabase);
-        assert_eq!(history.fine_window(60, 60), None);
+        assert_eq!(history.fine_window(60, 60, Source::HdDatabase), None);
         let fine = deflate(&[sample(1200, 1), sample(1218, 2)], Compression::fast());
         history.add_fine_block(&fine, m.step, m, Source::HdDatabase, 1200, 1219);
         assert_eq!(history.finish(m), [sample(60, 20)]);
+    }
+
+    #[test]
+    fn legacy_minute_closes_bound_the_legacy_fine_fallback() {
+        let m = PERPETUAL_MARKETS[0];
+        let mut history = History::new(60, 70, 1);
+        history.add_minutes((60..=70).map(|k| sample(k, 20)).collect(), m.legacy_step, Source::Database);
+
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::Database), [70 * MINUTE.ms]);
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::HdDatabase), [60 * MINUTE.ms, 70 * MINUTE.ms]);
+        history.add_fine(sample(61 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&61].2.q[MID], 20);
+        history.add_fine(sample(61 * 20 + 19, 30), m.step, Source::HdDatabase);
+        assert_eq!(history.held[&61].2.q[MID], 30);
+        history.add_fine(sample(70 * 20 + 19, 40), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&70].2.q[MID], 40);
     }
 
     #[test]
