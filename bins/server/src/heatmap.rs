@@ -786,11 +786,17 @@ impl History {
     }
 
     fn add_minutes(&mut self, columns: Vec<Column>, step: f64, source: Source) {
-        let last = columns.last().map(|c| c.k);
-        for column in columns {
-            // Older writers also flushed the running minute. Only the
-            // tail can be provisional when a block was written as a whole.
-            let close = matches!(source, Source::Database | Source::HdDatabase) && Some(column.k) != last;
+        let next: Vec<Option<i64>> = columns.iter().skip(1).map(|c| Some(c.k)).chain([None]).collect();
+        for (column, next) in columns.into_iter().zip(next) {
+            // Writers also flush the running minute. Only the tail can be
+            // provisional when the HD writer writes a block as a whole. The
+            // legacy writer appended after a restart, behind a gap, so its
+            // minute is confirmed only by the next minute in the block.
+            let close = match source {
+                Source::HdDatabase => next.is_some(),
+                Source::Database => next == Some(column.k + 1),
+                _ => false,
+            };
             self.add_minute(column, source, step, close);
         }
     }
@@ -1233,6 +1239,22 @@ mod tests {
         assert_eq!(history.held[&61].2.q[MID], 30);
         history.add_fine(sample(70 * 20 + 19, 40), m.legacy_step, Source::Database);
         assert_eq!(history.held[&70].2.q[MID], 40);
+    }
+
+    #[test]
+    fn a_legacy_minute_before_a_restart_gap_stays_repairable() {
+        // A legacy restart reloaded the block flushed mid-minute 62 and appended after a gap.
+        let m = PERPETUAL_MARKETS[0];
+        let mut history = History::new(60, 70, 1);
+        history.add_minutes([60, 62, 67, 68].into_iter().map(|k| sample(k, 20)).collect(), m.legacy_step, Source::Database);
+
+        assert_eq!(history.closed_legacy, BTreeSet::from([67]));
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::Database), [60 * MINUTE.ms, 70 * MINUTE.ms]);
+        history.add_fine(sample(62 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&62].2.q[MID], 50);
+        // A close of the confirmed minute is not read again.
+        history.add_fine(sample(67 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&67].2.q[MID], 20);
     }
 
     #[test]
