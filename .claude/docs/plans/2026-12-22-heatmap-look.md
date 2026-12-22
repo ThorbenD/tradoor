@@ -7,10 +7,10 @@ This plan is self-contained. Implement it without further context.
 ## Ground rules
 
 - **Branch:** `ThorbenD/heatmap-look`, the branch that holds this plan. It is based on `ThorbenD/fork-sync-v015` (PR #20). It becomes a separate follow-up PR. Do not commit to `ThorbenD/fork-sync-v015`. Do not touch the main checkout, `frost-anchor`, or the `fork-sync-v015` worktree. A local preview runs from that worktree: do not stop it. Start your own preview on another port.
-- **Commits:** use Thorben's configured git identity (`thodre`). Add no AI attribution: no `Co-Authored-By`, no "Generated with" line, no mention of Claude or Codex. Make focused commits, one per item below. Do not push or open a PR unless the coordinator asks.
+- **Commits:** use Thorben's configured git identity (`thodre`). Add no AI attribution: no `Co-Authored-By`, no "Generated with" line, no assistant names. Make focused commits, one per item below. Do not push or open a PR unless the coordinator asks.
 - **Production:** the Pi with its own updater. Never deploy, and never test against the Pi.
 - **Questions:** behaviour, design and trade-off questions go straight to Thorben, in short German with a recommendation. Then continue on your own. Only the finished result goes back to the coordinator.
-- Read the repository's `README.md` and `AGENTS.md` or `CLAUDE.md`, if present, before you start.
+- Read the repository's `README.md` and agent instructions, if present, before you start.
 
 ## Decisions already taken (Thorben, 2026-12-22)
 
