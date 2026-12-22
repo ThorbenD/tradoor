@@ -12,7 +12,7 @@
  * in step with it.
  */
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
-import { COLUMNS, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
+import { COLUMNS, columnWidth, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
 import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour, storedGrid } from './heat-store';
 import { readServerHistory } from './heat-history';
 import { drawHeatStrips } from './heat-rows';
@@ -116,10 +116,6 @@ const f64 = (ptr: number, n: number) => new Float64Array(x!.memory.buffer, ptr, 
 const say = (m: HeatOut) => (self as unknown as Worker).postMessage(m);
 const sensitivity = { high: 0, med: 1, low: 2 } as const;
 const sides = { together: 0, apart: 1, bids: 2, asks: 3 } as const;
-
-/** The widths a chart's columns may be: the first at least a twentieth of its bar. */
-const WIDTHS = [SAMPLE_MS, 15_000, 60_000, 300_000, 900_000, 3_600_000];
-const widthFor = (barMs: number) => WIDTHS.find((w) => w >= barMs / 20) ?? WIDTHS[WIDTHS.length - 1]!;
 
 /** The markets the server records, and their rows' height: their history comes from it. */
 const serverSteps = new Map<string, number>();
@@ -258,7 +254,7 @@ class Layer {
 
   set(m: HeatLayerStyle, s: HeatSettings, barMs: number): void {
     tapeOf(m.market, SAMPLE_MS);
-    const tape = tapeOf(m.market, widthFor(barMs));
+    const tape = tapeOf(m.market, columnWidth(barMs));
     if (tape !== this.tape) x!.chart_tape(this.id, tape);
     if (m.market !== this.market) this.levelsKey = '';
     this.market = m.market;

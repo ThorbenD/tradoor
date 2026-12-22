@@ -648,7 +648,7 @@ impl Chart {
     }
 
     /// The cells, for their values, where a row is drawn at least `min_h` tall: x, y, w, h, size,
-    /// colour. Columns narrower than `min_w` — a minute chart's three-second ones, say — are
+    /// colour. Columns narrower than `min_w` are
     /// taken a few together (up to MAX_CELL_SPAN), on fixed boundaries so the figures stand
     /// still as the chart pans, each the book at its group's last column, as a wider column is.
     pub fn cell_ops(&self, tape: &Tape, min_w: f64, min_h: f64, out: &mut Vec<f64>) -> usize {
@@ -1179,6 +1179,17 @@ mod tests {
         // A sample at other rows starts it again.
         t.put(5000, 50.0, 1136, 60_000.0, 0.0, &column(0, 1.0));
         assert_eq!((t.oldest(), t.newest, t.step), (5000, 5000, 50.0));
+    }
+
+    #[test]
+    fn a_minute_column_keeps_the_last_book_until_the_next_candle_opens() {
+        let mut tape = Tape::new(60_000.0);
+        for sample in 0..20 {
+            tape.sample(60_000.0 + f64::from(sample) * SAMPLE_MS, 5.0, BTC_BASE, 60_000.0, 0.0, &column(0, f32::from(sample as u8)));
+        }
+        assert_eq!((tape.oldest(), tape.newest, tape.at(1, i64::from(BTC_BASE))), (1, 1, 190.0));
+        tape.sample(120_000.0, 5.0, BTC_BASE, 60_000.0, 0.0, &column(0, 2.0));
+        assert_eq!((tape.newest, tape.at(1, i64::from(BTC_BASE)), tape.at(2, i64::from(BTC_BASE))), (2, 190.0, 20.0));
     }
 
     #[test]

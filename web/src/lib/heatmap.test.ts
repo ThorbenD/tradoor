@@ -1,6 +1,12 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { colormap, columnWidth, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+
+Deno.test('heatmap columns take the largest available width that divides the candle', () => {
+  for (const [seconds, width] of [[1, 3], [2, 3], [3, 3], [15, 15], [60, 60], [180, 60], [300, 300], [600, 300], [1800, 900], [3600, 3600], [14400, 3600]] as const) {
+    assertEquals(columnWidth(seconds * 1000), width * 1000);
+  }
+});
 
 Deno.test('rows are a round step near 0.008% of the price, never finer than a tick', () => {
   assertEquals(heatStep(60_000), 5);

@@ -8,10 +8,16 @@
  * numbers here must match it.
  */
 
-/** A sample of the book this often: a column of the heatmap. */
+/** A sample of the book this often: the finest column of the heatmap. */
 export const SAMPLE_MS = 3_000;
-/** Columns kept a market: three hours of them. */
+/** Columns kept at each width: three hours at the finest width. */
 export const COLUMNS = (3 * 3_600_000) / SAMPLE_MS;
+/** Available tape widths, widest first. */
+export const WIDTHS = [3_600_000, 900_000, 300_000, 60_000, 15_000, SAMPLE_MS] as const;
+
+/** Match the candle, or use the widest columns that fit evenly inside it. */
+export const columnWidth = (barMs: number): number => WIDTHS.find((w) => barMs >= w && barMs % w === 0) ?? SAMPLE_MS;
+
 /** Price rows a column holds, centred on the price when it was taken. */
 export const ROWS = 1024;
 /** The row the price is in: under it bids alone, over it asks alone (the book never crosses), in it both. */
