@@ -77,8 +77,6 @@ Deno.test('offline hours choose the latest compatible grid even with a newer leg
     return { market: 'BTCUSDT', h, step, data: await deflate(new Uint8Array([0, format, 1])) };
   }
   const own = [await hour(0, 4, 2), await hour(1, 5, 2), await hour(2, 25, 1)];
-  const fallback = [await hour(1, 10, 2)];
-  assertEquals(await storedGrid([fallback, own]), 5);
-  assertEquals(await storedGrid([fallback, [own[2]!]]), 10);
-  assertEquals(await storedGrid([[own[2]!]]), 0);
+  assertEquals(await storedGrid(own), 5);
+  assertEquals(await storedGrid([own[2]!]), 0);
 });

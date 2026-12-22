@@ -7,6 +7,7 @@
  * is worked out in Rust, in the heatmap's worker (crates/heatmap-wasm), whose
  * numbers here must match it.
  */
+import type { Venue } from './markets';
 
 /** A sample of the book this often: the finest column of the heatmap. */
 export const SAMPLE_MS = 3_000;
@@ -108,6 +109,19 @@ export const HEAT_KINDS = ['spot', 'perp'] as const;
 
 export const heatKind = (market: string): HeatKind => market.split(':', 1)[0]?.endsWith('-spot') ? 'spot' : 'perp';
 
+/** In split mode, include the same exchange's other kind when it lists the coin. */
+export function autoVenues(own: Venue, listed: readonly { venue: Venue }[]): Set<Venue> {
+  const [exchange, kind] = own.split('-');
+  const twin = `${exchange}-${kind === 'spot' ? 'perp' : 'spot'}`;
+  const other = listed.find(({ venue }) => venue === twin);
+  return new Set(other ? [own, other.venue] : [own]);
+}
+
+/** Only this exact set of books can fill its history. The server records single markets. */
+export function fillSources(market: string): { server: boolean; stored: [string] } {
+  return { server: !market.includes('+'), stored: [market] };
+}
+
 export interface HeatScale {
   colormap: string;
   priceRange: HeatPriceRange;
@@ -154,7 +168,7 @@ export interface HeatSettings extends HeatScale {
   /** The book now's colours, asks and bids: empty follows the candles. */
   askColor: string;
   bidColor: string;
-  /** Other venues to include; `auto` selects all compatible venues in split mode. */
+  /** Other venues to include; `auto` adds the same exchange's twin in split mode. */
   exchanges: string;
 }
 

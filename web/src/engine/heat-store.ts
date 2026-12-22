@@ -87,10 +87,10 @@ export async function prune(before: number): Promise<void> {
 export const deflate = async (bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
 export const inflate = (bytes: Uint8Array) => inflateStream(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream());
 
-/** When the book is offline, prefer the newest current-format hour from the
- * tape itself, then its fallback market. Version 1 has a different row count. */
-export async function storedGrid(groups: readonly HourRecord[][]): Promise<number> {
-  for (const hour of groups.flat().reverse()) {
+/** When the book is offline, take the grid of the newest current-format hour. */
+export async function storedGrid(hours: readonly HourRecord[]): Promise<number> {
+  for (let i = hours.length - 1; i >= 0; i--) {
+    const hour = hours[i]!;
     if (!Number.isFinite(hour.step) || hour.step <= 0) continue;
     const bytes = await inflate(hour.data).catch(() => null);
     if (bytes && currentGrid(bytes)) return hour.step;

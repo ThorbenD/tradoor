@@ -1,6 +1,23 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, columnWidth, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { VENUES } from './markets.ts';
+import { autoVenues, colormap, columnWidth, fillSources, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+
+Deno.test('automatic aggregation selects the chart venue and its listed twin', () => {
+  const listed = VENUES.slice(0, 38).map((venue) => ({ venue }));
+  assertEquals(autoVenues('binance-perp', listed), new Set(['binance-perp', 'binance-spot']));
+  assertEquals(autoVenues('bybit-spot', listed), new Set(['bybit-spot', 'bybit-perp']));
+  assertEquals(autoVenues('coinbase-spot', listed), new Set(['coinbase-spot']));
+  assertEquals(autoVenues('okx-perp', []), new Set(['okx-perp']));
+});
+
+Deno.test('aggregated tapes can only use history recorded under their complete key', () => {
+  const market = 'binance-perp:BTCUSDT';
+  const aggregate = `wide/${market}+bybit-perp:BTCUSDT`;
+  assertEquals(fillSources(market), { server: true, stored: [market] });
+  assertEquals(fillSources(`wide/${market}`), { server: true, stored: [`wide/${market}`] });
+  assertEquals(fillSources(aggregate), { server: false, stored: [aggregate] });
+});
 
 Deno.test('heatmap columns take the largest available width that divides the candle', () => {
   for (const [seconds, width] of [[1, 3], [2, 3], [3, 3], [15, 15], [60, 60], [180, 60], [300, 300], [600, 300], [1800, 900], [3600, 3600], [14400, 3600]] as const) {

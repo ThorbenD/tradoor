@@ -12,7 +12,7 @@
  * in step with it.
  */
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
-import { COLUMNS, columnWidth, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
+import { COLUMNS, columnWidth, fillSources, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
 import { deflate, HOUR_COLUMNS, inflate, loadHours, prune, saveHour, storedGrid } from './heat-store';
 import { readServerHistory } from './heat-history';
 import { drawHeatStrips } from './heat-rows';
@@ -135,7 +135,7 @@ let keeping = { on: true, days: 7 };
 const DAY_COLUMNS = 86_400_000 / SAMPLE_MS;
 /** The 3 s tapes whose kept hours are in: an hour is saved only once they are, or it would be saved without them. */
 const ready = new Set<number>();
-const history = new Map<number, { own: string; reload: () => void; filled: () => void }>();
+const history = new Map<number, { own: string; reload: () => void }>();
 /** Saves one after another, so an older one never lands over a newer. */
 let saving: Promise<void> = Promise.resolve();
 
@@ -148,6 +148,10 @@ function bytesIn(bytes: Uint8Array): void {
   new Uint8Array(x!.memory.buffer, at, bytes.length).set(bytes);
 }
 
+function rebuildTape(tape: number): void {
+  for (const chart of charts.values()) chart.rebuild(tape);
+}
+
 /** A market's tape of columns `ms` wide, made with what this browser kept and what the server holds. */
 function tapeOf(market: string, ms: number): number {
   const held = tapes.get(key(market, ms));
@@ -158,12 +162,11 @@ function tapeOf(market: string, ms: number): number {
   const now = Date.now();
   const nowK = Math.floor(now / SAMPLE_MS);
   const alive = () => tapes.get(key(market, ms)) === entry;
-  const filled = () => {
-    for (const c of charts.values()) c.rebuild(tape);
-  };
-  // An aggregated tape (markets joined by `+`) shows its own market's history where it has none of its own.
+  // The first market sets the grid even on a tape that sums several markets.
   const own = ownMarket(market);
+  const { server, stored: [storedMarket] } = fillSources(market);
   const remote = async () => {
+    if (!server) return;
     const archive = heatArchive(own, serverSteps);
     if (!archive) return;
     const url = `/api/heatmap?market=${encodeURIComponent(archive.market)}&from=${now - COLUMNS * ms}&to=${now}&every=${ms}`;
@@ -186,33 +189,29 @@ function tapeOf(market: string, ms: number): number {
         const grid = heatArchive(job.own, serverSteps);
         if (grid?.market !== archive.market || x!.tape_step(other) === grid.target) continue;
         x!.tape_align(other, grid.target);
-        job.filled();
+        rebuildTape(other);
         job.reload();
       }
     }
-    filled();
+    rebuildTape(tape);
   };
-  history.set(tape, { own, reload: remote, filled });
+  history.set(tape, { own, reload: remote });
   void served.then(async () => {
     const since = Math.max(nowK - Math.round((COLUMNS * ms) / SAMPLE_MS) + 1, nowK - keeping.days * DAY_COLUMNS);
-    const names = own === market ? [own] : [own, market];
-    const stored = await Promise.all(names.map((name) => loadHours(name, Math.floor(since / HOUR_COLUMNS))));
+    const stored = await loadHours(storedMarket, Math.floor(since / HOUR_COLUMNS));
     if (!alive()) return;
     const step = heatArchive(own, serverSteps)?.target ?? (x!.tape_step(tape) || await storedGrid(stored));
-    // The own market's history first, then this tape's own laid over it.
-    for (const [over, hours] of stored.entries()) {
-      for (const hour of hours) {
-        if (hour.step !== step) continue;
-        const bytes = await inflate(hour.data).catch(() => null);
-        if (!alive()) return;
-        if (!bytes) continue;
-        bytesIn(bytes);
-        x!.tape_fine_in(tape, bytes.length, hour.step, over, step);
-      }
+    for (const hour of stored) {
+      if (hour.step !== step) continue;
+      const bytes = await inflate(hour.data).catch(() => null);
+      if (!alive()) return;
+      if (!bytes) continue;
+      bytesIn(bytes);
+      x!.tape_fine_in(tape, bytes.length, hour.step, 0, step);
     }
     if (!alive()) return;
     ready.add(tape);
-    filled();
+    rebuildTape(tape);
     await remote();
   });
   return tape;
@@ -289,11 +288,9 @@ class Layer {
     return x!.tape_newest(this.tape) >= 0;
   }
 
-  paint(ctx: OffscreenCanvasRenderingContext2D, opacity: number, dpr: number): void {
-    ctx.globalAlpha = opacity;
+  paint(ctx: OffscreenCanvasRenderingContext2D, dpr: number): void {
     const n = x!.chart_heat_ops(this.id);
     drawHeatStrips(ctx, downsample, this.pic, this.live, f64(x!.heat_out(), n * 8), dpr);
-    ctx.globalAlpha = 1;
   }
 
   /** The book now against the right edge: each cell a bar as long as its size in the heatmap's colours, and the depth summed out from the price, asks upward and bids downward, in the bull and bear colours. */
@@ -484,10 +481,13 @@ class Chart {
     ctx.rect(0, 0, v[7]!, foot);
     ctx.clip();
     // Draw the chart's own market last. Screen lets both books light up on dark charts.
+    ctx.globalAlpha = s.opacity;
     for (let i = this.shown.length - 1; i >= 0; i--) {
-      this.shown[i]!.paint(ctx, s.opacity * (light && i === 0 && this.shown.length > 1 ? 0.75 : 1), dpr);
-      ctx.globalCompositeOperation = light ? 'source-over' : 'screen';
+      this.shown[i]!.paint(ctx, dpr);
+      if (light) ctx.globalAlpha = s.opacity * 0.75;
+      else ctx.globalCompositeOperation = 'screen';
     }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     if (s.cellValues) lead.values(ctx, s.compact);
     if (s.show === 'both') lead.book(ctx, v, sides);
@@ -517,7 +517,7 @@ function freeTapes(): void {
   for (const chart of charts.values()) for (const layer of chart.layers.values()) {
     shown.add(layer.tape);
     fine.add(key(layer.market, SAMPLE_MS));
-    fine.add(key(layer.market.split('+')[0]!, SAMPLE_MS));
+    fine.add(key(ownMarket(layer.market), SAMPLE_MS));
   }
   for (const [k, tape] of tapes) {
     if (fine.has(k) || shown.has(tape.id)) continue;
@@ -549,7 +549,9 @@ function handle(m: HeatIn): void {
     keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
     if (m.reach) reaches.set(m.market, m.reach);
     else reaches.delete(m.market);
-    for (const c of charts.values()) if ([...c.layers.values()].some((layer) => layer.market === m.market)) c.draw();
+    for (const c of charts.values()) for (const layer of c.layers.values()) {
+      if (layer.market === m.market) c.draw();
+    }
   } else if (m.t === 'keep') {
     keeping = { on: m.on, days: m.days };
     tidy();

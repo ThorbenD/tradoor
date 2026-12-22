@@ -10,7 +10,7 @@ import { watchPixels } from '../lib/pixel-size';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
+import { autoVenues, colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdBook, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -305,8 +305,9 @@ export function Heatmap(own: HeatmapProps) {
   const chosen = createMemo(() => {
     const { exchanges, mode } = settings();
     if (exchanges !== 'auto') return new Set(exchanges.split(',').filter(Boolean));
-    if (mode === 'combined' || props.market.endsWith('_TESTNET')) return new Set<string>();
-    return new Set(listed().filter((v) => !v.market.endsWith('_TESTNET')).map((v) => v.venue));
+    const own = parseMarket(props.market);
+    if (!own || mode === 'combined' || props.market.endsWith('_TESTNET')) return new Set<string>();
+    return autoVenues(own.venue, listed().filter((v) => !v.market.endsWith('_TESTNET')));
   });
   /** The books summed: the chart's own, then the others chosen, as the catalogue names them. */
   const markets = createMemo(
@@ -745,7 +746,7 @@ export function Heatmap(own: HeatmapProps) {
               <Choice label="Lens grid" value={settings().lensGrid} options={[[3, '3×3'], [5, '5×5']] as const} set={(lensGrid) => change({ lensGrid })} />
             </Show>
             <Show when={tab() === 'aggregate'}>
-              <p class="dim heat-note">{tl('Choose additional order books for this market. In split mode, books of the same type share a scale.')}</p>
+              <p class="dim heat-note">{tl('Split mode starts with Spot and Perpetuals from this exchange, where available. Choose additional order books here.')}</p>
               <For each={HEAT_KINDS}>
                 {(kind) => {
                   const venues = () => listed().filter((v) => v.venue.endsWith(kind));
