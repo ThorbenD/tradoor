@@ -747,7 +747,8 @@ async fn admin_list(State(state): State<AppState>, headers: HeaderMap, condition
             .query(
                 "WITH a AS (SELECT * FROM alert WHERE condition = $1 ORDER BY created_at DESC LIMIT 300),
                       n AS (SELECT alert_id, count(*) AS fires FROM alert_log WHERE alert_id IN (SELECT id FROM a) GROUP BY alert_id)
-                 SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at, COALESCE(n.fires, 0), a.rule, a.repeat
+                 SELECT a.id, a.owner, a.market, a.markets, a.timeframe, a.active, a.error, a.script_name, a.created_at, a.triggered_at, COALESCE(n.fires, 0), a.rule, a.repeat,
+                        (SELECT name FROM account WHERE owner = a.owner AND name IS NOT NULL ORDER BY provider = 'telegram' DESC, since LIMIT 1)
                  FROM a LEFT JOIN n ON n.alert_id = a.id ORDER BY a.created_at DESC",
                 &[&condition],
             )
@@ -795,7 +796,8 @@ async fn admin_list(State(state): State<AppState>, headers: HeaderMap, condition
                 let name = if condition == "rule" { rule_title(r.get::<_, Option<String>>(11).as_deref()) } else { r.get::<_, Option<String>>(7) };
                 json!({
                     "id": id,
-                    "author": crate::api::short_owner(&r.get::<_, String>(1)),
+                    // Its owner as the admin knows them: the account's Telegram name (@username), else a few letters of the id.
+                    "author": r.get::<_, Option<String>>(13).unwrap_or_else(|| crate::api::short_owner(&r.get::<_, String>(1)).to_owned()),
                     "account": accounts.contains(&r.get::<_, String>(1)),
                     "market": r.get::<_, String>(2),
                     "markets": r.get::<_, Option<Vec<String>>>(3).map_or(1, |m| m.len()),

@@ -54,7 +54,7 @@ import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // A desktop no longer kept paused: its charts, held off screen, are freed.
@@ -264,13 +264,15 @@ function patternParts(p: ShownPattern): { kind: string; points: DrawingPoint[]; 
 }
 
 /**
- * The training view's chart: its markets alone, on one timeframe, candles
- * only, its drawings its own — and the account's positions laid over them,
+ * The training view's chart: its markets alone, on any timeframe a chart
+ * offers, candles only, its drawings its own — and the account's positions laid over them,
  * shown but not picked up.
  */
 export interface TrainingChart {
-  /** In place of the symbol and timeframes: its own coins, and its one timeframe. */
+  /** In place of the symbol: its own coins. */
   toolbar: JSX.Element;
+  /** After the timeframes: its own buttons. */
+  tools: JSX.Element;
   overlay: () => { kind: string; points: DrawingPoint[]; label: string | null; style: Style }[];
   /** What to say over the candle under the pointer (or a finger), if anything. */
   hover: (time: number) => JSX.Element | null;
@@ -701,17 +703,17 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const f = fillOnChart();
     return f && f.chart === id && f.market === market() ? f : null;
   };
-  /** The line down its bar, a few seconds after the bar comes into view; its arrow stays. */
-  const [fillLine, setFillLine] = createSignal(false);
+  /** Its arrow blinking a moment after its bar comes into view: false while blinked off. It stays after. */
+  const [fillLit, setFillLit] = createSignal(true);
   /** The order system's shapes on this chart: its fills one mark a bar and a side unless stacked (the right-click menu). */
+  /** The training chart's lines are its paper account's, under their own key; a workspace chart's never are. */
+  const liveKey = () => (props.training ? `training:${market()}` : market());
   const liveList = () => {
-    const list = liveShapes()[market()] ?? [];
-    const shown = chartPrefs().stackFills ? list : collapseFills(list, tfMs(timeframe()));
-    // A fill picked in Trades: a line down its bar, in its arrow's colour, a moment.
-    const f = fillLine() ? pickedFill() : null;
-    const mark = f && shown.find((s) => String(s.style.tid ?? '').split(',').includes(f.tid));
-    const line: ShownTrades['parts'] = f ? [{ kind: 'vertical', points: [{ time: f.time, price: mark?.points[0]?.price ?? 0 }], label: null, style: { color: String(mark?.style.color ?? '#888888'), width: 2, dash: 'dashed' } }] : [];
-    return [...shown, ...line].map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+    const all = collapseFills(liveShapes()[liveKey()] ?? [], timeframe(), chartPrefs().stackFills);
+    // A fill picked in Trades: its arrow (a trade's, its entry's) blinks a moment, off and on.
+    const f = fillLit() ? null : pickedFill();
+    const shown = f ? all.filter((s) => !String(s.style.tid ?? '').split(',').includes(f.tid)) : all;
+    return shown.map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
@@ -739,10 +741,66 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const size = Number(Number(st.size ?? 0).toPrecision(6));
     const at = sh.points[0]!;
     const what = `${tl(st.fill === 'b' ? 'Bought' : 'Sold')} ${size} ${st.coin ?? ''} @ ${formatPrice(Number(at.price.toPrecision(7)))}`;
-    return { y: l!.y, account: String(st.account), tids: String(st.tid).split(','), text: n > 1 ? `${tlf('{0} fills', n)} · ${what} ${tl('avg')}` : `${what} · ${formatDateTime(at.time)}` };
+    return { y: l!.y, account: String(st.account), tids: String(st.tid).split(','), text: n > 1 ? `${tlf('{0} fills', n)} · ${what} ${tl('avg')}` : `${what} · ${formatDateTime(Number(st.at ?? at.time))}` };
   };
   /** Where a left press began: let go there over a fill's mark, its trades are shown. */
   let pressFill: { x: number; y: number } | null = null;
+  // A press the engine has not yet said what is under (its last read-out is of somewhere else: a pointer that
+  // jumped there, or came fast): held while it is asked, then sent again as it was, with what the pointer did
+  // meanwhile. Pressed straight away, an order's tag was a pan, and the order stayed (2026-12-20 stress test).
+  let held_: { e: PointerEvent; move: PointerEvent | null; up: PointerEvent | null } | null = null;
+  let resending = false;
+  /** Held for the box; a pointer already gone (a pen lifted before a held press went on) throws, and is let be. */
+  const holdPointer = (id: number) => {
+    try {
+      box.setPointerCapture(id);
+    } catch {
+      // No such pointer any more: nothing to hold.
+    }
+  };
+  const again = (type: string, e: PointerEvent) =>
+    box.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, button: e.button, buttons: e.buttons, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey }));
+  /** The press held, sent on now, with what the pointer did while it waited. */
+  const sendHeld = () => {
+    const h = held_;
+    if (!h) return;
+    held_ = null;
+    resending = true;
+    try {
+      again('pointerdown', h.e);
+      if (h.move) again('pointermove', h.move);
+      if (h.up) again('pointerup', h.up);
+    } finally {
+      resending = false;
+    }
+  };
+  /** Whether the press waits for the engine's read-out of where it is. */
+  const holdPress = (e: PointerEvent): boolean => {
+    if (resending) return false;
+    // A second press while one waits (a quick double click): the first goes on first, whole. Replaced, the
+    // engine had a press with no let-go, took the next move for a drag and turned autoscale off.
+    sendHeld();
+    // A mouse's: a pen hovers too, and its press is sent on as it comes (`holdPointer` would find it gone).
+    if (e.button !== 0 || e.pointerType !== 'mouse') return false;
+    const at = local(e);
+    const c = legend()?.cursor;
+    // Only on the plot, where lines are: the scales and their drags are the engine's own.
+    if (axisX() > 0 && (at.x < plotLeft() || at.x >= plotRight())) return false;
+    if (c && Math.abs(c.y - at.y) < 3) return false;
+    const mine = { e, move: null, up: null };
+    held_ = mine;
+    holdPointer(e.pointerId);
+    pointer('move', e);
+    let frames = 6;
+    const go = () => {
+      if (held_ !== mine) return;
+      const now = legend()?.cursor;
+      if ((!now || Math.abs(now.y - at.y) >= 3) && frames-- > 0) return void requestAnimationFrame(go);
+      sendHeld();
+    };
+    requestAnimationFrame(go);
+    return true;
+  };
   const [grabbing, setGrabbing] = createSignal(false);
   /** The order system's entry line under the pointer, or under the TP / SL buttons the pointer is on. */
   const [overEntry, setOverEntry] = createSignal<{ id: number; y: number } | null>(null);
@@ -798,13 +856,42 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       addEventListener('pointerdown', away, true);
       setSharePick({ x: x - left, y, side, pick: done });
     });
-  const startExitDrag = (e: PointerEvent, side: 'tp' | 'sl' | 'auto', h: { id: number; y: number }) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const startExitDrag = (e: PointerEvent | null, side: 'tp' | 'sl' | 'auto', h: { id: number; y: number }) => {
+    e?.preventDefault();
+    e?.stopPropagation();
     const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
     if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
   };
+  /**
+   * A finger held still on an order system line picks it up (a phone has no pointer over it before the press):
+   * slid then, the order moves, or from the position's line, a take profit or a stop is set. A swipe that only
+   * begins on a line pans, as lines cover a phone's small chart. The line is found by its price (live-drag's
+   * lineAt): the engine names no line under a finger that is down.
+   */
+  const pickUp = (at: { x: number; y: number }) =>
+    void import('../trade/live-drag').then(async (m) => {
+      const priceAt = (y: number) => call('priceAt', { id: sid, y });
+      const lh = await m.lineAt(at.y, liveList(), priceAt);
+      const ls = lh && liveShape(lh.id)?.style;
+      if (!lh || !ls || fingers.size !== 1 || holding() === null) return;
+      if (ls.live === 'entry') {
+        // The hold's crosshair goes: the finger sets a take profit or stop now, and the chart hears no more of it
+        // until it lifts (its time and price under the finger only cluttered the line being placed).
+        finger('leave', at);
+        keepCrosshair = false;
+        setHolding(null);
+        exitFinger = true;
+        return startExitDrag(null, 'auto', lh);
+      }
+      // The engine took the press as the chart's: it is let go, the line picked, and pressed again where the
+      // finger is, so the engine drags the line from here on.
+      finger('leave', at);
+      send({ t: 'selected', id: sid, value: (picked = lh.id) });
+      finger('down', at);
+      setGrabbing(true);
+      void m.dragOrder({ style: ls, from: lh.y, press: at.y, top: box.getBoundingClientRect().top, priceAt, show: setExitDrag });
+    });
   const hoveredAlert = () => {
     const h = overAlert() ?? legend()?.alert ?? null;
     const a = h && alertState.alerts.find((x) => x.id === h.id && x.active);
@@ -834,6 +921,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const c = holding() ?? legend()?.cursor;
     return c ? { x: holding()?.x ?? pointerX(), y: c.y } : null;
   };
+  /** A finger's press, hold or leave where it is, for the engine. */
+  const finger = (kind: PointerKind, at: { x: number; y: number }) => send({ t: 'pointer', id: sid, kind, x: at.x, y: at.y, button: 0, touch: true });
   const pointer = (kind: PointerKind, e: MouseEvent) => {
     const p = local(e);
     const touch = 'pointerType' in e && (e as PointerEvent).pointerType === 'touch';
@@ -849,6 +938,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The finger lifted was a hold: its crosshair stays to be read, so the
    *  pointerleave that follows a lifted finger is not passed on. */
   let keepCrosshair = false;
+  /** A finger setting a take profit or stop from the position's line: its moves and lift are that drag's alone. */
+  let exitFinger = false;
   /** The last press was a finger's: the long press that would open the
    *  browser's menu is a hold here instead. */
   let fingerLast = false;
@@ -1255,8 +1346,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // ---------------------------------------------------------------- journal trades shown
 
   let framedFill: ReturnType<typeof fillOnChart> = null;
-  let fillLineOff: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(fillLineOff));
+  let fillBlink: ReturnType<typeof setInterval> | undefined;
+  onCleanup(() => clearInterval(fillBlink));
   createEffect(() => {
     const f = pickedFill();
     const st = status();
@@ -1264,9 +1355,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     framedFill = f;
     const bar = tfMs(timeframe());
     send({ t: 'span', id: sid, from: f.time - 40 * bar, to: f.time + 40 * bar });
-    setFillLine(true);
-    clearTimeout(fillLineOff);
-    fillLineOff = setTimeout(() => setFillLine(false), 4_000);
+    // Off and on five times, a third of a second each, and left on.
+    let phase = 0;
+    clearInterval(fillBlink);
+    setFillLit(false);
+    fillBlink = setInterval(() => {
+      phase++;
+      setFillLit(phase % 2 === 1);
+      if (phase >= 9) clearInterval(fillBlink);
+    }, 330);
   });
 
   /** The journal's trades drawn where they went, on this chart when it is on their market's candles. */
@@ -1961,6 +2058,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         <VenueTag market={market()} name />
         <WatchlistToggle market={market()} />
         <span class="sep" />
+        </Show>
+        {/* Training's chart offers the same timeframes as every other: the starred ones, and the menu of them all. */}
+        <Show when={props.training || !mobile()}>
         <For each={doc.timeframes}>
           {(tf) => (
             <button class="tb num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfName(tf)} onClick={() => setPanelTimeframe(id, tf)}>
@@ -1983,6 +2083,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         </button>
         </Show>
         <span class="sep" />
+        {props.training?.tools}
         <Show when={!props.training}>
         <button
           ref={typeButton}
@@ -2227,12 +2328,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           // The wheel pressed is the market preview's switch, not the browser's scroll-by-dragging.
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           onPointerDown={(e) => {
+            if (holdPress(e)) return;
             if (e.button === 2) return;
             // The wheel pressed: a market order's preview lines shown or hidden (the Trade panel's Preview box).
             if (e.button === 1) return setChartPrefs({ marketLines: !chartPrefs().marketLines });
             held = true;
-            // An order's line held: a hand closing on it, and the band saying where it would go.
-            const lh = legend()?.live;
+            // An order's line held: a hand closing on it, and the band saying where it would go. Only as the
+            // engine read it where the press is, and never a finger's: a finger's press pans, as lines cover a
+            // phone's chart, and a finger held still picks a line up (pickUp).
+            const seen = legend()?.cursor;
+            const lh = e.pointerType !== 'touch' && (!seen || Math.abs(seen.y - local(e).y) < 3) ? legend()?.live : null;
             // A press on an order system line is the line's: the click does not go on to a price field.
             // A ladder picked on the chart (the Scale tab's, a sticky pick): with Shift held, the press is its
             // first end and where the button is let go its other, so a Shift-drag lays the ladder out. The chart does not pan
@@ -2246,11 +2351,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (sticky?.ladder && e.shiftKey && inPlot(local(e).x) && !onLive && e.button === 0 && e.pointerType !== 'touch' && !props.training) {
               ladderFrom = local(e);
               ladderPress.on = true;
-              box.setPointerCapture(e.pointerId);
+              holdPointer(e.pointerId);
               void priceHere(ladderFrom.y).then((at) => at && at > 0 && pricePick() === sticky && sticky.set(at));
               return;
             }
-            const ls = lh && !props.training ? liveShape(lh.id)?.style : undefined;
+            const ls = lh ? liveShape(lh.id)?.style : undefined;
             // A position's line held: dragged up or down, a take profit or a stop where it is let go (live-drag).
             // The line itself stays: the chart neither drags it nor pans.
             if (ls?.live === 'entry' && lh && e.button === 0) {
@@ -2266,7 +2371,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               void import('../trade/live-drag').then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag })));
             }
             replayPress = local(e);
-            box.setPointerCapture(e.pointerId);
+            holdPointer(e.pointerId);
             fingerLast = e.pointerType === 'touch';
             setFingered(fingerLast);
             setHolding(null);
@@ -2279,10 +2384,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 holdFrom = at;
                 holdTimer = setTimeout(() => {
                   holdTimer = undefined;
-                  send({ t: 'pointer', id: sid, kind: 'hold', x: at.x, y: at.y, button: 0, touch: true });
+                  finger('hold', at);
                   keepCrosshair = true;
                   setHolding(at);
                   navigator.vibrate?.(8);
+                  pickUp(at);
                 }, HOLD_MS);
               }
               if (fingers.size >= 2) {
@@ -2299,10 +2405,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('down', e);
           }}
           onPointerMove={(e) => {
+            if (held_ && e.pointerType !== 'touch') return void (held_.move = e);
             setPointerX(local(e).x);
             if (e.pointerType !== 'touch') setFingered(false);
             if (e.pointerType === 'touch') {
-              if (!fingers.has(e.pointerId)) return;
+              if (!fingers.has(e.pointerId) || exitFinger) return;
               fingers.set(e.pointerId, local(e));
               // Moved before the hold came due: a pan, not a hold.
               const p = local(e);
@@ -2326,6 +2433,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             pointer('move', e);
           }}
           onPointerUp={(e) => {
+            if (held_ && e.pointerType !== 'touch') return void (held_.up = e);
             // The wheel's press was the market preview's switch (onPointerDown): its release is not the engine's.
             if (e.button === 1) return;
             if (ladderFrom) {
@@ -2343,6 +2451,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
             dropHold();
             setHolding(null);
+            if (e.pointerType === 'touch' && exitFinger) {
+              exitFinger = false;
+              keepCrosshair = false;
+              lift(e);
+              return;
+            }
             if (e.pointerType === 'touch' && lift(e)) return;
             if (e.button !== 2) pointer('up', e);
             const p = local(e);
@@ -2377,12 +2491,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
+            held_ = null;
             ladderFrom = null;
             held = false;
             setGrabbing(false);
             dropHold();
             setHolding(null);
             keepCrosshair = false;
+            exitFinger = false;
             if (e.pointerType !== 'touch' || !lift(e)) pointer('leave', e);
           }}
           onPointerLeave={(e) => {
@@ -2562,13 +2678,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={trainingCard()}>
             {(card) => (
-              <div class="trade-card" style={{ left: `${Math.min(pointerX() + 14, box.clientWidth - 250)}px`, top: `${legend()!.cursor!.y + 14}px` }}>
+              <div class="trade-card" classList={{ up: legend()!.cursor!.y > box.clientHeight / 2 }} style={{ left: `${Math.max(4, Math.min(pointerX() + 14, box.clientWidth - 250))}px`, top: `${legend()!.cursor!.y}px` }}>
                 {card()}
               </div>
             )}
           </Show>
           <Show when={hoveredFlow()}>{(h) => <FlowLens mark={h().mark} x={h().x} y={h().y} box={box} market={market()} />}</Show>
-          <Show when={!props.training && hoveredLive()}>
+          <Show when={hoveredLive()}>
             {(h) => (
               <LiveEntry
                 shape={liveShape(h().id)}
@@ -2964,6 +3080,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   {props.panel.log ? tl('Linear price scale') : tl('Logarithmic price scale')}
                 </button>
+                {/* Scrolled back, the outlined values on the axis of the last bar on screen; the live ones stay filled. Kept with the theme, on every chart. */}
+                <button
+                  onClick={() => {
+                    setThemeValue('edgeValues', doc.theme.edgeValues === '0' ? null : '0');
+                    setMenu(null);
+                  }}
+                >
+                  {doc.theme.edgeValues === '0' ? tl('Show last visible values') : tl('Hide last visible values')}<span class="dim">{tl('outlined on the axis')}</span>
+                </button>
                 <button
                   onClick={() => {
                     setMenu(null);
@@ -2972,7 +3097,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   {tl('Add indicator…')}
                 </button>
-                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
+                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
                   <hr />
                   {/* With a Trade panel open, or fills on this chart: the fills (arrows, B S boxes) shown or not on the charts. */}
                   <button
@@ -2984,7 +3109,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     {chartPrefs().noFills ? tl('Show fills') : tl('Hide fills')}<span class="dim">{tl('arrows and boxes')}</span>
                   </button>
                   {/* Fills on this chart: each its own mark up its bar, or one mark a bar and a side with their count. */}
-                  <Show when={!chartPrefs().noFills && (liveShapes()[market()] ?? []).some((d) => d.style.fill)}>
+                  <Show when={!chartPrefs().noFills && (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
                     <button
                       onClick={() => {
                         setChartPrefs({ stackFills: !chartPrefs().stackFills });
@@ -3139,7 +3264,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         </Show>
         <span class="spacer" />
         <Show when={status().error}>{(err) => <span class="warn" data-tip={err()}>▲ {err()} · </span>}</Show>
-        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Seconds: a month kept by the server for BTC and ETH, elsewhere built from live trades' : 'Candles from the exchange; this market is not archived here'}>
+        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Seconds: a month kept by the server for BTC and ETH, elsewhere built from live trades' : status().source === 'bars' ? 'Cut from trades: a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere since the chart opened' : 'Candles from the exchange; this market is not archived here'}>
           {status().loading ? tl('loading… · ') : ''}
           {status().bars.toLocaleString('en-US')} {tl('bars')}{status().source ? ` · ${tlx('source', status().source!)}` : ''} · {zoneLabel()}
         </span>

@@ -37,6 +37,8 @@ pub struct AppState {
     pub open_interest: Option<Arc<open_interest::Recorder>>,
     /// Where open positions would be liquidated; with open interest only.
     pub liq_map: Option<Arc<crate::liq_map::LiqMap>>,
+    /// The busiest perpetuals of five exchanges, for the screener panel.
+    pub screener: Arc<crate::screener::Screener>,
     /// Absent when open interest is not recorded: funding is weighed by it.
     pub funding: Option<Arc<crate::funding::Recorder>>,
     /// Recorded metrics kept for good in files.
@@ -195,6 +197,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/footprint/markets", get(footprint::recorded))
         .route("/footprint/history", get(footprint_history::history))
         .route("/seconds", get(seconds::bars))
+        .route("/tape", get(crate::tape::hour))
         .route("/heatmap", get(heatmap::columns))
         .route("/heatmap/markets", get(heatmap::recorded))
         .route("/account", get(account::status))
@@ -203,6 +206,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/account/signin/{code}", get(account::collected))
         .route("/account/session", delete(account::sign_out).post(account::adopt))
         .route("/account/sessions", delete(account::sign_out_everywhere))
+        .route("/account/trade-key", get(account::trade_key))
         .route("/account/username", axum::routing::put(crate::username::claim))
         .route("/account/favourites", get(favourites::list))
         .route("/account/favourites/{kind}", axum::routing::put(favourites::add).delete(favourites::remove))
@@ -212,6 +216,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/notify/me", axum::routing::post(notify::me))
         .route("/trade/counts", axum::routing::post(crate::trade_counts::report))
         .route("/trade/{exchange}", axum::routing::post(crate::trade_relay::carry))
+        .route("/trade/{exchange}/ticket", axum::routing::post(crate::trade_relay::ticket))
         .route("/telegram/{chat_id}", delete(telegram::unlink).patch(telegram::set_muted))
         .route("/discord", get(discord::status).patch(discord::set_clock))
         .route("/discord/link", axum::routing::post(discord::link))
@@ -228,6 +233,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))
         .route("/liq-map", get(crate::liq_map::ladder))
+        .route("/screener", get(crate::screener::rows))
         .route("/funding", get(crate::funding::candles))
         .route("/liquidation-history", get(liquidations::history))
         .route("/long-short", get(crate::long_short::history))
@@ -251,10 +257,14 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/training/positions/{symbol}/close", axum::routing::post(training::close))
         .route("/training/positions/{symbol}/reverse", axum::routing::post(training::reverse))
         .route("/training/leverage/{symbol}", axum::routing::put(training::leverage))
+        .route("/training/markets", get(training::markets))
+        .route("/training/watch/{symbol}", axum::routing::post(training::watch))
         .route("/training/reset", axum::routing::post(training::reset))
         .route("/training/trades", get(training::history))
         .route("/relay/rest", get(relay::rest).post(relay::rest_post))
         .route("/relay/ws", get(relay::ws))
+        // Under /api/relay/ws, where nginx passes a WebSocket's upgrade on (deploy/nginx/tradoor.conf).
+        .route("/relay/ws/trade/{exchange}", get(crate::trade_relay::ws))
         .layer(middleware::from_fn_with_state(state.clone(), session::middleware))
         .layer(middleware::from_fn_with_state(state.clone(), limits::middleware))
         .layer(CompressionLayer::new())

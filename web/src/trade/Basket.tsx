@@ -11,7 +11,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Index, onC
 import { setDraft } from './chart-live';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { coinOfMarket, follow, order, placeOf, trade, type Place } from './client';
+import { coinOfMarket, follow, guardsFor, order, placeOf, trade, type Place } from './client';
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
@@ -130,7 +130,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       const side = tl(held > 0 ? 'long' : 'short');
       // One position a coin: a leg against one held would only make it smaller, no leg of its own.
       const nets = held !== 0 && held > 0 !== l.long;
-      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...trade.guards(), band: 0, ...(a.venue === 'paper' ? { maxUsd: 0 } : {}) }, false);
+      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...guardsFor(a), band: 0 }, false);
       const note = held !== 0 && !nets ? tlf('Adds to your {0} {1}: closing the basket takes back only its part', l.coin, side) : null;
       return { leg: l, account: a, px, pxDec: info?.pxDecimals ?? 4, size: sz, dec, worth, margin: a ? worth / lev(a.id, l.coin) : 0, problem, note };
     });
@@ -140,7 +140,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     for (const r of list) if (!r.problem && r.account && (need.get(r.account.id) ?? 0) > (trade.states()[r.account.id]?.withdrawable ?? 0)) r.problem = tlf('More margin than {0} has free', r.account.label);
     return list;
   });
-  const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s size, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
+  const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s order value, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
   const sendable = () => rows().filter((r) => r.leg.weight > 0 && r.size > 0);
 
   // Each leg previewed on its own coin's chart, at today's price: what opening the basket would take on.
@@ -342,9 +342,9 @@ export function Basket(props: { account: AccountRef; coin: string }) {
         </span>
       </div>
       <label class="om-field">
-        <span>{tl('Size')}</span>
-        <input class="om-input num" inputmode="decimal" value={size()} onInput={(e) => setSize(e.currentTarget.value)} />
-        <span class="dim">{tl('USD in all')}</span>
+        <span>{tl('Order value')}</span>
+        <input class="om-input num" inputmode="decimal" placeholder="0" value={size()} onInput={(e) => setSize(e.currentTarget.value)} data-tip="All the legs together, shared out by their weights" />
+        <span class="dim">USD</span>
       </label>
       <div class="om-sizing">
         <Slider value={shareNow()} set={share} disabled={!(top() > 0)} marks always tip="Of the margin available, times each leg's leverage: drag, click, or the mouse wheel (Shift 5%)" />

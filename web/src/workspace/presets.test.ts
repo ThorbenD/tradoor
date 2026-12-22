@@ -1,5 +1,7 @@
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { defaultWorkspace, validate, type LayoutNode, type WorkspaceDoc } from './model.ts';
+import { unpack } from './desktops.ts';
+import { firstWorkspace } from './first.ts';
 import { applyLayout, LAYOUTS } from './presets.ts';
 
 const placed = (node: LayoutNode): string[] => (node.kind === 'tabs' ? node.panels : node.children.flatMap(placed));
@@ -70,4 +72,17 @@ Deno.test('dom & tape puts the book and every trade beside a one-minute chart, a
   assertEquals([of('chart').length, of('dom').length, of('tape').length], [1, 1, 1]);
   assert([...of('chart'), ...of('dom'), ...of('tape')].every((p) => p.link === 'green'), 'one link: a new ticker moves all three');
   assertEquals(doc.links.green.timeframe, '1m');
+});
+
+Deno.test('a first visit opens on Trading, laid out as Trading advanced, with Main as Classic beside it', () => {
+  const back = validate(JSON.parse(JSON.stringify(firstWorkspace())));
+  assert(back, 'reads back');
+  assertEquals(back.desktops.map((d) => d.name), ['Trading', 'Main']);
+  const types = (d: { root?: LayoutNode; panels?: WorkspaceDoc['panels'] }) => placed(d.root!).map((id) => d.panels![id]!.type).sort();
+  const opened = unpack(back, null);
+  assertEquals(opened.active, back.desktops[0]!.id);
+  assertEquals(types(opened.doc), types(preset('trading-advanced').build()));
+  assertEquals(types(back.desktops[1]!), types(defaultWorkspace()));
+  const lists = Object.values(back.panels).concat(Object.values(back.desktops[1]!.panels!)).filter((p) => p.type === 'watchlist');
+  assert(lists.length > 0 && lists.every((p) => p.type === 'watchlist' && !p.markets.includes('index:IHSG')), 'no IHSG in the watchlists');
 });

@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, errorText, json, type AccountStatus, type Holdings, type Linked } from '../lib/api';
 import { Icon } from '../lib/icons';
 import { awaitDiscord, holdSession, startOver } from '../lib/owner';
-import { noteUsername, username } from '../lib/username';
+import { noteAccount, telegramNamed, username } from '../lib/username';
 import { UsernameClaim } from './Username';
 import { deviceZone, formatDateTime, LOCAL_ZONE, offsetMinutes, timeZone } from '../lib/timezone';
 import { tl, tlf } from '../lib/i18n';
@@ -61,7 +61,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
       setStatus(next);
       setLocalServer(!!next.local);
       setError(null);
-      if (next.account) noteUsername(next.account.username ?? null);
+      noteAccount(next.account);
       if (!next.account && next.telegram && next.bot && !invite()) void mint();
     } catch (e) {
       setError(errorText(e));
@@ -387,28 +387,18 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
                   <div class="set-username-head">
                     <b>{tl('Username')}</b>
                     <Show when={username()} fallback={<span class="dim">{tl('not chosen yet')}</span>}>
-                      {(u) => (
-                        <span class="uname-kept">
-                          @{u()} <span class="dim">{tl('· yours for good')}</span>
-                        </span>
-                      )}
+                      {(u) => <span class="uname-kept">@{u()}</span>}
                     </Show>
                   </div>
-                  <Show
-                    when={username()}
-                    fallback={
-                      <>
-                        <p class="note">
-                          {s().local
-                            ? tl('What you go by where others see you, such as the Frost Scripts you share. You choose it once: it can never be changed.')
-                            : tl('What you go by where others see you, such as the Frost Scripts you share — in place of your Telegram name, so you can stay anonymous. You choose it once: it can never be changed, and stays with this Telegram account.')}
-                        </p>
-                        <UsernameClaim />
-                      </>
-                    }
-                  >
-                    <p class="note">{s().local ? tl('Shown with the Frost Scripts you share. It cannot be changed.') : tl('Shown with the Frost Scripts you share, in place of your Telegram name. It is bound to this Telegram account and cannot be changed.')}</p>
+                  <p class="note">
+                    {s().local
+                      ? tl('What you go by in the chat and on the Frost Scripts you share. Change it any time: a name you leave stays yours.')
+                      : tl('What you go by in the chat and on the Frost Scripts you share, in place of your Telegram name, so you can stay anonymous. Change it any time: a name you leave stays yours, and no one else can take it.')}
+                  </p>
+                  <Show when={telegramNamed()}>
+                    <span class="warn">▲ {tl('This is your Telegram name: others in the chat can find you by it. Choose another.')}</span>
                   </Show>
+                  <UsernameClaim current={username()} />
                 </div>
                 <Show when={!s().local || s().local?.password}>
                   <div class="set-actions">

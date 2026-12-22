@@ -1,6 +1,6 @@
 /**
- * Training as a venue of the order system: paper trading on Binance's BTC,
- * ETH and SOL perpetuals, the account kept by tradoor's server
+ * Training as a venue of the order system: paper trading on Binance's USDT
+ * perpetuals, any of them, the account kept by tradoor's server
  * (bins/server/src/training.rs), which fills its orders, stops and
  * liquidations on Binance's own trades with no browser open.
  *
@@ -15,7 +15,8 @@ import { emptyState, Follows, guard, isPartial, partialSize, throttle, TF_MS, tp
 
 export const PAPER_REF: AccountRef = { id: PAPER_ID, venue: 'paper', network: 'testnet', owner: 'training', label: 'Training', mode: 'trade', agent: null, validUntil: 0, created: 0 };
 
-/** The coins trained on, as Binance names them and as the order system does. */
+/** The coins always followed, as Binance names them and as the order system does; every other USDT perpetual
+ *  comes with its rules from the server (`/api/training/markets`). */
 const COINS: { coin: string; symbol: string; szDecimals: number; pxDecimals: number }[] = [
   { coin: 'BTC', symbol: 'BTCUSDT', szDecimals: 3, pxDecimals: 1 },
   { coin: 'ETH', symbol: 'ETHUSDT', szDecimals: 3, pxDecimals: 2 },
@@ -23,6 +24,12 @@ const COINS: { coin: string; symbol: string; szDecimals: number; pxDecimals: num
 ];
 const SYMBOL = new Map(COINS.map((c) => [c.coin, c.symbol]));
 const COIN = new Map(COINS.map((c) => [c.symbol, c.coin]));
+/** `DOGE` for `DOGEUSDT`, listed or not (a coin since delisted is still held). */
+const coinOfSymbol = (symbol: string): string => COIN.get(symbol) ?? symbol.replace(/USDT$/, '');
+/** The decimals a step of 0.0005 or 0.1 or 1 is written to. */
+export const decimalsOf = (step: number): number => (step >= 1 ? 0 : Math.min(10, Math.ceil(-Math.log10(step) - 1e-9)));
+/** A coin on a ticket is followed by the server this long after it is asked (training.rs keeps it ten minutes). */
+const WATCH_MS = 4 * 60_000;
 
 const SOCKETS = ['wss://fstream.binance.com/public/ws', 'wss://fstream.binance.com/ws'];
 const REST = 'https://fapi.binance.com/fapi/v1';
@@ -58,6 +65,28 @@ export class PaperHub implements Hub {
   async start() {
     this.env.say({ t: 'markets', venue: 'paper', network: this.network, markets: [...this.markets.values()] });
     this.connect();
+    void this.load();
+    this.rewatch = setInterval(() => this.tickets.forEach((c) => this.watch(c)), WATCH_MS) as unknown as number;
+  }
+
+  /** Every coin training trades, with Binance's steps and least order, asked of the server until it answers. */
+  private async load(tries = 0) {
+    try {
+      const res = await fetch('/api/training/markets');
+      if (!res.ok) throw new Error(String(res.status));
+      const list = ((await res.json()) as { markets: { symbol: string; tick: number; step: number; minNotional: number; maxLeverage: number }[] }).markets;
+      if (!list.length) throw new Error('no coins yet');
+      for (const m of list) {
+        const coin = m.symbol.replace(/USDT$/, '');
+        SYMBOL.set(coin, m.symbol);
+        COIN.set(m.symbol, coin);
+        this.markets.set(coin, { coin, szDecimals: decimalsOf(m.step), pxDecimals: decimalsOf(m.tick), maxLeverage: m.maxLeverage, minUsd: m.minNotional });
+      }
+      this.env.say({ t: 'markets', venue: 'paper', network: this.network, markets: [...this.markets.values()] });
+      this.follows.refresh();
+    } catch {
+      if (!this.closed && tries < 6) setTimeout(() => void this.load(tries + 1), 5_000 * (tries + 1));
+    }
   }
 
   add(conn: Conn) {
@@ -73,6 +102,7 @@ export class PaperHub implements Hub {
 
   close() {
     this.closed = true;
+    clearInterval(this.rewatch);
     this.ws?.close();
     this.ws = null;
     for (const c of this.conns.values()) c.unsubscribe();
@@ -133,9 +163,37 @@ export class PaperHub implements Hub {
     this.follows.want(owner, coins);
   }
 
-  /** Each coin's best prices, followed always — three coins, and every position needs its own — and a book of twenty levels a side for a ladder. */
-  private apply(_coins: string[], _tickets: { account: string; coin: string }[], ladders: string[]) {
-    const next = new Set(COINS.map((c) => `${c.symbol.toLowerCase()}@bookTicker`));
+  /** The coins the account has an order or a position on, whose prices it needs wherever the charts are. */
+  hold(coins: string[]) {
+    const key = [...coins].sort().join();
+    if (key === this.heldKey) return;
+    this.heldKey = key;
+    this.follows.want('paper:held', coins);
+  }
+  private heldKey = '';
+  /** The coins on a ticket now, and when the server was last asked to follow each. */
+  private tickets: string[] = [];
+  private watched = new Map<string, number>();
+  private rewatch = 0;
+
+  /** A coin on a ticket, followed by the server too, so its first order has a price waiting. */
+  private watch(coin: string) {
+    const symbol = SYMBOL.get(coin);
+    if (!symbol || COINS.some((c) => c.coin === coin) || Date.now() - (this.watched.get(coin) ?? 0) < WATCH_MS) return;
+    this.watched.set(coin, Date.now());
+    void fetch(`/api/training/watch/${symbol}`, { method: 'POST', headers: this.env.auth() }).catch(() => {});
+  }
+
+  /** Each coin's best prices — the three always, those on a chart or ticket, and every one held, each position
+   *  needing its own — and a book of twenty levels a side for a ladder. */
+  private apply(coins: string[], tickets: { account: string; coin: string }[], ladders: string[]) {
+    const next = new Set<string>();
+    for (const c of [...COINS.map((x) => x.coin), ...coins, ...tickets.map((t) => t.coin)]) {
+      const symbol = SYMBOL.get(c);
+      if (symbol) next.add(`${symbol.toLowerCase()}@bookTicker`);
+    }
+    this.tickets = [...new Set(tickets.filter((t) => t.account === PAPER_ID).map((t) => t.coin))];
+    this.tickets.forEach((c) => this.watch(c));
     for (const l of ladders) if (SYMBOL.has(l)) next.add(`${SYMBOL.get(l)!.toLowerCase()}@depth20@100ms`);
     this.send('UNSUBSCRIBE', [...this.streams].filter((s) => !next.has(s)));
     this.send('SUBSCRIBE', [...next].filter((s) => !this.streams.has(s)));
@@ -173,6 +231,8 @@ interface ServerPosition {
   entry: number;
   leverage: number;
   margin: number;
+  /** Cross margin: the account's whole cash stands behind it. */
+  cross: boolean;
   tp: number | null;
   sl: number | null;
   liquidation: number;
@@ -200,6 +260,9 @@ interface ServerOrder {
 interface ServerState {
   wallet: number;
   leverage: Record<string, number>;
+  /** Each coin's margin, cross (the default) or isolated, for the next position. */
+  cross: Record<string, boolean>;
+  mmr: Record<string, number>;
   maker: number;
   taker: number;
   positions: ServerPosition[];
@@ -226,11 +289,13 @@ interface ServerFill {
 const TIF_OUT: Record<string, string> = { gtc: 'Gtc', alo: 'Alo', ioc: 'Ioc' };
 const TIF_IN: Record<string, string> = { Gtc: 'gtc', Alo: 'alo', Ioc: 'ioc' };
 
-/** An order's kind in words, as the panels read them: a reduce-only stop past the position's way is its take profit. */
-function kindOf(o: ServerOrder, held: ServerPosition | undefined, book: { bid: number; ask: number } | undefined): string {
+/** An order's kind in words, as the panels read them: a stop set off by the price moving the order's way is a take
+ *  profit. Read against the price now, not the entry: a long's stop moved up past its entry is still its stop. */
+export function kindOf(o: Pick<ServerOrder, 'kind' | 'side' | 'trigger' | 'price'>, book: { bid: number; ask: number } | undefined, last = 0): string {
   if (o.kind === 'limit' || o.kind === 'market') return o.kind === 'limit' ? 'Limit' : 'Market';
   const limit = o.kind === 'stop_limit';
-  const tp = o.reduceOnly && held ? (held.side === 'long') === ((o.trigger ?? o.price) > held.entry) : tpslOf(o.side === 'buy', o.trigger ?? o.price, book) === 'tp';
+  const now = book && book.bid > 0 && book.ask > 0 ? book : last > 0 ? { bid: last, ask: last } : undefined;
+  const tp = tpslOf(o.side === 'buy', o.trigger ?? o.price, now) === 'tp';
   return `${tp ? 'Take Profit' : 'Stop'} ${limit ? 'Limit' : 'Market'}`;
 }
 
@@ -245,6 +310,8 @@ export class PaperConn implements Conn {
   /** Its algorithms' orders, by tradoor's id, and those of them no longer open. */
   private kids = new Set<string>();
   private done = new Set<string>();
+  /** What an algorithm's order filled at once, as the server answered it: counted before its fill is read back. */
+  private instant = new Map<string, { qty: number; price: number }>();
   private changed = throttle(50, () => {
     this.state.at = Date.now();
     this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
@@ -275,7 +342,8 @@ export class PaperConn implements Conn {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) return { error: data?.error ?? `tradoor answered ${res.status}`, data: null };
+      // A gateway's 502/504 (or Cloudflare's 52x) carries no word of the server's: the server is out of reach.
+      if (!res.ok) return { error: data?.error ?? (res.status >= 500 ? "tradoor's server could not be reached" : `tradoor answered ${res.status}`), data: null };
       return { error: null, data };
     } catch {
       return { error: "tradoor's server could not be reached", data: null };
@@ -299,12 +367,26 @@ export class PaperConn implements Conn {
   }
 
   /** The account, its fills and, while an algorithm waits on its orders, the orders no longer open. */
-  private async read() {
-    if (this.reading) return void (this.again = true);
+  /** Resolves once a read begun after this call is through: one asked for mid-read waits for the next. */
+  private read(): Promise<void> {
+    if (this.reading) {
+      this.again = true;
+      return (this.next ??= new Promise((done) => (this.wake = done)));
+    }
+    return this.readNow();
+  }
+  private next: Promise<void> | null = null;
+  private wake: (() => void) | null = null;
+
+  private async readNow() {
     this.reading = true;
     try {
-      const [s, f, p] = await Promise.all([this.api('GET', ''), this.api('GET', '/fills'), this.kids.size ? this.api('GET', '/orders/past') : Promise.resolve(null)]);
+      const [s, p] = await Promise.all([this.api('GET', ''), this.kids.size ? this.api('GET', '/orders/past') : Promise.resolve(null)]);
       if (s.error || !s.data) return;
+      // The fills after the orders: an order seen gone has its fill written by then. Read side by side,
+      // an order could be gone with its fill not yet read, counted as filling nothing, and an algorithm
+      // bought it again (2026-12-20: a TWAP of 0.05 BTC filled 0.06).
+      const f = await this.api('GET', '/fills');
       this.server = s.data as ServerState;
       this.version = this.server.v;
       if (!f.error && f.data) this.state.fills = (f.data.fills as ServerFill[]).map((x) => this.fillOf(x));
@@ -314,13 +396,15 @@ export class PaperConn implements Conn {
       this.reading = false;
       if (this.again) {
         this.again = false;
-        void this.read();
+        const wake = this.wake;
+        this.next = this.wake = null;
+        void this.readNow().finally(() => wake?.());
       }
     }
   }
 
   private fillOf(x: ServerFill): Fill {
-    return { coin: COIN.get(x.symbol) ?? x.symbol, price: x.price, size: x.qty, buy: x.buy, time: x.at, dir: x.dir, pnl: x.pnl, fee: x.fee, oid: x.oid, tid: x.id, crossed: x.crossed, ...(x.cloid ? { cloid: x.cloid } : {}) };
+    return { coin: coinOfSymbol(x.symbol), price: x.price, size: x.qty, buy: x.buy, time: x.at, dir: x.dir, pnl: x.pnl, fee: x.fee, oid: x.oid, tid: x.id, crossed: x.crossed, ...(x.cloid ? { cloid: x.cloid } : {}) };
   }
 
   /** The price a position is worth at: the book's middle, or the last trade the server saw. */
@@ -338,15 +422,15 @@ export class PaperConn implements Conn {
   private figure() {
     const s = this.server!;
     const positions: Position[] = s.positions.map((p) => {
-      const coin = COIN.get(p.symbol) ?? p.symbol;
+      const coin = coinOfSymbol(p.symbol);
       const size = p.side === 'long' ? p.qty : -p.qty;
       const at = this.mid(coin) || p.entry;
       const pnl = (at - p.entry) * size;
-      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: p.liquidation > 0 ? p.liquidation : null, leverage: p.leverage, cross: false, margin: p.margin, funding: p.funding };
+      const liq = p.cross ? this.crossLiquidation(p) : p.liquidation;
+      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: liq > 0 ? liq : null, leverage: p.leverage, cross: p.cross, margin: p.margin, funding: p.funding };
     });
     const orders: OpenOrder[] = s.orders.map((o) => {
-      const coin = COIN.get(o.symbol) ?? o.symbol;
-      const held = s.positions.find((p) => p.symbol === o.symbol);
+      const coin = coinOfSymbol(o.symbol);
       const trigger = o.kind === 'stop' || o.kind === 'stop_limit' ? (o.trigger ?? o.price) : null;
       return {
         coin,
@@ -356,7 +440,7 @@ export class PaperConn implements Conn {
         price: o.price,
         size: o.qty,
         origSize: o.origQty,
-        kind: kindOf(o, held, this.hub.books[coin]),
+        kind: kindOf(o, this.hub.books[coin], s.quotes[o.symbol]?.last),
         trigger,
         triggerCondition: trigger === null ? 'N/A' : `Price ${trigger > (this.mid(coin) || trigger) ? 'above' : 'below'} ${trigger}`,
         reduceOnly: o.reduceOnly,
@@ -367,12 +451,13 @@ export class PaperConn implements Conn {
     });
     // A position's own take profit and stop loss, as the exchanges list theirs: for all of it.
     for (const p of s.positions) {
-      const coin = COIN.get(p.symbol) ?? p.symbol;
+      const coin = coinOfSymbol(p.symbol);
       for (const [tp, at, oid] of [[true, p.tp, p.tpId], [false, p.sl, p.slId]] as [boolean, number | null, number][]) {
         if (at === null) continue;
         orders.push({ coin, oid, cloid: null, buy: p.side === 'short', price: at, size: p.qty, origSize: p.qty, kind: tp ? 'Take Profit Market' : 'Stop Market', trigger: at, triggerCondition: `Price ${(p.side === 'long') === tp ? 'above' : 'below'} ${at}`, reduceOnly: true, positionTpsl: true, tif: null, time: p.openedAt });
       }
     }
+    this.hub.hold([...new Set(orders.map((o) => o.coin).concat(positions.map((p) => p.coin)))]);
     // What is free: the cash less the margin held and what resting limits would take, as the server reckons it.
     const left = new Map(s.positions.map((p) => [p.symbol, { long: p.side === 'long', qty: p.qty }]));
     let used = s.positions.reduce((n, p) => n + p.margin, 0);
@@ -401,12 +486,36 @@ export class PaperConn implements Conn {
       const max = at > 0 ? (free * lev) / at : 0;
       // The other way, the position closes first: as much again as it holds.
       const back = held ? held.qty : 0;
-      this.state.assetData[c.coin] = { leverage: lev, cross: false, maxBuy: max + (held?.side === 'short' ? back : 0), maxSell: max + (held?.side === 'long' ? back : 0) };
+      this.state.assetData[c.coin] = { leverage: lev, cross: held ? held.cross : (s.cross?.[c.symbol] ?? true), maxBuy: max + (held?.side === 'short' ? back : 0), maxSell: max + (held?.side === 'long' ? back : 0) };
     }
     this.changed();
   }
 
+  /** Where a cross position goes at the prices now, as the server reckons it: the cash, less what isolated
+   *  positions hold, and the other cross coins' profit or loss less their maintenance, stand behind it. */
+  private crossLiquidation(p: ServerPosition): number {
+    const s = this.server!;
+    const mmr = (sym: string) => s.mmr?.[sym] ?? 0.005;
+    let backing = s.wallet;
+    for (const q of s.positions) {
+      if (!q.cross) backing -= q.margin;
+      else if (q.symbol !== p.symbol) {
+        const at = this.mid(coinOfSymbol(q.symbol)) || q.entry;
+        backing += (at - q.entry) * (q.side === 'long' ? 1 : -1) * q.qty - at * q.qty * mmr(q.symbol);
+      }
+    }
+    const m = mmr(p.symbol);
+    const at = p.side === 'long' ? (p.entry * p.qty - backing) / (p.qty * (1 - m)) : (p.entry * p.qty + backing) / (p.qty * (1 + m));
+    return Math.max(0, at);
+  }
+
   // ---- orders
+
+  /** A price on the coin's step, as the exchanges take them: a line dragged gave 46121.52309879175. */
+  px(coin: string, price: number): number {
+    const d = this.hub.markets.get(coin)?.pxDecimals ?? 2;
+    return Number((Math.round(price * 10 ** d) / 10 ** d).toFixed(d));
+  }
 
   private round(coin: string, size: number): number {
     const d = this.hub.markets.get(coin)?.szDecimals ?? 3;
@@ -416,28 +525,29 @@ export class PaperConn implements Conn {
   async place(req: OrderRequest): Promise<string | null> {
     const m = this.hub.markets.get(req.coin);
     const symbol = SYMBOL.get(req.coin);
-    if (!m || !symbol) return `${req.coin} is not traded in training: BTC, ETH and SOL are`;
+    if (!m || !symbol) return `${req.coin} is not traded in training: Binance's USDT perpetuals are`;
     const book = await this.hub.best(req.coin).catch(() => this.hub.books[req.coin]);
     const size = this.round(req.coin, req.size);
     const stop = req.kind === 'stop' || req.kind === 'stopLimit';
     if (stop && !(req.trigger && req.trigger > 0)) return 'A stop needs its trigger price';
     const ref = req.kind === 'market' ? (req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0)) : stop ? (req.trigger ?? 0) : (req.price ?? 0);
-    // Training's money is pretend: no cap on what one order is worth; the price band and slippage still hold.
+    // Training's money is pretend (VENUE_INFO.paper.uncapped): no cap on one order; the band and slippage hold.
     const g = { ...req.guards, maxUsd: 0 };
     const no = guard(m, book, req.buy, size, ref, stop ? { ...g, band: 0 } : g, !!req.reduceOnly);
     if (no) return no;
     const type = { market: 'market', limit: 'limit', stop: 'stop', stopLimit: 'stop_limit' }[req.kind];
+    const at = (p: number | undefined) => (p ? this.px(req.coin, p) : p);
     const body = {
       symbol,
       side: req.buy ? 'buy' : 'sell',
       type,
       qty: size,
-      ...(req.kind === 'limit' || req.kind === 'stopLimit' ? { price: req.price } : {}),
-      ...(stop ? { trigger: req.trigger } : {}),
+      ...(req.kind === 'limit' || req.kind === 'stopLimit' ? { price: at(req.price) } : {}),
+      ...(stop ? { trigger: at(req.trigger) } : {}),
       ...(req.kind === 'limit' ? { tif: TIF_IN[req.tif ?? 'Gtc'] ?? 'gtc' } : {}),
       ...(req.reduceOnly ? { reduceOnly: true } : {}),
-      ...(req.tp ? { tp: req.tp } : {}),
-      ...(req.sl ? { sl: req.sl } : {}),
+      ...(req.tp ? { tp: at(req.tp) } : {}),
+      ...(req.sl ? { sl: at(req.sl) } : {}),
     };
     const what = `${req.buy ? 'Buy' : 'Sell'} ${size} ${req.coin} ${req.kind === 'market' ? 'at market' : stop ? `stop @ ${req.trigger}` : `@ ${req.price}`}`;
     return (await this.asked(what, 'POST', '/orders', body)).error;
@@ -449,21 +559,27 @@ export class PaperConn implements Conn {
     return first;
   }
 
-  async move(o: OpenOrder, price: number): Promise<string | null> {
+  async move(o: OpenOrder, to: number): Promise<string | null> {
+    const price = this.px(o.coin, to);
     if (o.positionTpsl) return this.exits(o.coin, /take profit/i.test(o.kind) ? price : null, /take profit/i.test(o.kind) ? null : price);
     const what = `Move ${o.coin} ${o.kind.toLowerCase()} to ${price}`;
-    return (await this.asked(what, 'PATCH', `/orders/${o.oid}`, o.trigger !== null ? { trigger: price } : { price })).error;
+    // A stop-limit's limit moves with its trigger, the gap between them kept: its trigger alone left a buy's limit
+    // under where it now sets off, resting off the book once it fired.
+    const body = o.trigger === null ? { price } : /limit/i.test(o.kind) ? { trigger: price, price: this.px(o.coin, o.price + (price - o.trigger)) } : { trigger: price };
+    return (await this.asked(what, 'PATCH', `/orders/${o.oid}`, body)).error;
   }
 
-  async leverage(coin: string, lev: number): Promise<string | null> {
+  async leverage(coin: string, lev: number, cross = true): Promise<string | null> {
     const symbol = SYMBOL.get(coin);
     if (!symbol) return `${coin} is not traded in training`;
     const l = Math.min(Math.max(1, Math.round(lev)), 100);
-    return (await this.asked(`${coin} isolated ${l}×`, 'PUT', `/leverage/${symbol}`, { leverage: l })).error;
+    return (await this.asked(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, 'PUT', `/leverage/${symbol}`, { leverage: l, cross })).error;
   }
 
-  async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
+  async exits(coin: string, tpAt: number | null, slAt: number | null, share = 1): Promise<string | null> {
     const symbol = SYMBOL.get(coin);
+    const tp = tpAt === null ? null : this.px(coin, tpAt);
+    const sl = slAt === null ? null : this.px(coin, slAt);
     const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
     if (!symbol || !p) return `No ${coin} position`;
     if (share < 1) {
@@ -488,16 +604,28 @@ export class PaperConn implements Conn {
   }
 
   async flatten(coin: string | null, _g: Guards): Promise<string | null> {
+    // The account as the server has it now, not the page's copy: just after a load that is empty, and a kill
+    // switch pressed then closed nothing and said it had (2026-12-20). One read, of the state alone.
+    const now = await this.api('GET', '');
+    if (now.error || !now.data) return "tradoor's server could not be reached: nothing was closed";
+    const srv = now.data as ServerState;
+    const mine = (symbol: string) => coin === null || coinOfSymbol(symbol) === coin;
     const errors: string[] = [];
-    for (const p of this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin))) {
-      const r = await this.asked(`Close ${p.coin} at market`, 'POST', `/positions/${SYMBOL.get(p.coin)}/close`, {});
-      if (r.error) errors.push(`${p.coin}: ${r.error}`);
-    }
-    // The kill switch takes every order off; a coin closed, the server takes its reduce-only ones itself.
-    if (coin === null) for (const o of this.state.orders.filter((x) => !x.positionTpsl)) {
-      const r = await this.api('DELETE', `/orders/${o.oid}`);
-      if (r.error && !/not found/i.test(r.error)) errors.push(r.error);
-    }
+    // The orders off first, all at once, so none rests to open a position again once its coin is closed;
+    // then the positions, all at once (one after another, two positions took 2 s).
+    await Promise.all(
+      (coin === null ? srv.orders : []).map(async (o) => {
+        const r = await this.api('DELETE', `/orders/${o.id}`);
+        if (r.error && !/not found/i.test(r.error)) errors.push(r.error);
+      }),
+    );
+    await Promise.all(
+      srv.positions.filter((x) => x.qty !== 0 && mine(x.symbol)).map(async (x) => {
+        const c = coinOfSymbol(x.symbol);
+        const r = await this.asked(`Close ${c} at market`, 'POST', `/positions/${x.symbol}/close`, {});
+        if (r.error) errors.push(`${c}: ${r.error}`);
+      }),
+    );
     void this.read();
     return errors.length ? errors.join('; ') : null;
   }
@@ -508,12 +636,14 @@ export class PaperConn implements Conn {
     return (r.data.orders as (ServerOrder & { status: string; statusAt: number })[]).map((o) => {
       const trigger = o.trigger ?? null;
       return {
-        coin: COIN.get(o.symbol) ?? o.symbol,
+        coin: coinOfSymbol(o.symbol),
         oid: o.id,
         cloid: o.cloid,
         buy: o.side === 'buy',
         price: o.price,
-        size: o.qty,
+        // What was left unfilled, as an exchange's history has it (Filled is orig less this): the server keeps a
+        // filled order's filled size (a reduce-only one, no more than its position), a cancelled one's remainder.
+        size: o.status === 'filled' ? Math.max(0, o.origQty - o.qty) : o.qty,
         origSize: o.origQty,
         kind: o.kind === 'market' ? 'Market' : o.kind === 'limit' ? 'Limit' : o.kind === 'stop' ? (o.reduceOnly ? 'Stop / Take Profit Market' : 'Stop Market') : 'Stop Limit',
         trigger,
@@ -531,7 +661,7 @@ export class PaperConn implements Conn {
   async fundingHistory(since: number): Promise<FundingPay[]> {
     const r = await this.api('GET', `/funding?since=${Math.floor(since)}`);
     if (r.error) throw new Error(r.error);
-    return (r.data.funding as { symbol: string; at: number; amount: number; rate: number; qty: number }[]).map((f) => ({ coin: COIN.get(f.symbol) ?? f.symbol, time: f.at, amount: f.amount, rate: f.rate, size: f.qty }));
+    return (r.data.funding as { symbol: string; at: number; amount: number; rate: number; qty: number }[]).map((f) => ({ coin: coinOfSymbol(f.symbol), time: f.at, amount: f.amount, rate: f.rate, size: f.qty }));
   }
 
   // ---- an algorithm's own orders, by their cloid
@@ -551,12 +681,21 @@ export class PaperConn implements Conn {
       children.map(async (c) => {
         const body = { symbol: SYMBOL.get(c.coin), side: c.buy ? 'buy' : 'sell', type: 'limit', qty: this.round(c.coin, c.size), price: c.price, tif: TIF_IN[c.tif] ?? 'gtc', cloid: c.id, ...(c.reduceOnly ? { reduceOnly: true } : {}) };
         const r = what === null ? await this.api('POST', '/orders', body) : await this.asked(what, 'POST', '/orders', body);
-        if (r.error || r.data?.status !== 'open') this.done.add(c.id);
+        this.answered(c, r.data);
         return r.error;
       }),
     );
-    void this.read();
+    await this.read();
     return results.find((r) => r !== null) ?? null;
+  }
+
+  /** The server's answer to an algorithm's order: no longer open, and what it filled at once counted now. */
+  private answered(c: Child, data: any) {
+    if (data?.status === 'open') return;
+    this.done.add(c.id);
+    const qty = Number(data?.filled?.qty);
+    const price = Number(data?.filled?.price);
+    if (data?.status === 'filled' && qty > 0 && price > 0) this.instant.set(c.id, { qty, price });
   }
 
   private open(c: Child): OpenOrder | undefined {
@@ -568,8 +707,8 @@ export class PaperConn implements Conn {
     if (!o) return 'That order is no longer open';
     const body = { price: c.price, qty: this.round(c.coin, c.size) };
     const r = what === null ? await this.api('PATCH', `/orders/${o.oid}`, body) : await this.asked(what, 'PATCH', `/orders/${o.oid}`, body);
-    if (r.data?.status === 'filled') this.done.add(c.id);
-    void this.read();
+    if (r.data?.status === 'filled') this.answered(c, r.data);
+    await this.read();
     return r.error;
   }
 
@@ -582,15 +721,18 @@ export class PaperConn implements Conn {
       if (!r.error) this.done.add(c.id);
       first ??= r.error;
     }
-    void this.read();
+    await this.read();
     return first;
   }
 
   childState(c: Child): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
     const open = this.open(c);
     const fills = this.state.fills.filter((f) => f.cloid === c.id);
-    const filled = fills.reduce((s, f) => s + f.size, 0);
-    const avg = filled > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / filled : 0;
+    const read = fills.reduce((s, f) => s + f.size, 0);
+    // A fill the server answered with, until the fills read back show it.
+    const now = this.instant.get(c.id);
+    const filled = now && now.qty > read ? now.qty : read;
+    const avg = now && now.qty > read ? now.price : read > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / read : 0;
     if (open) return { open: true, remaining: open.size, filled: Math.max(filled, open.origSize - open.size), avg, known: true };
     return { open: false, remaining: 0, filled, avg, known: fills.length > 0 || this.done.has(c.id) };
   }

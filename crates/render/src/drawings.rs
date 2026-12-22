@@ -597,6 +597,9 @@ pub struct DrawingStyle {
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
     pub locked: bool,
+    /// Picked up only with nothing else in reach: an order form's preview, which follows the pointer and
+    /// would otherwise always be the line under it, gives way to a resting order's line beside it.
+    pub under: bool,
     /// The lower pane it is drawn in, by its group (`pct` for RSI and Stoch
     /// RSI, `oi`…), on that pane's values; `None` in the price pane.
     pub pane: Option<Group>,
@@ -698,6 +701,7 @@ impl DrawingStyle {
             "part" => self.part = num().map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0)),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
+            "under" => self.under = flag(),
             "source" => self.source = num().map_or(0, |v| v.within(0.0, 7.0) as u8),
             "bandMode" => self.band_percent = value == "pct",
             "bands" => self.bands = Some(Level::parse_list(value).into_iter().take(3).collect()),

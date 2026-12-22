@@ -61,6 +61,8 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   if (on(CANDLE_PARTS.previous, '0')) out.push('price/prev=1');
   // The last price: its line across the chart on or off, its colours the candles' until set.
   if (!on(CANDLE_PARTS.last, '1')) out.push('price/lastLine=,1,1');
+  // Scrolled back, the outlined values at the plot's right edge on the axis: hidden with `edgeValues` 0.
+  if (theme.edgeValues === '0') out.push('price/edgeValues=,1,1');
   if (theme.lastUp || theme.lastDown) out.push(`price/lastUp=${theme.lastUp ?? ''},1`, `price/lastDown=${theme.lastDown ?? ''},1`);
   // The grid: off unless `grid` is 1, in `gridColor` or the grid and borders' own;
   // both ways, or (`gridAxes`) only the level lines (1) or only the upright ones (2).

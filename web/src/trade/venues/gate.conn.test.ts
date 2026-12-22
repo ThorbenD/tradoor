@@ -6,8 +6,8 @@
  */
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { BROKER } from '../broker.ts';
-import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OrderRequest } from '../protocol.ts';
-import { GateConn } from './gate.ts';
+import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OpenOrder, type OrderRequest } from '../protocol.ts';
+import { FLATTEN_AT_ONCE, GateConn } from './gate.ts';
 
 // Timers the connection keeps (its throttled notices, a request's timeout) outlive a test by design.
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
@@ -179,6 +179,53 @@ test('an order is moved and cancelled on the socket by its id; a TP / SL is plac
   const [placed, gone] = rest;
   assertEquals([placed!.method, placed!.path, placed!.json.trigger.price, placed!.json.order_type, placed!.json.initial.id, placed!.json.initial.status], ['POST', '/price_orders', '44100.0', 'close-long-position', undefined, undefined]);
   assertEquals([gone!.method, gone!.path], ['DELETE', '/price_orders/77']);
+});
+
+test('the kill switch takes the entries off first, then closes, then the reduce-only orders: no entry fills mid-close', async () => {
+  const { c, sent } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.onMessage(update('futures.orders', [ORDER, { ...ORDER, id: 4_872_461, id_string: '4872461', text: 't-ro', is_reduce_only: true, size: -100, left: 100, price: 47_000 }]));
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals(sent.map((m) => [m.channel, m.payload.req_param.order_id ?? m.payload.req_param.reduce_only]), [
+    ['futures.order_cancel', '4872460'],
+    ['futures.order_place', true],
+    ['futures.order_cancel', '4872461'],
+  ]);
+});
+
+test('the kill switch sends at most FLATTEN_AT_ONCE requests at a time, and every entry is off before the close', async () => {
+  const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.onMessage(update('futures.orders', Array.from({ length: 30 }, (_, i) => ({ ...ORDER, id: 5_000_000 + i, id_string: String(5_000_000 + i), text: `t-e${i}` }))));
+  let out = 0, most = 0;
+  const log: string[] = [];
+  const slow = async (what: string) => {
+    most = Math.max(most, ++out);
+    await new Promise((r) => setTimeout(r, 2));
+    out--;
+    log.push(what);
+    return null;
+  };
+  c.cancel = (os: OpenOrder[]) => slow(`cancel ${os[0].oid}`);
+  c.place = () => slow('close');
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals([most, log.filter((x) => x.startsWith('cancel')).length, log.indexOf('close')], [FLATTEN_AT_ONCE, 30, 30]);
+});
+
+test("a stop-limit moved by its trigger takes its limit along, the gap kept; a market stop's limit stays 0", async () => {
+  const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.readTriggers([
+    { id: 81, status: 'open', create_time: 1, initial: { contract: 'BTC_USDT', size: 100, price: '46010', tif: 'gtc', text: 't-sl' }, trigger: { strategy_type: 0, price_type: 0, price: '46000', rule: 1 } },
+    { id: 82, status: 'open', create_time: 2, initial: { contract: 'BTC_USDT', size: 100, price: '0', tif: 'ioc', text: 't-sm' }, trigger: { strategy_type: 0, price_type: 0, price: '46500', rule: 1 } },
+  ], true);
+  const stopLimit = c.state.orders.find((o: any) => o.trigger === 46_000);
+  const stopMarket = c.state.orders.find((o: any) => o.trigger === 46_500);
+  rest.length = 0;
+  assertEquals(await c.move(stopLimit, 45_500), null);
+  assertEquals(await c.move(stopMarket, 45_800), null);
+  const placed = rest.filter((r) => r.method === 'POST').map((r) => [r.json.trigger.price, r.json.initial.price]);
+  assertEquals(placed, [['45500.0', '45510.0'], ['45800.0', '0']]);
 });
 
 test("a position's TP / SL: the whole one closes all of it; a part of it is its contracts, reduce-only", async () => {

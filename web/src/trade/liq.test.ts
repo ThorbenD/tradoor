@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { covers, distance, exitPnl, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
+import { covers, distance, exitPnl, guardAt, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
 import type { OpenOrder } from './protocol.ts';
 
 const stop = (o: Partial<OpenOrder>): OpenOrder => ({ coin: 'BTC', oid: 1, cloid: null, buy: false, price: 0, size: 1, origSize: 1, kind: 'Stop Market', trigger: 40000, triggerCondition: '', reduceOnly: true, positionTpsl: false, tif: null, time: 0, ...o });
@@ -8,6 +8,14 @@ const stop = (o: Partial<OpenOrder>): OpenOrder => ({ coin: 'BTC', oid: 1, cloid
 Deno.test('the guard sits the buffer before liquidation, on the position side', () => {
   assertAlmostEquals(guardPrice(true, 40000, 0.01), 40400, 1e-6);
   assertAlmostEquals(guardPrice(false, 50000, 0.01), 49500, 1e-6);
+});
+
+Deno.test('the guard sits the buffer short of liquidation, never nearer the mark than halfway', () => {
+  assertEquals(guardAt(true, 40000, 42000, 0.01), { at: 40400, tight: false });
+  // 50x on a coin with 1% maintenance: liquidation about 1% away, the buffer's place at the entry or past it.
+  assertEquals(guardAt(false, 0.10161624, 0.10062, 0.01), { at: 0.10112, tight: true });
+  assertEquals(guardAt(true, 0.39553, 0.39957, 0.01), { at: 0.39755, tight: true }, 'not a tick under the entry');
+  assertEquals(guardAt(true, 100, 100, 0.01), null, 'no room between');
 });
 
 Deno.test('the distance to liquidation is a share of the mark', () => {

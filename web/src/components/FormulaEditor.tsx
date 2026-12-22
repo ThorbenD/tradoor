@@ -289,7 +289,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
                   fallback={
                     <div class="fx-claim">
                       <span>
-                        {tl('Shared scripts go under your')} <b>{tl('username')}</b>{tl(', in place of your Telegram name. Choose it once: it can never be changed, and stays with this Telegram account.')}
+                        {tl('Shared scripts go under your')} <b>{tl('username')}</b>{tl(', in place of your Telegram name. You can change it later in Settings.')}
                       </span>
                       <UsernameClaim button="dbtn" />
                     </div>

@@ -37,6 +37,7 @@ import {
   groupBy,
   inWeek,
   isClosed,
+  entryOf,
   isLive,
   journalApi,
   lastWeeks,
@@ -50,6 +51,7 @@ import {
   QUESTIONS,
   rMultiple,
   rText,
+  sizeOf,
   stamp,
   stats,
   STATUS_LABEL,
@@ -906,7 +908,7 @@ function Row(props: { trade: Trade; price: (market: string, v: number | null) =>
               when={!t().synced}
               fallback={
                 <>
-                  {p(t().entry)} <span class="dim">·</span> {sizeText(t().qty)} <span class="dim">·</span> {lev(t().leverage)}
+                  {p(entryOf(t()))} <span class="dim">·</span> {sizeText(sizeOf(t()))} <span class="dim">·</span> {lev(t().leverage)}
                 </>
               }
             >
@@ -914,7 +916,7 @@ function Row(props: { trade: Trade; price: (market: string, v: number | null) =>
             </Show>
           }
         >
-          {p(t().entry)} <span class="dim">→</span> {p(t().exit)}
+          {p(entryOf(t()))} <span class="dim">→</span> {p(t().exit)}
         </Show>
       </span>
       <span class="jh-strategy dim">{t().strategy}</span>
@@ -928,12 +930,17 @@ function Row(props: { trade: Trade; price: (market: string, v: number | null) =>
 /** A synced trade as the exchange filled it: nothing here to edit, the next fill brings it up to date. */
 function Exchange(props: { trade: Trade; price: (v: number | null) => string; qtyOf: (q: number) => string }) {
   const t = () => props.trade;
+  // Its stop and target sit at the entry where the exchange had none.
+  const set = (v: number) => (v > 0 && v !== t().entry ? props.price(v) : '—');
   const cells = (): [string, string, string?][] => [
-    ['Entry', props.price(t().entry)],
+    [t().fills.some((f) => f.kind === 'add') ? 'Average entry' : 'Entry', props.price(entryOf(t()))],
     ['Exit', isLive(t()) ? 'Open' : props.price(t().exit)],
-    ['Size', props.qtyOf(t().qty)],
+    ['Size', props.qtyOf(sizeOf(t()))],
     ['Leverage', lev(t().leverage)],
-    ['Margin', money((t().qty * t().entry) / (t().leverage > 0 ? t().leverage : 1))],
+    ['Stop loss', set(t().stop), 'bear'],
+    ['Take profit', set(t().target), 'bull'],
+    // A sum put up, not made: no plus before it.
+    ['Margin', money((sizeOf(t()) * entryOf(t())) / (t().leverage > 0 ? t().leverage : 1)).replace('+', '')],
     ['Fees', money(-t().fees), 'bear'],
   ];
   return (

@@ -20,6 +20,7 @@
  */
 import { BROKER } from '../broker';
 import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { midOf, reprice } from '../reprice';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
 
@@ -340,6 +341,18 @@ const WHY: Record<string, string> = {
   liquidated: 'the account was liquidated',
   auto_deleveraged: 'the position was auto-deleveraged',
 };
+
+/** How many of the kill switch's requests are out at once: quick, and well inside Gate's rate limit. */
+export const FLATTEN_AT_ONCE = 10;
+
+/** `run` over every item, at most `n` at a time; done when all are. */
+async function pooled<T>(items: T[], n: number, run: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await run(items[next++] as T);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+}
 
 export class GateConn implements Conn {
   state = emptyState();
@@ -694,6 +707,7 @@ export class GateConn implements Conn {
         fee: Math.abs(num(f.fee)),
         oid: this.idOf(String(f.order_id)),
         tid,
+        xid: String(f.id),
         crossed: f.role === 'taker',
         ...(f.text ? { cloid: String(f.text) } : {}),
       });
@@ -704,7 +718,22 @@ export class GateConn implements Conn {
   }
 
   priced() {
-    if (this.sizes()) this.changed();
+    const sized = this.sizes();
+    if (this.repriced() || sized) this.changed();
+  }
+
+  /** Each position at the price now: Gate sends a position only when it changes, not as the price moves. */
+  private repriced(): boolean {
+    let any = false;
+    const list = this.state.positions.map((p) => {
+      const next = reprice(p, midOf(this.hub.books[p.coin]));
+      return next ? ((any = true), next) : p;
+    });
+    if (any) {
+      this.state.positions = list;
+      this.state.notional = list.reduce((s, p) => s + p.value, 0);
+    }
+    return any;
   }
 
   private sizes(): boolean {
@@ -838,7 +867,11 @@ export class GateConn implements Conn {
     // A trigger order is moved by placing it again at the new price, then cancelling the old: never a moment without one.
     const t = this.triggers.get(id.slice(1));
     if (!t) return `No such ${o.coin} order`;
-    const body = { initial: { ...t.initial, text: textId() }, trigger: { ...t.trigger, price: this.px(m, price) }, ...(t.order_type ? { order_type: t.order_type } : {}) };
+    // A stop-limit's limit moves with its trigger, the gap kept, as in Training: the trigger alone left a buy's limit
+    // under where it now sets off, resting off the book once it fired. A market one (limit 0) stays at 0.
+    const limit = Number(t.initial.price);
+    const initial = limit > 0 && o.trigger !== null ? { ...t.initial, price: this.px(m, limit + (price - o.trigger)) } : t.initial;
+    const body = { initial: { ...initial, text: textId() }, trigger: { ...t.trigger, price: this.px(m, price) }, ...(t.order_type ? { order_type: t.order_type } : {}) };
     for (const k of ['id', 'user', 'create_time', 'finish_time', 'trade_id', 'status', 'finish_as', 'reason', 'is_stop_order', 'stop_trigger', 'me_order_id']) delete (body.initial as Record<string, unknown>)[k];
     const placed = await this.rested(`Move ${o.coin} ${o.kind} to ${price}`, 'POST', '/price_orders', {}, body);
     if (placed.error) return placed.error;
@@ -906,15 +939,21 @@ export class GateConn implements Conn {
 
   async flatten(coin: string | null, g: Guards): Promise<string | null> {
     const errors: string[] = [];
-    for (const p of this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin))) {
+    const off = (list: OpenOrder[]) =>
+      pooled(list, FLATTEN_AT_ONCE, async (o) => {
+        const no = await this.cancel([o]);
+        if (no && !/no such order/i.test(no)) errors.push(no);
+      });
+    // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
+    // closed could fill and open one again. Each step a few at a time: one after another, many orders took seconds;
+    // all at once, Gate takes a request per order, and hundreds would run into its rate limit.
+    if (coin === null) await off(this.state.orders.filter((x) => !x.reduceOnly));
+    await pooled(this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)), FLATTEN_AT_ONCE, async (p) => {
       const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
       if (no) errors.push(`${p.coin}: ${no}`);
-    }
-    // The kill switch takes every order off; one coin closed takes its reduce-only ones and its TP / SL.
-    for (const o of this.state.orders.filter((x) => (coin === null ? true : x.coin === coin && x.reduceOnly))) {
-      const no = await this.cancel([o]);
-      if (no && !/no such order/i.test(no)) errors.push(no);
-    }
+    });
+    // Then the exits, once the closes are through: the rest of the orders, or one coin's reduce-only ones and TP / SL.
+    await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly)));
     return errors.length ? errors.join('; ') : null;
   }
 

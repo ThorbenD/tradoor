@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           # Absolute: the updater script changes into / when it is loaded.
-          archive="$PWD/release-assets/tradoor-$TAG-linux-aarch64.tar.gz"
+          archive="$PWD/release-assets/$(bash scripts/release-archive.sh "$TAG")"
           (cd release-assets && sha256sum -c --quiet SHA256SUMS)
           dir=$(mktemp -d)
           bash -c '

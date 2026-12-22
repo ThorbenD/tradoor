@@ -77,8 +77,9 @@ if [[ -n "${RELEASE_ASSETS_DIR:-}" ]]; then
     exit 1
   fi
   # The tag is worked out in three jobs (check, package, release); the files must be for this one.
-  if [[ ! -f "$RELEASE_ASSETS_DIR/tradoor-$tag-linux-aarch64.tar.gz" ]]; then
-    echo "$RELEASE_ASSETS_DIR has no tradoor-$tag-linux-aarch64.tar.gz: the build was packed for another tag." >&2
+  archive=$(bash "$tools/release-archive.sh" "$tag")
+  if [[ ! -f "$RELEASE_ASSETS_DIR/$archive" ]]; then
+    echo "$RELEASE_ASSETS_DIR has no $archive: the build was packed for another tag or archive generation." >&2
     exit 1
   fi
 fi

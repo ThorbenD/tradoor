@@ -47,10 +47,13 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
 /** The server's word that what this browser holds opens nothing any more (bins/server session). */
 export const isSignedOut = (status: number, body: unknown): boolean => status === 401 && (body as { signedOut?: unknown } | null)?.signedOut === true;
 
+/** No word from the server itself: a gateway's 502/503/504 (or a CDN's 52x) is the server out of reach. */
+const failed = (status: number): string => (status >= 500 ? 'the tradoor server is not reachable' : `request failed (${status})`);
+
 /** A call answered with no body (204): only its status matters. */
 async function send(path: string, init?: { method?: string; body?: unknown }): Promise<void> {
   const { status, body } = await request<{ error?: unknown }>(path, init);
-  if (status >= 400) throw new ApiError(status, typeof body?.error === 'string' ? body.error : `request failed (${status})`);
+  if (status >= 400) throw new ApiError(status, typeof body?.error === 'string' ? body.error : failed(status));
 }
 
 /** A call answered with JSON; exported for the lazily loaded parts (the journal) to ask in the same way. */
@@ -58,7 +61,7 @@ export async function json<T>(path: string, init?: { method?: string; body?: unk
   const { status, body } = await request<T>(path, init);
   if (status >= 400 || body === null) {
     const error = (body as { error?: unknown } | null)?.error;
-    throw new ApiError(status, typeof error === 'string' ? error : `request failed (${status})`);
+    throw new ApiError(status, typeof error === 'string' ? error : failed(status));
   }
   return body;
 }
@@ -131,7 +134,8 @@ export interface Drawing {
 /** A market's candle chart and its TPO chart keep separate drawings, and the training chart its own. */
 export type ChartKind = 'candles' | 'tpo' | 'training';
 
-const scope = (market: string, timeframe: string, chart: ChartKind): string => `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe)}&chart=${chart}`;
+// Ticks and ranges are drawn on as seconds, the engine's own reading of them (worker.ts).
+const scope = (market: string, timeframe: string, chart: ChartKind): string => `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe.replace(/^\d+[TR]$/, '1s'))}&chart=${chart}`;
 
 /** One of the four totals: 1h, 4h, 12h or 24h, over every exchange. */
 export interface LiquidationWindow {
@@ -624,6 +628,8 @@ export interface AccountStatus {
     since: number;
     devices?: number;
     username?: string | null;
+    /** Whether the username is the Telegram name: the page asks to change it. */
+    asTelegram?: boolean;
     /** The key this browser signed in with. */
     via?: string | null;
     /** Every way into the account. */
@@ -758,6 +764,8 @@ export interface LiqMap {
   short: number[][];
 }
 
+let accountAsked: Promise<AccountStatus> | null = null;
+
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
   here: () => json<{ online: number; dev?: number }>('/api/presence', { method: 'POST' }),
@@ -791,7 +799,8 @@ export const api = {
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),
   clearAlertLog: () => send('/api/alerts/log', { method: 'DELETE' }),
-  account: () => json<AccountStatus>('/api/account'),
+  /** Asked at once by more than one part of the page at start-up: one request for all of them. */
+  account: (): Promise<AccountStatus> => (accountAsked ??= json<AccountStatus>('/api/account').finally(() => (accountAsked = null))),
   signIn: (clock: Clock, link?: boolean) => json<{ code: string; url: string; goodForMs: number }>('/api/account/signin', { method: 'POST', body: { ...clock, link } }),
   signedIn: (code: string) => json<SignIn>(`/api/account/signin/${encodeURIComponent(code)}`),
   signOut: () => send('/api/account/session', { method: 'DELETE' }),
@@ -802,7 +811,7 @@ export const api = {
   scripts: () => json<{ scripts: Script[]; username: string | null }>('/api/scripts'),
   createScript: (s: ScriptBody) => json<Script>('/api/scripts', { method: 'POST', body: s }),
   updateScript: (id: string, s: ScriptBody) => json<Script>(`/api/scripts/${encodeURIComponent(id)}`, { method: 'PUT', body: s }),
-  /** The account's username, chosen once and for good. */
+  /** The account's username, chosen or changed. */
   claimUsername: (name: string) => json<{ username: string }>('/api/account/username', { method: 'PUT', body: { name } }),
   /** Everyone's public scripts, without their text; anyone may read them. */
   community: () => json<{ scripts: CommunityScript[] }>('/api/community'),

@@ -66,9 +66,11 @@ install_current() {  # tag: pretend it is installed
 }
 release_json() {  # tag published complete(1|0)
   local assets='[]'
-  [ "$3" = 1 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"uploaded\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
-  [ "$3" = empty ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"uploaded\",\"size\":0},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
-  [ "$3" = starter ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"starter\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = 1 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64-gen2.tar.gz\",\"state\":\"uploaded\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = legacy ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64.tar.gz\",\"state\":\"uploaded\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = gen3 ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64-gen3.tar.gz\",\"state\":\"uploaded\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = empty ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64-gen2.tar.gz\",\"state\":\"uploaded\",\"size\":0},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
+  [ "$3" = starter ] && assets="[{\"name\":\"tradoor-$1-linux-aarch64-gen2.tar.gz\",\"state\":\"starter\",\"size\":1234},{\"name\":\"SHA256SUMS\",\"state\":\"uploaded\",\"size\":99}]"
   printf '{"tag_name":"%s","published_at":"%s","draft":false,"prerelease":false,"assets":%s}' "$1" "$2" "$assets"
 }
 set_releases() { local IFS=,; echo "[$*]" > "$FIX/releases.json"; }
@@ -117,6 +119,15 @@ set_releases "$(release_json v0.14.2 "$old" empty)" "$(release_json v0.14.1 "$ol
 listing=$(list_releases)
 grep -qE "^v0.14.2 [0-9]+ 0$" <<<"$listing" && grep -qE "^v0.14.1 [0-9]+ 0$" <<<"$listing" || fail "an empty or unfinished upload counts as complete: $listing"
 ok 'list_releases wants uploaded assets that are not empty'
+set_releases "$(release_json v0.15.0.1 "$old" 1)" "$(release_json v0.14.1.1 "$old" legacy)" "$(release_json v0.16.0.1 "$old" gen3)"
+listing=$(list_releases)
+grep -qE "^v0.15.0.1 [0-9]+ 1$" <<<"$listing" && grep -qE "^v0.14.1.1 [0-9]+ 1$" <<<"$listing" || fail "this generation or a release from before the generations is not complete: $listing"
+grep -qE "^v0.16.0.1 [0-9]+ new$" <<<"$listing" || fail "an archive of a newer generation is not marked new: $listing"
+ok 'list_releases takes its own archive generation and older releases, and marks a newer generation'
+# The updater before the generations looked for exactly this name: a release packed now has no such archive.
+[[ "$(bash "$repo_root/scripts/release-archive.sh" v0.15.0.1)" != "$(legacy_archive_name v0.15.0.1)" ]] || fail 'a release packed now is visible to the updater before the generations'
+[ "$(bash "$repo_root/scripts/release-archive.sh" v0.15.0.1)" = "$(archive_name v0.15.0.1)" ] || fail 'packaging and updater disagree on the archive name'
+ok 'packaging uses the generation of this updater, which an updater before the generations never finds'
 
 # ---- decide ----
 CAND=""
@@ -172,6 +183,17 @@ set_releases "$(release_json v0.14.3 "$newer" 0)" "$(release_json v0.14.2 "$old"
 try_decide && [ "$CAND" = v0.14.2 ] || fail "the newest release has no build, expected v0.14.2, got '$CAND'"
 ok 'decide passes over a newest release that has no build yet'
 
+echo "{\"sha\":\"$sha\"}" > "$FIX/commits-v0.16.0.1.json"
+tg() { echo "$*" >> "$work/tg.log"; }
+: > "$work/tg.log"
+install_current v0.14.2
+set_releases "$(release_json v0.16.0.1 "$newer" gen3)" "$(release_json v0.14.3 "$old" 1)"
+try_decide && [ "$CAND" = v0.14.3 ] || fail "a release for a newer updater was not passed over: '$CAND'"
+try_decide
+grep -q 'v0.16.0.1 braucht einen neueren tradoor-update' "$work/tg.log" || fail 'no Telegram for a release that needs a newer updater'
+[ "$(wc -l < "$work/tg.log" | tr -d ' ')" = 1 ] || fail "expected one Telegram for that release: $(cat "$work/tg.log")"
+ok 'decide passes over a release for a newer updater and reports it once'
+
 install_current main-0123456789ab
 set_releases "$(release_json v0.14.2 "$old" 1)"
 try_decide && [ "$CAND" = v0.14.2 ] || fail 'an adopted install (main-<sha>) was not upgraded'
@@ -189,7 +211,7 @@ make_inputs() {  # machine for the binaries
   echo '<html></html>' > "$work/in/web/index.html"
 }
 AARCH64='\267\000'; X86='\076\000'
-arch_name=tradoor-v0.14.2-linux-aarch64.tar.gz
+arch_name=tradoor-v0.14.2-linux-aarch64-gen2.tar.gz
 
 publish() {  # archive dir with the archive and its SHA256SUMS in $FIX
   rm -f "$FIX/$arch_name" "$FIX/SHA256SUMS"
@@ -217,6 +239,15 @@ fetch || fail 'a good archive was rejected'
 [ ! -e "$OUT/v0.14.2/dl" ] || fail 'the download directory was left behind'
 ok 'cmd__fetch installs a good archive'
 
+grep -q 'schema=' "$OUT/v0.14.2/RELEASE" || fail 'the packed RELEASE names no schema'
+legacy_name=tradoor-v0.14.2-linux-aarch64.tar.gz
+mv "$FIX/$arch_name" "$FIX/$legacy_name"; (cd "$FIX" && sha256sum "$legacy_name" > SHA256SUMS)
+fetch || fail "an archive from before the generations was rejected: $(cat "$work/fetch.log")"
+grep -q "Lade $legacy_name" "$work/fetch.log" || fail 'the legacy archive was not the one fetched'
+rm -f "$FIX/$legacy_name"
+ok 'cmd__fetch still takes the archive of a release from before the generations'
+publish
+
 reject 'RELEASE-Commit passt nicht' 'an archive for another commit was accepted' "$other"
 ok 'cmd__fetch rejects a RELEASE whose commit is not the tag'
 
@@ -226,6 +257,17 @@ ok 'cmd__fetch rejects a wrong checksum'
 
 publish; : > "$FIX/SHA256SUMS"
 reject 'SHA256SUMS nennt' 'an empty SHA256SUMS was accepted'
+publish; mv "$FIX/$arch_name" "$FIX/tradoor-v0.14.2-linux-aarch64-gen3.tar.gz"; (cd "$FIX" && sha256sum tradoor-v0.14.2-linux-aarch64-gen3.tar.gz > SHA256SUMS)
+reject 'SHA256SUMS nennt weder' 'an archive of a newer generation was fetched'
+rm -f "$FIX/tradoor-v0.14.2-linux-aarch64-gen3.tar.gz"
+# A later updater (generation 3) still installs this generation's archives.
+publish
+fetch_gen3() { rm -rf "$OUT/v0.14.2"; ( ARCHIVE_GEN=3; cmd__fetch v0.14.2 "$sha" ) >"$work/fetch.log" 2>&1; }
+fetch_gen3 || fail "an updater of generation 3 rejected a generation-2 archive: $(cat "$work/fetch.log")"
+grep -q "Lade $arch_name" "$work/fetch.log" || fail 'generation 3 fetched another archive'
+listing=$(ARCHIVE_GEN=3; set_releases "$(release_json v0.14.2 "$old" 1)"; list_releases)
+grep -qE "^v0.14.2 [0-9]+ 1$" <<<"$listing" || fail "generation 3 does not count a generation-2 release as complete: $listing"
+ok 'an updater of a later generation still lists and fetches older generations'
 publish; sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$FIX/SHA256SUMS" > "$FIX/s" && mv "$FIX/s" "$FIX/SHA256SUMS"
 reject 'Prüfsumme falsch' 'a wrong sum line was accepted'
 ok 'cmd__fetch rejects an empty or wrong SHA256SUMS'

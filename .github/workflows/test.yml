@@ -19,6 +19,16 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: tradoor
+          POSTGRES_PASSWORD: tradoor
+          POSTGRES_DB: tradoor_scenarios
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tradoor" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -45,6 +55,12 @@ jobs:
 
       # On Linux with GNU tar, like the Pi: the release and updater scripts and their tests.
       - name: Script tests
+        env:
+          TRADOOR_UPDATE_TEST_POSTGRES: "1"
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: tradoor
+          PGPASSWORD: tradoor
         run: |
           set -euo pipefail
           for t in scripts/*.test.sh deploy/pi/*.test.sh; do
@@ -53,6 +69,8 @@ jobs:
           done
 
       - name: Rust tests
+        env:
+          TRADOOR_TEST_DATABASE_URL: postgres://tradoor:tradoor@localhost:5432/tradoor_scenarios
         run: cargo test --workspace --exclude tradoor-wasm --locked
 
       - name: Chart engine (WASM)

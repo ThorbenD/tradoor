@@ -675,6 +675,8 @@ pub struct Chart {
     span: Option<(i64, i64)>,
     /// The page draws the mark over a live chart, to move it; a capture paints its own.
     page_mark: bool,
+    /// Off for bars the tape cuts (ticks, ranges): no clock closes them.
+    countdown: bool,
     pane_state: PaneStates,
     panes: Vec<PaneView>,
     axis_width: f32,
@@ -788,6 +790,7 @@ impl Chart {
             view_ready: false,
             span: None,
             page_mark: false,
+            countdown: true,
             pane_state: PaneStates::default(),
             panes: Vec::new(),
             axis_width: MIN_AXIS_WIDTH,
@@ -846,6 +849,14 @@ impl Chart {
     pub fn set_page_mark(&mut self, on: bool) {
         if on != self.page_mark {
             self.page_mark = on;
+            self.touch();
+        }
+    }
+
+    /// Whether the price axis counts down to the bar's close.
+    pub fn set_countdown(&mut self, on: bool) {
+        if on != self.countdown {
+            self.countdown = on;
             self.touch();
         }
     }
@@ -2391,6 +2402,26 @@ impl Chart {
         (pane.group == Group::Price && scale.mode == ScaleMode::Normal && self.time.bar_spacing > 0.0).then(|| tall * profiles.row_size / self.time.bar_spacing)
     }
 
+    /// A study line's badge colour as of the bar before `end`: candles take the colour
+    /// of the last one, as the price badge does.
+    fn badge_color(&self, study: &ComputedStudy, line: &tradoor_core::studies::StudyLine, index: usize, li: usize, end: usize) -> Color {
+        let t = &self.theme;
+        let given = study.art.as_ref().and_then(|a| a.candle_colors[..a.candle_colors.len().min(end)].iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
+        match study.candles[..study.candles.len().min(end)].iter().rev().flatten().next() {
+            Some(_) if given.is_some() => given.unwrap_or(t.study_up),
+            Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
+            Some(_) => self.styles.color(&study.id, "down", t.study_down),
+            None => self.shown_color(&study.id, line, index, li),
+        }
+    }
+
+    /// The last bar any of which is on the plot: the live one at the right edge,
+    /// else the one the reader scrolled back to. Axis badges and the legend read it.
+    fn last_shown(&self) -> usize {
+        let n = self.total_bars();
+        self.time.visible().1.round().within(0.0, n.saturating_sub(1) as f64) as usize
+    }
+
     /// Bar indices overlapping the plot, widened by `extra` bars each side.
     fn visible_indices(&self, extra: f64) -> (usize, usize) {
         let n = self.total_bars();
@@ -2920,7 +2951,10 @@ impl Chart {
             if (0.0..plot_w).contains(&x) {
                 let prev = i.checked_sub(1).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
                 let shown = self.shown_time(b.time);
-                candidates.push((ticks::boundary_weight(prev, shown), x, shown));
+                // Ticks and ranges: a bar opening in the same second as the one before has no time of its own to show.
+                if prev.is_none_or(|p| p.div_euclid(1_000) != shown.div_euclid(1_000)) {
+                    candidates.push((ticks::boundary_weight(prev, shown), x, shown));
+                }
             }
         }
         // On past the last bar to the scale, in the timeframe's steps: the axis and the grid run on into the room there.
@@ -3293,7 +3327,8 @@ impl Chart {
         // The candle's colour, or the theme's own for the last price; readable on the chart
         // either way: white candles on a white chart left both line and badge unseen.
         let (last_up, last_down, last_line) = (self.styles.of("price", "lastUp"), self.styles.of("price", "lastDown"), self.styles.of("price", "lastLine"));
-        let last_color = if last.close >= last.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
+        let candle_color = |b: &Bar| if b.close >= b.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
+        let last_color = candle_color(&last);
         let last_y = price.scale.y(last.close) as f32;
         if !last_line.off {
             f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
@@ -3469,26 +3504,40 @@ impl Chart {
             fg: Color,
             /// An exchange's mark before the text: a script's line named after the exchange.
             mark: Option<u8>,
+            /// Scrolled back, the last bar on screen's value: drawn outlined, the live one filled.
+            outline: bool,
         }
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
-        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None });
-        if !self.replay {
+        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None, outline: false });
+        // Scrolled back, the last bar on screen's close too, outlined in its candle's colour.
+        // `price/edgeValues` off (the chart's right-click menu) keeps every outlined one away.
+        let edge_values = !self.styles.of("price", "edgeValues").off;
+        let shown = self.last_shown();
+        if edge_values && shown + 1 < n {
+            if let Some(b) = self.bar(shown) {
+                let color = candle_color(&b);
+                badges.push(Badge { pane: 0, y: price.scale.y(b.close) as f32, text: self.price_text(b.close, 0.0), bg: color, fg: color, mark: None, outline: true });
+            }
+        }
+        if !self.replay && self.countdown {
             let close_at = self.timeframe.end(self.timeframe.align(now));
-            badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None });
+            badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None, outline: false });
         }
         for tag in &tpo_tags {
-            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None, outline: false });
         }
         for (level, color) in drawing_tags {
             let bg = color.with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None });
+            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
-        let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
+        // Scrolled back, a study's value at the plot's right edge is written too, outlined;
+        // a series shifted on into the future is read as far as the plot shows it.
+        let edge = self.time.visible().1.round().max(0.0) as usize + 1;
         // A study's "scale" style off keeps all its values off the axis.
         for (index, study) in self.visible_studies().filter(|(_, s)| !self.styles.of(&s.id, "scale").off) {
             let Some(own_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
@@ -3496,17 +3545,17 @@ impl Chart {
                 let priced = Self::priced(study, line.key);
                 let pane_index = if priced { 0 } else { own_index };
                 let pane = self.panes[pane_index];
-                if let Some(v) = last_value(&line.values) {
-                    // Candles take the colour of the last one, as the price badge does.
-                    let given = study.art.as_ref().and_then(|a| a.candle_colors.iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
-                    let color = match study.candles.iter().rev().flatten().next() {
-                        Some(_) if given.is_some() => given.unwrap_or(t.study_up),
-                        Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
-                        Some(_) => self.styles.color(&study.id, "down", t.study_down),
-                        None => self.shown_color(&study.id, line, index, li),
-                    };
-                    let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
-                    badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(if priced { Group::Price } else { study.group }, v), bg: color, fg: color.contrast_text(), mark });
+                let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
+                for outline in [false, true] {
+                    let end = if outline { edge } else { line.values.len() };
+                    if outline && !(edge_values && edge < line.values.len()) {
+                        continue;
+                    }
+                    if let Some(v) = line.values[..end].iter().rev().flatten().next().copied() {
+                        let color = self.badge_color(study, line, index, li, end);
+                        let (bg, fg) = if outline { (color.with_alpha(255).readable_on(t.background), color.with_alpha(255).readable_on(t.background)) } else { (color, color.contrast_text()) };
+                        badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(if priced { Group::Price } else { study.group }, v), bg, fg, mark, outline });
+                    }
                 }
             }
         }
@@ -3535,7 +3584,7 @@ impl Chart {
                 _ => ticks::step_decimals(&ticks).max(2),
             };
             let step = if ticks.len() > 1 { (ticks[1] - ticks[0]).abs() } else { 0.0 };
-            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { tradoor_core::format::format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -3574,6 +3623,10 @@ impl Chart {
                 }
             }
             f.crisp_rect(plot_w + 1.0, badge.y - badge_h / 2.0, self.axis_width - 1.0, badge_h, badge.bg);
+            // Outlined: the chart's colour inside a one-pixel ring of the badge's.
+            if badge.outline {
+                f.crisp_rect(plot_w + 2.0, badge.y - badge_h / 2.0 + 1.0, self.axis_width - 3.0, badge_h - 2.0, t.background);
+            }
             let mut x = plot_w + 6.0;
             if let Some(mark) = badge.mark {
                 f.icon(plot_w + 3.0 + font / 2.0, badge.y, font, 255, mark, Some(axis));
@@ -4395,7 +4448,7 @@ impl Chart {
             return Legend::default();
         }
         let hovered = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < pane.plot.w && *y >= 0.0 && *y < self.time_axis_top()).and_then(|(x, _)| self.time.nearest_bar(f64::from(x)));
-        let index = hovered.unwrap_or(n - 1);
+        let index = hovered.unwrap_or_else(|| self.last_shown());
         let Some(b) = self.bar(index) else { return Legend::default() };
         let fp = |v: f64| self.price_text(v, 0.0);
         let diff = b.close - b.open;
@@ -4426,7 +4479,7 @@ impl Chart {
             ohlc: format!("O{}  H{}  L{}  C{}", fp(b.open), fp(b.high), fp(b.low), fp(b.close)),
             change: format!("{sign}{} ({sign}{}%)", fp(diff), tradoor_core::format::fixed(pct, 2)),
             up: diff >= 0.0,
-            volume: format!("Vol {}", format_turnover(b.volume)),
+            volume: format!("Vol {}", tradoor_core::format::format_volume(b.volume)),
             values,
             cursor: self
                 .crosshair
@@ -4452,6 +4505,8 @@ impl Chart {
     fn format_value(&self, group: Group, v: f64) -> String {
         match group {
             Group::Price => self.price_text(v, 0.0),
+            // Under one coin as figures, not 0.00: a tick bar trades a few thousandths.
+            Group::Oi | Group::Delta | Group::Cvd | Group::Volume if v.abs() < 1.0 => tradoor_core::format::format_volume(v),
             Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.
@@ -4733,7 +4788,7 @@ impl Chart {
     }
 
     fn drawing_near(&self, x: f32, y: f32, locked: bool) -> Option<i64> {
-        let (mut best, mut best_distance) = (None, HIT_TOLERANCE);
+        let (mut best, mut best_distance) = (None, f32::INFINITY);
         for d in &self.drawings {
             let Some(placed) = self.place(d, false) else { continue };
             // Only where it is drawn: a line in a lower pane is not caught over the candles.
@@ -4741,9 +4796,11 @@ impl Chart {
                 continue;
             }
             let distance = drawings::distance(&placed, (x, y), placed.plot);
+            // Within reach, then nearest; one that gives way (`under`) ranks behind any other in reach.
+            let rank = distance + if placed.shape.style.under { HIT_TOLERANCE } else { 0.0 };
             // `<=`: later drawings are painted on top, so the visible one wins a tie.
-            if distance <= best_distance {
-                best_distance = distance;
+            if distance <= HIT_TOLERANCE && rank <= best_distance {
+                best_distance = rank;
                 best = d.id;
             }
         }
@@ -7321,6 +7378,19 @@ mod tests {
         let priced = format_price(price, Some(c.precision()));
         assert!(t.align == Align::Right && !t.text.contains(&priced), "named at the right, without its price: {:?}", t.text);
         assert!(frame.texts.iter().any(|x| x.text == priced && x.x > c.panes[0].plot.right()), "its price a tag on the axis");
+    }
+
+    #[test]
+    fn a_preview_gives_way_to_an_order_line_beside_it() {
+        let mut c = chart();
+        // A preview following the pointer sits right under it, an order 4 px away: the order is the one taken.
+        let mut ghost = DrawingShape::new(Some(-2_000_003), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price: c.panes[0].scale.price(300.0) }]);
+        ghost.style = DrawingStyle::from_pairs([("live", "draft"), ("under", "1")]);
+        let order = DrawingShape::new(Some(-2_000_004), DrawingKind::Horizontal, vec![Anchor { time: c.times[10], price: c.panes[0].scale.price(304.0) }]);
+        c.set_drawings(vec![order, ghost]);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.drawing_at(500.0, 300.0), Some(-2_000_004), "the order beside it");
+        assert_eq!(c.drawing_at(500.0, 292.0), Some(-2_000_003), "with nothing else in reach (8 px), the preview");
     }
 
     #[test]

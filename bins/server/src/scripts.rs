@@ -172,7 +172,7 @@ async fn may_publish(client: &deadpool_postgres::Client, owner: &str, public: bo
     if about.chars().count() < SHARED_ABOUT {
         return Err(ApiError::bad_request(format!("describe it first, in {SHARED_ABOUT} characters at least: what it shows, and how to read it")));
     }
-    if crate::username::of(client, owner).await?.is_none() {
+    if crate::username::ensure(client, owner).await?.is_none() {
         return Err(ApiError::bad_request("choose your username first, in Settings: public scripts are shared under it"));
     }
     if !checks {

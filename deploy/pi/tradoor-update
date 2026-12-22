@@ -49,6 +49,10 @@ CONF=${CONF:-/etc/tradoor-update.conf}
 [ -r "$CONF" ] && . "$CONF"
 
 STATE=${STATE:-/var/lib/tradoor-update}
+# Generation des Release-Archivs. Sie steht im Dateinamen (tradoor-<tag>-linux-aarch64-gen<N>.tar.gz), den
+# scripts/release-archive.sh aus dieser Zeile bildet. Braucht ein Release einen neueren Updater, steigt die
+# Zahl: Ein älterer Updater findet das Archiv dann nicht und installiert den Release nicht.
+ARCHIVE_GEN=2
 RELEASES=$APP_DIR/releases
 OUT=${OUT:-$BUILD_HOME/out}
 TAG_RE='^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(\.[1-9][0-9]{0,5})?$'   # vX.Y.Z oder vX.Y.Z.R (Fork-Revision R ≥ 1); höchstens sechs Stellen, damit der Vergleich exakt bleibt
@@ -73,26 +77,41 @@ tg() {  # Telegram-Nachricht; Token taucht nicht in der Prozessliste auf (curl -
 need_root() { [ "$(id -u)" -eq 0 ] || die "bitte mit sudo ausführen"; }
 lock() { exec 9>/run/lock/tradoor-update.lock; flock -n 9 || die "läuft bereits"; }
 
-pg() { runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -qAt -d postgres -c "$1"; }
+db_psql() { local db=$1; shift; runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -qAt -d "$db" "$@"; }
+pg() { db_psql postgres -c "$1"; }
 
 rel_field() { sed -n "s/^$2=//p" "$1/RELEASE" 2>/dev/null | head -1; }
 current_rel() { local t; t=$(readlink "$APP_DIR/current" 2>/dev/null) || return 1; basename "$t"; }
 previous_rel() { cat "$STATE/previous" 2>/dev/null || true; }
 
 is_skipped() { grep -qxF "$1" "$STATE/skip" 2>/dev/null; }
+unskip_tag() {
+  if [ -f "$STATE/skip" ]; then grep -vxF "$1" "$STATE/skip" >"$STATE/skip.new" || true; mv "$STATE/skip.new" "$STATE/skip"; fi
+  rm -f "$STATE/fails.$1"
+}
 mark_skip() { is_skipped "$1" || echo "$1" >>"$STATE/skip"; log "$1 auf die Skip-Liste gesetzt"; }
 
 # ---------- Release-Auswahl ----------
 ghcurl() { curl --proto '=https' --proto-redir '=https' "$@"; }
 
-list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete" (complete=1: Archiv und SHA256SUMS hängen am Release)
+archive_name() { echo "tradoor-$1-linux-aarch64-gen$ARCHIVE_GEN.tar.gz"; }
+legacy_archive_name() { echo "tradoor-$1-linux-aarch64.tar.gz"; }   # Releases bis v0.14.1.1, vor den Generationen
+
+list_releases() {  # stabile Releases, neueste zuerst: "tag published_epoch complete"
+  # complete=1: ein Archiv dieser oder einer älteren Generation (auch von vor den Generationen) und SHA256SUMS hängen am Release;
+  # complete=new: nur ein Archiv einer neueren Generation, der Release braucht einen neueren Updater; sonst 0.
   ghcurl -fsS -m 30 --max-filesize 5000000 -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/releases?per_page=40" |
-    jq -r '.[] | select((.draft|not) and (.prerelease|not))
+    jq -r --argjson gen "$ARCHIVE_GEN" '.[] | select((.draft|not) and (.prerelease|not))
                 | . as $r | ([$r.assets[] | select(.state == "uploaded" and .size > 0) | .name]) as $n
+                | "tradoor-\($r.tag_name)-linux-aarch64" as $a
+                | [$n[] | select(startswith($a + "-gen") and endswith(".tar.gz"))
+                        | ltrimstr($a + "-gen") | rtrimstr(".tar.gz") | select(test("^[1-9][0-9]{0,5}$")) | tonumber] as $gens
                 | "\($r.tag_name) \($r.published_at|fromdateiso8601) \(
-                    if ($n | index("tradoor-\($r.tag_name)-linux-aarch64.tar.gz")) != null and ($n | index("SHA256SUMS")) != null
-                    then 1 else 0 end)"' |
+                    if ($n | index("SHA256SUMS")) == null then 0
+                    elif any($gens[]; . <= $gen) or ($n | index($a + ".tar.gz")) != null then 1
+                    elif any($gens[]; . > $gen) then "new"
+                    else 0 end)"' |
     sort -k2,2nr
 }
 
@@ -126,6 +145,14 @@ decide() {
     [[ $t =~ $TAG_RE ]] || continue
     [ -n "$newest" ] || newest=$t
     if (( ts > cutoff )); then log "$t ist jünger als ${COOLDOWN_HOURS} h – wartet noch"; continue; fi
+    if [ "$complete" = new ]; then
+      log "$t braucht einen neueren tradoor-update (Archiv-Generation > $ARCHIVE_GEN) – deploy/pi/install.sh ausführen"
+      if [ ! -e "$STATE/updater.$t" ]; then
+        : >"$STATE/updater.$t"
+        tg "⏸ $t braucht einen neueren tradoor-update und wird nicht installiert. Auf dem Pi deploy/pi/install.sh aus dem Release-Stand ausführen, dann sudo tradoor-update check."
+      fi
+      continue
+    fi
     if [ "$complete" != 1 ]; then log "$t hat noch keinen Build (Archiv oder SHA256SUMS fehlt) – wartet"; continue; fi
     if is_skipped "$t"; then log "$t steht auf der Skip-Liste"; continue; fi
     if [ "$t" = "$cur" ]; then log "Installiert ist bereits $t – nichts zu tun"; return 1; fi
@@ -174,17 +201,26 @@ check_archive_listing() {  # archive – nur Dateien und Verzeichnisse, nur bin/
 }
 
 cmd__fetch() {  # intern: tag sha  (Exit 75: Download nicht möglich, kein Prüffehler)
-  local tag=$1 sha=$2 o=$OUT/$1 arch line base
-  arch=tradoor-$tag-linux-aarch64.tar.gz
+  local tag=$1 sha=$2 o=$OUT/$1 arch legacy line base
   [ "$(id -u)" -ne 0 ] && [ "$(id -un)" = "$BUILD_USER" ] || die "_fetch läuft nur als $BUILD_USER, nie als root"
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "ungültiges Repository: $REPO"
   base="https://github.com/$REPO/releases/download/$tag"
   rm -rf "$o"; mkdir -p "$o/dl"
+  ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
+  # Das Archiv der höchsten Generation bis zu dieser; ein Release von vor den Generationen hat den Namen ohne Generation.
+  legacy=$(legacy_archive_name "$tag")
+  arch=$(awk -v pre="tradoor-$tag-linux-aarch64-gen" -v max="$ARCHIVE_GEN" -v legacy="$legacy" '
+    NF == 2 && $2 == legacy && best == "" { best = $2 }
+    NF == 2 && index($2, pre) == 1 && substr($2, length($2) - 6) == ".tar.gz" {
+      g = substr($2, length(pre) + 1, length($2) - length(pre) - 7)
+      if (g ~ /^[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?$/ && g + 0 <= max && g + 0 > top) { top = g + 0; gen = $2 }
+    }
+    END { print (gen != "" ? gen : best) }' "$o/dl/SHA256SUMS")
+  line=""
+  [ -z "$arch" ] || line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
+  [ -n "$line" ] || die "SHA256SUMS nennt weder ein Archiv der Generation $ARCHIVE_GEN oder älter noch $legacy"
   log "Lade $arch …"
   ghcurl -fsSL -m 900 --max-filesize 400000000 -o "$o/dl/$arch" "$base/$arch" || { log "Download nicht möglich: $arch"; exit 75; }
-  ghcurl -fsSL -m 60 --max-filesize 65536 -o "$o/dl/SHA256SUMS" "$base/SHA256SUMS" || { log "Download nicht möglich: SHA256SUMS"; exit 75; }
-  line=$(awk -v f="$arch" 'NF == 2 && $2 == f { print; exit }' "$o/dl/SHA256SUMS")
-  [ -n "$line" ] || die "SHA256SUMS nennt $arch nicht"
   (cd "$o/dl" && echo "$line" | sha256sum -c --quiet -) || die "Prüfsumme falsch: $arch"
   check_archive_listing "$o/dl/$arch" || die "Archiv abgelehnt"
   tar -xzf "$o/dl/$arch" -C "$o" --no-same-owner
@@ -296,13 +332,23 @@ switch_to() {  # atomarer Symlink-Wechsel
 }
 
 # ---------- Datenbank-Snapshots (CREATE DATABASE … TEMPLATE: schnell, vollständig, sofort zurückholbar) ----------
+hd_bytes() {  # Größe der HD-Heatmap-Blöcke, die ein Rollback in den Snapshot kopiert (0 ohne Tabelle)
+  local exists
+  exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
+  [ "$exists" = t ] || { echo 0; return 0; }
+  # pg_column_size(data) ist die gespeicherte, komprimierte Größe, ohne TOAST zu lesen; 64 B je Zeile für den Rest.
+  db_psql "$DB_NAME" -c "SELECT COALESCE(sum(pg_column_size(data) + 64), 0)::bigint FROM public.heatmap_block WHERE market LIKE '%~hd'"
+}
+
 db_snapshot() {
-  local owner size free snap
+  local owner size hd free snap
   owner=$(pg "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$DB_NAME'") || return 1
   [ -n "$owner" ] || { log "Datenbank $DB_NAME nicht gefunden"; return 1; }
   size=$(pg "SELECT pg_database_size('$DB_NAME')")
+  hd=$(hd_bytes) || return 1
   free=$(df --output=avail -B1 "$(pg 'SHOW data_directory')" | tail -1)
-  if (( free < size * 12 / 10 + 2 * 1024 ** 3 )); then log "zu wenig Platz für DB-Snapshot ($(( size >> 20 )) MB)"; return 1; fi
+  # Snapshot plus Reserve, dazu ein späterer Rollback: HD-Blöcke einmal als Import und einmal als WAL.
+  if (( free < size * 12 / 10 + 2 * hd + 2 * 1024 ** 3 )); then log "zu wenig Platz für DB-Snapshot ($(( size >> 20 )) MB, HD-Heatmap $(( hd >> 20 )) MB)"; return 1; fi
   snap="${DB_NAME}_snap_$(date +%Y%m%d_%H%M%S)"
   log "DB-Snapshot $snap ($(( size >> 20 )) MB) …"
   pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
@@ -311,14 +357,51 @@ db_snapshot() {
   echo "$snap"
 }
 
+db_keep_hd() (  # die Dienste stehen; nur die separat gespeicherten HD-Blöcke übernehmen
+  local snap=$1 staged exists copy hd free rc=0
+  exists=$(db_psql "$DB_NAME" -c "SELECT to_regclass('public.heatmap_block') IS NOT NULL") || return 1
+  [ "$exists" = t ] || return 0
+  staged=$(db_psql "$DB_NAME" -c "SELECT EXISTS (SELECT 1 FROM public.heatmap_block WHERE market LIKE '%~hd')") || return 1
+  [ "$staged" = t ] || return 0
+  log "Übernehme HD-Heatmap-Blöcke nach $snap …"
+  hd=$(hd_bytes) || return 1
+  free=$(df --output=avail -B1 "$STATE" | tail -1)
+  if (( free < hd * 12 / 10 + 64 * 1024 ** 2 )); then log "zu wenig Platz in $STATE für den HD-Export ($(( hd >> 20 )) MB)"; return 1; fi
+  copy=$(mktemp "$STATE/heatmap-rollback.XXXXXXXX") || return 1
+  trap 'rm -f -- "$copy"' EXIT
+  # Erst einen vollständigen Export abwarten. Bei einem I/O-Fehler bleibt der Snapshot unverändert.
+  db_psql "$DB_NAME" -c "COPY (SELECT market, res, start, step, data FROM public.heatmap_block
+      WHERE market LIKE '%~hd') TO STDOUT (FORMAT binary)" >"$copy" || return 1
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
+  db_psql "$snap" --single-transaction \
+    -c 'CREATE TEMP TABLE rollback_heatmap (LIKE public.heatmap_block) ON COMMIT DROP' \
+    -c 'COPY rollback_heatmap (market, res, start, step, data) FROM STDIN (FORMAT binary)' \
+    -c 'INSERT INTO public.heatmap_block AS held (market, res, start, step, data)
+        SELECT market, res, start, step, data FROM rollback_heatmap
+        ON CONFLICT (market, res, start) DO UPDATE SET step = EXCLUDED.step, data = EXCLUDED.data
+        WHERE (held.step, held.data) IS DISTINCT FROM (EXCLUDED.step, EXCLUDED.data)' <"$copy" || rc=$?
+  # Nach einem erfolgreichen Import ist die Übernahme committet: Ein Fehler beim Wiedersperren ist kein
+  # Verlust, db_restore benennt den Snapshot ohnehin um und gibt ihn frei.
+  if ! pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false"; then
+    log "WARNUNG: $snap konnte nach dem HD-Import nicht wieder gesperrt werden"
+  fi
+  return "$rc"
+)
+
+FAILED_DB=""   # Name der zuletzt ersetzten Datenbank (*_failed_*)
 db_restore() {  # snap wird wieder $DB_NAME; die ersetzte DB bleibt als *_failed_* liegen
   local snap=$1 failed="${DB_NAME}_failed_$(date +%Y%m%d_%H%M%S)"
   log "Stelle Datenbank aus $snap wieder her (aktuelle → $failed) …"
-  pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null
-  pg "ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\"" || return 1
-  pg "ALTER DATABASE \"$failed\" WITH ALLOW_CONNECTIONS false" || true
-  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
-  pg "ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\"" || return 1
+  # Erst sperren (wirkt mit dem eigenen Commit), dann trennen: So kommt bis zum Tausch niemand mehr hinein.
+  pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS false" || return 1
+  if ! pg "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid()" >/dev/null ||
+     ! pg "ALTER DATABASE \"$DB_NAME\" RENAME TO \"$failed\";
+           ALTER DATABASE \"$snap\" RENAME TO \"$DB_NAME\";
+           ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true;"; then
+    pg "ALTER DATABASE \"$DB_NAME\" WITH ALLOW_CONNECTIONS true" || true
+    return 1
+  fi
+  FAILED_DB=$failed
 }
 
 prune() {
@@ -351,7 +434,7 @@ on_exit() {
 trap on_exit EXIT
 
 deploy_release() {  # tag [force]
-  local tag=$1 force=${2:-0} cur snap busy t0
+  local tag=$1 force=${2:-0} cur snap busy t0 hd_warning=""
   cur=$(current_rel) || die "keine Release-Struktur – zuerst adopt"
   [ "$tag" != "$cur" ] || { log "$tag ist bereits installiert"; return 0; }
   [ -d "$RELEASES/$tag/bin" ] || die "$tag ist nicht bereitgestellt – zuerst 'tradoor-update build $tag'"
@@ -390,39 +473,105 @@ deploy_release() {  # tag [force]
   journalctl -u tradoor-server -n 60 --no-pager -o cat >&2 || true
   mark_skip "$tag"
   stop_units
+  if ! db_keep_hd "$snap"; then
+    hd_warning=" HD-Heatmap seit dem Update fehlt im aktiven Stand."
+    log "WARNUNG: Übernahme der HD-Heatmap fehlgeschlagen. Rollback wird fortgesetzt.$hd_warning"
+  fi
   db_restore "$snap" || { PHASE=""; tg "🚨 Rollback: DB-Restore aus $snap fehlgeschlagen – Dienste gestoppt, manuell eingreifen!"; return 1; }
+  if [ -n "$hd_warning" ]; then
+    hd_warning+=" Sie liegt in $FAILED_DB. prune behält nach dem nächsten erfolgreichen Update nur die jüngste *_failed_*-DB, also vorher sichern."
+    log "WARNUNG:$hd_warning"
+  fi
   switch_to "$cur" || true
   echo "$tag" >"$STATE/previous"
   : >"$STATE/last_snapshot"
   if start_units && health_ok; then
     PHASE=""
-    tg "↩️ $tag ist beim Health-Check durchgefallen → automatisch auf $cur zurückgerollt (DB aus Snapshot). $tag steht auf der Skip-Liste."
+    tg "↩️ $tag ist beim Health-Check durchgefallen → automatisch auf $cur zurückgerollt (DB aus Snapshot). $tag steht auf der Skip-Liste.$hd_warning"
   else
     PHASE=""
-    tg "🚨 Rollback auf $cur ebenfalls nicht gesund – bitte sofort prüfen!"
+    tg "🚨 Rollback auf $cur ebenfalls nicht gesund – bitte sofort prüfen!$hd_warning"
   fi
   return 1
 }
 
+db_schema() {  # höchste angewandte Migration einer DB (0 ohne Migrationstabelle)
+  local exists
+  exists=$(db_psql "$1" -c "SELECT to_regclass('public.refinery_schema_history') IS NOT NULL") || return 1
+  [ "$exists" = t ] || { echo 0; return 0; }
+  db_psql "$1" -c "SELECT COALESCE(max(version), 0) FROM public.refinery_schema_history"
+}
+
+snap_schema() {  # wie db_schema, für einen gesperrten Snapshot
+  local snap=$1 v rc=0
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS true" || return 1
+  v=$(db_schema "$snap") || rc=1
+  pg "ALTER DATABASE \"$snap\" WITH ALLOW_CONNECTIONS false" || rc=1
+  (( rc == 0 )) && echo "$v"
+}
+
+target_schema() {  # prev cur – das neueste Schema, mit dem prev startet; leer, wenn unbekannt
+  local prev=$1 cur=$2 v snap="" s_old="" s_new=""
+  v=$(rel_field "$RELEASES/$prev" schema)
+  [[ $v =~ ^[0-9]+$ ]] && { echo "$v"; return 0; }
+  # Releases bis v0.15.0.1 nennen ihr Schema nicht: Der Snapshot vor dem Update auf cur hat es.
+  read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
+  [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] || return 0
+  snap_schema "$snap" || true
+}
+
 cmd_rollback() {
-  local with_db=0 cur prev snap="" s_old="" s_new=""
+  local with_db=0 cur prev snap="" s_old="" s_new="" active target
   [ "${1:-}" = --with-db ] && with_db=1
   cur=$(current_rel) || die "keine Release-Struktur"
   prev=$(previous_rel); [ -n "$prev" ] && [ -d "$RELEASES/$prev/bin" ] || die "kein vorheriger Release vorhanden"
+  read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
+  [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] || snap=""
   if (( with_db )); then
-    read -r snap s_old s_new <"$STATE/last_snapshot" 2>/dev/null || true
-    [ -n "$snap" ] && [ "$s_old" = "$prev" ] && [ "$s_new" = "$cur" ] ||
-      die "kein passender DB-Snapshot für $cur → $prev"
-    log "Achtung: Daten seit dem Update ($snap) gehen verloren; die aktuelle DB bleibt als *_failed_* erhalten."
+    [ -n "$snap" ] || die "kein passender DB-Snapshot für $cur → $prev"
+    log "Datenbankstand von $snap mit aktueller HD-Heatmap wird wiederhergestellt. Die aktuelle DB bleibt als *_failed_* erhalten."
+  else
+    # Ein älterer Release startet nicht auf einem Schema mit Migrationen, die er nicht kennt (refinery bricht ab).
+    active=$(db_schema "$DB_NAME") || die "Schema der Datenbank $DB_NAME nicht lesbar – Rollback abgebrochen, Dienste unverändert"
+    target=$(target_schema "$prev" "$cur")
+    if [ -z "$target" ]; then
+      log "Schema von $prev unbekannt. Startet $prev nicht, läuft danach wieder $cur."
+    elif (( active > target )); then
+      if [ -n "$snap" ]; then
+        die "Rollback ohne Datenbank abgebrochen: $DB_NAME hat Schema V$active, $prev kennt nur bis V$target und würde nicht starten. Dienste laufen unverändert. Zurück inkl. Datenbank (HD-Heatmap bleibt erhalten): sudo tradoor-update rollback --with-db"
+      fi
+      die "Rollback ohne Datenbank abgebrochen: $DB_NAME hat Schema V$active, $prev kennt nur bis V$target und würde nicht starten. Dienste laufen unverändert. Es gibt keinen passenden DB-Snapshot für $cur → $prev."
+    fi
   fi
   CYCLE=$(cycle_units)
   PHASE=stopped
   stop_units
-  if (( with_db )); then db_restore "$snap" || die "DB-Restore fehlgeschlagen"; : >"$STATE/last_snapshot"; fi
+  if (( with_db )); then
+    db_keep_hd "$snap" || die "Übernahme der HD-Heatmap fehlgeschlagen. DB-Rollback vor dem Datenbankwechsel abgebrochen."
+    db_restore "$snap" || die "DB-Restore fehlgeschlagen"
+    : >"$STATE/last_snapshot"
+  fi
   switch_to "$prev"
   echo "$cur" >"$STATE/previous"
   mark_skip "$cur"
-  start_units && health_ok || { PHASE=""; tg "🚨 Manueller Rollback auf $prev nicht gesund"; die "Rollback nicht gesund"; }
+  if ! { start_units && health_ok; }; then
+    if (( with_db )); then PHASE=""; tg "🚨 Manueller Rollback auf $prev (inkl. DB) nicht gesund"; die "Rollback nicht gesund"; fi
+    # Die Datenbank ist unverändert, also läuft cur darauf wieder.
+    log "$prev ist nicht gesund – schalte zurück auf $cur"
+    journalctl -u tradoor-server -n 60 --no-pager -o cat >&2 || true
+    stop_units
+    switch_to "$cur" || true
+    echo "$prev" >"$STATE/previous"
+    unskip_tag "$cur"
+    if start_units && health_ok; then
+      PHASE=""
+      tg "⚠️ Manueller Rollback auf $prev nicht gesund – $cur läuft wieder."
+      die "Rollback auf $prev nicht gesund, $cur läuft wieder"
+    fi
+    PHASE=""
+    tg "🚨 Manueller Rollback auf $prev nicht gesund, und $cur startet auch nicht mehr – bitte sofort prüfen!"
+    die "Rollback nicht gesund, $cur startet auch nicht"
+  fi
   PHASE=""
   tg "↩️ Manuell zurückgerollt: $cur → $prev$( (( with_db )) && echo " (inkl. DB)")"
   log "Zurück auf $prev. $cur steht auf der Skip-Liste ('unskip $cur' gibt ihn wieder frei)."
@@ -496,9 +645,7 @@ main() {
     rollback) need_root; lock; cmd_rollback "${1:-}" ;;
     hold)     need_root; echo "${*:-manuell} (seit $(date '+%d.%m.%Y %H:%M'))" >"$STATE/hold"; echo "Automatische Updates pausiert." ;;
     unhold)   need_root; rm -f "$STATE/hold"; echo "Automatische Updates wieder aktiv." ;;
-    unskip)   need_root; t=${1:?Aufruf: unskip <tag>}
-              if [ -f "$STATE/skip" ]; then grep -vxF "$t" "$STATE/skip" >"$STATE/skip.new" || true; mv "$STATE/skip.new" "$STATE/skip"; fi
-              rm -f "$STATE/fails.$t"; echo "$t wieder zugelassen." ;;
+    unskip)   need_root; t=${1:?Aufruf: unskip <tag>}; unskip_tag "$t"; echo "$t wieder zugelassen." ;;
     adopt)    need_root; lock; cmd_adopt "${1:-}" ;;
     prune)    need_root; lock; prune ;;
     *)        sed -n '2,17p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;

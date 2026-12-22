@@ -36,6 +36,10 @@ pub(crate) fn bands(market: &str) -> String {
     format!("{market}~bands")
 }
 
+pub(crate) fn hd_bands(m: Market) -> String {
+    format!("{}~hd", bands(m.market))
+}
+
 const ARCHIVE: &str = "https://data.binance.vision/data/futures/um/daily/bookDepth/";
 /// The pause between two of the archive's files: slow, so Binance never sees more than a reader's pace.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -100,10 +104,11 @@ fn days_back(now: i64, first: i64) -> impl Iterator<Item = i64> {
 }
 
 async fn have(pool: &deadpool_postgres::Pool, m: Market, day: i64) -> anyhow::Result<bool> {
+    let markets = vec![bands(m.market), hd_bands(m)];
     let row = pool
         .get()
         .await?
-        .query_one("SELECT EXISTS (SELECT 1 FROM heatmap_block WHERE market = $1 AND res = $2 AND start >= $3 AND start < $4)", &[&bands(m.market), &(MINUTE.ms as i32), &day, &(day + DAY)])
+        .query_one("SELECT EXISTS (SELECT 1 FROM heatmap_block WHERE market = ANY($1) AND res = $2 AND start >= $3 AND start < $4)", &[&markets, &(MINUTE.ms as i32), &day, &(day + DAY)])
         .await?;
     Ok(row.get(0))
 }
@@ -199,12 +204,13 @@ async fn write(pool: &deadpool_postgres::Pool, m: Market, columns: &[Column]) ->
         blocks.entry(MINUTE.start(c.k)).or_default().push(c.clone());
     }
     let client = pool.get().await?;
+    let market = hd_bands(m);
     for (start, block) in blocks {
         client
             .execute(
                 "INSERT INTO heatmap_block (market, res, start, step, data) VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT (market, res, start) DO UPDATE SET step = EXCLUDED.step, data = EXCLUDED.data",
-                &[&bands(m.market), &(MINUTE.ms as i32), &start, &m.step, &pack(&block)],
+                &[&market, &(MINUTE.ms as i32), &start, &m.step, &pack(&block)],
             )
             .await?;
     }
@@ -215,7 +221,7 @@ async fn write(pool: &deadpool_postgres::Pool, m: Market, columns: &[Column]) ->
 mod tests {
     use super::*;
 
-    const STEP: f64 = 25.0;
+    const STEP: f64 = PERPETUAL_MARKETS[0].step;
 
     #[test]
     fn a_snapshot_becomes_bands_of_rows() {
@@ -231,15 +237,15 @@ mod tests {
         assert_eq!(cols.len(), 1);
         let c = &cols[0];
         assert_eq!(c.k, day / 60_000);
-        assert_eq!(c.base, 2_400 - 128);
+        assert_eq!(c.base, 12_000 - MID as i64);
         let size = |price: f64| heat::size_of(c.q[((price / STEP).floor() as i64 - c.base) as usize]);
-        // Within 0.2% ($120) ten coins over $120: about two a $25 row.
-        assert!((size(60_050.0) - 10.0 / 120.0 * 25.0).abs() < 0.1, "{}", size(60_050.0));
+        // Within 0.2% ($120) ten coins over $120, spread over $5 rows.
+        assert!((size(60_050.0) - 10.0 / 120.0 * STEP).abs() < 0.02, "{}", size(60_050.0));
         // From 0.2% to 1% on the bids, fifty coins over $480.
-        assert!((size(59_600.0) - 50.0 / 480.0 * 25.0).abs() < 0.1, "{}", size(59_600.0));
+        assert!((size(59_600.0) - 50.0 / 480.0 * STEP).abs() < 0.02, "{}", size(59_600.0));
         // Every coin within the rows is there, give or take the log scale's rounding.
         let total: f64 = c.q.iter().map(|q| heat::size_of(*q)).sum();
-        assert!(total > 600.0 && total < 760.0, "{total}");
+        assert!(total > 480.0 && total < 600.0, "{total}");
     }
 
     #[test]
@@ -253,7 +259,7 @@ mod tests {
         // Within 1% on the bids, sixty coins over $600.
         let c = &cols[0];
         let size = heat::size_of(c.q[((59_800.0 / STEP).floor() as i64 - c.base) as usize]);
-        assert!((size - 60.0 / 600.0 * 25.0).abs() < 0.1, "{size}");
+        assert!((size - 60.0 / 600.0 * STEP).abs() < 0.02, "{size}");
     }
 
     #[test]

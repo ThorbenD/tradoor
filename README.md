@@ -23,9 +23,17 @@
 
 <p align="center">
   <a href="https://tradoorterminal.com/"><img alt="Open Tradoor Terminal" src="https://img.shields.io/badge/Open%20tradoor-tradoorterminal.com-aafd35?style=for-the-badge&labelColor=070907" height="36"></a>
-  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
-  <a href="https://t.me/tradoorterminal"><img alt="tradoor announcements on Telegram" src="https://img.shields.io/badge/Telegram-Announcements-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
-  <a href="https://t.me/+atMVUetB5DE5Y2E1"><img alt="tradoor chat on Telegram" src="https://img.shields.io/badge/Telegram-Join%20the%20chat-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/tradoorterminal"><img alt="tradoor announcements on Telegram" src="https://img.shields.io/badge/Telegram-News-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://t.me/+atMVUetB5DE5Y2E1"><img alt="tradoor chat on Telegram" src="https://img.shields.io/badge/Telegram-Chat-26A5E4?style=for-the-badge&logo=telegram&logoColor=white&labelColor=070907" height="36"></a>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/rsalianto"><img alt="Support tradoor on Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support%20tradoor-72A4F2?style=for-the-badge&logo=kofi&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://github.com/sponsors/rsalianto"><img alt="Support tradoor on GitHub" src="https://img.shields.io/badge/GitHub-Support%20tradoor-DB61A2?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=070907" height="36"></a>
 </p>
 
 <p align="center">
@@ -148,7 +156,7 @@ The order book by price on every exchange: bids, asks, what traded at each price
 </p>
 
 - The order book's resting size under the candles, minute by minute, so you see where the liquidity sat and when it was pulled
-- In split mode, Spot and Perpetuals each start with all compatible order books selected. Change either selection in **Heatmap → Aggregate**. The book's sides can be shown together, apart, bids only or asks only.
+- Split mode starts with the chart's own book and its Spot or Perpetuals counterpart on the same exchange, where available. Change the selection in **Heatmap → Aggregate**. The book's sides can be shown together, apart, bids only or asks only.
 - The server records Binance BTC, ETH and SOL perpetuals and BTCUSDT spot. Binance's older perpetual depth archive fills gaps where available. Spot history starts when the server begins collecting it. The browser can keep recordings for other markets.
 - Set `TRADOOR_HEATMAP_DIR` or `--heatmap-dir` to a writable, persistent directory outside `TRADOOR_DATA_DIR` to append new samples to Zstandard files. Keep this directory in the server backup. The API also reads existing PostgreSQL history. The recorder synchronizes fine samples once a minute, retains them for seven days, and keeps minute snapshots for one year. Without this setting, the server continues recording in PostgreSQL.
 - A lens that shows the size at a price, under the cursor or a finger
@@ -305,6 +313,10 @@ To run it manually, open **Actions → GitHub Release → Run workflow**, select
 
 **A change to the updater does not travel with a release.** The updater is not part of the release archive; the Pi runs the copy that `deploy/pi/install.sh` put in `/usr/local/sbin`. After a merge that changes `deploy/pi/`, run `install.sh` on the Pi and then `sudo tradoor-update check` before you cut a release that needs the change (for example a new tag format). Until then the old updater skips what it does not understand and reports "nothing to do", without an error and without a Telegram message.
 
+**A release that needs a newer updater is hidden from an older one.** The archive's name carries a generation, `ARCHIVE_GEN` in `deploy/pi/tradoor-update` (`scripts/release-archive.sh` prints the name). Raise it when a release must not be installed by the updater the Pi runs now. An older updater then does not find the archive: it logs that the release "has no build yet" and installs nothing. An updater of generation 2 or later also sends one Telegram message saying that the release needs a newer updater. Generation 2 starts with `v0.15.0.1`: only an updater of this generation keeps the HD heatmap when it rolls back to a database snapshot, and refuses a rollback onto a schema the older release cannot start on. An updater still installs releases of its own and every older generation, including those whose archive has the name without a generation.
+
+**Rollout order for `v0.15.0.1`:** (1) merge, (2) on the Pi, from the merged checkout: stop the timer with `sudo systemctl stop tradoor-update.timer` and wait until `systemctl is-active tradoor-update.service` prints `inactive`, so no update runs while the script is replaced; then `sudo deploy/pi/install.sh` and `sudo tradoor-update check`; then start the timer again with `sudo systemctl start tradoor-update.timer`, (3) publish the release. The Pi installs it with the first nightly run after the 24-hour cooldown, or sooner with `sudo tradoor-update build v0.15.0.1` and `sudo tradoor-update deploy v0.15.0.1`. Step 2 can come before or after step 3: until it runs, the old updater leaves `v0.15.0.1` alone.
+
 For a manual-only release cycle, set the repository Actions variable `RELEASE_ON_PUSH` to `false` before updating a release branch.
 
 Keys: `a–z` symbol · `← →` timeframe · `/` or `Ctrl K` commands · `?` help · `Esc` cancel · `Delete` remove a drawing.
@@ -435,7 +447,7 @@ sudo certbot --nginx -d tradoor.example.com
 
 Migrations run when the server starts. To update, load a new image and run `docker compose up -d`. Without Docker, `deploy/systemd` runs the binaries directly.
 
-**On a Raspberry Pi, without containers:** `deploy/pi/` holds the updater the Pi runs, `tradoor-update`, with its unit, timer, example configuration and `install.sh`. A published GitHub release carries a ready `aarch64` build (`tradoor-<tag>-linux-aarch64.tar.gz` and `SHA256SUMS`), which the release workflow builds once. The updater itself is not in the archive: after a change in `deploy/pi/`, run `install.sh` on the Pi again and check with `sudo tradoor-update check` (an old updater ignores tags it does not know and says "nothing to do"). Each night the Pi looks for a newer release that has its build and is at least 24 hours old, downloads it, checks the sum and that the build belongs to the tag's commit, takes a database snapshot, switches `/var/www/tradoor/current` to it, and rolls back by itself if the health check fails. Nothing is compiled on the Pi.
+**On a Raspberry Pi, without containers:** `deploy/pi/` holds the updater the Pi runs, `tradoor-update`, with its unit, timer, example configuration and `install.sh`. A published GitHub release carries a ready `aarch64` build (`tradoor-<tag>-linux-aarch64-gen<N>.tar.gz` and `SHA256SUMS`; releases up to `v0.14.1.1` have the name without `-gen<N>`), which the release workflow builds once. The updater itself is not in the archive: after a change in `deploy/pi/`, run `install.sh` on the Pi again and check with `sudo tradoor-update check` (an old updater ignores tags it does not know and says "nothing to do", and it does not see an archive of a newer generation, see [Publishing a GitHub release](#publishing-a-github-release)). Each night the Pi looks for a newer release that has its build and is at least 24 hours old, downloads it, checks the sum and that the build belongs to the tag's commit, takes a database snapshot, switches `/var/www/tradoor/current` to it, and rolls back by itself if the health check fails. Nothing is compiled on the Pi.
 
 ```sh
 sudo tradoor-update status                 # installed and previous release, snapshots, hold
@@ -444,7 +456,9 @@ sudo tradoor-update rollback [--with-db]   # back to the previous release, optio
 sudo tradoor-update hold "reason"          # pause the nightly updates; `unhold` resumes them
 ```
 
-To return to a specific published build, set a hold, stage it with `sudo tradoor-update build v0.14.1.1`, and install it with `sudo tradoor-update deploy v0.14.1.1 --force`. The version must have the aarch64 archive and checksum attached. For a database that needs to go back too, the previous release can use `rollback --with-db` when its matching snapshot is available. The restore takes the database back to that snapshot.
+`rollback` without `--with-db` keeps the database. An older release does not start on migrations it does not know, so the updater compares the database's newest migration with the one the previous release knows (from its `RELEASE`, or from the snapshot taken before the update) and refuses before it stops anything. From `v0.15.0.1` (migrations up to V71) back to `v0.14.1.1` (V67), use `sudo tradoor-update rollback --with-db`. If the previous release does not come up after a rollback without the database, the updater starts the current release again.
+
+To return to a specific published build, set a hold, stage it with `sudo tradoor-update build v0.14.1.1`, and install it with `sudo tradoor-update deploy v0.14.1.1 --force`. The version must have the aarch64 archive and checksum attached, and it must know every migration in the database: from `v0.15.0.1` the old build fails its health check and the updater rolls back to `v0.15.0.1`, so use `rollback --with-db` for that step. Both the automatic health-check rollback and `rollback --with-db` copy the newer HD heatmap blocks into the matching database snapshot before restoring it. If the copy fails, the automatic rollback logs the missing history and continues; the message names the replaced `*_failed_*` database that still holds it. `prune` keeps only the newest of these after the next successful update, so save it before then. The manual command stops before switching databases. Heatmap archive files live outside the database and retain their separate HD files throughout the rollback.
 
 The web app bakes in the site's public address (canonical URL, sitemap). Set it as the repository variable `SITE_URL` before releasing, as for the Docker image. With `MODE=stage` in `/etc/tradoor-update.conf` the Pi only downloads and reports; `MODE=auto` installs as well.
 
@@ -512,8 +526,8 @@ development time.
 
 Four ways to help, if you want to:
 
+- **[Support on Ko-fi](https://ko-fi.com/rsalianto)**, a one-off tip.
 - **[Sponsor on GitHub](https://github.com/sponsors/rsalianto)**, monthly or once.
-- **[Support on Trakteer](https://teer.id/rsalianto)**.
 - **Sign up on an exchange through tradoor's links** (Rewards, in the top bar).
   You pay the same fees or less; the exchange shares a part with tradoor.
 - **Star the repo and tell a trader friend.**

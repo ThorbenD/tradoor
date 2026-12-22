@@ -19,8 +19,12 @@ export interface PixelSize {
 
 export function watchPixels(el: Element, change: (size: PixelSize) => void): () => void {
   const observer = new ResizeObserver((entries) => {
-    const dpr = devicePixelRatio || 1;
     const px = entries[0]?.devicePixelContentBoxSize?.[0];
+    const css = entries[0]?.contentBoxSize?.[0]?.inlineSize ?? 0;
+    // The scale the box is laid on, as its own two sizes have it: `devicePixelRatio` can say another (a phone
+    // emulated at 2 that lays the page on 1), and taken as the divisor, the chart was drawn at half its width,
+    // every letter and line twice as big.
+    const dpr = px && css > 0 && px.inlineSize > 0 ? px.inlineSize / css : devicePixelRatio || 1;
     const r = px ? { width: px.inlineSize / dpr, height: px.blockSize / dpr } : el.getBoundingClientRect();
     change({ width: r.width, height: r.height, dpr });
   });

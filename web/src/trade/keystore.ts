@@ -10,12 +10,23 @@
  *   2. this browser's key: that key is encrypted with an AES-256-GCM key the
  *      browser cannot give out (WebCrypto, `extractable: false`), so the
  *      stored bytes are of no use copied to another machine;
- *   3. the passphrase, when one is set: encrypted once more with a key worked
+ *   3. the account's key: one random key per tradoor account, kept by the
+ *      server and handed only to a browser signed in to it, held in memory
+ *      (`extractable: false`) for as long as the page is. Signed out, the
+ *      keys cannot be opened at all, devtools or not; the server, holding
+ *      this key alone and never the keys, cannot open them either;
+ *   4. the passphrase, when one is set: encrypted once more with a key worked
  *      out from it (PBKDF2-SHA-256, 600,000 rounds), held in the worker's
  *      memory only while unlocked and dropped when it locks — by hand, or
  *      after a while with no order.
  *
  * A key is decrypted for one signature and wiped after it, its own key too.
+ *
+ * Each account is kept for the tradoor account signed in when it was added
+ * (`holder`, a one-way name the server gives) and sealed with that account's
+ * key: listed and opened only while it is signed in here, with a lock
+ * password of its own. Keys kept before holders belonged to no one and are
+ * cleared.
  */
 import type { AccountRef, VaultState } from './protocol';
 
@@ -32,14 +43,17 @@ interface Sealed {
   data: Uint8Array;
 }
 
-/** A secret under its own key (`inner`), that key under the browser's and the passphrase's (`key`). */
+/**
+ * A secret under its own key (`inner`), that key under the outer layers
+ * (`key`): v3 the browser's and the passphrase's, v4 the account's between.
+ */
 interface Layered {
-  v: 3;
+  v: 3 | 4;
   key: Sealed;
   inner: Sealed;
 }
 
-const isLayered = (x: Sealed | Layered): x is Layered => (x as Layered).v === 3;
+const isLayered = (x: Sealed | Layered): x is Layered => (x as Layered).v === 3 || (x as Layered).v === 4;
 
 interface VaultMeta {
   kind: 'device' | 'passphrase';
@@ -101,11 +115,44 @@ async function passKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey>
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: ROUNDS }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
-const meta = async (): Promise<VaultMeta> => (await tx<VaultMeta | undefined>(META, 'readonly', (s) => s.get('vault'))) ?? { kind: 'device', autoLock: 0 };
-const writeMeta = (m: VaultMeta) => tx(META, 'readwrite', (s) => s.put(m, 'vault'));
+/** The tradoor account signed in here, as the server names it for keys; null signed out. */
+let holder: string | null = null;
+
+/** Each holder's lock settings of their own. */
+const metaKey = () => `vault:${holder}`;
+const meta = async (): Promise<VaultMeta> => (holder ? await tx<VaultMeta | undefined>(META, 'readonly', (s) => s.get(metaKey())) : undefined) ?? { kind: 'device', autoLock: 0 };
+const writeMeta = (m: VaultMeta) => tx(META, 'readwrite', (s) => s.put(m, metaKey()));
 
 /** The passphrase's key while unlocked; null when locked, or with no passphrase. */
 let unlocked: CryptoKey | null = null;
+
+/** The signed-in account's key, from the server; null signed out. */
+let accountKey: CryptoKey | null = null;
+
+/**
+ * Whose keys are open here from now on: the signed-in account's, with its
+ * key (wiped here once taken in), or none. Keys kept for no one (from before
+ * holders) are cleared on the way.
+ */
+export async function setHolder(next: { holder: string; key: Uint8Array } | null): Promise<void> {
+  if (next?.holder !== holder) unlocked = null;
+  holder = null;
+  accountKey = null;
+  if (next) {
+    try {
+      if (next.key.length !== 32) throw new Error('an account key is 32 bytes');
+      accountKey = await crypto.subtle.importKey('raw', bytes(next.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      holder = next.holder;
+    } finally {
+      next.key.fill(0);
+    }
+  }
+  const unheld = (await stored()).filter((a) => !a.holder);
+  for (const a of unheld) await drop(a.id);
+  if (unheld.length) await tx(META, 'readwrite', (s) => s.delete('vault'));
+}
+
+export const signedIn = (): boolean => holder !== null;
 
 export async function vaultState(): Promise<VaultState> {
   const m = await meta();
@@ -132,7 +179,7 @@ async function reseal(each: (plain: Uint8Array) => Promise<Layered>, next: Vault
     await new Promise<void>((resolve, reject) => {
       const t = db.transaction([SECRETS, META], 'readwrite');
       for (const [id, sealed] of fresh) t.objectStore(SECRETS).put(sealed, id);
-      t.objectStore(META).put(next, 'vault');
+      t.objectStore(META).put(next, metaKey());
       t.oncomplete = () => resolve();
       t.onerror = () => reject(t.error);
       t.onabort = () => reject(t.error);
@@ -149,7 +196,7 @@ export async function unlock(passphrase: string): Promise<string | null> {
   try {
     await unseal(k, m.check);
   } catch {
-    return 'Wrong passphrase';
+    return 'Wrong lock password';
   }
   unlocked = k;
   return null;
@@ -159,12 +206,15 @@ export function lock(): void {
   unlocked = null;
 }
 
-/** The outer layers, as the vault has them: the browser's key, and the passphrase's on top when set. */
+/** The outer layers, as the vault has them: the browser's key, the account's over it, and the passphrase's on top when set. */
 async function outer(m: VaultMeta, pass: CryptoKey | null): Promise<(raw: Uint8Array) => Promise<Sealed>> {
   const device = await deviceKey();
-  if (m.kind !== 'passphrase') return (raw) => seal(device, raw);
+  const account = accountKey;
+  if (!account) throw new Error('signed out');
+  const sealed = async (raw: Uint8Array) => seal(account, encode(await seal(device, raw)));
+  if (m.kind !== 'passphrase') return sealed;
   if (!pass) throw new Error('locked');
-  return async (raw) => seal(pass, encode(await seal(device, raw)));
+  return async (raw) => seal(pass, encode(await sealed(raw)));
 }
 
 /** A secret in three layers (two with no passphrase): a key of its own, made here and wiped once used. */
@@ -172,7 +222,7 @@ async function layer(secret: Uint8Array, wrap: (raw: Uint8Array) => Promise<Seal
   const raw = crypto.getRandomValues(new Uint8Array(32));
   try {
     const own = await crypto.subtle.importKey('raw', bytes(raw), 'AES-GCM', false, ['encrypt']);
-    return { v: 3, key: await wrap(raw), inner: await seal(own, secret) };
+    return { v: 4, key: await wrap(raw), inner: await seal(own, secret) };
   } finally {
     raw.fill(0);
   }
@@ -180,14 +230,16 @@ async function layer(secret: Uint8Array, wrap: (raw: Uint8Array) => Promise<Seal
 
 /** A passphrase put on the keys, or changed: every key sealed again with it. */
 export async function setPassphrase(passphrase: string, autoLock: number): Promise<string | null> {
-  if (passphrase.length < 8) return 'A passphrase of 8 characters at least';
+  if (!holder) return SIGN_IN;
+  if (passphrase.length < 8) return 'A lock password of 8 characters at least';
   const m = await meta();
   if (m.kind === 'passphrase' && !unlocked) return 'Unlock first';
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const k = await passKey(passphrase, salt);
-  const device = await deviceKey();
-  // Decrypted with what they are sealed with now, each sealed again in its three layers, the new passphrase outermost.
-  await reseal(async (plain) => layer(plain, async (raw) => seal(k, encode(await seal(device, raw)))), { kind: 'passphrase', salt, check: await seal(k, new TextEncoder().encode('tradoor')), autoLock });
+  const next: VaultMeta = { kind: 'passphrase', salt, check: await seal(k, new TextEncoder().encode('tradoor')), autoLock };
+  // Decrypted with what they are sealed with now, each sealed again in its layers, the new passphrase outermost.
+  const wrap = await outer(next, k);
+  await reseal((plain) => layer(plain, wrap), next);
   unlocked = k;
   return null;
 }
@@ -195,15 +247,17 @@ export async function setPassphrase(passphrase: string, autoLock: number): Promi
 /** The passphrase taken off: the keys kept by this device alone again. */
 export async function clearPassphrase(): Promise<string | null> {
   const m = await meta();
-  if (m.kind !== 'passphrase') return null;
+  if (m.kind !== 'passphrase' || !holder) return null;
   if (!unlocked) return 'Unlock first';
-  const device = await deviceKey();
-  await reseal((plain) => layer(plain, (raw) => seal(device, raw)), { kind: 'device', autoLock: 0 });
+  const next: VaultMeta = { kind: 'device', autoLock: 0 };
+  const wrap = await outer(next, null);
+  await reseal((plain) => layer(plain, wrap), next);
   unlocked = null;
   return null;
 }
 
 export async function setAutoLock(minutes: number): Promise<void> {
+  if (!holder) return;
   await writeMeta({ ...(await meta()), autoLock: Math.max(0, Math.round(minutes)) });
 }
 
@@ -216,9 +270,27 @@ const encode = (s: Sealed) => {
 };
 const decode = (b: Uint8Array): Sealed => ({ iv: b.slice(0, 12), data: b.slice(12) });
 
-export const listAccounts = async (): Promise<AccountRef[]> => ((await tx<AccountRef[]>(ACCOUNTS, 'readonly', (s) => s.getAll())) ?? []).sort((a, b) => a.created - b.created);
+const SIGN_IN = 'Sign in to keep a trading account';
+
+/** Every account in this browser, whoever's. */
+const stored = async (): Promise<AccountRef[]> => (await tx<AccountRef[]>(ACCOUNTS, 'readonly', (s) => s.getAll())) ?? [];
+
+/** Whether the account is the signed-in holder's. */
+const mine = async (id: string): Promise<boolean> => !!holder && (await tx<AccountRef | undefined>(ACCOUNTS, 'readonly', (s) => s.get(id)))?.holder === holder;
+
+async function drop(id: string): Promise<void> {
+  await tx(SECRETS, 'readwrite', (s) => s.delete(id));
+  await tx(ACCOUNTS, 'readwrite', (s) => s.delete(id));
+}
+
+/** The signed-in holder's accounts; none signed out. */
+export const listAccounts = async (): Promise<AccountRef[]> => (holder ? (await stored()).filter((a) => a.holder === holder) : []).sort((a, b) => a.created - b.created);
 
 export async function saveAccount(ref: AccountRef, secret?: Uint8Array): Promise<string | null> {
+  if (!holder) return SIGN_IN;
+  const there = await tx<AccountRef | undefined>(ACCOUNTS, 'readonly', (s) => s.get(ref.id));
+  if (there && there.holder !== holder) return 'That account is kept for another sign-in';
+  ref = { ...ref, holder };
   if (secret) {
     const m = await meta();
     if (m.kind === 'passphrase' && !unlocked) return 'Unlock the keys first';
@@ -230,15 +302,14 @@ export async function saveAccount(ref: AccountRef, secret?: Uint8Array): Promise
 }
 
 export async function deleteAccount(id: string): Promise<void> {
-  await tx(SECRETS, 'readwrite', (s) => s.delete(id));
-  await tx(ACCOUNTS, 'readwrite', (s) => s.delete(id));
+  if (await mine(id)) await drop(id);
 }
 
-/** Every account and key in this browser, gone. The device's own key stays: it guards nothing then. */
+/** Every account and key of the signed-in holder, gone, and their lock password. Others' stay; so does the device's own key. */
 export async function deleteAll(): Promise<void> {
-  await tx(SECRETS, 'readwrite', (s) => s.clear());
-  await tx(ACCOUNTS, 'readwrite', (s) => s.clear());
-  await writeMeta({ kind: 'device', autoLock: 0 });
+  if (!holder) return;
+  for (const a of await listAccounts()) await drop(a.id);
+  await tx(META, 'readwrite', (s) => s.delete(metaKey()));
   unlocked = null;
 }
 
@@ -247,33 +318,42 @@ export async function deleteAll(): Promise<void> {
  * Null when it has none; throws when the keys are locked.
  */
 export async function readSecret(id: string): Promise<Uint8Array | null> {
+  if (!(await mine(id))) return null;
   const sealed = await tx<Sealed | Layered | null | undefined>(SECRETS, 'readonly', (s) => s.get(id));
   if (!sealed) return null;
   const m = await meta();
   if (m.kind === 'passphrase' && !unlocked) throw new Error('locked');
-  // The outer layers off: the passphrase's when set, then the browser's.
-  const peel = async (s: Sealed) => {
+  const account = accountKey;
+  if (!account) return null;
+  // The outer layers off: the passphrase's when set, the account's (v4), then the browser's.
+  const peel = async (s: Sealed, withAccount: boolean) => {
     const device = await deviceKey();
-    if (m.kind !== 'passphrase') return unseal(device, s);
-    const mid = await unseal(unlocked!, s);
+    const keysOff = [...(m.kind === 'passphrase' ? [unlocked!] : []), ...(withAccount ? [account] : [])];
+    let cur = s;
+    const wipe: Uint8Array[] = [];
     try {
-      return await unseal(device, decode(mid));
+      for (const k of keysOff) {
+        const mid = await unseal(k, cur);
+        wipe.push(mid);
+        cur = decode(mid);
+      }
+      return await unseal(device, cur);
     } finally {
-      mid.fill(0);
+      for (const w of wipe) w.fill(0);
     }
   };
-  if (!isLayered(sealed)) {
-    // Kept before keys had a key of their own: read as it was, and kept in three layers from now on.
-    const plain = await peel(sealed);
-    const again = await layer(plain, await outer(m, unlocked));
-    await tx(SECRETS, 'readwrite', (s) => s.put(again, id));
-    return plain;
-  }
-  const raw = await peel(sealed.key);
-  try {
-    const own = await crypto.subtle.importKey('raw', bytes(raw), 'AES-GCM', false, ['decrypt']);
-    return await unseal(own, sealed.inner);
-  } finally {
-    raw.fill(0);
-  }
+  const own = async (sealedKey: Sealed, withAccount: boolean) => {
+    const raw = await peel(sealedKey, withAccount);
+    try {
+      return await crypto.subtle.importKey('raw', bytes(raw), 'AES-GCM', false, ['decrypt']);
+    } finally {
+      raw.fill(0);
+    }
+  };
+  if (isLayered(sealed) && sealed.v === 4) return unseal(await own(sealed.key, true), sealed.inner);
+  // Kept before the account's key: read as it was, and sealed with it from now on.
+  const plain = isLayered(sealed) ? await unseal(await own(sealed.key, false), sealed.inner) : await peel(sealed, false);
+  const again = await layer(plain, await outer(m, unlocked));
+  await tx(SECRETS, 'readwrite', (s) => s.put(again, id));
+  return plain;
 }

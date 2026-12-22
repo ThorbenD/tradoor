@@ -406,8 +406,8 @@ impl Trade {
     /// One minute of an open trade: the levels on the stop's side first,
     /// nearest the entry first — adds, cuts, then the stop — as the cautious
     /// reading, then those on the target's. A level not reached keeps those
-    /// past it waiting. Closed once nothing is held: a win on the target's
-    /// side, a loss on the stop's.
+    /// past it waiting. Closed once nothing is held: a win, a loss or even by
+    /// what all its fills made.
     fn step(&mut self, k: &Candle) {
         let mut book = Book::of(&self.fills);
         let filled: Vec<usize> = self.fills.iter().filter_map(|f| f.leg).collect();
@@ -437,7 +437,11 @@ impl Trade {
                 };
                 self.fills.push(Fill::new(kind, price, qty, k.open_time, leg));
                 if book.held() <= self.qty * 1e-9 {
-                    self.status = if end_kind == "target" { "win" } else { "loss" }.into();
+                    // How it went is what it made, whichever level closed it: half taken at the target's side
+                    // and the rest stopped can be a win, or even.
+                    let made = book.made(self.side.dir());
+                    let even = self.qty * self.entry * 1e-9;
+                    self.status = if made > even { "win" } else if made < -even { "loss" } else { "breakeven" }.into();
                     self.exit = book.average_exit();
                     self.closed_at = Some(k.open_time);
                     return;
@@ -886,7 +890,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
 /// Trades synced at most in one call: a trading account's history, in round trips.
 const MAX_SYNC: usize = 2_000;
 
-/// `POST /api/journal/sync` `{trades: [{source, market, side, entry, qty, openedAt, exit?, closedAt?, fees?, leverage?}]}`:
+/// `POST /api/journal/sync` `{trades: [{source, market, side, entry, qty, openedAt, exit?, closedAt?, fees?, leverage?, fills?, stop?, target?}]}`:
 /// a trading account's round trips, worked out in the browser from its fills,
 /// written once each by `source` and brought up to date on every call. Price
 /// does not decide them (`auto` off): what they made is what the exchange
@@ -895,8 +899,8 @@ const MAX_SYNC: usize = 2_000;
 pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     // The order system is the admin's alone for now; trades synced before stay deletable (`delete_synced`).
-    if !crate::presence::admin_session(&state, &headers).await {
-        return Err(ApiError::forbidden("the order system is not open to this account"));
+    if !crate::presence::may_trade(&state, &headers, None).await {
+        return Err(ApiError::forbidden("sign in to use the order system"));
     }
     let list = body.get("trades").and_then(Value::as_array).ok_or_else(|| ApiError::bad_request("trades must be a list"))?;
     if list.len() > MAX_SYNC {
@@ -923,6 +927,10 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
         let closed_at = finite(b, "closedAt")?.map(|v| v as i64);
         let fees = finite(b, "fees")?.unwrap_or(0.0).abs();
         let leverage = finite(b, "leverage")?.filter(|v| *v > 0.0).unwrap_or(1.0);
+        // The take profit and stop set on the exchange while it is open; none sent, none set.
+        let stop = finite(b, "stop")?.filter(|v| *v > 0.0);
+        let target = finite(b, "target")?.filter(|v| *v > 0.0);
+        let fills = sync_fills(b.get("fills"))?;
         // Closed: a win or a loss by what the fills made, after fees; break-even at nothing either way.
         let status = match (exit, closed_at) {
             (Some(x), Some(_)) => {
@@ -935,22 +943,49 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
             _ => "open",
         };
         let done = status != "open";
-        // No stop or target was set on the exchange: both at the entry, so no R is read into it.
+        // An open trade's take profit and stop are the exchange's now, none at the entry; a closed one keeps
+        // the last it had. No R is read into a synced trade: its risk stays nothing.
         client
             .execute(
-                "INSERT INTO journal_trade (owner, source, market, side, start_at, entry, stop, target, risk, qty, status, opened_at, closed_at, exit, fees, auto, checked_until, created_at, updated_at, leverage)
-                 VALUES ($1, $2, $3, $4, $5, $6, $6, $6, 0, $7, $8, $5, $9, $10, $11, FALSE, $5, $12, $12, $13)
+                "INSERT INTO journal_trade (owner, source, market, side, start_at, entry, stop, target, risk, qty, status, opened_at, closed_at, exit, fees, auto, checked_until, created_at, updated_at, leverage, fills)
+                 VALUES ($1, $2, $3, $4, $5, $6, COALESCE($14::float8, $6), COALESCE($15::float8, $6), 0, $7, $8, $5, $9, $10, $11, FALSE, $5, $12, $12, $13, $16)
                  ON CONFLICT (owner, source) WHERE source IS NOT NULL DO UPDATE SET
-                   market = EXCLUDED.market, side = EXCLUDED.side, entry = EXCLUDED.entry, stop = EXCLUDED.entry, target = EXCLUDED.entry,
+                   market = EXCLUDED.market, side = EXCLUDED.side, entry = EXCLUDED.entry,
+                   stop = CASE WHEN EXCLUDED.status = 'open' THEN EXCLUDED.stop ELSE COALESCE(NULLIF(journal_trade.stop, journal_trade.entry), EXCLUDED.entry) END,
+                   target = CASE WHEN EXCLUDED.status = 'open' THEN EXCLUDED.target ELSE COALESCE(NULLIF(journal_trade.target, journal_trade.entry), EXCLUDED.entry) END,
                    qty = EXCLUDED.qty, status = EXCLUDED.status, closed_at = EXCLUDED.closed_at, exit = EXCLUDED.exit, fees = EXCLUDED.fees,
-                   leverage = EXCLUDED.leverage, updated_at = EXCLUDED.updated_at
-                 WHERE (journal_trade.status, journal_trade.qty, journal_trade.exit, journal_trade.fees) IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.qty, EXCLUDED.exit, EXCLUDED.fees)",
-                &[&owner, &source, &market, &side.id(), &opened_at, &entry, &qty, &status, &closed_at.filter(|_| done), &exit.filter(|_| done), &fees, &now, &leverage],
+                   leverage = EXCLUDED.leverage, fills = EXCLUDED.fills, updated_at = EXCLUDED.updated_at
+                 WHERE (journal_trade.status, journal_trade.qty, journal_trade.entry, journal_trade.exit, journal_trade.fees, journal_trade.fills)
+                       IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.qty, EXCLUDED.entry, EXCLUDED.exit, EXCLUDED.fees, EXCLUDED.fills)
+                    OR (EXCLUDED.status = 'open' AND (journal_trade.stop, journal_trade.target) IS DISTINCT FROM (EXCLUDED.stop, EXCLUDED.target))",
+                &[&owner, &source, &market, &side.id(), &opened_at, &entry, &qty, &status, &closed_at.filter(|_| done), &exit.filter(|_| done), &fees, &now, &leverage, &stop, &target, &fills],
             )
             .await?;
         written += 1;
     }
     Ok(Json(json!({ "synced": written })))
+}
+
+/// Fills a synced trade's rows may hold: a trip's, merged a minute and a kind (trade/trips).
+const MAX_SYNC_FILLS: usize = 400;
+
+/// A synced trade's fills as the page sent them: the entry, adds, takes and cuts, each a price, a size and
+/// a time. None sent, none kept.
+fn sync_fills(raw: Option<&Value>) -> ApiResult<Value> {
+    let Some(list) = raw.and_then(Value::as_array) else { return Ok(json!([])) };
+    if list.len() > MAX_SYNC_FILLS {
+        return Err(ApiError::bad_request(format!("at most {MAX_SYNC_FILLS} fills a trade")));
+    }
+    let bad = || ApiError::bad_request("each fill must be {kind: entry|add|take|cut, price, qty, at}");
+    let fills = list
+        .iter()
+        .map(|f| {
+            let kind = f.get("kind").and_then(Value::as_str).filter(|k| matches!(*k, "entry" | "add" | "take" | "cut")).ok_or_else(bad)?;
+            let num = |k: &str| f.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).ok_or_else(bad);
+            Ok(Fill::new(kind, num("price")?, num("qty")?, f.get("at").and_then(Value::as_i64).ok_or_else(bad)?, None))
+        })
+        .collect::<ApiResult<Vec<Fill>>>()?;
+    Ok(serde_json::to_value(fills).unwrap_or_else(|_| json!([])))
 }
 
 /// `PATCH /api/journal/{id}`: its strategy, notes or fees; its entry, stop or
@@ -1278,11 +1313,15 @@ mod tests {
         t.walk(&[bar(0, 101.0, 99.0), bar(MINUTE, 111.0, 104.0), bar(2 * MINUTE, 121.0, 108.0)]);
         assert_eq!(kinds(&t), vec![("entry", 100.0, 2.0), ("take", 110.0, 1.0), ("target", 120.0, 1.0)]);
         assert_eq!((t.status.as_str(), t.exit, t.closed_at), ("win", Some(115.0), Some(2 * MINUTE)), "the exit is the average of the two");
-        // Half taken, then stopped: a loss by how it ended, nothing made in all.
+        // Half taken, then stopped: nothing made in all, so even, not a loss.
         let mut t = with_legs(trade(Side::Long, 100.0, 90.0, 120.0), 2.0, "t,110,50");
         t.walk(&[bar(0, 101.0, 99.0), bar(MINUTE, 111.0, 104.0), bar(2 * MINUTE, 105.0, 89.0)]);
         assert_eq!(kinds(&t), vec![("entry", 100.0, 2.0), ("take", 110.0, 1.0), ("stop", 90.0, 1.0)]);
-        assert_eq!((t.status.as_str(), Book::of(&t.fills).made(1.0)), ("loss", 0.0));
+        assert_eq!((t.status.as_str(), Book::of(&t.fills).made(1.0)), ("breakeven", 0.0));
+        // Most taken at the target's side, the rest stopped: it made money, a win.
+        let mut t = with_legs(trade(Side::Long, 100.0, 90.0, 120.0), 4.0, "t,115,75");
+        t.walk(&[bar(0, 101.0, 99.0), bar(MINUTE, 116.0, 104.0), bar(2 * MINUTE, 105.0, 89.0)]);
+        assert_eq!((t.status.as_str(), Book::of(&t.fills).made(1.0)), ("win", 35.0));
     }
 
     #[test]

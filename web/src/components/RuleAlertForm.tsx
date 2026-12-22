@@ -22,7 +22,7 @@ import { errorText } from '../lib/error-text';
 import { tl } from '../lib/i18n';
 import { checkRule, type RuleCheck } from '../lib/rule-check';
 import { FIELDS, lengthOf, moreSources, PAGE_ONLY_NOTE, pageOnly, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
-import { allTimeframes } from '../lib/timeframes';
+import { allTimeframes, isTimeframe } from '../lib/timeframes';
 import { formatAlertTime } from '../lib/timezone';
 import { isSection, sectionName } from '../lib/watchlist';
 import { doc } from '../workspace/store';
@@ -274,7 +274,7 @@ export function RuleAlertForm(props: {
         {tl('Timeframe')}
         <input list="rl-timeframes" value={timeframe()} onInput={(e) => setTimeframe(e.currentTarget.value)} />
         <datalist id="rl-timeframes">
-          <For each={allTimeframes([])}>{(t) => <option value={t} />}</For>
+          <For each={allTimeframes([]).filter(isTimeframe)}>{(t) => <option value={t} />}</For>
         </datalist>
       </label>
       <Show when={pageOnly(timeframe())}>

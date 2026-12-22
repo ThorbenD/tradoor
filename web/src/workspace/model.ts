@@ -12,10 +12,10 @@ import { parseView } from '../lib/chart-view';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
-import { allTimeframes, FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
+import { allTimeframes, FAVORITE_TIMEFRAMES, isChartTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
-export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'liqmap' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
+export type PanelType = 'chart' | 'watchlist' | 'screener' | 'tpo' | 'values' | 'liquidations' | 'liqmap' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
 
 /** How a footprint level reads, named as every footprint chart names them. */
 export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
@@ -65,8 +65,8 @@ export function tpoFits(period: string, timeframe: string): boolean {
 export type LinkColor = 'green' | 'blue' | 'red' | 'yellow';
 
 export const LINK_COLORS: readonly LinkColor[] = ['green', 'blue', 'red', 'yellow'];
-export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'dom', 'tape', 'trade', 'positions', 'liquidations', 'liqmap', 'flow', 'signals', 'alerts', 'econ'];
-export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', liqmap: 'Liquidation Map', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
+export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'screener', 'tpo', 'values', 'dom', 'tape', 'trade', 'positions', 'liquidations', 'liqmap', 'flow', 'signals', 'alerts', 'econ'];
+export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', screener: 'Screener', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', liqmap: 'Liquidation Map', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', econ: 'US Economic Calendar', trade: 'Trade', positions: 'Positions' };
 
 interface PanelBase {
   id: string;
@@ -159,6 +159,22 @@ export interface LiquidationsPanelState extends PanelBase {
   type: 'liquidations';
   /** Hits smaller than this are left out of the tape. */
   minUsd: number;
+}
+
+/** What the screener sorts by (lib/screener's SORTS); the server takes any other as `vol`. */
+export type ScreenerSort = 'vol' | 'sym' | 'last' | 'c5' | 'c60' | 'c24' | 'oi' | 'oic' | 'fund';
+
+/** The busiest perpetuals of five exchanges, sorted and filtered by the server. */
+export interface ScreenerPanelState extends PanelBase {
+  type: 'screener';
+  sort: ScreenerSort;
+  asc: boolean;
+  /** By size whichever the sign: the biggest moves, up or down. */
+  abs: boolean;
+  /** Exchanges left out. */
+  off: string[];
+  /** `crypto`, or a class the catalogue gives (`stock`, `index`…); none for all. */
+  cat?: string;
 }
 
 /** The windows a liquidation map is drawn over. */
@@ -256,7 +272,7 @@ export interface PositionsPanelState extends PanelBase {
   type: 'positions';
 }
 
-export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | LiqMapPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | EconPanelState | TradePanelState | PositionsPanelState;
+export type Panel = ChartPanelState | WatchlistPanelState | ScreenerPanelState | ValuesPanelState | LiquidationsPanelState | LiqMapPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | EconPanelState | TradePanelState | PositionsPanelState;
 
 export interface SplitNode {
   kind: 'split';
@@ -340,7 +356,7 @@ export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
 export const DEFAULT_STUDIES = 'rsi:14,stochrsi:14:14:3:3';
 export const DEFAULT_TIMEFRAME = '1h';
-/** The coins, then the market around them: the index perpetuals, the VIX, IHSG, and the crypto market's own measures. */
+/** The coins, then the market around them: the index perpetuals, the VIX, and the crypto market's own measures. */
 export const DEFAULT_WATCHLIST = [
   'binance-perp:BTCUSDT',
   'binance-perp:ETHUSDT',
@@ -351,7 +367,6 @@ export const DEFAULT_WATCHLIST = [
   'hyperliquid-perp:SP500USD',
   'hyperliquid-perp:XYZ100USD',
   'index:VIX',
-  'index:IHSG',
   'index:TOTAL',
   'index:TOTAL2',
   'index:TOTAL3',
@@ -382,6 +397,8 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
       return { ...base, type, minUsd: 0 };
     case 'liqmap':
       return { ...base, type, window: '1d', span: 10, lev: 63, off: [] };
+    case 'screener':
+      return { ...base, type, sort: 'vol', asc: false, abs: false, off: [] };
     case 'flow':
       return { ...base, type, coin: 'BTC', order: [] };
     case 'signals':
@@ -479,7 +496,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
   const p = newPanel(raw.type as PanelType, {
     link: isLink(raw.link) ? raw.link : null,
     market: isChartMarket(raw.market) ? raw.market : DEFAULT_MARKET,
-    timeframe: isTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
+    timeframe: isChartTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
   });
   p.id = id;
   if (p.type === 'econ') p.scope = raw.scope === 'core' ? 'core' : 'all';
@@ -552,6 +569,13 @@ function readPanel(id: string, raw: unknown): Panel | null {
         if (Number.isInteger(m) && m > 0 && m <= 1440) p[key] = m;
       }
     }
+  } else if (p.type === 'screener') {
+    // Checked where they are used (lib/screener's pagePath): this is start-up code.
+    p.sort = str(raw.sort, 'vol') as ScreenerSort;
+    p.asc = raw.asc === true;
+    p.abs = raw.abs === true;
+    if (Array.isArray(raw.off)) p.off = raw.off;
+    if (typeof raw.cat === 'string') p.cat = raw.cat;
   } else if (p.type === 'liqmap') {
     if (LIQMAP_WINDOWS.includes(raw.window as LiqMapWindow)) p.window = raw.window as LiqMapWindow;
     if (LIQMAP_SPANS.includes(raw.span as (typeof LIQMAP_SPANS)[number])) p.span = raw.span as number;
@@ -657,7 +681,7 @@ export function validate(raw: unknown): WorkspaceDoc | null {
     const l = isObj(raw.links) ? raw.links[c] : null;
     links[c] = {
       market: isObj(l) && isChartMarket(l.market) ? l.market : DEFAULT_MARKET,
-      timeframe: isObj(l) && isTimeframe(l.timeframe) ? l.timeframe : DEFAULT_TIMEFRAME,
+      timeframe: isObj(l) && isChartTimeframe(l.timeframe) ? l.timeframe : DEFAULT_TIMEFRAME,
     };
   }
   // A linked chart showed its group's timeframe then: it stays on it, as its own from here on.

@@ -151,6 +151,29 @@ impl Archive {
         ms: i64,
         from: i64,
         to: i64,
+        emit: impl FnMut(Column),
+    ) -> Result<()> {
+        self.read_frames(market, ms, from, to, heat::decode, emit)
+    }
+
+    pub(crate) fn read_legacy(
+        &self,
+        market: &str,
+        ms: i64,
+        from: i64,
+        to: i64,
+        emit: impl FnMut(Column),
+    ) -> Result<()> {
+        self.read_frames(market, ms, from, to, heat::decode_legacy, emit)
+    }
+
+    fn read_frames(
+        &self,
+        market: &str,
+        ms: i64,
+        from: i64,
+        to: i64,
+        decode: fn(&[u8]) -> Option<Vec<Column>>,
         mut emit: impl FnMut(Column),
     ) -> Result<()> {
         let per_day = DAY / ms;
@@ -174,7 +197,7 @@ impl Archive {
                     continue;
                 }
                 for column in frame
-                    .decode(&mut reader)?
+                    .decode(&mut reader, decode)?
                     .into_iter()
                     .filter(|c| (from..=to).contains(&c.k))
                 {
@@ -261,7 +284,7 @@ impl Frame {
         }))
     }
 
-    fn decode(&self, reader: &mut impl Read) -> Result<Vec<Column>> {
+    fn decode(&self, reader: &mut impl Read, decode: fn(&[u8]) -> Option<Vec<Column>>) -> Result<Vec<Column>> {
         let mut data = vec![0; self.len];
         reader.read_exact(&mut data)?;
         let size = zstd::zstd_safe::get_frame_content_size(&data)
@@ -270,7 +293,7 @@ impl Frame {
             .filter(|&size| size <= MAX_FRAME as u64)
             .context("invalid heatmap frame content size")?;
         let raw = zstd::bulk::decompress(&data, size as usize)?;
-        let columns = heat::decode(&raw).context("invalid heatmap columns")?;
+        let columns = decode(&raw).context("invalid heatmap columns")?;
         ensure!(
             columns.first().map(|c| c.k) == Some(self.first)
                 && columns.last().map(|c| c.k) == Some(self.last),
@@ -305,7 +328,7 @@ fn recover_tail(file: &mut File, day: i64, limit: u64) -> Result<Tail> {
     let (tail, latest) = scan(&mut BufReader::new(&mut *file), day, limit)?;
     if let Some(frame) = latest {
         file.seek(SeekFrom::Start(frame.end - frame.len as u64))?;
-        frame.decode(file)?;
+        frame.decode(file, heat::decode)?;
     }
     if tail.end < limit {
         file.set_len(tail.end)?;
@@ -316,6 +339,40 @@ fn recover_tail(file: &mut File, day: i64, limit: u64) -> Result<Tail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_and_hd_files_keep_separate_frames_for_the_same_sample() {
+        use tradoor_codec::varint::{put_i, put_u};
+
+        let scratch = Scratch::new();
+        let archive = Archive::open(&scratch.0).unwrap();
+        let market = "binance-perp:BTCUSDT";
+        let hd = "binance-perp:BTCUSDT~hd";
+        let k = 20i64;
+        let mut raw = vec![0, 1, 1];
+        put_u(&mut raw, k as u64);
+        put_i(&mut raw, 2_272);
+        put_u(&mut raw, 256);
+        put_i(&mut raw, 0);
+        let data = zstd::bulk::compress(&raw, 1).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&k.to_le_bytes());
+        bytes.extend_from_slice(&k.to_le_bytes());
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        let path = archive.path(market, 3_000, 0);
+        fs::write(&path, &bytes).unwrap();
+
+        let current = column(k, 30);
+        archive.append(hd, 3_000, std::slice::from_ref(&current)).unwrap();
+        let mut legacy = Vec::new();
+        archive.read_legacy(market, 3_000, k, k, |c| legacy.push(c)).unwrap();
+        assert_eq!((legacy[0].base, legacy[0].q.len()), (2_272, 256));
+        let mut read = Vec::new();
+        archive.read(hd, 3_000, k, k, |c| read.push(c)).unwrap();
+        assert_eq!(read, [current]);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
 
     struct Scratch(PathBuf);
 

@@ -23,3 +23,10 @@ Deno.test('only tradoor’s fills are counted, by their notional', () => {
   assertEquals(rows.map((r) => r.notional), [200, 150]);
   assertEquals(rows[0]!.account, 'abc');
 });
+
+Deno.test('a fill goes under the exchange’s own id, the same on every load', () => {
+  const a = { venue: 'bitget', network: 'mainnet', owner: 'k', accountIndex: 0 } as AccountRef;
+  const f: Fill = { coin: 'BTC', price: 100, size: 1, buy: true, time: 1, dir: 'Open Long', pnl: 0, fee: 0, oid: 1, tid: 3, xid: '1234567890123', crossed: false, cloid: 'td1' };
+  assertEquals(fillRows(a, [f])[0]!.tid, '1234567890123');
+  assertEquals(fillRows(a, [{ ...f, xid: undefined }])[0]!.tid, '3');
+});

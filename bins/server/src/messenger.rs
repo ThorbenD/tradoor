@@ -74,7 +74,7 @@ const MAX_MUTE_HOURS: i64 = 24 * 365;
 const MAX_WHY: usize = 200;
 /// Addresses and senders held in memory at most, so no one can fill it.
 const MAX_HELD: usize = 20_000;
-/// tradoor's developer: a username is one account's for good, whatever its capitals,
+/// tradoor's developer: a name that account keeps (crate::username), whatever its capitals,
 /// and `tradoor`, `admin` and the like no account may take.
 const DEV: &str = "@rsalianto";
 
@@ -639,7 +639,7 @@ pub async fn send(State(state): State<AppState>, headers: HeaderMap, Json(draft)
     if client.query_opt("SELECT 1 FROM messenger_mute WHERE owner = $1 AND until > $2", &[&owner, &now]).await?.is_some() {
         return Err(ApiError::forbidden("you can't send messages for now"));
     }
-    let username = if account { crate::username::of(&client, &owner).await? } else { None };
+    let username = if account { crate::username::ensure(&client, &owner).await? } else { None };
     if username.is_none() && state.messenger.accounts_only.load(Ordering::Relaxed) {
         return Err(ApiError::forbidden("only signed-in accounts with a username can write for now"));
     }

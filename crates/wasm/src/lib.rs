@@ -127,6 +127,10 @@ impl ChartEngine {
         Ok(())
     }
 
+    pub fn set_countdown(&mut self, on: bool) {
+        self.chart.set_countdown(on);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn set_candles(&mut self, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64], volume: &[f64], buy: &[f64]) {
         self.chart.set_candles(with_taker(candles(time, open, high, low, close, volume), buy));

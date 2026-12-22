@@ -9,7 +9,7 @@
  * With no account yet, or from the toolbar's Accounts, it shows the accounts:
  * adding one, naming, removing, and how their keys are kept.
  */
-import { chartPrefs, mobile, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
+import { chartPrefs, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
 import { session } from '../lib/owner';
 import { useDismiss } from '../lib/dismiss';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
@@ -23,7 +23,7 @@ import { catalog } from '../lib/api';
 import { isTestnetMarket, symbolOf } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { AccountsView } from '../trade/AccountsView';
+import { AccountsView, TryTraining } from '../trade/AccountsView';
 import { ALGO_KINDS, AlgoForm, type AlgoKind } from '../trade/AlgoForm';
 import { Basket, Hedge } from '../trade/Basket';
 import { Scaler } from '../trade/Scaler';
@@ -52,14 +52,15 @@ export const isTrainingPanel = (panelId: string): boolean => panelId.startsWith(
 export function useAccount(panelId: string, onlyTrading = false) {
   const key = `tradePanel:${panelId}`;
   const fixed = isTrainingPanel(panelId) ? PAPER_ID : null;
-  const [chosen, setChosen] = createSignal<string>(fixed ?? String((readJson(key) as { account?: string } | null)?.account ?? ''));
+  // A workspace panel never trades training's account, even one that picked it before training kept to itself.
+  const stored = String((readJson(key) as { account?: string } | null)?.account ?? '');
+  const [chosen, setChosen] = createSignal<string>(fixed ?? (stored === PAPER_ID ? '' : stored));
   const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })));
   const account = createMemo<AccountRef | undefined>(() => {
     const list = trade.accounts();
     if (fixed) return list.find((a) => a.id === fixed);
-    // Training's account only where it is picked: a ticket opens on a real one.
     const real = list.filter((a) => a.venue !== 'paper');
-    return list.find((a) => a.id === chosen()) ?? real.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : real[0]);
+    return real.find((a) => a.id === chosen()) ?? real.find((a) => a.mode === 'trade') ?? (onlyTrading ? undefined : real[0]);
   });
   return { account, pick, chosen };
 }
@@ -88,9 +89,12 @@ export default function TradePanel(props: { panel: TradePanelState }) {
           fallback={
             <div class="om-start">
               <p>{session() || import.meta.env.DEV ? tl('No trading account in this browser yet.') : tl('Sign in with Telegram to add a trading account.')}</p>
-              <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV), true)}>
-                {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
-              </button>
+              <div class="om-start-acts">
+                <button class="dbtn primary" onClick={() => manageAccounts(!(session() || import.meta.env.DEV), true)}>
+                  {session() || import.meta.env.DEV ? tl('Add an account') : tl('Sign in')}
+                </button>
+                <TryTraining />
+              </div>
               {/* While there is nothing to trade with, what each order type does, one after another. */}
               <GuideCarousel />
             </div>
@@ -121,7 +125,8 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
     const r = b.getBoundingClientRect();
     setOpen(open() ? null : { top: r.bottom + 4, right: Math.max(4, innerWidth - r.right) });
   };
-  const venues = () => VENUE_LIST.filter((v) => trade.accounts().some((a) => a.venue === v));
+  // Training's account is training's alone: never offered in the workspace.
+  const venues = () => VENUE_LIST.filter((v) => v !== 'paper' && trade.accounts().some((a) => a.venue === v));
   return (
     <span class="om-switch">
       <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip={props.tip ?? 'Which account this ticket trades with'} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
@@ -224,12 +229,12 @@ export function Unlock() {
   return (
     <div class="om-unlock">
       <span>{tl('The keys are locked.')}</span>
-      <input class="om-input" type="password" placeholder={tl('Passphrase')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
+      <input class="om-input" type="password" placeholder={tl('Lock password')} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} />
       <button class="dbtn" onClick={() => void go()}>
         {tl('Unlock')}
       </button>
       <Show when={error()}>
-        <span class="warn">{error()}</span>
+        <span class="warn">{tl(error())}</span>
       </Show>
     </div>
   );
@@ -299,9 +304,6 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const pickAlgo = (k: AlgoKind) => (setAlgo(k), setBasket(false), setScaler(false), writePref(algoKey, JSON.stringify(k)));
   const pickBasket = () => (setAlgo(null), setBasket(true), setScaler(false), writePref(algoKey, JSON.stringify('basket')));
   const pickScaler = () => (setAlgo(null), setBasket(false), setScaler(true), writePref(algoKey, JSON.stringify('scaler')));
-  /** Training on a phone: market, limit and stop orders only, the algos left to a bigger screen. */
-  const simple = () => isTrainingPanel(props.panel.id) && mobile();
-  createEffect(() => simple() && (algo() || basket() || scaler()) && setKind('market'));
   const info = () => (coin() ? known()?.get(coin()!) : undefined);
   /** A price clicked on the chart, to the decimals the coin takes. */
   const picked = (set: (v: string) => void) => pickPrice((p) => set(String(Number(p.toFixed(info()?.pxDecimals ?? 4)))));
@@ -380,6 +382,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const lev = data()?.leverage ?? 0;
     if (!(size() > 0) || !(lev > 0)) return '—';
     const at = orderLiq({ entry: refPrice(), size: size(), long, leverage: lev, maxLeverage: info()?.maxLeverage ?? 0, cross: data()?.cross ?? true, free: state()?.withdrawable ?? 0 });
+    // A short's on a big cross account can come out at 1000× the price (46,711,900): as out of reach as a long's
+    // fall past 0, and as wide as the box, so past ten times the price it is "none" too.
+    if (at !== null && !long && at > refPrice() * 10) return tl('none');
     return at === null ? (long && (info()?.maxLeverage ?? 0) > 0 ? tl('none') : '—') : price(at);
   };
   /** The other unit, the same order: 100 USD becomes its coins at the price, and back, rather than nothing. */
@@ -523,7 +528,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           </span>
           <span class="spacer" />
           <Show when={!isTrainingPanel(props.panel.id)}>
-            <button class="tb" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
+            <button class="tb om-dom-open" data-tip={tlf(a().network === 'testnet' ? "A DOM of {0}'s own testnet book for this coin, in a tab of its own: click a bid to buy, an ask to sell" : "A DOM of {0}'s own book for this coin, in a tab of its own: click a bid to buy, an ask to sell", VENUE_NAME[a().venue])} onClick={() => void openDom()}>
               DOM
             </button>
           </Show>
@@ -571,7 +576,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               </button>
             )}
           </For>
-          <For each={simple() ? [] : ALGO_KINDS}>
+          <For each={ALGO_KINDS}>
             {(k) =>
               k.id === 'scale' ? (
                 <button role="tab" aria-selected={scaler()} classList={{ on: scaler(), algo: true }} data-tip="Ladders of limit orders by mouse: click the chart for each order, Scaled fills in a ladder, every field turns with the wheel; each order with its stop, the risk worked out" onClick={pickScaler}>
@@ -586,12 +591,10 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               )
             }
           </For>
-          <Show when={!simple()}>
-            <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
-              {tl('Basket')}
-              <GuideCorner kind="basket" open={setGuide} />
-            </button>
-          </Show>
+          <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
+            {tl('Basket')}
+            <GuideCorner kind="basket" open={setGuide} />
+          </button>
         </div>
         <Show when={guide()}>
           {(k) => (
@@ -779,6 +782,13 @@ function domOf(account: string): Panel | undefined {
 
 /** The account's exchange's own market for a coin, as the catalog names it: the DOM draws that one, not the chart's exchange. */
 export async function venueMarket(a: AccountRef, coin: string): Promise<string | null> {
+  return (await venueProduct(a, coin))?.market ?? null;
+}
+
+/** That market and its name in full, base and quote (BTCUSDT, BTCUSD): a coin alone says neither. */
+export async function venueProduct(a: AccountRef, coin: string): Promise<{ market: string; symbol: string } | null> {
+  // Training trades Binance's USDT perpetuals, its own chart's markets.
+  if (a.venue === 'paper') return { market: `binance-perp:${coin}USDT`, symbol: `${coin}USDT` };
   const venue = `${a.venue}-perp`;
   const plain = coin.replace(/^k(?=[A-Z])/, '');
   const all = (await catalog()).products.filter((p) => p.venue === venue);
@@ -787,7 +797,8 @@ export async function venueMarket(a: AccountRef, coin: string): Promise<string |
   const test = all.filter((p) => isTestnetMarket(p.market));
   const live = all.filter((p) => !isTestnetMarket(p.market));
   const list = a.network === 'testnet' && test.some((p) => p.base === plain.toUpperCase()) ? test : live;
-  return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
+  const p = list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase());
+  return p ? { market: p.market, symbol: p.base + p.quote } : null;
 }
 
 type PlainKind = 'market' | 'limit' | 'stop';

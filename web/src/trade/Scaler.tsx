@@ -21,7 +21,7 @@ import { tl, tlf } from '../lib/i18n';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { setDraft, type DraftLine } from './chart-live';
-import { cancel, order, trade } from './client';
+import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
 import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
@@ -46,7 +46,7 @@ function Bars(props: { ladders: Ladder[] }) {
             </div>
             <Show when={l.rungs.length}>
               <span class="om-sc-cap num">
-                <b>{tlf(l.buy ? '{0} buys' : '{0} sells', l.rungs.length)}</b> {price(l.rungs[0]!.price)} → {price(l.rungs[l.rungs.length - 1]!.price)}
+                <b>{l.rungs.length === 1 ? tl(l.buy ? '1 buy' : '1 sell') : tlf(l.buy ? '{0} buys' : '{0} sells', l.rungs.length)}</b> {price(l.rungs[0]!.price)} → {price(l.rungs[l.rungs.length - 1]!.price)}
                 <br />
                 {usd(l.rungs[0]!.usd)} → {usd(l.rungs[l.rungs.length - 1]!.usd)}
                 <Show when={l.stop}>
@@ -165,7 +165,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const sz = 10 ** dec();
     // Hyperliquid takes five significant figures, and no more decimals than the coin allows.
     const hl = a().venue === 'hyperliquid';
-    return { px: (p) => Number((hl ? Number(p.toPrecision(5)) : p).toFixed(px)), sz: (s) => Math.floor(s * sz + 1e-9) / sz };
+    return { px: (p) => Number((hl ? Number(p.toPrecision(5)) : p).toFixed(px)), sz: (s) => Math.floor(s * sz + 1e-9) / sz, least: 1 / sz };
   });
 
   /** A ladder between two prices: its total worth split by the multiplier, or sized so the stop loses the risk. */
@@ -249,9 +249,12 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   /** What the clicks so far would place. */
   const chartLadders = createMemo<Ladder[]>(() => laddersOf({ picks: picks(), ends: ends() }));
   /** What is drawn: the clicks so far, and what the next click would make where the pointer is. */
+  // A phone has no pointer to follow: its crosshair stays where the last tap was, and the preview drew a ladder from
+  // that tap to itself (seven buys at one price). There, and on a click not yet moved off, only what was clicked.
+  const hovers = matchMedia('(hover: hover)').matches;
   const shownLadders = createMemo<Ladder[]>(() => {
     const g = ghost();
-    return follow() && !rested() && g !== null && mid() > 0 ? laddersOf(after(g)) : chartLadders();
+    return hovers && follow() && !rested() && g !== null && mid() > 0 && !picks().includes(g) ? laddersOf(after(g)) : chartLadders();
   });
 
   const ladders = (which: Shown): Ladder[] => {
@@ -260,8 +263,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     return sides.map(priceLadder).filter((l): l is Ladder => !!l);
   };
 
-  /** The Size slider's top: what the account can open at its leverage, $1000 at least. */
-  const sizeTop = () => Math.max(1000, Math.round((state()?.value ?? 0) * (data()?.leverage || 1)));
+  /** The Order value slider's top, as the Limit ticket's: the margin available times the leverage, or less where
+   *  the exchange caps it; $1000 while the account is not read yet. */
+  const sizeTop = () => {
+    const px = mid();
+    const top = (state()?.withdrawable ?? 0) * (data()?.leverage || 1);
+    return Math.max(1000, Math.round(Math.min(top, data()?.maxBuy && px > 0 ? data()!.maxBuy * px : Infinity)));
+  };
 
   /** What the ladders would cost and risk, against the account. */
   const sum = (ls: Ladder[]) => {
@@ -279,10 +287,10 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const s = sum(ls);
     const min = props.info?.minUsd ?? 0;
     // Training's money is pretend: no cap there.
-    const maxUsd = a().venue === 'paper' ? 0 : trade.guards().maxUsd;
+    const maxUsd = guardsFor(a()).maxUsd;
     for (const l of ls)
       for (const [i, r] of l.rungs.entries()) {
-        if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Size', i + 1, usd(r.usd)), over: [] };
+        if (!(r.size > 0)) return { no: tlf('Order {0} comes to {1}, too small to send: lower Growth or Orders, or raise Order value', i + 1, usd(r.usd)), over: [] };
         if (min && r.usd < min * 0.999) return { no: tlf('Order {0} is {1}, under {2}’s {3} smallest order', i + 1, usd(r.usd), VENUE_NAME[a().venue], usd(min)), over: [] };
         if (maxUsd && r.usd > maxUsd) return { no: tlf('Order {0} is {1}, over your {2} guard for one order', i + 1, usd(r.usd), usd(maxUsd)), over: [] };
       }
@@ -456,6 +464,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   const [more, setMore] = createSignal(false);
   const setModeTo = (m: 'price' | 'chart') => (setMode(m), writePref('scalerMode', JSON.stringify(m)), arm(m === 'chart'));
   const placing = () => chartLadders().reduce((n, l) => n + l.rungs.length, 0);
+  // A phone shows no tips: the button says how, where the mouse's tip did.
+  const fingers = matchMedia('(pointer: coarse)').matches;
   const clicked = () => picks().length > 0 || !!ends().buy || !!ends().sell;
   const hasOrders = () => (state()?.orders ?? []).some((o) => o.coin === props.coin);
   const problem = () => {
@@ -537,7 +547,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
 
       <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown('both')}>
         <Show when={!byRisk()} fallback={<WheelNum label="Risk" tip="What the stop loses once every order has filled, as a share of the account" value={riskPct()} set={setRiskPct} step={0.1} min={0.05} max={20} digits={2} unit="%" slide={{ min: 0.1, max: 5 }} />}>
-          <WheelNum label="Size" tip="All the ladder's orders together" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), log: true, marks: true }} />
+          <WheelNum label="Order value" tip="All the ladder's orders together; the slider runs to the margin available times the leverage" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), marks: true }} />
         </Show>
         <div class="om-sc-stop" classList={{ off: !stopOn() }}>
           <input type="checkbox" data-pick="" checked={stopOn()} data-tip="A stop with every order" onChange={(e) => (setStopOn(e.currentTarget.checked), e.currentTarget.checked || setByRisk(false))} />
@@ -563,7 +573,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
             >
               <div class="om-sc-tiles num">
                 <div>
-                  <span>{tl('Size')}</span>
+                  <span>{tl('Order value')}</span>
                   <b>{usd(h().s.usd)}</b>
                   <i>{tlf('{0} orders', h().ls.reduce((n, l) => n + l.rungs.length, 0))}</i>
                 </div>
@@ -596,8 +606,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           </div>
         }
       >
-        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
-          {placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : tl('Click the chart')}
+        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing() || !!problem()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
+          <span>{placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : fingers ? tl('Tap the chart twice: the two ends') : tl('Click the chart')}</span>
         </button>
       </Show>
 
