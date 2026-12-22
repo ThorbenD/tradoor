@@ -104,6 +104,7 @@ interface Heat {
   chart_cell_ops(id: number, w: number, h: number): number;
   chart_rebuild(id: number): void;
   chart_sync(id: number): number;
+  chart_publish(id: number): number;
   chart_heat_ops(id: number): number;
   chart_profile_ops(id: number): number;
   chart_hover(id: number, x: number, y: number, size: number): number;
@@ -239,12 +240,15 @@ function keep(market: string, tape: number, k: number, before: number): void {
 class Layer {
   private readonly id = x!.chart_new(0);
   /** The picture: a pixel a cell, in a canvas, so a frame is a copy of it on the GPU. */
-  private readonly pctx = new OffscreenCanvas(COLUMNS, HEIGHT).getContext('2d')!;
+  private pctx = new OffscreenCanvas(COLUMNS, HEIGHT).getContext('2d')!;
+  private staging: OffscreenCanvasRenderingContext2D | undefined;
   private readonly lctx = new OffscreenCanvas(1, HEIGHT).getContext('2d')!;
+  private published = false;
   private levelsKey = '';
   market = '';
   tape = -1;
   private css: string[] = [];
+  private palette: string[] = [];
 
   constructor(readonly layer: HeatLayer) {}
 
@@ -252,10 +256,13 @@ class Layer {
     tapeOf(m.market, SAMPLE_MS);
     const tape = tapeOf(m.market, columnWidth(barMs));
     if (tape !== this.tape) x!.chart_tape(this.id, tape);
-    if (m.market !== this.market) this.levelsKey = '';
+    if (m.market !== this.market) {
+      this.levelsKey = '';
+      this.published = false;
+    }
     this.market = m.market;
     this.tape = tape;
-    this.css = m.colors;
+    this.palette = m.colors;
     new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut);
     x!.chart_colormap(this.id);
     const side = this.layer !== 'combined' && s.sides === 'apart' ? 'together' : s.sides;
@@ -276,17 +283,28 @@ class Layer {
     for (;;) {
       const n = x!.chart_sync(id);
       const [at, fresh] = f64(x!.heat_out(), 2);
-      if (fresh) this.pctx.clearRect(0, 0, COLUMNS, HEIGHT);
+      if (fresh) {
+        this.staging ??= new OffscreenCanvas(COLUMNS, HEIGHT).getContext('2d')!;
+        this.staging.clearRect(0, 0, COLUMNS, HEIGHT);
+      }
       if (n === 0) break;
-      this.pctx.putImageData(pixels(n), at!, 0);
-      if (performance.now() >= deadline) {
+      (this.staging ?? this.pctx).putImageData(pixels(n), at!, 0);
+      if (this.staging && performance.now() >= deadline) {
         draw();
-        break;
+        return this.published;
       }
     }
+    if (!x!.chart_publish(id)) return this.published;
+    if (this.staging) {
+      this.pctx.canvas.width = 0;
+      this.pctx = this.staging;
+      this.staging = undefined;
+    }
+    this.css = this.palette;
+    this.published = true;
     if (x!.chart_live(id)) this.lctx.putImageData(pixels(1), 0, 0);
     this.levels(name);
-    return x!.tape_newest(this.tape) >= 0;
+    return true;
   }
 
   paint(ctx: OffscreenCanvasRenderingContext2D, dpr: number): void {
@@ -379,13 +397,12 @@ class Layer {
   /** The intensity range to the page, for its slider, when it changed. */
   private levels(name: string): void {
     x!.chart_levels(this.id);
-    const values = f64(x!.heat_out(), 7);
-    const priceStep = x!.tape_step(this.tape);
-    const key = `${values},${priceStep}`;
+    const values = f64(x!.heat_out(), 8);
+    const key = values.join();
     if (key === this.levelsKey) return;
     this.levelsKey = key;
-    const [min, max, autoMin, autoMax, least, most, rows] = values;
-    const levels = { min: min!, max: max!, autoMin: autoMin!, autoMax: autoMax!, least: least!, most: most!, rows: rows!, priceStep };
+    const [min, max, autoMin, autoMax, least, most, rows, priceStep] = values;
+    const levels = { min: min!, max: max!, autoMin: autoMin!, autoMax: autoMax!, least: least!, most: most!, rows: rows!, priceStep: priceStep! };
     say({ t: 'levels', id: name, layer: this.layer, market: this.market, levels });
   }
 
@@ -401,6 +418,7 @@ class Layer {
     x!.chart_free(this.id);
     // The picture's memory given back now, not whenever it is collected.
     this.pctx.canvas.width = this.pctx.canvas.height = this.lctx.canvas.width = this.lctx.canvas.height = 0;
+    if (this.staging) this.staging.canvas.width = 0;
   }
 }
 
