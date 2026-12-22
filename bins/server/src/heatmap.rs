@@ -14,7 +14,7 @@
 //! width, never every three-second column of a month.
 
 use tradoor_limits::Limited;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -473,10 +473,11 @@ impl Heatmap {
 
     async fn flush_database(&self, minutes: bool) {
         let _writer = self.database_writer.lock().await;
+        let minute = now_ms().div_euclid(MINUTE.ms);
         let open: Vec<_> = match self.open.lock() {
             Ok(o) => markets()
                 .filter_map(|m| Some((m, o.get(m.market)?)))
-                .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), (minutes || m.is_spot()).then(|| (m, MINUTE, o.minute.clone()))].into_iter().flatten())
+                .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), (minutes || m.is_spot()).then(|| (m, MINUTE, o.minute[..o.minute.partition_point(|c| c.k < minute)].to_vec()))].into_iter().flatten())
                 .collect(),
             Err(_) => return,
         };
@@ -700,25 +701,31 @@ struct History {
     from: i64,
     to: i64,
     every: i64,
-    held: BTreeMap<i64, (Source, Column, f64)>,
+    held: BTreeMap<i64, (Source, bool, Column, f64)>,
+    /// Confirmed HD minute rows, even when the response groups several minutes.
+    closed: BTreeSet<i64>,
 }
 
 impl History {
     fn new(from: i64, to: i64, every: i64) -> Self {
-        Self { from, to, every, held: BTreeMap::new() }
+        Self { from, to, every, held: BTreeMap::new(), closed: BTreeSet::new() }
     }
 
     fn add(&mut self, column: Column, source: Source, step: f64) {
+        self.add_ranked(column, source, step, false);
+    }
+
+    fn add_ranked(&mut self, column: Column, source: Source, step: f64, close: bool) {
         if !(self.from..=self.to).contains(&column.k) {
             return;
         }
         let k = column.k.div_euclid(self.every);
         match self.held.entry(k) {
-            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert((source, column, step)); }
+            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert((source, close, column, step)); }
             std::collections::btree_map::Entry::Occupied(mut slot) => {
-                let (before, held, _) = slot.get();
-                if (column.k, source) > (held.k, *before) {
-                    slot.insert((source, column, step));
+                let (before, was_close, held, _) = slot.get();
+                if (column.k, source, close) > (held.k, *before, *was_close) {
+                    slot.insert((source, close, column, step));
                 }
             }
         }
@@ -726,7 +733,7 @@ impl History {
 
     fn finish(self, market: Market) -> Vec<Column> {
         // Delta decoding needs every sample, but only the winners need the wide grid.
-        self.held.into_iter().filter_map(|(k, (_, column, step))| on_grid(Column { k, ..column }, step, market)).collect()
+        self.held.into_iter().filter_map(|(k, (_, _, column, step))| on_grid(Column { k, ..column }, step, market)).collect()
     }
 
     fn add_block(&mut self, data: &[u8], step: f64, market: Market, source: Source) {
@@ -737,13 +744,44 @@ impl History {
         }
     }
 
+    fn add_minute_block(&mut self, data: &[u8], step: f64, market: Market, source: Source) {
+        if let Some(columns) = unpack(data, step, market) {
+            let last = columns.last().map(|c| c.k);
+            for column in columns {
+                // Older writers also flushed the running minute. Only the
+                // tail can be provisional when a block was written as a whole.
+                if source == Source::HdDatabase && Some(column.k) != last && (self.from..=self.to).contains(&column.k) {
+                    self.closed.insert(column.k);
+                }
+                self.add(column, source, step);
+            }
+        }
+    }
+
+    fn fine_window(&self, from: i64, to: i64) -> Option<(i64, i64)> {
+        let first = (from..=to).find(|k| !self.closed.contains(k))?;
+        let last = (first..=to).rfind(|k| !self.closed.contains(k))?;
+        Some((first, last))
+    }
+
+    fn add_fine(&mut self, mut column: Column, step: f64, source: Source) {
+        let by = MINUTE.ms / FINE.ms;
+        let close = column.k.rem_euclid(by) == by - 1;
+        column.k = column.k.div_euclid(by);
+        if self.closed.contains(&column.k) {
+            return;
+        }
+        if close && source == Source::HdDatabase {
+            self.closed.insert(column.k);
+        }
+        self.add_ranked(column, source, step, close);
+    }
+
     fn add_fine_block(&mut self, data: &[u8], step: f64, market: Market, source: Source, from: i64, to: i64) {
         if let Some(columns) = unpack(data, step, market) {
-            // Blocks are ten minutes and UTC-aligned. Read newest first so the
-            // first sample offered for each minute is that minute's latest.
-            for mut column in columns.into_iter().rev().filter(|c| (from..=to).contains(&c.k)) {
-                column.k = column.k.div_euclid(MINUTE.ms / FINE.ms);
-                self.add(column, source, step);
+            // Fine blocks end at minute boundaries. Newest samples win within a minute.
+            for column in columns.into_iter().rev().filter(|c| (from..=to).contains(&c.k)) {
+                self.add_fine(column, step, source);
             }
         }
     }
@@ -769,6 +807,8 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
     let now = now_ms();
     let (from, to) = (ask.from.max(now - res.kept_ms), ask.to.min(now));
     let mut history = History::new(from.div_euclid(res.ms), to.div_euclid(res.ms), ask.every / res.ms);
+    let files = state.heatmap.files.clone();
+    let mut fine = Vec::new();
     if from <= to {
         let client = state.pool.get().await?;
         // The minute bands from Binance backfill times without a real recording.
@@ -786,35 +826,52 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
             futures_util::pin_mut!(rows);
             while let Some(row) = rows.next().await {
                 let row = row?;
-                history.add_block(row.get(1), row.get(0), m, source);
+                if res.ms == MINUTE.ms {
+                    history.add_minute_block(row.get(1), row.get(0), m, source);
+                } else {
+                    history.add_block(row.get(1), row.get(0), m, source);
+                }
                 tokio::task::consume_budget().await;
             }
         }
-        // The minute blocks in PostgreSQL can lag the fine recording by ten
-        // minutes. Use the recent fine blocks so candle-width requests get
-        // those closes too, just as they do with the file archive.
-        if res.ms == MINUTE.ms {
-            let recent = from.max(now - 2 * MINUTE_FRAME_MS).div_euclid(MINUTE.ms) * MINUTE.ms;
-            let after = recent - FINE.block * FINE.ms;
-            let from_k = recent.div_euclid(FINE.ms);
-            let to_k = to.div_euclid(FINE.ms);
-            if from_k <= to_k {
-                for (market, source) in [(m.market, Source::Database), (m.hd_key, Source::HdDatabase)] {
-                    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &(FINE.ms as i32), &after, &to];
-                    let rows = client.query_raw(READ_HEAT_BLOCKS, params).await?;
-                    futures_util::pin_mut!(rows);
-                    while let Some(row) = rows.next().await {
-                        let row = row?;
-                        history.add_fine_block(row.get(1), row.get(0), m, source, from_k, to_k);
-                        tokio::task::consume_budget().await;
+        // A recent DB minute may be missing or be a legacy mid-minute
+        // flush. The current recorder's memory and then fine blocks fill it.
+        if files.is_none() {
+            if let Some(open) = state.heatmap.open.lock().ok().and_then(|mut open| open.get_mut(m.market).map(|book| {
+                let from = from.max(now - 2 * MINUTE_FRAME_MS).div_euclid(res.ms) * (res.ms / FINE.ms);
+                book.fine.iter().rev().filter(|c| (from..=to.div_euclid(FINE.ms)).contains(&c.k)).cloned().collect::<Vec<_>>()
+            })) {
+                for column in open {
+                    if res.ms == MINUTE.ms {
+                        history.add_fine(column, m.step, Source::HdDatabase);
+                    } else {
+                        history.add_ranked(column, Source::HdDatabase, m.step, true);
                     }
+                }
+            }
+            if res.ms == MINUTE.ms {
+                let recent = from.max(now - 2 * MINUTE_FRAME_MS).div_euclid(MINUTE.ms);
+                if let Some((first, last)) = history.fine_window(recent, history.to) {
+                    let after = first * MINUTE.ms - FINE.block * FINE.ms;
+                    let through = to.min((last + 1) * MINUTE.ms - 1);
+                    let markets = [m.hd_key, m.market];
+                    let rows = client.query(
+                        "SELECT market = $1 AS hd, step, data FROM heatmap_block
+                         WHERE market = ANY($2) AND res = $3 AND start > $4 AND start <= $5
+                         ORDER BY market DESC, start",
+                        &[&m.hd_key, &&markets[..], &(FINE.ms as i32), &after, &through],
+                    ).await?;
+                    fine.extend(rows.into_iter().map(|row| (row, first * (MINUTE.ms / FINE.ms), through.div_euclid(FINE.ms))));
                 }
             }
         }
     }
-    let files = state.heatmap.files.clone();
     let body = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        for (row, from, to) in fine {
+            let source = if row.get(0) { Source::HdDatabase } else { Source::Database };
+            history.add_fine_block(row.get(2), row.get(1), m, source, from, to);
+        }
         if let Some(files) = files.filter(|_| from <= to) {
             let result = files.archive.read_legacy(m.market, res.ms, history.from, history.to, |column| history.add(column, Source::File, m.legacy_step));
             if let Err(e) = result {
@@ -1045,14 +1102,29 @@ mod tests {
     }
 
     #[test]
-    fn recent_fine_database_blocks_fill_minutes_at_the_last_sample() {
+    fn a_midminute_flush_cannot_hide_the_recorded_close() {
         let m = PERPETUAL_MARKETS[0];
-        let packed = deflate(&[sample(1200, 1), sample(1219, 2), sample(1220, 3), sample(1224, 4)], Compression::fast());
-        let mut history = History::new(60, 61, 1);
-        history.add(sample(60, 9), Source::HdDatabase, m.step);
-        history.add_fine_block(&packed, m.step, m, Source::HdDatabase, 1200, 1223);
-        let columns = history.finish(m);
-        assert_eq!(columns, [sample(60, 9), sample(61, 3)]);
+        let packed = deflate(&[sample(1200, 1), sample(1219, 20), sample(1220, 3), sample(1224, 4)], Compression::fast());
+        let partial = deflate(&[sample(60, 2)], Compression::fast());
+        for width in [1, 5] {
+            let mut history = History::new(60, 61, width);
+            history.add_block(&partial, m.step, m, Source::HdDatabase);
+            history.add_fine_block(&packed, m.step, m, Source::HdDatabase, 1200, 1223);
+            let expected = if width == 1 { vec![sample(60, 20), sample(61, 3)] } else { vec![sample(12, 3)] };
+            assert_eq!(history.finish(m), expected);
+        }
+    }
+
+    #[test]
+    fn a_fine_fragment_cannot_replace_a_complete_minute() {
+        let m = PERPETUAL_MARKETS[0];
+        let minute = deflate(&[sample(60, 20), sample(61, 30)], Compression::fast());
+        let mut history = History::new(60, 60, 1);
+        history.add_minute_block(&minute, m.step, m, Source::HdDatabase);
+        assert_eq!(history.fine_window(60, 60), None);
+        let fine = deflate(&[sample(1200, 1), sample(1218, 2)], Compression::fast());
+        history.add_fine_block(&fine, m.step, m, Source::HdDatabase, 1200, 1219);
+        assert_eq!(history.finish(m), [sample(60, 20)]);
     }
 
     #[tokio::test]
