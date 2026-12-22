@@ -14,7 +14,7 @@
 import heatUrl from '../wasm/heatmap/heatmap.wasm?url';
 import { COLUMNS, columnWidth, heatArchive, ROWS, SAMPLE_MS, short, type HeatLayer, type HeatSettings } from '../lib/heatmap';
 import { deflate, HOUR_COLUMNS, inflate, loadHours, saveHour, storedGrid } from './heat-store';
-import { readServerHistory } from './heat-history';
+import { historyRepairFrom, readServerHistory } from './heat-history';
 import { drawHeatStrips } from './heat-rows';
 import { loadWasm } from '../lib/wasm-load';
 
@@ -113,7 +113,8 @@ function putPixels(ctx: OffscreenCanvasRenderingContext2D, n: number, at: number
   ctx.putImageData(new ImageData(rgba, n, HEIGHT), at, 0);
 }
 const say = (m: HeatOut) => (self as unknown as Worker).postMessage(m);
-const read = { live: 0, levels: 1, strips: 2, cells: 3, profile: 4, hover: 5, reach: 6 } as const;
+// Operations of chart_read, in the same order as its WASM interface.
+const enum ChartRead { Live, Levels, Strips, Cells, Profile, Hover, Reach }
 const sensitivity = { high: 0, med: 1, low: 2 } as const;
 const sides = { together: 0, apart: 1, bids: 2, asks: 3 } as const;
 
@@ -172,10 +173,10 @@ function tapeOf(market: string, ms: number): Tape {
     if (!server || !alive()) return;
     const archive = heatArchive(own, serverSteps);
     if (!archive) return;
-    const sequence = since === undefined ? 0 : ++repairSequence;
     const closedBefore = Math.floor(Date.now() / ms);
     const to = closedBefore * ms - 1;
     const from = Math.max(to - COLUMNS * ms, since ?? 0);
+    const sequence = since === undefined ? 0 : ++repairSequence;
     const url = `/api/heatmap?market=${encodeURIComponent(archive.market)}&from=${from}&to=${to}&every=${ms}`;
     const result = await readServerHistory(await fetch(url).catch(() => null));
     if (!result || !alive() || (sequence && sequence !== repairSequence)) return;
@@ -184,9 +185,13 @@ function tapeOf(market: string, ms: number): Tape {
     const changed = current !== step;
     if (changed && current !== archive.step) return;
     const target = step * (archive.target / archive.step);
-    const replace = changed || x!.tape_step(tape) !== target;
+    const replace = x!.tape_step(tape) !== target;
     bytesIn(bytes);
-    if (x!.tape_history_in(tape, bytes.length, step, Number(replace), target, sequence ? closedBefore : 0) <= 0) return;
+    const imported = x!.tape_history_in(tape, bytes.length, step, Number(replace), target, sequence ? closedBefore : 0);
+    if (imported < 0) return;
+    // Archive coverage is also a repair cursor before any live sample arrives.
+    entry.last = Math.max(entry.last, to);
+    if (!imported) return;
     if (changed) {
       // Only a fully decoded reply can update the sampler and other tapes.
       serverSteps.set(archive.market, step);
@@ -204,8 +209,9 @@ function tapeOf(market: string, ms: number): Tape {
   };
   let retry = 0;
   const repair = (at: number) => {
-    if (!server || retry || !entry.last || at - entry.last <= 2 * SAMPLE_MS) return;
-    const since = Math.floor(entry.last / ms) * ms;
+    if (!server || retry) return;
+    const since = historyRepairFrom(at, ms, entry.last || now);
+    if (since === undefined) return;
     void remote(since);
     // The file recorder writes fine samples once a minute.
     retry = setTimeout(() => {
@@ -315,19 +321,19 @@ class Layer {
       this.staging = undefined;
     }
     this.css = this.palette;
-    if (x!.chart_read(id, read.live)) putPixels(this.lctx, 1, 0);
+    if (x!.chart_read(id, ChartRead.Live)) putPixels(this.lctx, 1, 0);
     this.levels(name);
     return true;
   }
 
   paint(ctx: OffscreenCanvasRenderingContext2D, dpr: number): void {
-    const n = x!.chart_read(this.id, read.strips);
+    const n = x!.chart_read(this.id, ChartRead.Strips);
     drawHeatStrips(ctx, downsample, this.pctx!.canvas, this.lctx.canvas, f64(x!.heat_out(), n * 8), dpr);
   }
 
   /** The book now against the right edge: each cell a bar as long as its size in the heatmap's colours, and the depth summed out from the price, asks upward and bids downward, in the bull and bear colours. */
   book(ctx: OffscreenCanvasRenderingContext2D, view: number[], colors: [string, string]): void {
-    const n = x!.chart_read(this.id, read.profile);
+    const n = x!.chart_read(this.id, ChartRead.Profile);
     if (n === 0) return;
     const o = f64(x!.heat_out(), n * 7);
     const w = view[7]!;
@@ -376,8 +382,8 @@ class Layer {
   /** Aggregated: the price interval with coverage from every live book. */
   reach(ctx: OffscreenCanvasRenderingContext2D): void {
     const r = tapes.get(key(this.market, SAMPLE_MS))?.reach;
-    if (!r || !x!.chart_read(this.id, read.reach, ...r)) return;
-    const [top, bottom, w = 0] = f64(x!.heat_out(), 3);
+    if (!r || !x!.chart_read(this.id, ChartRead.Reach, ...r)) return;
+    const [top, bottom, w] = f64(x!.heat_out(), 3);
     ctx.save();
     ctx.setLineDash([3, 3]);
     ctx.lineWidth = 1;
@@ -385,8 +391,8 @@ class Layer {
     ctx.beginPath();
     for (const y of [top!, bottom!]) {
       const at = Math.round(y) + 0.5;
-      ctx.moveTo(w - Math.min(140, w * 0.25), at);
-      ctx.lineTo(w, at);
+      ctx.moveTo(w! - Math.min(140, w! * 0.25), at);
+      ctx.lineTo(w!, at);
     }
     ctx.stroke();
     ctx.restore();
@@ -394,7 +400,7 @@ class Layer {
 
   /** Each cell's size written in it, where the cells are drawn big enough to hold it. */
   values(ctx: OffscreenCanvasRenderingContext2D, compact: boolean): void {
-    const n = x!.chart_read(this.id, read.cells, compact ? 30 : 44, 11);
+    const n = x!.chart_read(this.id, ChartRead.Cells, compact ? 30 : 44, 11);
     if (n === 0) return;
     const o = f64(x!.heat_out(), n * 6);
     ctx.font = '10px ui-monospace, monospace';
@@ -410,7 +416,7 @@ class Layer {
 
   /** The intensity range to the page, for its slider, when it changed. */
   private levels(name: string): void {
-    x!.chart_read(this.id, read.levels);
+    x!.chart_read(this.id, ChartRead.Levels);
     const values = f64(x!.heat_out(), 8);
     const key = values.join();
     if (key === this.levelsKey) return;
@@ -421,7 +427,7 @@ class Layer {
   }
 
   hover(px: number, py: number, size: number): HeatHover | null {
-    if (!x!.chart_read(this.id, read.hover, px, py, size)) return null;
+    if (!x!.chart_read(this.id, ChartRead.Hover, px, py, size)) return null;
     const n = size >= 5 ? 5 : 3;
     const o = Array.from(f64(x!.heat_out(), 3 * n * n + 2 * n + 3));
     const grid = (from: number) => Array.from({ length: n }, (_, r) => o.slice(from + r * n, from + r * n + n));
