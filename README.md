@@ -156,7 +156,7 @@ The order book by price on every exchange: bids, asks, what traded at each price
 </p>
 
 - The order book's resting size under the candles, minute by minute, so you see where the liquidity sat and when it was pulled
-- In split mode, Spot and Perpetuals each start with all compatible order books selected. Change either selection in **Heatmap → Aggregate**. The book's sides can be shown together, apart, bids only or asks only.
+- Split mode starts with the chart's own book and its Spot or Perpetuals counterpart on the same exchange, where available. Change the selection in **Heatmap → Aggregate**. The book's sides can be shown together, apart, bids only or asks only.
 - The server records Binance BTC, ETH and SOL perpetuals and BTCUSDT spot. Binance's older perpetual depth archive fills gaps where available. Spot history starts when the server begins collecting it. The browser can keep recordings for other markets.
 - Set `TRADOOR_HEATMAP_DIR` or `--heatmap-dir` to a writable, persistent directory outside `TRADOOR_DATA_DIR` to append new samples to Zstandard files. Keep this directory in the server backup. The API also reads existing PostgreSQL history. The recorder synchronizes fine samples once a minute, retains them for seven days, and keeps minute snapshots for one year. Without this setting, the server continues recording in PostgreSQL.
 - A lens that shows the size at a price, under the cursor or a finger

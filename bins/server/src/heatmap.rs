@@ -14,7 +14,7 @@
 //! width, never every three-second column of a month.
 
 use tradoor_limits::Limited;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -279,6 +279,18 @@ struct Open {
     minute: Vec<Column>,
 }
 
+impl Open {
+    fn restore_closes(&mut self, previous_fine: Vec<Column>, k: i64, market: Market) {
+        let minute = k.div_euclid(MINUTE.ms / FINE.ms);
+        let mut history = History::new(MINUTE.start(minute) / MINUTE.ms, minute, 1);
+        history.add_minutes(std::mem::take(&mut self.minute), market.step, Source::HdDatabase);
+        for column in self.fine.iter().rev().cloned().chain(previous_fine.into_iter().rev()) {
+            history.add_fine(column, market.step, Source::HdDatabase);
+        }
+        self.minute = history.finish(market);
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     fine: VecDeque<Column>,
@@ -342,7 +354,8 @@ impl Files {
         let mut batch: Vec<Column> = Vec::new();
         let mut failure = None;
         let minutes_per_frame = MINUTE_FRAME_MS / MINUTE.ms;
-        self.minutes_from_fine(m.hd_key, from, now, false, |column| {
+        self.last_fine_per_minute(m.hd_key, from, now, false, |mut column| {
+            column.k = column.k.div_euclid(MINUTE.ms / FINE.ms);
             if failure.is_some() {
                 return;
             }
@@ -368,12 +381,13 @@ impl Files {
         Ok(())
     }
 
-    fn minutes_from_fine(&self, market: &str, from: i64, to: i64, legacy: bool, mut emit: impl FnMut(Column)) -> anyhow::Result<()> {
+    /// Keep the fine index so the reader can tell a close from a partial minute.
+    fn last_fine_per_minute(&self, market: &str, from: i64, to: i64, legacy: bool, mut emit: impl FnMut(Column)) -> anyhow::Result<()> {
         let mut latest: Option<Column> = None;
-        let fold = |mut column: Column| {
-            column.k = column.k.div_euclid(MINUTE.ms / FINE.ms);
-            let k = column.k;
-            if let Some(last) = latest.replace(column).filter(|last| last.k != k) {
+        let by = MINUTE.ms / FINE.ms;
+        let fold = |column: Column| {
+            let k = column.k.div_euclid(by);
+            if let Some(last) = latest.replace(column).filter(|last| last.k.div_euclid(by) != k) {
                 emit(last);
             }
         };
@@ -473,10 +487,11 @@ impl Heatmap {
 
     async fn flush_database(&self, minutes: bool) {
         let _writer = self.database_writer.lock().await;
+        let minute = now_ms().div_euclid(MINUTE.ms);
         let open: Vec<_> = match self.open.lock() {
             Ok(o) => markets()
                 .filter_map(|m| Some((m, o.get(m.market)?)))
-                .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), (minutes || m.is_spot()).then(|| (m, MINUTE, o.minute.clone()))].into_iter().flatten())
+                .flat_map(|(m, o)| [Some((m, FINE, o.fine.clone())), (minutes || m.is_spot()).then(|| (m, MINUTE, o.minute[..o.minute.partition_point(|c| c.k < minute)].to_vec()))].into_iter().flatten())
                 .collect(),
             Err(_) => return,
         };
@@ -502,6 +517,18 @@ impl Heatmap {
                     .filter_map(|c| on_grid(c, step, m)).collect();
             }
         }
+        // After a restart a legacy partial tail would otherwise become an
+        // interior, apparently complete minute on the next write.
+        let previous = FINE.start(k) - FINE.block * FINE.ms;
+        let row = client.query_opt(
+            "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start = $3",
+            &[&market, &(FINE.ms as i32), &previous],
+        ).await?;
+        let previous_fine = row.map_or_else(Vec::new, |row| {
+            let step = row.get(0);
+            unpack(row.get(1), step, m).unwrap_or_default().into_iter().filter_map(|c| on_grid(c, step, m)).collect()
+        });
+        held.restore_closes(previous_fine, k, m);
         if let Ok(mut open) = self.open.lock() {
             open.insert(m.market, held);
         }
@@ -694,31 +721,46 @@ enum Source {
     HdFile,
 }
 
+impl Source {
+    fn is_hd_recording(self) -> bool {
+        self >= Self::HdDatabase
+    }
+}
+
 /// Keep only the winning sample in each requested column. The latest time wins,
 /// with real recordings ahead of coarse bands where their timestamps coincide.
 struct History {
     from: i64,
     to: i64,
     every: i64,
-    held: BTreeMap<i64, (Source, Column, f64)>,
+    held: BTreeMap<i64, (Source, bool, Column, f64)>,
+    /// Confirmed minute rows by recording grid, before grouping the response.
+    closed_hd: BTreeSet<i64>,
+    closed_legacy: BTreeSet<i64>,
 }
 
 impl History {
     fn new(from: i64, to: i64, every: i64) -> Self {
-        Self { from, to, every, held: BTreeMap::new() }
+        Self { from, to, every, held: BTreeMap::new(), closed_hd: BTreeSet::new(), closed_legacy: BTreeSet::new() }
     }
 
     fn add(&mut self, column: Column, source: Source, step: f64) {
+        self.add_ranked(column, source, step, false);
+    }
+
+    fn add_ranked(&mut self, column: Column, source: Source, step: f64, close: bool) {
         if !(self.from..=self.to).contains(&column.k) {
             return;
         }
         let k = column.k.div_euclid(self.every);
         match self.held.entry(k) {
-            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert((source, column, step)); }
+            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert((source, close, column, step)); }
             std::collections::btree_map::Entry::Occupied(mut slot) => {
-                let (before, held, _) = slot.get();
-                if (column.k, source) > (held.k, *before) {
-                    slot.insert((source, column, step));
+                let (before, was_close, held, _) = slot.get();
+                // On either price grid a close outranks a partial sample.
+                let rank = |k, source: Source, close| (k, source.is_hd_recording(), close, source);
+                if rank(column.k, source, close) > rank(held.k, *before, *was_close) {
+                    slot.insert((source, close, column, step));
                 }
             }
         }
@@ -726,7 +768,7 @@ impl History {
 
     fn finish(self, market: Market) -> Vec<Column> {
         // Delta decoding needs every sample, but only the winners need the wide grid.
-        self.held.into_iter().filter_map(|(k, (_, column, step))| on_grid(Column { k, ..column }, step, market)).collect()
+        self.held.into_iter().filter_map(|(k, (_, _, column, step))| on_grid(Column { k, ..column }, step, market)).collect()
     }
 
     fn add_block(&mut self, data: &[u8], step: f64, market: Market, source: Source) {
@@ -736,7 +778,109 @@ impl History {
             }
         }
     }
+
+    fn add_minute_block(&mut self, data: &[u8], step: f64, market: Market, source: Source) {
+        if let Some(columns) = unpack(data, step, market) {
+            self.add_minutes(columns, step, source);
+        }
+    }
+
+    fn add_minutes(&mut self, columns: Vec<Column>, step: f64, source: Source) {
+        let next: Vec<Option<i64>> = columns.iter().skip(1).map(|c| Some(c.k)).chain([None]).collect();
+        for (column, next) in columns.into_iter().zip(next) {
+            // Writers also flush the running minute. Only the tail can be
+            // provisional when the HD writer writes a block as a whole. The
+            // legacy writer appended after a restart, behind a gap, so its
+            // minute is confirmed only by the next minute in the block.
+            let close = match source {
+                Source::HdDatabase => next.is_some(),
+                Source::Database => next == Some(column.k + 1),
+                _ => false,
+            };
+            self.add_minute(column, source, step, close);
+        }
+    }
+
+    fn add_minute(&mut self, column: Column, source: Source, step: f64, close: bool) {
+        if close && (self.from..=self.to).contains(&column.k) {
+            let closed = if source.is_hd_recording() { &mut self.closed_hd } else { &mut self.closed_legacy };
+            closed.insert(column.k);
+        }
+        self.add_ranked(column, source, step, close);
+    }
+
+    fn has_close(&self, minute: i64, source: Source) -> bool {
+        // An HD close also makes legacy fine data at that minute redundant.
+        self.closed_hd.contains(&minute) || (!source.is_hd_recording() && self.closed_legacy.contains(&minute))
+    }
+
+    fn fine_window(&self, from: i64, to: i64, source: Source) -> Option<(i64, i64)> {
+        let first = (from..=to).find(|&k| !self.has_close(k, source))?;
+        let last = (first..=to).rfind(|&k| !self.has_close(k, source))?;
+        Some((first, last))
+    }
+
+    fn missing_fine_blocks(&self, from: i64, to: i64, source: Source) -> Vec<i64> {
+        let mut blocks = Vec::new();
+        for minute in from..=to {
+            let start = FINE.start(minute * (MINUTE.ms / FINE.ms));
+            if blocks.last() != Some(&start) && !self.has_close(minute, source) {
+                blocks.push(start);
+            }
+        }
+        blocks
+    }
+
+    fn add_fine(&mut self, mut column: Column, step: f64, source: Source) {
+        let by = MINUTE.ms / FINE.ms;
+        let close = column.k.rem_euclid(by) == by - 1;
+        column.k = column.k.div_euclid(by);
+        if self.has_close(column.k, source) {
+            return;
+        }
+        self.add_minute(column, source, step, close);
+    }
+
+    fn add_fine_block(&mut self, data: &[u8], step: f64, market: Market, source: Source, from: i64, to: i64) {
+        if let Some(columns) = unpack(data, step, market) {
+            // Fine blocks end at minute boundaries. Newest samples win within a minute.
+            for column in columns.into_iter().rev().filter(|c| (from..=to).contains(&c.k)) {
+                self.add_fine(column, step, source);
+            }
+        }
+    }
+
+    fn add_files(&mut self, files: &Files, m: Market, res: Res, recent: i64, to: i64) {
+        let minutes = res.ms == MINUTE.ms;
+        let sources = [(m.hd_key, Source::HdFile, m.step, false), (m.market, Source::File, m.legacy_step, true)];
+        for (key, source, step, legacy) in sources {
+            let from = self.from;
+            let through = self.to;
+            let add = |column| self.add_minute(column, source, step, minutes);
+            let result = if legacy {
+                files.archive.read_legacy(key, res.ms, from, through, add)
+            } else {
+                files.archive.read(key, res.ms, from, through, add)
+            };
+            if let Err(e) = result {
+                tracing::warn!(market = key, error = %e, "reading heatmap archive files");
+            }
+        }
+        if minutes {
+            for (key, source, step, legacy) in sources {
+                let Some((first, last)) = self.fine_window(recent, self.to, source) else { continue };
+                let through = to.min((last + 1) * MINUTE.ms - 1);
+                let result = files.last_fine_per_minute(key, first * MINUTE.ms, through, legacy, |column| self.add_fine(column, step, source));
+                if let Err(e) = result {
+                    tracing::warn!(market = key, error = %e, "reading the latest heatmap minutes");
+                }
+            }
+        }
+    }
 }
+
+const READ_HEAT_BLOCKS: &str =
+    "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start";
 
 /// `GET /api/heatmap?market=&from=&to=&every=`: the columns in that span, each
 /// `every` wide, packed as `tradoor_codec::heat` writes them and deflated; the
@@ -748,65 +892,108 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
     if ask.every < SAMPLE_MS || ask.every % SAMPLE_MS != 0 || ask.to < ask.from || ask.to.saturating_sub(ask.from) / ask.every > MAX_COLUMNS {
         return Err(ApiError::bad_request(format!("ask for at most {MAX_COLUMNS} columns, each a whole number of {SAMPLE_MS} ms")));
     }
-    let permit = state.heatmap.readers.clone().acquire_owned().await.map_err(anyhow::Error::from)?;
-    // Minutes where a reply's column is a minute or more; else every column.
-    let res = if ask.every % MINUTE.ms == 0 { MINUTE } else { FINE };
-    let span = res.block * res.ms;
-    let now = now_ms();
-    let (from, to) = (ask.from.max(now - res.kept_ms), ask.to.min(now));
-    let mut history = History::new(from.div_euclid(res.ms), to.div_euclid(res.ms), ask.every / res.ms);
-    if from <= to {
-        let client = state.pool.get().await?;
-        // The minute bands from Binance backfill times without a real recording.
-        let bands = crate::heatmap_history::bands(m.market);
-        let hd_bands = crate::heatmap_history::hd_bands(m);
-        let mut sources = vec![(m.market, Source::Database), (m.hd_key, Source::HdDatabase)];
-        if res.ms == MINUTE.ms && !m.is_spot() {
-            sources.extend([(bands.as_str(), Source::Bands), (hd_bands.as_str(), Source::HdBands)]);
+    let body = state.heatmap.read_history(&state.pool, m, &ask).await?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::HeaderName::from_static("x-heat-step"), m.step.to_string().as_str()), (header::CACHE_CONTROL, "no-store")], body).into_response())
+}
+
+impl Heatmap {
+    async fn read_history(&self, pool: &deadpool_postgres::Pool, m: Market, ask: &Ask) -> anyhow::Result<Vec<u8>> {
+        let mut permit = self.readers.clone().acquire_owned().await?;
+        // Minutes where a reply's column is a minute or more; else every column.
+        let res = if ask.every % MINUTE.ms == 0 { MINUTE } else { FINE };
+        let span = res.block * res.ms;
+        let now = now_ms();
+        let (from, to) = (ask.from.max(now - res.kept_ms), ask.to.min(now));
+        let mut history = History::new(from.div_euclid(res.ms), to.div_euclid(res.ms), ask.every / res.ms);
+        let minutes = res.ms == MINUTE.ms;
+        let recent = from.max(now - 2 * MINUTE_FRAME_MS);
+        if from <= to {
+            let client = pool.get().await?;
+            // The minute bands from Binance backfill times without a real recording.
+            let bands = crate::heatmap_history::bands(m.market);
+            let hd_bands = crate::heatmap_history::hd_bands(m);
+            let mut sources = vec![(m.market, Source::Database), (m.hd_key, Source::HdDatabase)];
+            if minutes && !m.is_spot() {
+                sources.extend([(bands.as_str(), Source::Bands), (hd_bands.as_str(), Source::HdBands)]);
+            }
+            for (market, source) in sources {
+                let r = res.ms as i32;
+                let after = from - span;
+                let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &r, &after, &to];
+                let rows = client.query_raw(READ_HEAT_BLOCKS, params).await?;
+                futures_util::pin_mut!(rows);
+                while let Some(row) = rows.next().await {
+                    let row = row?;
+                    if minutes {
+                        history.add_minute_block(row.get(1), row.get(0), m, source);
+                    } else {
+                        history.add_block(row.get(1), row.get(0), m, source);
+                    }
+                    tokio::task::consume_budget().await;
+                }
+            }
         }
-        for (market, source) in sources {
-            let r = res.ms as i32;
-            let after = from - span;
-            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&market, &r, &after, &to];
+        if let Some(files) = self.files.clone().filter(|_| from <= to) {
+            // Hold the reader slot during the blocking work even if the request is cancelled.
+            (history, permit) = tokio::task::spawn_blocking(move || {
+                history.add_files(&files, m, res, recent.div_euclid(MINUTE.ms), to);
+                (history, permit)
+            }).await?;
+        } else if from <= to {
+            let from = recent.div_euclid(res.ms) * (res.ms / FINE.ms);
+            let through = to.div_euclid(FINE.ms);
+            let open = self.open.lock().ok().and_then(|open| open.get(m.market).map(|book| {
+                book.fine.iter().rev().filter(|c| (from..=through).contains(&c.k)).cloned().collect::<Vec<_>>()
+            }));
+            for column in open.into_iter().flatten() {
+                if minutes {
+                    history.add_fine(column, m.step, Source::HdDatabase);
+                } else {
+                    history.add_ranked(column, Source::HdDatabase, m.step, true);
+                }
+            }
+        }
+        // After switching to files, DB-only gaps can be older than the current
+        // recorder's tail. Read only retained fine blocks with unresolved minutes.
+        let fine_from = if self.files.is_some() { from.max(now - FINE.kept_ms) } else { recent };
+        let first = fine_from.div_euclid(MINUTE.ms);
+        let (hd_blocks, legacy_blocks) = if minutes && fine_from <= to {
+            (
+                history.missing_fine_blocks(first, history.to, Source::HdDatabase),
+                history.missing_fine_blocks(first, history.to, Source::Database),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let (send, mut recv) = tokio::sync::mpsc::channel::<tokio_postgres::Row>(2);
+        let body = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let first = first * (MINUTE.ms / FINE.ms);
+            let last = to.div_euclid(FINE.ms);
+            while let Some(row) = recv.blocking_recv() {
+                let source = if row.get(0) { Source::HdDatabase } else { Source::Database };
+                history.add_fine_block(row.get(2), row.get(1), m, source, first, last);
+            }
+            deflate(&history.finish(m), Compression::fast())
+        });
+        if !hd_blocks.is_empty() || !legacy_blocks.is_empty() {
+            let fine_ms = FINE.ms as i32;
+            let client = pool.get().await?;
+            let params: [&(dyn tokio_postgres::types::ToSql + Sync); 5] = [&m.hd_key, &m.market, &fine_ms, &hd_blocks, &legacy_blocks];
             let rows = client.query_raw(
-                "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start",
+                "SELECT market = $1 AS hd, step, data FROM heatmap_block
+                 WHERE res = $3 AND ((market = $1 AND start = ANY($4)) OR (market = $2 AND start = ANY($5)))
+                 ORDER BY market DESC, start",
                 params,
             ).await?;
             futures_util::pin_mut!(rows);
             while let Some(row) = rows.next().await {
-                let row = row?;
-                history.add_block(row.get(1), row.get(0), m, source);
-                tokio::task::consume_budget().await;
+                send.send(row?).await?;
             }
         }
+        drop(send);
+        body.await.map_err(anyhow::Error::from)
     }
-    let files = state.heatmap.files.clone();
-    let body = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        if let Some(files) = files.filter(|_| from <= to) {
-            let result = files.archive.read_legacy(m.market, res.ms, history.from, history.to, |column| history.add(column, Source::File, m.legacy_step));
-            if let Err(e) = result {
-                tracing::warn!(market = m.market, error = %e, "reading legacy heatmap archive files");
-            }
-            let result = files.archive.read(m.hd_key, res.ms, history.from, history.to, |column| history.add(column, Source::HdFile, m.step));
-            if let Err(e) = result {
-                tracing::warn!(market = m.market, error = %e, "reading HD heatmap archive files");
-            }
-            if res.ms == MINUTE.ms {
-                let recent = from.max(now - 2 * MINUTE_FRAME_MS);
-                if recent <= to {
-                    for (key, source, step, legacy) in [(m.market, Source::File, m.legacy_step, true), (m.hd_key, Source::HdFile, m.step, false)] {
-                        let result = files.minutes_from_fine(key, recent - recent.rem_euclid(MINUTE.ms), to, legacy, |column| history.add(column, source, step));
-                        if let Err(e) = result {
-                            tracing::warn!(market = key, error = %e, "reading the latest heatmap minutes");
-                        }
-                    }
-                }
-            }
-        }
-        deflate(&history.finish(m), Compression::fast())
-    }).await.map_err(anyhow::Error::from)?;
-    Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::HeaderName::from_static("x-heat-step"), m.step.to_string().as_str()), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
 #[cfg(test)]
@@ -1010,6 +1197,124 @@ mod tests {
         let mut z = DeflateEncoder::new(Vec::new(), Compression::best());
         z.write_all(&old).unwrap();
         z.finish().unwrap()
+    }
+
+    #[test]
+    fn a_midminute_flush_cannot_hide_the_recorded_close() {
+        let m = PERPETUAL_MARKETS[0];
+        let packed = deflate(&[sample(1200, 1), sample(1219, 20), sample(1220, 3), sample(1224, 4)], Compression::fast());
+        let partial = deflate(&[sample(60, 2)], Compression::fast());
+        for width in [1, 5] {
+            let mut history = History::new(60, 61, width);
+            history.add_block(&partial, m.step, m, Source::HdDatabase);
+            history.add_fine_block(&packed, m.step, m, Source::HdDatabase, 1200, 1223);
+            let expected = if width == 1 { vec![sample(60, 20), sample(61, 3)] } else { vec![sample(12, 3)] };
+            assert_eq!(history.finish(m), expected);
+        }
+    }
+
+    #[test]
+    fn a_fine_fragment_cannot_replace_a_complete_minute() {
+        let m = PERPETUAL_MARKETS[0];
+        let minute = deflate(&[sample(60, 20), sample(61, 30)], Compression::fast());
+        let mut history = History::new(60, 60, 1);
+        history.add_minute_block(&minute, m.step, m, Source::HdDatabase);
+        assert_eq!(history.fine_window(60, 60, Source::HdDatabase), None);
+        let fine = deflate(&[sample(1200, 1), sample(1218, 2)], Compression::fast());
+        history.add_fine_block(&fine, m.step, m, Source::HdDatabase, 1200, 1219);
+        assert_eq!(history.finish(m), [sample(60, 20)]);
+    }
+
+    #[test]
+    fn legacy_minute_closes_bound_the_legacy_fine_fallback() {
+        let m = PERPETUAL_MARKETS[0];
+        let mut history = History::new(60, 70, 1);
+        history.add_minutes((60..=70).map(|k| sample(k, 20)).collect(), m.legacy_step, Source::Database);
+
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::Database), [70 * MINUTE.ms]);
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::HdDatabase), [60 * MINUTE.ms, 70 * MINUTE.ms]);
+        history.add_fine(sample(61 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&61].2.q[MID], 20);
+        history.add_fine(sample(61 * 20 + 19, 30), m.step, Source::HdDatabase);
+        assert_eq!(history.held[&61].2.q[MID], 30);
+        history.add_fine(sample(70 * 20 + 19, 40), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&70].2.q[MID], 40);
+    }
+
+    #[test]
+    fn a_legacy_minute_before_a_restart_gap_stays_repairable() {
+        // A legacy restart reloaded the block flushed mid-minute 62 and appended after a gap.
+        let m = PERPETUAL_MARKETS[0];
+        let mut history = History::new(60, 70, 1);
+        history.add_minutes([60, 62, 67, 68].into_iter().map(|k| sample(k, 20)).collect(), m.legacy_step, Source::Database);
+
+        assert_eq!(history.closed_legacy, BTreeSet::from([67]));
+        assert_eq!(history.missing_fine_blocks(60, 70, Source::Database), [60 * MINUTE.ms, 70 * MINUTE.ms]);
+        history.add_fine(sample(62 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&62].2.q[MID], 50);
+        // A close of the confirmed minute is not read again.
+        history.add_fine(sample(67 * 20 + 19, 50), m.legacy_step, Source::Database);
+        assert_eq!(history.held[&67].2.q[MID], 20);
+    }
+
+    #[test]
+    fn restarting_at_a_fine_block_boundary_repairs_the_provisional_minute_before_appending() {
+        let m = PERPETUAL_MARKETS[0];
+        let mut open = Open { minute: vec![sample(68, 15), sample(69, 2)], fine: vec![sample(1400, 30)] };
+        open.restore_closes(vec![sample(1385, 2), sample(1399, 20)], 1400, m);
+        assert_eq!(open.minute, [sample(68, 15), sample(69, 20), sample(70, 30)]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a migrated Postgres at DATABASE_URL"]
+    async fn a_fresh_file_archive_preserves_database_closes() {
+        let pool = deadpool_postgres::Config { url: Some(std::env::var("DATABASE_URL").unwrap()), ..Default::default() }
+            .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap();
+        let name = format!("fixture:heatmap-transition-{}-{}", std::process::id(), now_ms());
+        let dir = std::env::temp_dir().join(&name);
+        let m = Market { hd_key: format!("{name}~hd").leak(), market: name.leak(), ..PERPETUAL_MARKETS[0] };
+        let it = Heatmap {
+            pool,
+            open: Mutex::new(HashMap::new()),
+            database_writer: tokio::sync::Mutex::new(()),
+            files: Some(Arc::new(Files { archive: Archive::open(&dir).unwrap(), pending: Mutex::default(), writer: Mutex::default() })),
+            readers: Arc::new(tokio::sync::Semaphore::new(2)),
+        };
+        // The handover can predate the normal 20-minute recorder tail.
+        let k = now_ms().div_euclid(FINE.block * FINE.ms) * (FINE.block * FINE.ms / MINUTE.ms) - 34;
+        let by = MINUTE.ms / FINE.ms;
+        write(&it.pool, m, MINUTE, &[sample(k, 2)]).await.unwrap();
+        write(&it.pool, m, FINE, &[
+            sample(k * by, 2),
+            sample((k + 1) * by - 1, 20),
+            sample((k + 1) * by, 3),
+            sample((k + 1) * by + 10, 30),
+            sample((k + 2) * by - 1, 300),
+        ]).await.unwrap();
+
+        let read = |to, width| {
+            let it = &it;
+            async move {
+                let ask = Ask { market: m.market.into(), from: k * MINUTE.ms, to, every: width * MINUTE.ms };
+                let bytes = it.read_history(&it.pool, m, &ask).await.unwrap();
+                unpack(&bytes, m.step, m).unwrap()
+            }
+        };
+        let before_close = read((k + 1) * MINUTE.ms + 11 * FINE.ms, 1).await;
+        let minutes = read((k + 2) * MINUTE.ms - 1, 1).await;
+        let candle = read((k + 2) * MINUTE.ms - 1, 5).await;
+        it.files.as_ref().unwrap().archive.append(m.hd_key, MINUTE.ms, &[sample(k, 40)]).unwrap();
+        let mixed = read((k + 2) * MINUTE.ms - 1, 1).await;
+        it.pool.get().await.unwrap()
+            .execute("DELETE FROM heatmap_block WHERE market = $1", &[&m.hd_key]).await.unwrap();
+        drop(it);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let sizes = |cols: Vec<Column>| cols.iter().map(|c| (c.k, c.q[MID])).collect::<Vec<_>>();
+        assert_eq!(sizes(before_close), [(k, 20), (k + 1, 30)]);
+        assert_eq!(sizes(minutes), [(k, 20), (k + 1, 300)]);
+        assert_eq!(sizes(candle), [(k.div_euclid(5), 300)]);
+        assert_eq!(sizes(mixed), [(k, 40), (k + 1, 300)]);
     }
 
     #[tokio::test]

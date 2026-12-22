@@ -1,5 +1,14 @@
+import { SAMPLE_MS } from '../lib/heatmap.ts';
+
 /** The current wire-format marker. WASM validates the full block. */
 export const currentGrid = (bytes: Uint8Array): boolean => bytes[0] === 0 && bytes[1] === 2;
+
+/** Revisit the bucket that could still have been provisional at the last update. */
+export function historyRepairFrom(at: number, ms: number, last: number): number | undefined {
+  if (at - last > 2 * SAMPLE_MS && last < Math.floor(at / ms) * ms - 1) {
+    return Math.floor(last / ms) * ms;
+  }
+}
 
 export async function inflateStream(body: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<Uint8Array<ArrayBuffer>> {
   const data = await new Response(body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();

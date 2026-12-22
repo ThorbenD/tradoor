@@ -1,8 +1,24 @@
 /// <reference lib="deno.ns" />
 /// <reference lib="dom" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { readServerHistory } from './heat-history.ts';
-import { deflate, storedGrid, type HourRecord } from './heat-store.ts';
+import { historyRepairFrom, readServerHistory } from './heat-history.ts';
+import { deflate, hourMarket, storedGrid, type HourRecord } from './heat-store.ts';
+
+Deno.test('aggregate hour reads and writes use a new key, leaving single-market hours in place', () => {
+  const solo = 'wide/binance-perp:BTCUSDT';
+  const combined = solo + '+bybit-perp:BTCUSDT';
+  assertEquals(hourMarket(solo), solo);
+  assertEquals(hourMarket(combined), 'full/' + combined);
+});
+
+Deno.test('resume uses the loaded archive cutoff before the first live sample', () => {
+  const minute = 60_000;
+  const historyCutoff = 98 * minute - 1;
+  const resumed = 100 * minute + 15_000;
+  assertEquals(historyRepairFrom(resumed, minute, historyCutoff), 97 * minute);
+  assertEquals(historyRepairFrom(resumed, minute, 98 * minute + 15_000), 98 * minute);
+  assertEquals(historyRepairFrom(98 * minute + 15_000, minute, historyCutoff), undefined);
+});
 
 Deno.test('a failed page lookup and delayed worker lookup cannot relabel a server column', async () => {
   const page = Promise.resolve(new Response(null, { status: 503 }));
@@ -77,8 +93,6 @@ Deno.test('offline hours choose the latest compatible grid even with a newer leg
     return { market: 'BTCUSDT', h, step, data: await deflate(new Uint8Array([0, format, 1])) };
   }
   const own = [await hour(0, 4, 2), await hour(1, 5, 2), await hour(2, 25, 1)];
-  const fallback = [await hour(1, 10, 2)];
-  assertEquals(await storedGrid([fallback, own]), 5);
-  assertEquals(await storedGrid([fallback, [own[2]!]]), 10);
-  assertEquals(await storedGrid([[own[2]!]]), 0);
+  assertEquals(await storedGrid(own), 5);
+  assertEquals(await storedGrid([own[2]!]), 0);
 });

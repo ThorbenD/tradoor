@@ -44,12 +44,16 @@ function open(): Promise<IDBDatabase | null> {
 
 const done = <T>(req: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => ((req.onsuccess = () => resolve(req.result)), (req.onerror = () => reject(req.error))));
 
+/** Older aggregate hours can contain single-market backfill, with no provenance per sample. */
+export const hourMarket = (market: string): string => market.includes('+') ? `full/${market}` : market;
+
 /** A market's hours from hour `from` on, oldest first. */
 export async function loadHours(market: string, from: number): Promise<HourRecord[]> {
   const db = await open();
   if (!db) return [];
   try {
-    return (await done(db.transaction('hours').objectStore('hours').getAll(IDBKeyRange.bound([market, from], [market, Number.MAX_SAFE_INTEGER])))) as HourRecord[];
+    const key = hourMarket(market);
+    return (await done(db.transaction('hours').objectStore('hours').getAll(IDBKeyRange.bound([key, from], [key, Number.MAX_SAFE_INTEGER])))) as HourRecord[];
   } catch {
     return [];
   }
@@ -58,7 +62,7 @@ export async function loadHours(market: string, from: number): Promise<HourRecor
 export async function saveHour(record: HourRecord): Promise<void> {
   const db = await open();
   try {
-    await done(db!.transaction('hours', 'readwrite').objectStore('hours').put(record));
+    await done(db!.transaction('hours', 'readwrite').objectStore('hours').put({ ...record, market: hourMarket(record.market) }));
   } catch {
     // Full, or no database: the heatmap still shows what this page recorded.
   }
@@ -87,10 +91,10 @@ export async function prune(before: number): Promise<void> {
 export const deflate = async (bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
 export const inflate = (bytes: Uint8Array) => inflateStream(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream());
 
-/** When the book is offline, prefer the newest current-format hour from the
- * tape itself, then its fallback market. Version 1 has a different row count. */
-export async function storedGrid(groups: readonly HourRecord[][]): Promise<number> {
-  for (const hour of groups.flat().reverse()) {
+/** When the book is offline, take the grid of the newest current-format hour. */
+export async function storedGrid(hours: readonly HourRecord[]): Promise<number> {
+  for (let i = hours.length - 1; i >= 0; i--) {
+    const hour = hours[i]!;
     if (!Number.isFinite(hour.step) || hour.step <= 0) continue;
     const bytes = await inflate(hour.data).catch(() => null);
     if (bytes && currentGrid(bytes)) return hour.step;

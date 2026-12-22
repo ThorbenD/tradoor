@@ -1,6 +1,33 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { VENUES } from './markets.ts';
+import { autoVenues, colormap, columnWidth, completeBooks, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+
+Deno.test('a source dropping out cannot turn an aggregate sample into a partial sum', () => {
+  const book = { synced: true, bids: new Map([[99, 2]]), asks: new Map([[101, 2]]) };
+  const own = { state: { book: 'live' }, book };
+  const other = { state: { book: 'live' }, book: { ...book } };
+  assertEquals(completeBooks([own, other]), [book, other.book]);
+  other.book.synced = false;
+  assertEquals(completeBooks([own, other]), undefined);
+  assertEquals(completeBooks([own]), [book]);
+  other.book.synced = true;
+  assertEquals(completeBooks([own, other]), [book, other.book]);
+});
+
+Deno.test('automatic aggregation selects the chart venue and its listed twin', () => {
+  const listed = VENUES.slice(0, 38).map((venue) => ({ venue }));
+  assertEquals(autoVenues('binance-perp', listed), new Set(['binance-perp', 'binance-spot']));
+  assertEquals(autoVenues('bybit-spot', listed), new Set(['bybit-spot', 'bybit-perp']));
+  assertEquals(autoVenues('coinbase-spot', listed), new Set(['coinbase-spot']));
+  assertEquals(autoVenues('okx-perp', []), new Set(['okx-perp']));
+});
+
+Deno.test('heatmap columns take the largest available width that divides the candle', () => {
+  for (const [seconds, width] of [[1, 3], [2, 3], [3, 3], [15, 15], [60, 60], [180, 60], [300, 300], [600, 300], [1800, 900], [3600, 3600], [14400, 3600]] as const) {
+    assertEquals(columnWidth(seconds * 1000), width * 1000);
+  }
+});
 
 Deno.test('rows are a round step near 0.008% of the price, never finer than a tick', () => {
   assertEquals(heatStep(60_000), 5);
@@ -80,7 +107,16 @@ Deno.test('settings read back what was written, and ignore what they do not know
   assertEquals(readHeat(writeHeat(s)), s);
   const odd = readHeat('colormap=nope;sides=both;show=x;bogus=1;gamma=99;min=-5;lensGrid=4;usd=0;askColor=url(x);exchanges=bybit-perp,../x,okx-spot');
   assertEquals(odd.sides, 'together');
-  assertEquals([odd.colormap, odd.show, odd.gamma, odd.min, odd.lensGrid, odd.quote, odd.askColor, odd.exchanges], ['ember', 'both', 1, 0, 3, false, '', 'bybit-perp,okx-spot']);
+  assertEquals([odd.colormap, odd.show, odd.gamma, odd.min, odd.lensGrid, odd.quote, odd.askColor, odd.exchanges], ['abyss', 'both', 1, 0, 3, false, '', 'bybit-perp,okx-spot']);
+});
+
+Deno.test('old default maps migrate once and other selections survive', () => {
+  const old = readHeat('mode=split;spot.colormap=fire;perp.colormap=ice;colormap=ember');
+  assertEquals([old.look, old.sources.spot.colormap, old.sources.perp.colormap, old.colormap], [2, 'abyss', 'abyss', 'abyss']);
+  assertEquals(readHeat('mode=split;spot.colormap=gold').sources.spot.colormap, 'gold');
+  const saved = readHeat('look=2;spot.colormap=fire;perp.colormap=ice;colormap=ember');
+  assertEquals([saved.sources.spot.colormap, saved.sources.perp.colormap, saved.colormap], ['fire', 'ice', 'ember']);
+  assertEquals(readHeat(writeHeat(saved)), saved);
 });
 
 Deno.test('every exchange can be chosen at once', () => {
@@ -127,15 +163,18 @@ Deno.test('a light chart takes colours whose faint end all but vanishes', () => 
   assertEquals([isLight('#ffffff'), isLight('#f0f3fa'), isLight('#0f0f0f'), isLight('#131722'), isLight('nope')], [true, true, false, false, false]);
 });
 
-Deno.test('a colormap runs dark and faint to bright and solid', () => {
-  const c = colormap('ember');
+Deno.test('Abyss runs from dark navy with high opacity to white', () => {
+  const c = colormap('abyss');
   assertEquals(c.length, 256);
   assertEquals(colormap('nope'), c);
-  const light = ([r, g, b]: number[]) => r! + g! + b!;
-  assertEquals(light(c[0]!) < light(c[255]!), true);
-  assertEquals([c[0]![3], c[255]![3]], [115, 255]);
+  const luma = ([r, g, b]: number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  assertEquals(luma(c[0]!) < 25 && luma(c[255]!) > 240, true);
+  assertEquals([c[0]![3], c[255]![3]], [217, 255]);
+  assertEquals(c[255], [255, 255, 255, 255]);
+  // Two overlapping dark midtones leave headroom for the highlighted walls.
+  assertEquals(luma(c[51]!) < 20, true);
   // ImageData words: red in the lowest byte.
-  assertEquals(lutWords('ember')[255]! & 255, c[255]![0]);
+  assertEquals(lutWords('abyss')[255]! & 255, c[255]![0]);
 });
 
 Deno.test('sizes are short', () => {

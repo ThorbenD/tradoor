@@ -7,11 +7,18 @@
  * is worked out in Rust, in the heatmap's worker (crates/heatmap-wasm), whose
  * numbers here must match it.
  */
+import type { Venue } from './markets';
 
-/** A sample of the book this often: a column of the heatmap. */
+/** A sample of the book this often: the finest column of the heatmap. */
 export const SAMPLE_MS = 3_000;
-/** Columns kept a market: three hours of them. */
+/** Columns kept at each width: three hours at the finest width. */
 export const COLUMNS = (3 * 3_600_000) / SAMPLE_MS;
+/** Available tape widths, widest first. */
+export const WIDTHS = [3_600_000, 900_000, 300_000, 60_000, 15_000, SAMPLE_MS] as const;
+
+/** Match the candle, or use the widest columns that fit evenly inside it. */
+export const columnWidth = (barMs: number): number => WIDTHS.find((w) => barMs >= w && barMs % w === 0) ?? SAMPLE_MS;
+
 /** Price rows a column holds, centred on the price when it was taken. */
 export const ROWS = 1024;
 /** The row the price is in: under it bids alone, over it asks alone (the book never crosses), in it both. */
@@ -54,6 +61,15 @@ export interface Column {
 }
 
 type Levels = Iterable<[number, number]>;
+
+/** A recording's key names every book that must contribute to a sample. */
+export function completeBooks<T extends { synced: boolean; bids: { size: number }; asks: { size: number } }>(
+  flows: readonly { state: { book: string }; book: T }[],
+): T[] | undefined {
+  if (flows.every(({ state, book }) => state.book === 'live' && book.synced && book.bids.size && book.asks.size)) {
+    return flows.map(({ book }) => book);
+  }
+}
 
 /** Decimal steps can put an exact tick boundary a rounding error below its row. */
 function priceRow(price: number, step: number): number {
@@ -102,6 +118,14 @@ export const HEAT_KINDS = ['spot', 'perp'] as const;
 
 export const heatKind = (market: string): HeatKind => market.split(':', 1)[0]?.endsWith('-spot') ? 'spot' : 'perp';
 
+/** In split mode, include the same exchange's other kind when it lists the coin. */
+export function autoVenues(own: Venue, listed: readonly { venue: Venue }[]): Set<Venue> {
+  const [exchange, kind] = own.split('-');
+  const twin = `${exchange}-${kind === 'spot' ? 'perp' : 'spot'}`;
+  const other = listed.find(({ venue }) => venue === twin);
+  return new Set(other ? [own, other.venue] : [own]);
+}
+
 export interface HeatScale {
   colormap: string;
   priceRange: HeatPriceRange;
@@ -116,6 +140,8 @@ export interface HeatSource extends HeatScale {
 
 /** Settings as stored on the chart: `key=value;…`, every key optional. */
 export interface HeatSettings extends HeatScale {
+  /** Version of the default colours used by the saved settings. */
+  look: number;
   mode: 'split' | 'combined';
   sources: Record<HeatKind, HeatSource>;
   /** Bends the colours between the two: under 1 brings out the middle sizes. */
@@ -146,17 +172,18 @@ export interface HeatSettings extends HeatScale {
   /** The book now's colours, asks and bids: empty follows the candles. */
   askColor: string;
   bidColor: string;
-  /** Other venues to include; `auto` selects all compatible venues in split mode. */
+  /** Other venues to include; `auto` adds the same exchange's twin in split mode. */
   exchanges: string;
 }
 
 export const HEAT_DEFAULTS: HeatSettings = {
+  look: 2,
   mode: 'split',
   sources: {
-    spot: { visible: true, colormap: 'fire', priceRange: 'standard', min: 0, max: 0 },
-    perp: { visible: true, colormap: 'ice', priceRange: 'standard', min: 0, max: 0 },
+    spot: { visible: true, colormap: 'abyss', priceRange: 'standard', min: 0, max: 0 },
+    perp: { visible: true, colormap: 'abyss', priceRange: 'standard', min: 0, max: 0 },
   },
-  colormap: 'ember',
+  colormap: 'abyss',
   priceRange: 'standard',
   min: 0,
   max: 0,
@@ -218,7 +245,8 @@ export function readHeat(raw: string | undefined): HeatSettings {
   s.mode = 'combined';
   s.show = 'both';
   const one = <T extends string>(v: string, of: readonly T[]): T | null => (of.includes(v as T) ? (v as T) : null);
-  for (const part of raw.split(';')) {
+  const parts = raw.split(';');
+  for (const part of parts) {
     const [k = '', v = ''] = part.split('=');
     const [kind, field] = k.split('.');
     if (kind === 'spot' || kind === 'perp') {
@@ -247,7 +275,12 @@ export function readHeat(raw: string | undefined): HeatSettings {
     // Before the intensity range: sizes in dollars or coins.
     else if (k === 'usd') s.quote = v !== '0';
   }
-  if (!s.exchanges && !raw.split(';').some((part) => part.startsWith('mode='))) s.exchanges = 'auto';
+  if (!s.exchanges && !parts.some((part) => part.startsWith('mode='))) s.exchanges = 'auto';
+  if (!parts.includes('look=2')) {
+    if (s.colormap === 'ember') s.colormap = 'abyss';
+    if (s.sources.spot.colormap === 'fire') s.sources.spot.colormap = 'abyss';
+    if (s.sources.perp.colormap === 'ice') s.sources.perp.colormap = 'abyss';
+  }
   return s;
 }
 
@@ -258,6 +291,7 @@ export const writeHeat = ({ sources, ...settings }: HeatSettings): string =>
 
 /** Each colormap dark to bright, as stops: a dark start keeps the candles the brightest thing on the chart. */
 export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
+  abyss: { name: 'Abyss', stops: [0x040818, 0x122a6e, 0x1d5fc4, 0x22a8ec, 0x7fe3ff, 0xffffff] },
   fire: { name: 'Fire', stops: [0x261011, 0x681510, 0xa62314, 0xdf4518, 0xff932d, 0xffedb5] },
   ember: { name: 'Ember', stops: [0x3a1420, 0x7a2a22, 0xc2502a, 0xf08a2c, 0xffc94a, 0xfff2b0] },
   thermal: { name: 'Thermal', stops: [0x1a0b2e, 0x4b1670, 0x9c2a6e, 0xe0533a, 0xf9a826, 0xfffbd0] },
@@ -270,12 +304,12 @@ export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
 };
 
 /**
- * A colormap's 256 colours, `[r, g, b, a]` each, the faint end see-through so it
- * never buries a candle. On a light chart the faint end all but vanishes into the
- * white, and only the walls stand solid: a dark ramp half-opaque on white is mud.
+ * A colormap's 256 colours, `[r, g, b, a]` each. On dark charts the faint end
+ * gives liquidity a dark floor. On light charts it fades into the background.
  */
 export function colormap(name: string, light = false): [number, number, number, number][] {
-  return ramp(COLORMAPS[Object.hasOwn(COLORMAPS, name) ? name : 'ember']!.stops, light);
+  const key = Object.hasOwn(COLORMAPS, name) ? name : 'abyss';
+  return ramp(COLORMAPS[key]!.stops, light, !light && key === 'abyss' ? 2.4 : 1);
 }
 
 /** A side's ramp from its colour (`#rrggbb`): dark and faint, to the colour, to near white for the walls. */
@@ -290,16 +324,16 @@ export function sideStops(hex: string): number[] {
 }
 
 /** Stops spread over 256 colours, `[r, g, b, a]` each. */
-export function ramp(stops: readonly number[], light = false): [number, number, number, number][] {
+export function ramp(stops: readonly number[], light = false, curve = 1): [number, number, number, number][] {
   const ch = (c: number, s: number) => (c >> s) & 255;
   return Array.from({ length: 256 }, (_, i) => {
     const t = i / 255;
-    const at = t * (stops.length - 1);
+    const at = t ** curve * (stops.length - 1);
     const j = Math.min(stops.length - 2, Math.floor(at));
     const f = at - j;
     const [a, b] = [stops[j]!, stops[j + 1]!];
     const mix = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * f);
-    return [mix(16), mix(8), mix(0), Math.round(255 * (light ? 0.15 + 0.85 * t * t : 0.45 + 0.55 * t))];
+    return [mix(16), mix(8), mix(0), Math.round(255 * (light ? 0.15 + 0.85 * t * t : 0.85 + 0.15 * t))];
   });
 }
 

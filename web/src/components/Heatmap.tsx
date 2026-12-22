@@ -10,7 +10,7 @@ import { watchPixels } from '../lib/pixel-size';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
+import { autoVenues, colormap, COLORMAPS, completeBooks, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdBook, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -46,6 +46,11 @@ function heat(): Worker {
     else if (m.t === 'levels') levelsOf.get(m.id)?.(m);
     else if (m.t === 'steps') serverSteps = m.steps;
   };
+  const resume = () => {
+    if (!document.hidden) post({ t: 'resume' });
+  };
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('pageshow', resume);
   return worker;
 }
 const post = (m: HeatIn, transfer: Transferable[] = []) => heat().postMessage(m, transfer);
@@ -90,21 +95,22 @@ function record(markets: readonly string[], range: HeatPriceRange): () => void {
     let step = 0;
     const timer = setInterval(() => {
       if (!serverSteps) return;
-      const live = flows.filter((f) => f.state.book === 'live' && f.book.synced && f.book.bids.size > 0 && f.book.asks.size > 0);
-      if (live.length === 0) return;
-      // The price from the chart's own book where it is live, else the first that is.
-      const lead = live.includes(flows[0]!) ? flows[0]! : live[0]!;
+      const lead = flows[0]!;
+      const own = completeBooks([lead]);
+      if (!own) return;
       const mid = (bestBid(lead.book.bids) + bestAsk(lead.book.asks)) / 2;
       if (!(mid > 0)) return;
-      // The rows' height is set by the first sample and kept, across reloads too: the columns kept from before line up only at the same rows.
+      // The rows' height is set by the first sample and kept across reloads.
       step = heatArchive(ownKey, serverSteps)?.target ?? (step || rowsOf(ownKey, heatStep(mid, lead.tick(), range)));
       const now = Date.now();
-      const { base, sizes, bid, reach } = sample(live.map((f) => f.book), step, mid);
-      post({ t: 'col', market: key, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);
-      // Aggregated, the chart's own market goes on being recorded too: back to it alone, nothing is missing.
-      if (flows.length > 1 && live.includes(flows[0]!)) {
-        const own = sample([flows[0]!.book], step, mid);
-        post({ t: 'col', market: ownKey, time: now, step, mid, base: own.base, sizes: own.sizes, bid: own.bid }, [own.sizes.buffer]);
+      const sendSample = (market: string, books: typeof own) => {
+        const { base, sizes, bid, reach } = sample(books, step, mid);
+        post({ t: 'col', market, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);
+      };
+      sendSample(ownKey, own);
+      if (flows.length > 1) {
+        const books = completeBooks(flows);
+        if (books) sendSample(key, books);
       }
     }, SAMPLE_MS);
     r = {
@@ -226,7 +232,10 @@ export function Heatmap(own: HeatmapProps) {
     post({ t: 'chart', id, canvas: offscreen, port: channel.port2 }, [offscreen, channel.port2]);
     send({ t: 'heat', id, port: channel.port1, bg: `${hex(props.background)}00` }, [channel.port1]);
     const unwatch = watchPixels(canvas, setSize);
-    levelsOf.set(id, (message) => setRanges((v) => ({ ...v, [message.layer]: message })));
+    levelsOf.set(id, (message) => {
+      setRanges((v) => ({ ...v, [message.layer]: message }));
+      setCell(null);
+    });
 
     // The magnifier: asked of the worker once a frame at most, as the pointer moves.
     let at: { x: number; y: number; finger?: boolean } | null = null;
@@ -305,8 +314,9 @@ export function Heatmap(own: HeatmapProps) {
   const chosen = createMemo(() => {
     const { exchanges, mode } = settings();
     if (exchanges !== 'auto') return new Set(exchanges.split(',').filter(Boolean));
-    if (mode === 'combined' || props.market.endsWith('_TESTNET')) return new Set<string>();
-    return new Set(listed().filter((v) => !v.market.endsWith('_TESTNET')).map((v) => v.venue));
+    const own = parseMarket(props.market);
+    if (!own || mode === 'combined' || props.market.endsWith('_TESTNET')) return new Set<string>();
+    return autoVenues(own.venue, listed().filter((v) => !v.market.endsWith('_TESTNET')));
   });
   /** The books summed: the chart's own, then the others chosen, as the catalogue names them. */
   const markets = createMemo(
@@ -350,7 +360,11 @@ export function Heatmap(own: HeatmapProps) {
     return message?.market === layerTape(layer) ? message.levels : undefined;
   };
   // Kept in this browser as long as Settings, General keeps footprints.
-  createEffect(() => post({ t: 'keep', ...recorderSettings() }));
+  createEffect(() => {
+    const keep = recorderSettings();
+    void prune(Math.floor((Date.now() - keep.days * 86_400_000) / (SAMPLE_MS * HOUR_COLUMNS)));
+    post({ t: 'keep', ...keep });
+  });
   // The background is the heatmap's to paint under a see-through chart; a theme change reaches both.
   createEffect(() => send({ t: 'heat', id, bg: `${hex(props.background)}00` }));
   /** A light chart takes the heatmap's light colours: the faint end fades into the white. */
@@ -372,7 +386,7 @@ export function Heatmap(own: HeatmapProps) {
       lut: words([...palette, ...sideColors()[0]!, ...sideColors()[1]!]), colors: palette.map(css),
     }];
   }));
-  createEffect(() => post({ t: 'set', id, layers: layers(), settings: settings(), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
+  createEffect(() => post({ t: 'set', id, layers: layers(), settings: settings(), sides: sides(), bg: props.background, light: light(), barMs: props.barMs, ...size() }));
   createEffect(() => {
     layers();
     setCell(null);
@@ -580,7 +594,10 @@ export function Heatmap(own: HeatmapProps) {
     />
   );
   const Scale = (p: { layer: HeatLayer }) => {
-    const rowSize = () => (levels(p.layer)?.priceStep ?? 0) * (settings().resolution === 'sd' ? 4 : 1);
+    const rowSize = () => {
+      const current = levels(p.layer);
+      return current ? current.priceStep * current.rows : 0;
+    };
     return (
       <div class="heat-scale-settings">
         <Swatches layer={p.layer} />
@@ -742,7 +759,7 @@ export function Heatmap(own: HeatmapProps) {
               <Choice label="Lens grid" value={settings().lensGrid} options={[[3, '3×3'], [5, '5×5']] as const} set={(lensGrid) => change({ lensGrid })} />
             </Show>
             <Show when={tab() === 'aggregate'}>
-              <p class="dim heat-note">{tl('Choose additional order books for this market. In split mode, books of the same type share a scale.')}</p>
+              <p class="dim heat-note">{tl('Split mode starts with Spot and Perpetuals from this exchange, where available. Choose additional order books here.')}</p>
               <For each={HEAT_KINDS}>
                 {(kind) => {
                   const venues = () => listed().filter((v) => v.venue.endsWith(kind));
