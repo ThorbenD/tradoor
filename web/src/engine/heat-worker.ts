@@ -27,7 +27,7 @@ const TIME_AXIS = 22;
 
 export type HeatIn =
   | { t: 'chart'; id: string; canvas: OffscreenCanvas; port: MessagePort }
-  | { t: 'set'; id: string; layers: HeatLayerStyle[]; settings: HeatSettings; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number }
+  | { t: 'set'; id: string; layers: HeatLayerStyle[]; settings: HeatSettings; sides: [string, string]; bg: string; light: boolean; barMs: number; width: number; height: number; dpr: number }
   | { t: 'drop'; id: string }
   | { t: 'col'; market: string; time: number; step: number; mid: number; base: number; sizes: Float32Array; bid: number; reach?: [number, number] }
   | { t: 'hover'; id: string; x: number; y: number; grid: number }
@@ -462,7 +462,7 @@ class Chart {
   private paint(): void {
     this.shown = [];
     if (!this.options) return;
-    const { width, height, dpr, bg, settings: s, barMs, sides, layers, id } = this.options;
+    const { width, height, dpr, bg, light, settings: s, barMs, sides, layers, id } = this.options;
     const { ctx } = this;
     const [w, h] = [Math.round(width * dpr), Math.round(height * dpr)];
     if (w < 1 || h < 1) return;
@@ -484,10 +484,12 @@ class Chart {
     ctx.beginPath();
     ctx.rect(0, 0, v[7]!, foot);
     ctx.clip();
-    // Keep the chart's own market on top, with the other book visible through it.
+    // Draw the chart's own market last. Screen lets both books light up on dark charts.
     for (let i = this.shown.length - 1; i >= 0; i--) {
-      this.shown[i]!.paint(ctx, s.opacity * (i === 0 && this.shown.length > 1 ? 0.75 : 1), dpr);
+      this.shown[i]!.paint(ctx, s.opacity * (light && i === 0 && this.shown.length > 1 ? 0.75 : 1), dpr);
+      ctx.globalCompositeOperation = light ? 'source-over' : 'screen';
     }
+    ctx.globalCompositeOperation = 'source-over';
     if (s.cellValues) lead.values(ctx, s.compact);
     if (s.show === 'both') lead.book(ctx, v, sides);
     lead.reach(ctx, v);

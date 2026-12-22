@@ -116,6 +116,8 @@ export interface HeatSource extends HeatScale {
 
 /** Settings as stored on the chart: `key=value;…`, every key optional. */
 export interface HeatSettings extends HeatScale {
+  /** Version of the default colours used by the saved settings. */
+  look: number;
   mode: 'split' | 'combined';
   sources: Record<HeatKind, HeatSource>;
   /** Bends the colours between the two: under 1 brings out the middle sizes. */
@@ -151,12 +153,13 @@ export interface HeatSettings extends HeatScale {
 }
 
 export const HEAT_DEFAULTS: HeatSettings = {
+  look: 2,
   mode: 'split',
   sources: {
-    spot: { visible: true, colormap: 'fire', priceRange: 'standard', min: 0, max: 0 },
-    perp: { visible: true, colormap: 'ice', priceRange: 'standard', min: 0, max: 0 },
+    spot: { visible: true, colormap: 'abyss', priceRange: 'standard', min: 0, max: 0 },
+    perp: { visible: true, colormap: 'abyss', priceRange: 'standard', min: 0, max: 0 },
   },
-  colormap: 'ember',
+  colormap: 'abyss',
   priceRange: 'standard',
   min: 0,
   max: 0,
@@ -218,7 +221,8 @@ export function readHeat(raw: string | undefined): HeatSettings {
   s.mode = 'combined';
   s.show = 'both';
   const one = <T extends string>(v: string, of: readonly T[]): T | null => (of.includes(v as T) ? (v as T) : null);
-  for (const part of raw.split(';')) {
+  const parts = raw.split(';');
+  for (const part of parts) {
     const [k = '', v = ''] = part.split('=');
     const [kind, field] = k.split('.');
     if (kind === 'spot' || kind === 'perp') {
@@ -247,7 +251,12 @@ export function readHeat(raw: string | undefined): HeatSettings {
     // Before the intensity range: sizes in dollars or coins.
     else if (k === 'usd') s.quote = v !== '0';
   }
-  if (!s.exchanges && !raw.split(';').some((part) => part.startsWith('mode='))) s.exchanges = 'auto';
+  if (!s.exchanges && !parts.some((part) => part.startsWith('mode='))) s.exchanges = 'auto';
+  if (!parts.includes('look=2')) {
+    if (s.colormap === 'ember') s.colormap = 'abyss';
+    if (s.sources.spot.colormap === 'fire') s.sources.spot.colormap = 'abyss';
+    if (s.sources.perp.colormap === 'ice') s.sources.perp.colormap = 'abyss';
+  }
   return s;
 }
 
@@ -258,6 +267,7 @@ export const writeHeat = ({ sources, ...settings }: HeatSettings): string =>
 
 /** Each colormap dark to bright, as stops: a dark start keeps the candles the brightest thing on the chart. */
 export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
+  abyss: { name: 'Abyss', stops: [0x0a1030, 0x122a6e, 0x1d5fc4, 0x22a8ec, 0x7fe3ff, 0xffffff] },
   fire: { name: 'Fire', stops: [0x261011, 0x681510, 0xa62314, 0xdf4518, 0xff932d, 0xffedb5] },
   ember: { name: 'Ember', stops: [0x3a1420, 0x7a2a22, 0xc2502a, 0xf08a2c, 0xffc94a, 0xfff2b0] },
   thermal: { name: 'Thermal', stops: [0x1a0b2e, 0x4b1670, 0x9c2a6e, 0xe0533a, 0xf9a826, 0xfffbd0] },
@@ -270,12 +280,11 @@ export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
 };
 
 /**
- * A colormap's 256 colours, `[r, g, b, a]` each, the faint end see-through so it
- * never buries a candle. On a light chart the faint end all but vanishes into the
- * white, and only the walls stand solid: a dark ramp half-opaque on white is mud.
+ * A colormap's 256 colours, `[r, g, b, a]` each. On dark charts the faint end
+ * gives liquidity a dark floor. On light charts it fades into the background.
  */
 export function colormap(name: string, light = false): [number, number, number, number][] {
-  return ramp(COLORMAPS[Object.hasOwn(COLORMAPS, name) ? name : 'ember']!.stops, light);
+  return ramp(COLORMAPS[Object.hasOwn(COLORMAPS, name) ? name : 'abyss']!.stops, light);
 }
 
 /** A side's ramp from its colour (`#rrggbb`): dark and faint, to the colour, to near white for the walls. */
@@ -299,7 +308,7 @@ export function ramp(stops: readonly number[], light = false): [number, number, 
     const f = at - j;
     const [a, b] = [stops[j]!, stops[j + 1]!];
     const mix = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * f);
-    return [mix(16), mix(8), mix(0), Math.round(255 * (light ? 0.15 + 0.85 * t * t : 0.45 + 0.55 * t))];
+    return [mix(16), mix(8), mix(0), Math.round(255 * (light ? 0.15 + 0.85 * t * t : 0.85 + 0.15 * t))];
   });
 }
 

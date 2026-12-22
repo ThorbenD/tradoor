@@ -80,7 +80,16 @@ Deno.test('settings read back what was written, and ignore what they do not know
   assertEquals(readHeat(writeHeat(s)), s);
   const odd = readHeat('colormap=nope;sides=both;show=x;bogus=1;gamma=99;min=-5;lensGrid=4;usd=0;askColor=url(x);exchanges=bybit-perp,../x,okx-spot');
   assertEquals(odd.sides, 'together');
-  assertEquals([odd.colormap, odd.show, odd.gamma, odd.min, odd.lensGrid, odd.quote, odd.askColor, odd.exchanges], ['ember', 'both', 1, 0, 3, false, '', 'bybit-perp,okx-spot']);
+  assertEquals([odd.colormap, odd.show, odd.gamma, odd.min, odd.lensGrid, odd.quote, odd.askColor, odd.exchanges], ['abyss', 'both', 1, 0, 3, false, '', 'bybit-perp,okx-spot']);
+});
+
+Deno.test('old default maps migrate once and other selections survive', () => {
+  const old = readHeat('mode=split;spot.colormap=fire;perp.colormap=ice;colormap=ember');
+  assertEquals([old.look, old.sources.spot.colormap, old.sources.perp.colormap, old.colormap], [2, 'abyss', 'abyss', 'abyss']);
+  assertEquals(readHeat('mode=split;spot.colormap=gold').sources.spot.colormap, 'gold');
+  const saved = readHeat('look=2;spot.colormap=fire;perp.colormap=ice;colormap=ember');
+  assertEquals([saved.sources.spot.colormap, saved.sources.perp.colormap, saved.colormap], ['fire', 'ice', 'ember']);
+  assertEquals(readHeat(writeHeat(saved)), saved);
 });
 
 Deno.test('every exchange can be chosen at once', () => {
@@ -127,15 +136,16 @@ Deno.test('a light chart takes colours whose faint end all but vanishes', () => 
   assertEquals([isLight('#ffffff'), isLight('#f0f3fa'), isLight('#0f0f0f'), isLight('#131722'), isLight('nope')], [true, true, false, false, false]);
 });
 
-Deno.test('a colormap runs dark and faint to bright and solid', () => {
-  const c = colormap('ember');
+Deno.test('Abyss runs from dark navy with high opacity to white', () => {
+  const c = colormap('abyss');
   assertEquals(c.length, 256);
   assertEquals(colormap('nope'), c);
-  const light = ([r, g, b]: number[]) => r! + g! + b!;
-  assertEquals(light(c[0]!) < light(c[255]!), true);
-  assertEquals([c[0]![3], c[255]![3]], [115, 255]);
+  const luma = ([r, g, b]: number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  assertEquals(luma(c[0]!) < 25 && luma(c[255]!) > 240, true);
+  assertEquals([c[0]![3], c[255]![3]], [217, 255]);
+  assertEquals(c[255], [255, 255, 255, 255]);
   // ImageData words: red in the lowest byte.
-  assertEquals(lutWords('ember')[255]! & 255, c[255]![0]);
+  assertEquals(lutWords('abyss')[255]! & 255, c[255]![0]);
 });
 
 Deno.test('sizes are short', () => {

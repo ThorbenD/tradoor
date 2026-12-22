@@ -372,7 +372,7 @@ export function Heatmap(own: HeatmapProps) {
       lut: words([...palette, ...sideColors()[0]!, ...sideColors()[1]!]), colors: palette.map(css),
     }];
   }));
-  createEffect(() => post({ t: 'set', id, layers: layers(), settings: settings(), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
+  createEffect(() => post({ t: 'set', id, layers: layers(), settings: settings(), sides: sides(), bg: props.background, light: light(), barMs: props.barMs, ...size() }));
   createEffect(() => {
     layers();
     setCell(null);

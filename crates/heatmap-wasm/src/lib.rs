@@ -232,14 +232,14 @@ impl Sides {
     }
 }
 
-/// The worked-out range: a share of the cells holding anything light up,
-/// whatever the market's size, and the very biggest walls reach the top.
+/// The worked-out range: hide the faintest 15%, 30% or 55% of occupied cells,
+/// depending on sensitivity, and give the biggest walls the top of the range.
 /// `cells` is put in another order.
 pub fn levels(cells: &mut [f64], sensitivity: u8) -> (f64, f64) {
     if cells.is_empty() {
         return (0.0, 0.0);
     }
-    let floor = [0.55, 0.75, 0.9][usize::from(sensitivity.min(2))];
+    let floor = [0.15, 0.30, 0.55][usize::from(sensitivity.min(2))];
     // tradoor_core's sort, not the standard library's: that weighs some 5 kB of wasm.
     tradoor_core::sort::heap_sort_by(cells, |a, b| a < b);
     let at = |q: f64| cells[((q * cells.len() as f64) as usize).min(cells.len() - 1)];
@@ -1155,8 +1155,9 @@ mod tests {
         assert!(shade(50.5, 1.0, 100.0, 0.5) > 128, "a gamma under one lifts the middle");
         assert_eq!(shade(5.0, 0.0, 0.0, 1.0), -1);
         let mut cells: Vec<f64> = (1..=500).map(|i| f64::from(i * 2 - 1)).collect();
-        assert_eq!(levels(&mut cells, 1), (751.0, 751.0 * 1.5));
-        assert!(levels(&mut cells, 0).0 < 751.0 && levels(&mut cells, 2).0 > 751.0);
+        assert_eq!(levels(&mut cells, 1), (301.0, 995.0));
+        assert_eq!(levels(&mut cells, 0).0, 151.0);
+        assert_eq!(levels(&mut cells, 2).0, 551.0);
         assert_eq!(levels(&mut [], 1), (0.0, 0.0));
     }
 
