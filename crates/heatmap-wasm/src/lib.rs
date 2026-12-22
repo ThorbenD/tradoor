@@ -524,13 +524,23 @@ impl Chart {
     fn relevel(&mut self, tape: &Tape, cells: &mut Vec<f64>, window: [i64; 4]) -> bool {
         self.level_window = window;
         let [first, last, low, high] = window;
-        let stride = ((last.saturating_sub(first) / LEVEL_SPAN) + 1).max(1) as usize;
+        let stride = ((last.saturating_sub(first) / LEVEL_SPAN) + 1).max(1);
+        let mut next = last;
         let rows = self.rows();
         cells.clear();
         let mut col = Vec::with_capacity(ROWS);
-        for k in (first..=last).rev().step_by(stride) {
+        for k in (first..=last).rev() {
+            if k > next || !tape.holds(k) {
+                continue;
+            }
+            let before = cells.len();
             self.cells(tape, k, &mut col);
             cells.extend(col.iter().filter(|c| c.0 + rows > low && c.0 < high).map(|c| c.1));
+            // Step from a column with visible cells, so time or price gaps
+            // cannot put every occupied column between sample points.
+            if cells.len() > before {
+                next = k - stride;
+            }
         }
         let (least, most) = cells.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| (a.min(v), b.max(v)));
         self.span = if least.is_finite() { (least, most) } else { (0.0, 0.0) };
@@ -1273,6 +1283,41 @@ mod tests {
         chart.set_view(view(12_500.0, 12_300.0), tape.step, 2.0);
         while chart.sync(&tape, &mut levels, &mut px).is_some() {}
         assert_eq!(chart.range(), (1000.0, 1500.0));
+    }
+
+    #[test]
+    fn shifted_windows_sample_the_same_sparse_book() {
+        let mut tape = Tape::new(60_000.0);
+        let mut sample = [0.0; ROWS];
+        sample[MID] = 100.0;
+        for k in (100_000..=100_220).step_by(2) {
+            tape.put(k, 5.0, 12_000 - MID as i32, 60_000.0, 0.0, &sample);
+        }
+        let mut cells = Vec::new();
+        for first in [100_000, 100_001] {
+            let mut chart = Chart::new(0);
+            chart.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+            chart.relevel(&tape, &mut cells, [first, first + 149, 11_980, 12_020]);
+            assert_eq!(chart.range(), (100.0, 150.0));
+        }
+    }
+
+    #[test]
+    fn level_sampling_checks_unsampled_columns_before_declaring_the_pane_empty() {
+        let mut tape = Tape::new(60_000.0);
+        let mut sample = [0.0; ROWS];
+        sample[MID + 80] = 1000.0;
+        for k in 0..150 {
+            sample[MID] = if k == 148 { 10.0 } else { 0.0 };
+            tape.put(k, 5.0, 12_000 - MID as i32, 60_000.0, 0.0, &sample);
+        }
+        let mut chart = Chart::new(0);
+        chart.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        let mut cells = Vec::new();
+        chart.relevel(&tape, &mut cells, [0, 149, 11_980, 12_020]);
+        assert_eq!(chart.range(), (10.0, 15.0));
+        chart.relevel(&tape, &mut cells, [0, 149, 12_020, 12_040]);
+        assert_eq!(chart.auto, (0.0, 0.0));
     }
 
     fn column(around: i32, size: f32) -> Vec<f32> {
