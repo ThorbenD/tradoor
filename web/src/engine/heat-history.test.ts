@@ -2,7 +2,14 @@
 /// <reference lib="dom" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import { readServerHistory } from './heat-history.ts';
-import { deflate, storedGrid, type HourRecord } from './heat-store.ts';
+import { deflate, hourMarket, storedGrid, type HourRecord } from './heat-store.ts';
+
+Deno.test('aggregate hour reads and writes use a new key, leaving single-market hours in place', () => {
+  const solo = 'wide/binance-perp:BTCUSDT';
+  const combined = solo + '+bybit-perp:BTCUSDT';
+  assertEquals(hourMarket(solo), solo);
+  assertEquals(hourMarket(combined), 'full/' + combined);
+});
 
 Deno.test('a failed page lookup and delayed worker lookup cannot relabel a server column', async () => {
   const page = Promise.resolve(new Response(null, { status: 503 }));

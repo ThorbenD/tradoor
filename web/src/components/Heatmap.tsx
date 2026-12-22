@@ -10,7 +10,7 @@ import { watchPixels } from '../lib/pixel-size';
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { autoVenues, colormap, COLORMAPS, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
+import { autoVenues, colormap, COLORMAPS, completeBooks, css, HEAT_DEFAULTS, HEAT_KINDS, heatArchive, heatKind, heatScale, heatStep, isLight, parseHeatBound, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatLayer, type HeatPriceRange, type HeatScale, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdBook, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -90,21 +90,22 @@ function record(markets: readonly string[], range: HeatPriceRange): () => void {
     let step = 0;
     const timer = setInterval(() => {
       if (!serverSteps) return;
-      const live = flows.filter((f) => f.state.book === 'live' && f.book.synced && f.book.bids.size > 0 && f.book.asks.size > 0);
-      if (live.length === 0) return;
-      // The price from the chart's own book where it is live, else the first that is.
-      const lead = live.includes(flows[0]!) ? flows[0]! : live[0]!;
+      const lead = flows[0]!;
+      const own = completeBooks([lead]);
+      if (!own) return;
       const mid = (bestBid(lead.book.bids) + bestAsk(lead.book.asks)) / 2;
       if (!(mid > 0)) return;
-      // The rows' height is set by the first sample and kept, across reloads too: the columns kept from before line up only at the same rows.
+      // The rows' height is set by the first sample and kept across reloads.
       step = heatArchive(ownKey, serverSteps)?.target ?? (step || rowsOf(ownKey, heatStep(mid, lead.tick(), range)));
       const now = Date.now();
-      const { base, sizes, bid, reach } = sample(live.map((f) => f.book), step, mid);
-      post({ t: 'col', market: key, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);
-      // Aggregated, the chart's own market goes on being recorded too: back to it alone, nothing is missing.
-      if (flows.length > 1 && live.includes(flows[0]!)) {
-        const own = sample([flows[0]!.book], step, mid);
-        post({ t: 'col', market: ownKey, time: now, step, mid, base: own.base, sizes: own.sizes, bid: own.bid }, [own.sizes.buffer]);
+      const sendSample = (market: string, books: typeof own) => {
+        const { base, sizes, bid, reach } = sample(books, step, mid);
+        post({ t: 'col', market, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);
+      };
+      sendSample(ownKey, own);
+      if (flows.length > 1) {
+        const books = completeBooks(flows);
+        if (books) sendSample(key, books);
       }
     }, SAMPLE_MS);
     r = {

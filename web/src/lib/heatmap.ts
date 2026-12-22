@@ -62,6 +62,15 @@ export interface Column {
 
 type Levels = Iterable<[number, number]>;
 
+/** A recording's key names every book that must contribute to a sample. */
+export function completeBooks<T extends { synced: boolean; bids: { size: number }; asks: { size: number } }>(
+  flows: readonly { state: { book: string }; book: T }[],
+): T[] | undefined {
+  if (flows.every(({ state, book }) => state.book === 'live' && book.synced && book.bids.size && book.asks.size)) {
+    return flows.map(({ book }) => book);
+  }
+}
+
 /** Decimal steps can put an exact tick boundary a rounding error below its row. */
 function priceRow(price: number, step: number): number {
   const row = price / step;

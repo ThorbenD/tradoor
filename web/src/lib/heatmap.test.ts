@@ -1,7 +1,19 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import { VENUES } from './markets.ts';
-import { autoVenues, colormap, columnWidth, fillSources, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { autoVenues, colormap, columnWidth, completeBooks, fillSources, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+
+Deno.test('a source dropping out cannot turn an aggregate sample into a partial sum', () => {
+  const book = { synced: true, bids: new Map([[99, 2]]), asks: new Map([[101, 2]]) };
+  const own = { state: { book: 'live' }, book };
+  const other = { state: { book: 'live' }, book: { ...book } };
+  assertEquals(completeBooks([own, other]), [book, other.book]);
+  other.book.synced = false;
+  assertEquals(completeBooks([own, other]), undefined);
+  assertEquals(completeBooks([own]), [book]);
+  other.book.synced = true;
+  assertEquals(completeBooks([own, other]), [book, other.book]);
+});
 
 Deno.test('automatic aggregation selects the chart venue and its listed twin', () => {
   const listed = VENUES.slice(0, 38).map((venue) => ({ venue }));
