@@ -279,6 +279,18 @@ struct Open {
     minute: Vec<Column>,
 }
 
+impl Open {
+    fn restore_closes(&mut self, previous_fine: Vec<Column>, k: i64, market: Market) {
+        let minute = k.div_euclid(MINUTE.ms / FINE.ms);
+        let mut history = History::new(MINUTE.start(minute) / MINUTE.ms, minute, 1);
+        history.add_minutes(std::mem::take(&mut self.minute), market.step, Source::HdDatabase);
+        for column in self.fine.iter().rev().cloned().chain(previous_fine.into_iter().rev()) {
+            history.add_fine(column, market.step, Source::HdDatabase);
+        }
+        self.minute = history.finish(market);
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     fine: VecDeque<Column>,
@@ -503,6 +515,18 @@ impl Heatmap {
                     .filter_map(|c| on_grid(c, step, m)).collect();
             }
         }
+        // After a restart a legacy partial tail would otherwise become an
+        // interior, apparently complete minute on the next write.
+        let previous = FINE.start(k) - FINE.block * FINE.ms;
+        let row = client.query_opt(
+            "SELECT step, data FROM heatmap_block WHERE market = $1 AND res = $2 AND start = $3",
+            &[&market, &(FINE.ms as i32), &previous],
+        ).await?;
+        let previous_fine = row.map_or_else(Vec::new, |row| {
+            let step = row.get(0);
+            unpack(row.get(1), step, m).unwrap_or_default().into_iter().filter_map(|c| on_grid(c, step, m)).collect()
+        });
+        held.restore_closes(previous_fine, k, m);
         if let Ok(mut open) = self.open.lock() {
             open.insert(m.market, held);
         }
@@ -746,15 +770,19 @@ impl History {
 
     fn add_minute_block(&mut self, data: &[u8], step: f64, market: Market, source: Source) {
         if let Some(columns) = unpack(data, step, market) {
-            let last = columns.last().map(|c| c.k);
-            for column in columns {
-                // Older writers also flushed the running minute. Only the
-                // tail can be provisional when a block was written as a whole.
-                if source == Source::HdDatabase && Some(column.k) != last && (self.from..=self.to).contains(&column.k) {
-                    self.closed.insert(column.k);
-                }
-                self.add(column, source, step);
+            self.add_minutes(columns, step, source);
+        }
+    }
+
+    fn add_minutes(&mut self, columns: Vec<Column>, step: f64, source: Source) {
+        let last = columns.last().map(|c| c.k);
+        for column in columns {
+            // Older writers also flushed the running minute. Only the
+            // tail can be provisional when a block was written as a whole.
+            if source == Source::HdDatabase && Some(column.k) != last && (self.from..=self.to).contains(&column.k) {
+                self.closed.insert(column.k);
             }
+            self.add(column, source, step);
         }
     }
 
@@ -1125,6 +1153,14 @@ mod tests {
         let fine = deflate(&[sample(1200, 1), sample(1218, 2)], Compression::fast());
         history.add_fine_block(&fine, m.step, m, Source::HdDatabase, 1200, 1219);
         assert_eq!(history.finish(m), [sample(60, 20)]);
+    }
+
+    #[test]
+    fn restarting_at_a_fine_block_boundary_repairs_the_provisional_minute_before_appending() {
+        let m = PERPETUAL_MARKETS[0];
+        let mut open = Open { minute: vec![sample(68, 15), sample(69, 2)], fine: vec![sample(1400, 30)] };
+        open.restore_closes(vec![sample(1385, 2), sample(1399, 20)], 1400, m);
+        assert_eq!(open.minute, [sample(68, 15), sample(69, 20), sample(70, 30)]);
     }
 
     #[tokio::test]
