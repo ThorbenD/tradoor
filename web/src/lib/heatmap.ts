@@ -126,11 +126,6 @@ export function autoVenues(own: Venue, listed: readonly { venue: Venue }[]): Set
   return new Set(other ? [own, other.venue] : [own]);
 }
 
-/** Only this exact set of books can fill its history. The server records single markets. */
-export function fillSources(market: string): { server: boolean; stored: [string] } {
-  return { server: !market.includes('+'), stored: [market] };
-}
-
 export interface HeatScale {
   colormap: string;
   priceRange: HeatPriceRange;
@@ -296,7 +291,7 @@ export const writeHeat = ({ sources, ...settings }: HeatSettings): string =>
 
 /** Each colormap dark to bright, as stops: a dark start keeps the candles the brightest thing on the chart. */
 export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
-  abyss: { name: 'Abyss', stops: [0x0a1030, 0x122a6e, 0x1d5fc4, 0x22a8ec, 0x7fe3ff, 0xffffff] },
+  abyss: { name: 'Abyss', stops: [0x040818, 0x122a6e, 0x1d5fc4, 0x22a8ec, 0x7fe3ff, 0xffffff] },
   fire: { name: 'Fire', stops: [0x261011, 0x681510, 0xa62314, 0xdf4518, 0xff932d, 0xffedb5] },
   ember: { name: 'Ember', stops: [0x3a1420, 0x7a2a22, 0xc2502a, 0xf08a2c, 0xffc94a, 0xfff2b0] },
   thermal: { name: 'Thermal', stops: [0x1a0b2e, 0x4b1670, 0x9c2a6e, 0xe0533a, 0xf9a826, 0xfffbd0] },
@@ -313,7 +308,8 @@ export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
  * gives liquidity a dark floor. On light charts it fades into the background.
  */
 export function colormap(name: string, light = false): [number, number, number, number][] {
-  return ramp(COLORMAPS[Object.hasOwn(COLORMAPS, name) ? name : 'abyss']!.stops, light);
+  const key = Object.hasOwn(COLORMAPS, name) ? name : 'abyss';
+  return ramp(COLORMAPS[key]!.stops, light, !light && key === 'abyss' ? 2.4 : 1);
 }
 
 /** A side's ramp from its colour (`#rrggbb`): dark and faint, to the colour, to near white for the walls. */
@@ -328,11 +324,11 @@ export function sideStops(hex: string): number[] {
 }
 
 /** Stops spread over 256 colours, `[r, g, b, a]` each. */
-export function ramp(stops: readonly number[], light = false): [number, number, number, number][] {
+export function ramp(stops: readonly number[], light = false, curve = 1): [number, number, number, number][] {
   const ch = (c: number, s: number) => (c >> s) & 255;
   return Array.from({ length: 256 }, (_, i) => {
     const t = i / 255;
-    const at = t * (stops.length - 1);
+    const at = t ** curve * (stops.length - 1);
     const j = Math.min(stops.length - 2, Math.floor(at));
     const f = at - j;
     const [a, b] = [stops[j]!, stops[j + 1]!];

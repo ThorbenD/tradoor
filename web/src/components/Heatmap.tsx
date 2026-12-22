@@ -46,6 +46,11 @@ function heat(): Worker {
     else if (m.t === 'levels') levelsOf.get(m.id)?.(m);
     else if (m.t === 'steps') serverSteps = m.steps;
   };
+  const resume = () => {
+    if (!document.hidden) post({ t: 'resume' });
+  };
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('pageshow', resume);
   return worker;
 }
 const post = (m: HeatIn, transfer: Transferable[] = []) => heat().postMessage(m, transfer);
@@ -227,7 +232,10 @@ export function Heatmap(own: HeatmapProps) {
     post({ t: 'chart', id, canvas: offscreen, port: channel.port2 }, [offscreen, channel.port2]);
     send({ t: 'heat', id, port: channel.port1, bg: `${hex(props.background)}00` }, [channel.port1]);
     const unwatch = watchPixels(canvas, setSize);
-    levelsOf.set(id, (message) => setRanges((v) => ({ ...v, [message.layer]: message })));
+    levelsOf.set(id, (message) => {
+      setRanges((v) => ({ ...v, [message.layer]: message }));
+      setCell(null);
+    });
 
     // The magnifier: asked of the worker once a frame at most, as the pointer moves.
     let at: { x: number; y: number; finger?: boolean } | null = null;
@@ -352,7 +360,11 @@ export function Heatmap(own: HeatmapProps) {
     return message?.market === layerTape(layer) ? message.levels : undefined;
   };
   // Kept in this browser as long as Settings, General keeps footprints.
-  createEffect(() => post({ t: 'keep', ...recorderSettings() }));
+  createEffect(() => {
+    const keep = recorderSettings();
+    void prune(Math.floor((Date.now() - keep.days * 86_400_000) / (SAMPLE_MS * HOUR_COLUMNS)));
+    post({ t: 'keep', ...keep });
+  });
   // The background is the heatmap's to paint under a see-through chart; a theme change reaches both.
   createEffect(() => send({ t: 'heat', id, bg: `${hex(props.background)}00` }));
   /** A light chart takes the heatmap's light colours: the faint end fades into the white. */

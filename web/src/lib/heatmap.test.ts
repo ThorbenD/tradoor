@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import { VENUES } from './markets.ts';
-import { autoVenues, colormap, columnWidth, completeBooks, fillSources, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
+import { autoVenues, colormap, columnWidth, completeBooks, HEAT_DEFAULTS, heatArchive, heatStep, isLight, lutWords, MID, parseHeatBound, ramp, readHeat, ROWS, sample, short, sideStops, writeHeat } from './heatmap.ts';
 
 Deno.test('a source dropping out cannot turn an aggregate sample into a partial sum', () => {
   const book = { synced: true, bids: new Map([[99, 2]]), asks: new Map([[101, 2]]) };
@@ -21,14 +21,6 @@ Deno.test('automatic aggregation selects the chart venue and its listed twin', (
   assertEquals(autoVenues('bybit-spot', listed), new Set(['bybit-spot', 'bybit-perp']));
   assertEquals(autoVenues('coinbase-spot', listed), new Set(['coinbase-spot']));
   assertEquals(autoVenues('okx-perp', []), new Set(['okx-perp']));
-});
-
-Deno.test('aggregated tapes can only use history recorded under their complete key', () => {
-  const market = 'binance-perp:BTCUSDT';
-  const aggregate = `wide/${market}+bybit-perp:BTCUSDT`;
-  assertEquals(fillSources(market), { server: true, stored: [market] });
-  assertEquals(fillSources(`wide/${market}`), { server: true, stored: [`wide/${market}`] });
-  assertEquals(fillSources(aggregate), { server: false, stored: [aggregate] });
 });
 
 Deno.test('heatmap columns take the largest available width that divides the candle', () => {
@@ -179,6 +171,8 @@ Deno.test('Abyss runs from dark navy with high opacity to white', () => {
   assertEquals(luma(c[0]!) < 25 && luma(c[255]!) > 240, true);
   assertEquals([c[0]![3], c[255]![3]], [217, 255]);
   assertEquals(c[255], [255, 255, 255, 255]);
+  // Two overlapping dark midtones leave headroom for the highlighted walls.
+  assertEquals(luma(c[51]!) < 20, true);
   // ImageData words: red in the lowest byte.
   assertEquals(lutWords('abyss')[255]! & 255, c[255]![0]);
 });

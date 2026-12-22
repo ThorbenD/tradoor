@@ -46,7 +46,7 @@ cargo build -p tradoor-heatmap-wasm --target wasm32-unknown-unknown --profile wa
 mkdir -p web/src/wasm/heatmap
 cp target/wasm32-unknown-unknown/wasm/tradoor_heatmap_wasm.wasm web/src/wasm/heatmap/heatmap.wasm
 if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -O3 --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+  wasm-opt -Oz --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/heatmap/heatmap.wasm web/src/wasm/heatmap/heatmap.wasm
 fi
 # Alert rules, a module of their own loaded only for a rule alert: no glue, nothing imported.

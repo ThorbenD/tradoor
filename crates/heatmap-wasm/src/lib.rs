@@ -16,22 +16,21 @@
 //! worker's canvas: a column is coloured once, when it closes, and a frame is a
 //! stretched copy of the picture, however much is held, and the live column.
 //!
-//! Every buffer is made to its full size once and never grows, but the bytes
-//! of a server reply, which grow to the largest and stay: a market's columns
-//! when a chart first shows it, given back when no chart does. Like the other
-//! modules of its kind it imports nothing.
+//! Complete pictures share their immutable columns with the recording. The
+//! worker builds a new picture offscreen before it publishes it. Like the
+//! other modules of its kind it imports nothing.
 //!
 //! ```text
 //! heat_input() -> ptr                 ROWS f32: a sample's sizes, written before tape_put
 //! heat_lut() -> ptr                   3 × 256 colours (ImageData words): the colormap, bids', asks';
-//!                                     written before chart_colormap
+//!                                     written before chart_set
 //! heat_scratch() -> ptr               pixels chart_sync or chart_live wrote, STRIP × HEIGHT at most
 //! heat_out() -> ptr                   OUT f64: what the last call answered with
 //! heat_bytes(len) -> ptr              room for a server reply, inflated, before tape_history_in
 //! tape_new(ms) -> id, tape_free(id)   a tape of columns `ms` wide
 //! tape_put(id, time, step, base, mid, bid)  a sample from heat_input: its column is the book as it now stands;
 //!                                     `bid` how much of the middle row (ROWS / 2, the price's) is bids
-//! tape_history_in(id, len, step, replace, target) -> n the reply's columns, as wide as the tape's,
+//! tape_history_in(id, len, step, replace, target, closed_before) -> n the reply's columns, as wide as the tape's,
 //!                                     with explicit grid replacement only after complete decoding
 //! tape_newest/oldest/step(id)
 //! tape_pack(id, k0, n) -> len         3 s columns from k0 packed as the server packs them, at heat_bytes_at(),
@@ -39,23 +38,21 @@
 //! tape_fine_in(id, len, step, over, target)  such packed 3 s columns (in heat_bytes) into a tape of any width,
 //!                                     behind the live column unless `over`
 //!                                    target 0 in either import keeps the source price grid
-//! chart_new(tape) -> id, chart_free(id), chart_tape(id, tape), chart_rebuild(id)
-//! chart_colormap(id)                  its colours from heat_lut
-//! chart_set(id, min, max, gamma, usd, group, sensitivity, sides)   0 min or max: worked out; group: rows a cell (SD);
+//! chart_new(tape) -> id, chart_free(id), chart_rebuild(id)
+//! chart_set(id, tape, min, max, gamma, usd, group, sensitivity, sides)   0 min or max: worked out; group: rows a cell (SD);
 //!                                     sides: 0 summed, 1 apart (bids' and asks' colours), 2 bids alone, 3 asks alone
 //! chart_view(id, from, room, t0, tn, p0, p500, p1000, w, foot, bar_ms, extend, dpr) -> 1 when it reads;
 //!                                     extend: 0 off, -1 to the right edge, n bars
 //! chart_sync(id) -> n                 n closed columns of pixels in the scratch for the picture at x out[0],
 //!                                     out[1] 1 to clear the picture first; called until it gives 0
 //! chart_publish(id)                   pair the completed image with the snapshot used for drawing and interactions
-//! chart_live(id) -> 1 or 0            the live column's pixels in the scratch, one wide
-//! chart_levels(id)                    out: min, max in use; worked-out min, max; the least and most held; rows per cell; price step
-//! chart_heat_ops(id) -> n             n copies: source x (-1: the live column), y, w, h, then on the chart x, y, w, h
-//! chart_cell_ops(id, w, h) -> n       n cells at least w × h on screen: x, y, w, h, size, colour
-//! chart_profile_ops(id) -> n          n cells of the book now: x, y, w, h, side (1 ask), summed depth's x, shade (-1 below range)
-//! chart_clip(id) -> 1                 out: the plot's right edge and its foot
-//! chart_hover(id, x, y, n) -> 1 or 0  out: n times, span, n prices, step, n×n sizes, n×n colours, mid;
-//!                                     apart, an ask's colour is 256 on, in the asks' colours
+//! chart_read(id, op, a, b, n) -> n    read the published snapshot:
+//!     0 live column's pixels in the scratch (1 present); 1 levels in heat_out
+//!     2 heat strips: source x (-1 live), y, w, h; destination x, y, w, h
+//!     3 cells at least a × b CSS px: x, y, w, h, size, shade
+//!     4 profile cells: x, y, w, h, side, summed depth's x, shade
+//!     5 lens at a, b: n times, span, n prices, step, n×n sizes, n×n shades, mid
+//!     6 prices a, b mapped to CSS y; output also gives the plot width
 //! ```
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -99,6 +96,7 @@ struct TapeColumn {
     mid: f64,
     bid: f32,
     sizes: [f32; ROWS],
+    close: bool,
 }
 
 impl TapeColumn {
@@ -114,7 +112,8 @@ impl TapeColumn {
 /// snapshot; publishing or replacing a book never copies the other books.
 #[derive(Clone)]
 pub struct Tape {
-    columns: Rc<Vec<Option<Rc<TapeColumn>>>>,
+    columns: Vec<Option<Rc<TapeColumn>>>,
+    revision: u32,
     pub newest: i64,
     /// First live column on this grid, protected from browser history.
     live_from: i64,
@@ -124,12 +123,13 @@ pub struct Tape {
 
 impl Tape {
     pub fn new(ms: f64) -> Self {
-        Self { columns: Rc::new(vec![None; COLUMNS]), newest: -1, live_from: i64::MAX, step: 0.0, ms: ms.max(SAMPLE_MS) }
+        Self { columns: vec![None; COLUMNS], revision: 0, newest: -1, live_from: i64::MAX, step: 0.0, ms: ms.max(SAMPLE_MS) }
     }
 
     fn align(&mut self, step: f64) {
         if step != self.step {
-            Rc::make_mut(&mut self.columns).fill(None);
+            self.columns.fill(None);
+            self.revision = self.revision.wrapping_add(1);
             self.newest = -1;
             self.live_from = i64::MAX;
             self.step = step;
@@ -138,19 +138,25 @@ impl Tape {
 
     /// Column `k` as the book stood, its first row `base` (rows are `floor(price / step)`).
     pub fn put(&mut self, k: i64, step: f64, base: i32, mid: f64, bid: f32, sizes: &[f32]) {
+        self.put_book(k, step, base, mid, bid, sizes, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn put_book(&mut self, k: i64, step: f64, base: i32, mid: f64, bid: f32, sizes: &[f32], close: bool) {
         self.align(step);
         if k < 0 || k <= self.newest - COLS {
             return;
         }
-        let columns = Rc::make_mut(&mut self.columns);
+        let columns = &mut self.columns;
         // The columns skipped since the newest are gaps.
         for j in (self.newest + 1).max(k - COLS + 1)..k {
             columns[slot(j)] = None;
         }
-        let mut column = TapeColumn { base, mid, bid, sizes: [0.0; ROWS] };
+        let mut column = TapeColumn { base, mid, bid, sizes: [0.0; ROWS], close };
         let n = sizes.len().min(ROWS);
         column.sizes[..n].copy_from_slice(&sizes[..n]);
         columns[slot(k)] = Some(Rc::new(column));
+        self.revision = self.revision.wrapping_add(1);
         self.newest = self.newest.max(k);
     }
 
@@ -159,7 +165,12 @@ impl Tape {
     }
 
     pub fn sample(&mut self, time: f64, step: f64, base: i32, mid: f64, bid: f32, sizes: &[f32]) {
-        self.put(self.column_of(time), step, base, mid, bid, sizes);
+        let close = self.is_close(time);
+        self.put_book(self.column_of(time), step, base, mid, bid, sizes, close);
+    }
+
+    fn is_close(&self, time: f64) -> bool {
+        time >= (self.column_of(time) as f64 + 1.0) * self.ms - SAMPLE_MS
     }
 
     fn column(&self, k: i64) -> Option<&TapeColumn> {
@@ -335,6 +346,7 @@ pub struct Chart {
     cursor: i64,
     end: i64,
     since_level: i64,
+    level_window: [i64; 4],
     view: Option<View>,
     /// The picture is being made again: cleared before its first run.
     pub fresh: bool,
@@ -361,6 +373,7 @@ impl Chart {
             cursor: 0,
             end: -1,
             since_level: 0,
+            level_window: [0; 4],
             view: None,
             fresh: false,
         }
@@ -493,13 +506,31 @@ impl Chart {
         (self.value(s, g0, tape.step), lean)
     }
 
-    /// The worked-out range from the latest columns; true where it moved enough to colour everything again.
-    fn relevel(&mut self, tape: &Tape, cells: &mut Vec<f64>) -> bool {
+    fn visible_window(&self, tape: &Tape) -> [i64; 4] {
+        let first = tape.newest - COLS + 1;
+        let Some(v) = self.view else {
+            return [tape.newest - LEVEL_SPAN + 1, tape.newest, i64::MIN / 2, i64::MAX / 2];
+        };
+        let (top, foot) = (v.price(0.0), v.price(v.foot));
+        [
+            first.max(tape.column_of(v.time(0.0))),
+            tape.newest.min(tape.column_of(v.time(v.w))),
+            (top.min(foot) / tape.step).floor() as i64,
+            (top.max(foot) / tape.step).ceil() as i64,
+        ]
+    }
+
+    /// The worked-out range from cells in the visible pane.
+    fn relevel(&mut self, tape: &Tape, cells: &mut Vec<f64>, window: [i64; 4]) -> bool {
+        self.level_window = window;
+        let [first, last, low, high] = window;
+        let stride = ((last.saturating_sub(first) / LEVEL_SPAN) + 1).max(1) as usize;
+        let rows = self.rows();
         cells.clear();
         let mut col = Vec::with_capacity(ROWS);
-        for k in (tape.newest - LEVEL_SPAN + 1..=tape.newest).filter(|&k| tape.holds(k)) {
+        for k in (first..=last).rev().step_by(stride) {
             self.cells(tape, k, &mut col);
-            cells.extend(col.iter().map(|c| c.1));
+            cells.extend(col.iter().filter(|c| c.0 + rows > low && c.0 < high).map(|c| c.1));
         }
         let (least, most) = cells.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| (a.min(v), b.max(v)));
         self.span = if least.is_finite() { (least, most) } else { (0.0, 0.0) };
@@ -512,9 +543,8 @@ impl Chart {
         moved && (self.min == 0.0 || self.max == 0.0)
     }
 
-    fn begin_build(&mut self, tape: &Tape, cells: &mut Vec<f64>) {
+    fn begin_build(&mut self, tape: &Tape) {
         self.g_top = tape.base_of(tape.newest) + (ROWS / 2 + HEIGHT / 2) as i64 - 1;
-        self.relevel(tape, cells);
         self.built = true;
         self.since_level = 0;
         // Only what is held is coloured: the rest of the picture is cleared whole.
@@ -531,19 +561,25 @@ impl Chart {
         }
         let closed = tape.newest - 1;
         if self.cursor > self.end {
+            let window = self.visible_window(tape);
             let fits = |k: i64| tape.base_of(k) >= self.g_top - HEIGHT as i64 + 1 && tape.base_of(k) + ROWS as i64 - 1 <= self.g_top;
             if !self.built || closed - self.drawn_to > STRIP as i64 || self.drawn_to > closed || !fits(tape.newest) {
-                self.begin_build(tape, cells);
-            } else if closed == self.drawn_to {
-                return None;
+                self.relevel(tape, cells, window);
+                self.begin_build(tape);
             } else {
+                // A few pixels of panning should not recolour the whole picture.
+                let [first, last, low, high] = self.level_window;
+                let time_margin = (last.saturating_sub(first) / 8).max(1) as u64;
+                let price_margin = (high.saturating_sub(low) / 8).max(1) as u64;
+                let moved = window[0].abs_diff(first).max(window[1].abs_diff(last)) >= time_margin
+                    || window[2].abs_diff(low).max(window[3].abs_diff(high)) >= price_margin;
                 self.since_level += closed - self.drawn_to;
-                if self.since_level >= RELEVEL && {
+                if (moved || self.since_level >= RELEVEL) && {
                     self.since_level = 0;
-                    self.relevel(tape, cells)
+                    self.relevel(tape, cells, window)
                 } {
-                    self.begin_build(tape, cells);
-                } else {
+                    self.begin_build(tape);
+                } else if closed != self.drawn_to {
                     self.cursor = self.drawn_to + 1;
                     self.end = closed;
                     self.drawn_to = closed;
@@ -867,31 +903,30 @@ pub extern "C" fn tape_free(id: u32) {
     });
 }
 
-fn with_tape<R>(id: u32, none: R, f: impl FnOnce(&mut Tape, &mut State) -> R) -> R {
+fn with_tape<R>(id: u32, none: R, f: impl FnOnce(&mut Tape, &mut Vec<u8>, &[f32]) -> R) -> R {
     S.with_borrow_mut(|s| {
-        let Some(mut tape) = s.tapes.get_mut(id as usize).and_then(Option::take) else { return none };
-        let r = f(&mut tape, s);
-        s.tapes[id as usize] = Some(tape);
-        r
+        let State { tapes, bytes, input, .. } = s;
+        let Some(tape) = tapes.get_mut(id as usize).and_then(Option::as_mut) else { return none };
+        f(tape, bytes, input)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_align(id: u32, step: f64) {
-    with_tape(id, (), |t, _| t.align(step));
+    with_tape(id, (), |t, _, _| t.align(step));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_put(id: u32, time: f64, step: f64, base: i32, mid: f64, bid: f64) {
-    with_tape(id, (), |t, s| {
-        t.sample(time, step, base, mid, bid as f32, &s.input);
+    with_tape(id, (), |t, _, input| {
+        t.sample(time, step, base, mid, bid as f32, input);
         t.live_from = t.live_from.min(t.column_of(time));
     });
 }
 
 /// Recorded sizes have only their source row's price precision. Place each row at its
 /// centre when changing grids, and keep the bid portion of the new middle row.
-fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, source: f64, step: f64) {
+fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, source: f64, step: f64, close: bool) {
     let mid_row = column.base + MID as i64;
     let mut sizes = [0f32; ROWS];
     if source == step {
@@ -899,7 +934,7 @@ fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, s
             *v = tradoor_codec::heat::size_of(*q) as f32;
         }
         let bid = tradoor_codec::heat::size_of(column.bid) as f32;
-        tape.put(k, step, column.base as i32, mid_row as f64 * step, bid, &sizes);
+        tape.put_book(k, step, column.base as i32, mid_row as f64 * step, bid, &sizes, close);
         return;
     }
 
@@ -917,28 +952,32 @@ fn put_recorded(tape: &mut Tape, k: i64, column: &tradoor_codec::heat::Column, s
             }
         }
     }
-    tape.put(k, step, base as i32, mid, bid, &sizes);
+    tape.put_book(k, step, base as i32, mid, bid, &sizes, close);
 }
 
 /// A reply of the server's (crates/codec heat, inflated) from heat_bytes into the tape: its
 /// columns as wide as the tape's. A changed grid is applied only once the
 /// entire reply has been decoded. The columns read, or -1.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, replace: u32, target: f64) -> f64 {
-    with_tape(id, -1.0, |t, s| {
+pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, replace: u32, target: f64, closed_before: f64) -> f64 {
+    with_tape(id, -1.0, |t, bytes, _| {
         let grid = if target > 0.0 { target } else { step };
         if !step.is_finite() || step <= 0.0 || !grid.is_finite() || grid < step
             || (replace == 0 && t.step != 0.0 && t.step != grid) {
             return -1.0;
         }
-        let Some(columns) = s.bytes.get(..len).and_then(tradoor_codec::heat::decode) else { return -1.0 };
+        let Some(columns) = bytes.get(..len).and_then(tradoor_codec::heat::decode) else { return -1.0 };
         if columns.is_empty() {
             return 0.0;
         }
         t.align(grid);
+        let repair = closed_before > 0.0;
         for c in &columns {
-            if !t.holds(c.k) {
-                put_recorded(t, c.k, c, step, grid);
+            if repair && c.k >= closed_before as i64 {
+                continue;
+            }
+            if t.column(c.k).is_none_or(|book| repair && !book.close) {
+                put_recorded(t, c.k, c, step, grid, false);
             }
         }
         columns.len() as f64
@@ -947,24 +986,24 @@ pub extern "C" fn tape_history_in(id: u32, len: usize, step: f64, replace: u32, 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_newest(id: u32) -> f64 {
-    with_tape(id, -1.0, |t, _| t.newest as f64)
+    with_tape(id, -1.0, |t, _, _| t.newest as f64)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_oldest(id: u32) -> f64 {
-    with_tape(id, -1.0, |t, _| t.oldest() as f64)
+    with_tape(id, -1.0, |t, _, _| t.oldest() as f64)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_step(id: u32) -> f64 {
-    with_tape(id, 0.0, |t, _| t.step)
+    with_tape(id, 0.0, |t, _, _| t.step)
 }
 
 /// The 3 s columns from `k0`, `n` of them, as this browser keeps them: packed as the
 /// server packs its own (crates/codec heat), into the reply buffer. Their length, 0 for none held.
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_pack(id: u32, k0: f64, n: u32) -> u32 {
-    with_tape(id, 0, |t, s| {
+    with_tape(id, 0, |t, bytes, _| {
         let columns: Vec<tradoor_codec::heat::Column> = (k0 as i64..k0 as i64 + i64::from(n))
             .filter_map(|k| t.column(k).map(|book| tradoor_codec::heat::Column {
                 k,
@@ -976,8 +1015,8 @@ pub extern "C" fn tape_pack(id: u32, k0: f64, n: u32) -> u32 {
         if columns.is_empty() {
             return 0;
         }
-        s.bytes = tradoor_codec::heat::encode(&columns);
-        s.bytes.len() as u32
+        *bytes = tradoor_codec::heat::encode(&columns);
+        bytes.len() as u32
     })
 }
 
@@ -993,8 +1032,8 @@ pub extern "C" fn heat_bytes_at() -> *const u8 {
 /// when set. The columns read, or -1.
 #[unsafe(no_mangle)]
 pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32, target: f64) -> f64 {
-    with_tape(id, -1.0, |t, s| {
-        let Some(columns) = tradoor_codec::heat::decode(&s.bytes[..len.min(s.bytes.len())]) else { return -1.0 };
+    with_tape(id, -1.0, |t, bytes, _| {
+        let Some(columns) = tradoor_codec::heat::decode(&bytes[..len.min(bytes.len())]) else { return -1.0 };
         let grid = if target > 0.0 { target } else { step };
         if t.step != 0.0 && t.step != grid {
             return -1.0;
@@ -1006,7 +1045,7 @@ pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32, target
             if k >= t.live_from || (over == 0 && newest >= 0 && k >= newest) {
                 continue;
             }
-            put_recorded(t, k, c, step, grid);
+            put_recorded(t, k, c, step, grid, t.is_close(time));
         }
         columns.len() as f64
     })
@@ -1036,37 +1075,34 @@ fn with_chart<R>(id: u32, none: R, f: impl FnOnce(&mut Chart, &Tape, &mut Vec<f6
     })
 }
 
-fn chart_mut(id: u32, f: impl FnOnce(&mut Chart, &State)) {
-    S.with_borrow_mut(|s| {
-        let Some(mut c) = s.charts.get_mut(id as usize).and_then(Option::take) else { return };
-        f(&mut c.build, s);
-        s.charts[id as usize] = Some(c);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_tape(id: u32, tape: u32) {
-    chart_mut(id, |c, _| {
-        c.tape = tape as usize;
-        c.auto = (0.0, 0.0);
-        c.rebuild();
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_colormap(id: u32) {
-    chart_mut(id, |c, s| c.colormap(&s.lut));
-}
-
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn chart_set(id: u32, min: f64, max: f64, gamma: f64, usd: u32, group: u32, sensitivity: u32, sides: u32) {
-    chart_mut(id, |c, _| c.set(min, max, gamma, usd != 0, i64::from(group), sensitivity.min(2) as u8, Sides::of(sides)));
+pub extern "C" fn chart_set(id: u32, tape: u32, min: f64, max: f64, gamma: f64, usd: u32, group: u32, sensitivity: u32, sides: u32) {
+    S.with_borrow_mut(|s| {
+        let State { charts, lut, .. } = s;
+        let Some(slot) = charts.get_mut(id as usize).and_then(Option::as_mut) else { return };
+        let c = &mut slot.build;
+        if c.tape != tape as usize {
+            c.tape = tape as usize;
+            c.auto = (0.0, 0.0);
+            c.rebuild();
+            if let Some((shown, _)) = &mut slot.shown {
+                // A former tape's slot can be reused while its picture is still shown.
+                shown.tape = usize::MAX;
+            }
+        }
+        c.colormap(lut);
+        c.set(min, max, gamma, usd != 0, i64::from(group), sensitivity.min(2) as u8, Sides::of(sides));
+    });
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn chart_rebuild(id: u32) {
-    chart_mut(id, |c, _| c.rebuild());
+    S.with_borrow_mut(|s| {
+        if let Some(slot) = s.charts.get_mut(id as usize).and_then(Option::as_mut) {
+            slot.build.rebuild();
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -1113,62 +1149,42 @@ pub extern "C" fn chart_publish(id: u32) -> u32 {
         if !c.built || c.cursor <= c.end || c.drawn_to != tape.newest - 1 {
             return 0;
         }
-        slot.shown = Some((c.clone(), tape.clone()));
+        if let Some((shown, snapshot)) = &mut slot.shown {
+            if shown.tape != c.tape || snapshot.revision != tape.revision {
+                *snapshot = tape.clone();
+            }
+            *shown = c.clone();
+        } else {
+            slot.shown = Some((c.clone(), tape.clone()));
+        }
         1
     })
 }
 
-fn with_shown<R>(id: u32, none: R, f: impl FnOnce(&Chart, &Tape, &mut [u32], &mut Vec<f64>) -> R) -> R {
+#[unsafe(no_mangle)]
+pub extern "C" fn chart_read(id: u32, op: u32, a: f64, b: f64, n: u32) -> u32 {
     S.with_borrow_mut(|s| {
         let State { charts, scratch, out, .. } = s;
-        charts.get(id as usize).and_then(Option::as_ref).and_then(|slot| slot.shown.as_ref())
-            .map_or(none, |(c, tape)| f(c, tape, scratch, out))
-    })
-}
-
-/// The live column's pixels into the scratch, one wide: 1, or 0 when there is none.
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_live(id: u32) -> u32 {
-    with_shown(id, 0, |c, t, px, _| u32::from(c.live_column(t, px)))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_levels(id: u32) {
-    with_shown(id, (), |c, t, _, out| {
-        let (lo, hi) = c.range();
-        out[..8].copy_from_slice(&[lo, hi, c.auto.0, c.auto.1, c.span.0, c.span.1, c.rows() as f64, t.step]);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_heat_ops(id: u32) -> u32 {
-    with_shown(id, 0, |c, t, _, out| c.heat_ops(t, out) as u32)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_cell_ops(id: u32, w: f64, h: f64) -> u32 {
-    with_shown(id, 0, |c, t, _, out| c.cell_ops(t, w, h, out) as u32)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_profile_ops(id: u32) -> u32 {
-    with_shown(id, 0, |c, t, _, out| c.profile_ops(t, out) as u32)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_clip(id: u32) -> u32 {
-    with_shown(id, 0, |c, _, _, out| match c.view {
-        Some(v) => {
-            (out[0], out[1]) = (v.w, v.foot);
-            1
+        let Some((c, tape)) = charts.get(id as usize).and_then(Option::as_ref).and_then(|slot| slot.shown.as_ref()) else { return 0 };
+        match op {
+            0 => u32::from(c.live_column(tape, scratch)),
+            1 => {
+                let (lo, hi) = c.range();
+                out[..8].copy_from_slice(&[lo, hi, c.auto.0, c.auto.1, c.span.0, c.span.1, c.rows() as f64, tape.step]);
+                1
+            }
+            2 => c.heat_ops(tape, out) as u32,
+            3 => c.cell_ops(tape, a, b, out) as u32,
+            4 => c.profile_ops(tape, out) as u32,
+            5 => u32::from(c.hover(tape, a, b, n as usize, out)),
+            6 => {
+                let Some(v) = c.view else { return 0 };
+                out[..3].copy_from_slice(&[v.y(a), v.y(b), v.w]);
+                1
+            }
+            _ => 0,
         }
-        None => 0,
     })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn chart_hover(id: u32, x: f64, y: f64, size: u32) -> u32 {
-    with_shown(id, 0, |c, t, _, out| u32::from(c.hover(t, x, y, size as usize, out)))
 }
 
 #[cfg(test)]
@@ -1181,37 +1197,82 @@ mod tests {
     fn interrupted_rebuild_keeps_the_published_grid_and_book_until_it_finishes() {
         let tape = tape_new(60_000.0);
         for k in 1..=140 {
-            with_tape(tape, (), |t, _| t.put(k, 5.0, BTC_BASE, 10_000.0, 0.0, &column(MID as i32, 1.0)));
+            with_tape(tape, (), |t, _, _| t.put(k, 5.0, BTC_BASE, 10_000.0, 0.0, &column(MID as i32, 1.0)));
         }
         let id = chart_new(tape);
         chart_view(id, 0.0, 0.0, 7_200_000.0, 8_400_000.0, 10_050.0, 10_000.0, 9_950.0, 800.0, 1000.0, 60_000.0, 0.0, 2.0);
         while chart_sync(id) > 0 {}
         assert_eq!(chart_publish(id), 1);
         let published_rows = || {
-            chart_levels(id);
+            chart_read(id, 1, 0.0, 0.0, 0);
             S.with_borrow(|s| s.out[6])
         };
         assert_eq!(published_rows(), 1.0);
-        assert_eq!(chart_hover(id, 400.0, 500.0, 3), 1);
+        assert_eq!(chart_read(id, 5, 400.0, 500.0, 3), 1);
         let before = S.with_borrow(|s| s.out[12]);
 
-        chart_set(id, 1.0, 2.0, 1.0, 0, 4, 1, 0);
+        chart_set(id, tape, 1.0, 2.0, 1.0, 0, 4, 1, 0);
         assert!(chart_sync(id) > 0);
         assert_eq!(chart_publish(id), 0);
         assert_eq!(published_rows(), 1.0);
-        assert_eq!(chart_hover(id, 400.0, 500.0, 3), 1);
+        assert_eq!(chart_read(id, 5, 400.0, 500.0, 3), 1);
         assert_eq!(S.with_borrow(|s| s.out[12]), before);
 
         // A new generation interrupts the unfinished four-row picture as well.
-        chart_set(id, 1.0, 2.0, 1.0, 0, 8, 1, 0);
+        chart_set(id, tape, 1.0, 2.0, 1.0, 0, 8, 1, 0);
         assert!(chart_sync(id) > 0);
         assert_eq!(chart_publish(id), 0);
         assert_eq!(published_rows(), 1.0);
         while chart_sync(id) > 0 {}
         assert_eq!(chart_publish(id), 1);
         assert_eq!(published_rows(), 8.0);
-        assert_eq!(chart_hover(id, 400.0, 500.0, 3), 1);
+        assert_eq!(chart_read(id, 5, 400.0, 500.0, 3), 1);
         assert_eq!(S.with_borrow(|s| s.out[7]), 40.0);
+    }
+
+    #[test]
+    fn resume_fills_missing_closes_and_keeps_complete_and_live_browser_books() {
+        let id = tape_new(60_000.0);
+        with_tape(id, (), |t, _, _| {
+            t.sample(75_000.0, 5.0, BTC_BASE, 10_000.0, 0.0, &column(0, 1.0));
+            t.sample(237_500.0, 5.0, BTC_BASE, 10_000.0, 0.0, &column(0, 4.0));
+            t.sample(250_000.0, 5.0, BTC_BASE, 10_000.0, 0.0, &column(0, 5.0));
+        });
+        let columns: Vec<_> = (1..=4).map(|k| tradoor_codec::heat::Column {
+            k, base: i64::from(BTC_BASE), q: vec![tradoor_codec::heat::quantize(80.0); ROWS], bid: 0,
+        }).collect();
+        let bytes = tradoor_codec::heat::encode(&columns);
+        S.with_borrow_mut(|s| s.bytes = bytes.clone());
+        assert_eq!(tape_history_in(id, bytes.len(), 5.0, 0, 5.0, 4.0), 4.0);
+        with_tape(id, (), |t, _, _| {
+            let size = |k| t.at(k, i64::from(BTC_BASE));
+            assert!((size(1) - 80.0).abs() < 3.0 && (size(2) - 80.0).abs() < 3.0);
+            assert_eq!((size(3), size(4)), (40.0, 50.0));
+        });
+    }
+
+    #[test]
+    fn automatic_levels_exclude_old_candles_and_levels_above_the_pane() {
+        let mut tape = Tape::new(60_000.0);
+        for k in 1..=20 {
+            let mut rows = [0.0; ROWS];
+            rows[MID] = if k < 10 { 10_000.0 } else { 1.0 };
+            rows[MID + 80] = 1000.0;
+            tape.put(k, 5.0, BTC_BASE, 12_000.0, 0.0, &rows);
+        }
+        let mut chart = Chart::new(0);
+        chart.set(0.0, 0.0, 1.0, false, 1, 1, Sides::Summed);
+        let view = |top: f64, bottom: f64| View::new(
+            10.0, 0.0, 660_000.0, 1_200_000.0, top, (top + bottom) / 2.0, bottom, 800.0, 1000.0, 60_000.0, 0.0,
+        );
+        chart.set_view(view(12_100.0, 11_900.0), tape.step, 2.0);
+        let (mut levels, mut px) = (Vec::new(), vec![0; STRIP * HEIGHT]);
+        while chart.sync(&tape, &mut levels, &mut px).is_some() {}
+        assert_eq!(chart.range(), (1.0, 1.5));
+
+        chart.set_view(view(12_500.0, 12_300.0), tape.step, 2.0);
+        while chart.sync(&tape, &mut levels, &mut px).is_some() {}
+        assert_eq!(chart.range(), (1000.0, 1500.0));
     }
 
     fn column(around: i32, size: f32) -> Vec<f32> {
@@ -1547,12 +1608,12 @@ mod tests {
         let bytes = encode(&[Column { k: 10, base: i64::from(BTC_BASE), q: vec![quantize(3.0); ROWS], bid: 0 }, Column { k: 11, base: i64::from(BTC_BASE), q: vec![quantize(3.0); ROWS], bid: 0 }]);
         let p = heat_bytes(bytes.len());
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
-        assert_eq!(tape_history_in(t, bytes.len(), 25.0, 0, 0.0), 2.0);
-        with_tape(t, (), |t, _| {
+        assert_eq!(tape_history_in(t, bytes.len(), 25.0, 0, 0.0, 0.0), 2.0);
+        with_tape(t, (), |t, _, _| {
             assert!((t.at(10, 2300) - 3.0).abs() < 0.1, "the server's minute");
             assert_eq!(t.at(11, 2300), 9.0, "this page's own minute stays");
         });
-        assert_eq!(tape_history_in(t, 3, 25.0, 0, 0.0), -1.0);
+        assert_eq!(tape_history_in(t, 3, 25.0, 0, 0.0, 0.0), -1.0);
     }
 
     #[test]
@@ -1572,15 +1633,15 @@ mod tests {
         let server = encode(&[Column { k: 9, base: 2400 - MID as i64, q: around_price, bid }]);
         let p = heat_bytes(server.len());
         unsafe { std::ptr::copy_nonoverlapping(server.as_ptr(), p, server.len()) };
-        assert_eq!(tape_history_in(standard, server.len(), 25.0, 0, 25.0), 1.0);
-        with_tape(standard, (), |t, _| {
+        assert_eq!(tape_history_in(standard, server.len(), 25.0, 0, 25.0, 0.0), 1.0);
+        with_tape(standard, (), |t, _, _| {
             assert_eq!(t.step, 25.0);
             assert!(t.holds(9) && t.holds(10));
         });
 
         let wide = tape_new(60_000.0);
-        assert_eq!(tape_history_in(wide, server.len(), 25.0, 0, 100.0), 1.0);
-        with_tape(wide, (), |t, _| {
+        assert_eq!(tape_history_in(wide, server.len(), 25.0, 0, 100.0, 0.0), 1.0);
+        with_tape(wide, (), |t, _, _| {
             let (bids, asks) = t.sides_at(9, 600);
             assert_eq!(t.step, 100.0);
             assert!((f64::from(bids) - size_of(bid)).abs() < 0.01);
@@ -1600,7 +1661,7 @@ mod tests {
         let packed = S.with_borrow(|s| s.bytes.clone());
         assert_eq!(tape_fine_in(b, len, 25.0, 0, 0.0), 2.0);
         assert_eq!((tape_newest(b), tape_oldest(b), tape_step(b)), (43.0, 40.0, 25.0));
-        with_tape(b, (), |t, _| assert!(t.holds(40) && !t.holds(41) && (t.at(43, 110) - 20.0).abs() < 0.5));
+        with_tape(b, (), |t, _, _| assert!(t.holds(40) && !t.holds(41) && (t.at(43, 110) - 20.0).abs() < 0.5));
         assert_eq!(tape_pack(a, 1_000.0, 20), 0, "none held: nothing");
         tape_free(a);
         assert_eq!(tape_new(SAMPLE_MS), a);
@@ -1610,11 +1671,11 @@ mod tests {
         unsafe { std::ptr::copy_nonoverlapping(packed.as_ptr(), at, packed.len()) };
         assert_eq!(tape_fine_in(m, packed.len(), 25.0, 0, 0.0), 2.0);
         assert_eq!(tape_newest(m), 2.0);
-        with_tape(m, (), |t, _| assert!((t.at(2, 110) - 20.0).abs() < 0.5));
+        with_tape(m, (), |t, _, _| assert!((t.at(2, 110) - 20.0).abs() < 0.5));
         assert_eq!(tape_fine_in(m, packed.len(), 50.0, 0, 0.0), -1.0, "another row height: passed over");
         S.with_borrow_mut(|s| s.input.copy_from_slice(&column(10, 4.0)));
         tape_put(m, 43.0 * SAMPLE_MS, 25.0, 100, 1.0, 0.5);
         assert_eq!(tape_fine_in(m, packed.len(), 25.0, 1, 0.0), 2.0);
-        with_tape(m, (), |t, _| assert_eq!(t.at(2, 110), 40.0, "restored aggregation leaves the live column alone"));
+        with_tape(m, (), |t, _, _| assert_eq!(t.at(2, 110), 40.0, "restored aggregation leaves the live column alone"));
     }
 }
