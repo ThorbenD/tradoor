@@ -1355,6 +1355,54 @@ mod tests {
         assert!(cells.is_empty());
     }
 
+    #[test]
+    fn level_sampling_folds_only_overlapping_rows_with_the_same_result() {
+        // Wandering books with time gaps against panes inside, across and outside them.
+        let mut tape = Tape::new(60_000.0);
+        let mut seed = 7u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            seed >> 33
+        };
+        for k in 1..=600 {
+            if next() % 4 == 0 {
+                continue;
+            }
+            let sizes: Vec<f32> = (0..ROWS).map(|_| if next() % 3 == 0 { (next() % 500) as f32 } else { 0.0 }).collect();
+            let base = 10_000 + (next() % 3_000) as i32;
+            tape.put(k, 5.0, base, f64::from(base + MID as i32) * 5.0, 0.0, &sizes);
+        }
+        let windows = [[1, 600, 9_000, 9_500], [1, 600, 14_100, 14_500], [1, 600, 10_997, 11_013], [40, 400, 11_437, 12_561], [1, 600, 12_400, 12_403], [1, 600, 5_000, 20_000]];
+        for (group, fold, sides) in [(1, 1, Sides::Summed), (4, 1, Sides::Apart), (1, 8, Sides::Bids), (7, 16, Sides::Asks)] {
+            let mut chart = Chart::new(0);
+            chart.set(0.0, 0.0, 1.0, false, group, 1, sides);
+            chart.fold = fold;
+            let rows = chart.rows();
+            for window in windows {
+                let [first, last, low, high] = window;
+                // The former loop: fold the whole column, then keep cells crossing the pane.
+                let stride = ((last - first) / LEVEL_SPAN + 1).max(1);
+                let (mut want, mut col, mut until) = (Vec::new(), Vec::new(), last);
+                for k in (first..=last).rev().filter(|&k| tape.holds(k)) {
+                    if k > until {
+                        continue;
+                    }
+                    let before = want.len();
+                    chart.cells(&tape, k, &mut col);
+                    want.extend(col.iter().filter(|c| c.0 + rows > low && c.0 < high).map(|c| c.1));
+                    if want.len() > before {
+                        until = k - stride;
+                    }
+                }
+                let mut cells = Vec::new();
+                chart.relevel(&tape, &mut cells, window);
+                // The quantiles sort the cells in place.
+                want.sort_by(f64::total_cmp);
+                assert_eq!(cells, want, "group {group}, fold {fold}, window {window:?}");
+            }
+        }
+    }
+
     fn column(around: i32, size: f32) -> Vec<f32> {
         (0..ROWS).map(|r| if r as i32 == around { size * 10.0 } else { size }).collect()
     }
