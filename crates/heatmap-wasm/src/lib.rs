@@ -471,11 +471,18 @@ impl Chart {
     }
 
     fn cells_of(&self, tape: &Tape, k: i64, sides: Sides, out: &mut Vec<(i64, f64, f64)>) {
+        if let Some(column) = tape.column(k) {
+            self.fold_cells(column, tape.step, sides, 0..ROWS, out);
+        } else {
+            out.clear();
+        }
+    }
+
+    fn fold_cells(&self, column: &TapeColumn, step: f64, sides: Sides, range: std::ops::Range<usize>, out: &mut Vec<(i64, f64, f64)>) {
         out.clear();
-        let Some(column) = tape.column(k) else { return };
         let base = i64::from(column.base);
         let rows = self.rows();
-        for r in 0..ROWS {
+        for r in range {
             let (b, a) = column.sides(r);
             let s = sides.size(b, a);
             if s <= 0.0 {
@@ -489,7 +496,7 @@ impl Chart {
             }
         }
         for c in out.iter_mut() {
-            c.1 = self.value(c.1, c.0, tape.step);
+            c.1 = self.value(c.1, c.0, step);
         }
     }
 
@@ -527,18 +534,28 @@ impl Chart {
         let stride = ((last.saturating_sub(first) / LEVEL_SPAN) + 1).max(1);
         let mut next = last;
         let rows = self.rows();
+        // Include each whole fold cell crossing a pane edge, clipped to the
+        // actual book in each column. A disjoint book needs no folding.
+        let low = low.div_euclid(rows).saturating_mul(rows);
+        let high = high.saturating_sub(1).div_euclid(rows).saturating_mul(rows).saturating_add(rows);
         cells.clear();
         let mut col = Vec::with_capacity(ROWS);
         for k in (first..=last).rev() {
-            if k > next || !tape.holds(k) {
+            if k > next {
                 continue;
             }
-            let before = cells.len();
-            self.cells(tape, k, &mut col);
-            cells.extend(col.iter().filter(|c| c.0 + rows > low && c.0 < high).map(|c| c.1));
+            let Some(column) = tape.column(k) else { continue };
+            let base = i64::from(column.base);
+            let start = low.max(base);
+            let end = high.min(base + ROWS as i64);
+            if start >= end {
+                continue;
+            }
+            self.fold_cells(column, tape.step, self.sides, (start - base) as usize..(end - base) as usize, &mut col);
             // Step from a column with visible cells, so time or price gaps
             // cannot put every occupied column between sample points.
-            if cells.len() > before {
+            if !col.is_empty() {
+                cells.extend(col.iter().map(|c| c.1));
                 next = k - stride;
             }
         }
@@ -1318,6 +1335,24 @@ mod tests {
         assert_eq!(chart.range(), (10.0, 15.0));
         chart.relevel(&tape, &mut cells, [0, 149, 12_020, 12_040]);
         assert_eq!(chart.auto, (0.0, 0.0));
+    }
+
+    #[test]
+    fn level_sampling_includes_whole_fold_cells_at_pane_edges() {
+        let mut tape = Tape::new(60_000.0);
+        tape.put(1, 5.0, 11_999, 60_000.0, 0.0, &[100.0, 2.0, 3.0, 5.0, 7.0, 200.0]);
+        let mut chart = Chart::new(0);
+        chart.set(0.0, 0.0, 1.0, false, 4, 1, Sides::Summed);
+        let mut cells = Vec::new();
+
+        chart.relevel(&tape, &mut cells, [1, 1, 12_001, 12_003]);
+        assert_eq!(cells, [17.0]);
+        assert_eq!(chart.range(), (17.0, 25.5));
+
+        chart.relevel(&tape, &mut cells, [1, 1, 12_000, 12_004]);
+        assert_eq!(cells, [17.0]);
+        chart.relevel(&tape, &mut cells, [1, 1, 11_990, 11_996]);
+        assert!(cells.is_empty());
     }
 
     fn column(around: i32, size: f32) -> Vec<f32> {
